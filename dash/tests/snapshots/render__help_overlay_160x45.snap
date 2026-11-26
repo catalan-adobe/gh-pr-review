@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+├─────────────────────────────────╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮─────────────────────────────────┤
+│  YOUR TURN 5                    │ Move                                                                                     │ipeline around streaming writers │
+│▌ ● Churning   widgets#813 14 …▇▆│ j ↓               Next row                                                               │ 5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█│ k ↑               Previous row                                                           │                                 │
+│  ◐ Early      widgets#823  2 █▆ │ gg home           First row                                                              │9 → 10                           │
+│  ◐ Early      api#331      2 ▅█ │ G end             Last row                                                               │                                 │
+│  ◇ New        infra#57          │ ctrl+d pgdn       Half a page down                                                       │ionable                          │
+│  WAITING ON AUTHOR 3            │ ctrl+u pgup       Half a page up                                                         │round 14                         │
+│  ● Churning   widgets#790  5 ▆█▆│ [                 Previous group                                                         │t round: answer the approach     │
+│  ○ Converging api#512      7 █▄▄│ ]                 Next group                                                             │                                 │
+│  ◐ Early      cli#88       1 █  │ tab               Focus list / detail                                                    │ 10 · settle the approach before │
+│  READY TO MERGE 1               │ shift+tab         Focus detail / list                                                    │                                 │
+│  ✓ Ready      api#486      4 █▁▃│ 1                 Detail: Overview                                                       │                                 │
+│  OTHERS 5                       │ 2                 Detail: Rounds                                                         │                                 │
+│  ○ Converging api#477      3 █▆▃│ 3                 Detail: Findings                                                       │ccess                            │
+│  ◇ New        cli#91            │ 4                 Detail: Threads                                                        │a-dev                            │
+│  ◇ New        docs#142          │ 5                 Detail: Shepherd                                                       │                                 │
+│  ◌ In review  widgets#801       │ h ←               Previous detail tab                                                    │ews/pr-813/813                   │
+│  … Stale      legacy#12    1 █  │ l →               Next detail tab                                                        │                                 │
+│                                 │                                                                                          │                                 │
+│                                 │ Views                                                                                    │ll/813                           │
+│                                 │ esc               Back, close, clear the filter                                          │                                 │
+│                                 │ /                 Filter the list                                                        │                                 │
+│                                 │ :                 Command palette                                                        │arge exports stop running out of │
+│                                 │ ?                 Help: every key                                                        │                                 │
+│                                 │ R                 Refresh now                                                            │                                 │
+│                                 │ q                 Quit                                                                   │                                 │
+│                                 │                                                                                          │                                 │
+│                                 │ Selected PR                                                                              │                                 │
+│                                 │ ⏎                 Open the detail / the round                                            │                                 │
+│                                 │                                                                                          │irst.                            │
+│                                 │ In the filter and the palette                                                            │                                 │
+│                                 │ type              Match repo, number, title, author, label                               │                                 │
+│                                 │ ↑ ↓               Move the selection                                                     │                                 │
+│                                 │ ⏎                 Keep the filter / run the action                                       │                                 │
+│                                 │ esc               Clear the filter / close                                               │                                 │
+│                                 │                                                                                          │                                 │
+│                                 │ Actions on a PR (round, preview, agent, worktree, delta, browser, copy, mute), jobs and  │                                 │
+│                                 │ shepherd drafts come in later versions. Keys: dash.keys in the config.                   │                                 │
+│                                 ╰──────────────────────────────────────────────────────────────────────────────────────────╯                                 │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  esc close                                                                                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

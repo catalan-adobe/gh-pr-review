@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ───────────────────────────────────────────────────────────────╮
+│                                                                     / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ No data. See the error below.                                                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ ✗ status --json: schema 2 is not supported: this dashboard reads schema 1;   │
+│ update gh-pr-review-dash                                                     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit  │
+╰──────────────────────────────────────────────────────────────────────────────╯

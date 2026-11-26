@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 5                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │    # Date        Commit  +c Approach     Ready       C  I  M Blk Source      │
+│  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │    1 11-24 07:12 679a403  0 Questionable No          2  7  3   9 backfill    │
+│  WAITING ON AUTHOR 3                                                          │    2 11-24 09:24 7bbbdb9  4 Questionable No          3  9  2  12 backfill    │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │    3 11-24 11:36 8e8423c  3 Questionable No          1  7  4   8 backfill    │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │    4 11-24 13:48 92bb907  2 Questionable No          2  8  1  10 backfill    │
+│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │    5 11-24 16:00 a6dd9e8  1 Questionable No          1  7  2   8 backfill    │
+│  READY TO MERGE 1                                                             │    6 11-24 18:12 b9a6d13  4 Questionable No          1  7  3   8 backfill    │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │    7 11-24 20:24 cddd54c  3 Questionable No          2  6  2   8 backfill    │
+│  OTHERS 5                                                                     │    8 11-24 22:36 d1feeec  2 Questionable No          2  7  1   9 backfill    │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │    9 11-25 00:48 e4c736f  1 Questionable No          1  8  2   9 backfill    │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │   10 11-25 03:00 f8e8c15  4 Questionable No          1  6  4   7 backfill    │
+│  ◇ New        docs#142                    Document the new export API         │   11 11-25 05:12 0bb1198  3 Questionable No          2  6  1   8 backfill    │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   12 11-25 07:24 1fe8863  2 Questionable No          1  7  2   8 backfill    │
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │   13 11-25 09:36 2309277  1 Rethink      No          -  -  -   - model       │
+│                                                                               │ ▌ 14 11-25 11:48 36d3c7f  4 Questionable No          3  7  2  10 model       │
+│                                                                               │                                                                              │
+│                                                                               │ ⏎ shows the round's review                                                   │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k round  1-5 tab  ⏎ review  esc back  tab list  ? help  q quit                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

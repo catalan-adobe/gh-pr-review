@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 5                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
+│  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │ ### Round 14 · since round 13                                                │
+│  WAITING ON AUTHOR 3                                                          │                                                                              │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ 3 fixed · 8 still open · 2 new · open blocking: 10                           │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │                                                                              │
+│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │ ### Approach                                                                 │
+│  READY TO MERGE 1                                                             │                                                                              │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ The change works, but it puts two concerns in one place that the repo keeps  │
+│  OTHERS 5                                                                     │ apart. See the questions in round 1; they are still open.                    │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ Approach: Questionable                                                       │
+│  ◇ New        docs#142                    Document the new export API         │                                                                              │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │ ### Strengths                                                                │
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │                                                                              │
+│                                                                               │ - [src/export/writer.rs:12] Clear separation between setup and the hot path. │
+│                                                                               │                                                                              │
+│                                                                               │ ### Issues                                                                   │
+│                                                                               │                                                                              │
+│                                                                               │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│                                                                               │                                                                              │
+│                                                                               │ - [src/export/writer.rs:138] Error from the CSV writer is swallowed and the  │
+│                                                                               │ export reports success. This breaks callers that rely on the old behaviour.  │
+│                                                                               │ - [src/export/stream.rs:151] Two code paths build the column header list     │
+│                                                                               │ differently. This breaks callers that rely on the old behaviour.             │
+│                                                                               │ - [src/export/csv.rs:164] The new --format flag bypasses the existing        │
+│                                                                               │ validation. This breaks callers that rely on the old behaviour.              │
+│                                                                               │                                                                              │
+│                                                                               │ ```rust                                                                      │
+│                                                                               │ // suggested shape                                                           │
+│                                                                               │ fn flush(&mut self) -> io::Result<()> {                                      │
+│                                                                               │     self.inner.flush()                                                       │
+│                                                                               │ }                                                                            │
+│                                                                               │ ```                                                                          │
+│                                                                               │                                                                              │
+│                                                                               │ #### ⚠ Important (Should Fix)                                                │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

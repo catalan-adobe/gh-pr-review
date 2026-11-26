@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: out
+---
++- gh pr-review ---------------------------------------------- 3 accounts (x mira@git.example.com) - refreshed 2m ago -+
+| Your turn 5   Waiting on author 3   Ready 1   Others 5                                                      / filter |
++----------------------------------------------------------------------------------------------------------------------+
+|  YOUR TURN 5                                                                                                         |
+|> ! Churning   widgets#813 14 <*+++++=++ * !stuck,big -> #823 Rework the widget export pipeline around streaming wri~ |
+|  ~ Nit loop   api#504      6 --#+##       Validate webhook payload signatures                                        |
+|  - Early      widgets#823  2 #+           !big Streaming export writers, take two                                    |
+|  - Early      api#331      2 =#           !threads Add rate-limit headers to the public API                          |
+|  * New        infra#57                    Rotate the staging certificates automatically                              |
+|  WAITING ON AUTHOR 3                                                                                                 |
+|  ! Churning   widgets#790  5 +#+*#        Move theme tokens into a shared package                                    |
+|  o Converging api#512      7 #~~.._.      Paginate the audit log endpoint                                            |
+|  - Early      cli#88       1 #            Add a --dry-run flag to the deploy command                                 |
+|  READY TO MERGE 1                                                                                                    |
+|  + Ready      api#486      4 #_-_         Cache tenant lookups per request                                           |
+|  OTHERS 5                                                                                                            |
+|  o Converging api#477      3 #+-          Remove the legacy v1 auth middleware                                       |
+|  * New        cli#91                      draft Bump the minimum Node version to 22                                  |
++----------------------------------------------------------------------------------------------------------------------+
+| acme/widgets#813  Rework the widget export pipeline around streaming writers                                         |
+| 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              |
+|                                                                                                                      |
+| Loop      ! Churning - 14 rounds - blocking 9 -> 10                                                                  |
+| Flags     ! approach-stuck - too-big                                                                                 |
+| Approach  Questionable x12 -> Rethink -> Questionable                                                                |
+| Turn      yours: a reviewer commented after round 14                                                                 |
+| Next      Settle the approach before the next round: answer the approach questions, or rethink                       |
+| Check     stop: Churning · blocking 8, 8, –, 10 · settle the approach before the next round                          |
+| Replaced  by #823 (2 rounds, Early)                                                                                  |
+|                                                                                                                      |
+| Size      +4,512 -215 - 66 files - checks success                                                                    |
+| People    by mira-dev - you: author - as mira-dev                                                                    |
+| Threads   2 open - 1 outdated - 9 resolved                                                                           |
+| Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                                                           |
+| Shepherd  1 draft pending                                                                                            |
+| Dates     updated 20h ago - opened 9d ago                                                                            |
+| URL       https://github.com/acme/widgets/pull/813                                                                   |
++----------------------------------------------------------------------------------------------------------------------+
+| j/k move  enter open  [/] group  / filter  : palette  R refresh  ? help  q quit                                      |
++----------------------------------------------------------------------------------------------------------------------+

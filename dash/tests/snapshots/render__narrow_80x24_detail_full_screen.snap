@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Author 3   Ready 1   Others 5                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ acme/widgets#823  Streaming export writers, take two                         │
+│ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│                                                                              │
+│ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
+│ Flags     ⚑ too-big                                                          │
+│ Approach  Questionable ×2                                                    │
+│ Turn      yours: 2 commits since round 2                                     │
+│ Restart   of #813 (14 rounds, Churning)                                      │
+│                                                                              │
+│ Size      +2,939 -215 · 62 files · checks success                            │
+│ People    by mira-dev · you: author · as mira-dev                            │
+│ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                   │
+│ Dates     updated 1h ago · opened 2d ago                                     │
+│ URL       https://github.com/acme/widgets/pull/823                           │
+│                                                                              │
+│ Description                                                                  │
+│ Restart of #813. Lands the StreamWriter trait and the CSV writer only;       │
+│ retries stay in the job runner.                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                      │
+╰──────────────────────────────────────────────────────────────────────────────╯

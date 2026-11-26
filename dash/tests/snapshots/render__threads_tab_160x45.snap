@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 5                                                                  │ acme/api#331  Add rate-limit headers to the public API                       │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ OPEN 4                                                                       │
+│▌ ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │     Please add a test for the reset header.                                  │
+│  WAITING ON AUTHOR 3                                                          │   src/middleware/rate_limit.ts:152  mira-work                                │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │     Use the shared clock here, not `Date.now()`.                             │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
+│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │     The header should be `RateLimit-Remaining`.                              │
+│  READY TO MERGE 1                                                             │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │     What happens when the store is down?                                     │
+│  OTHERS 5                                                                     │                                                                              │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ OUTDATED, UNRESOLVED 10                                                      │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
+│  ◇ New        docs#142                    Document the new export API         │     The header should be `RateLimit-Remaining`.                              │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │     What happens when the store is down?                                     │
+│                                                                               │   src/middleware/rate_limit.ts:53  kofi-r                                    │
+│                                                                               │     Please add a test for the reset header.                                  │
+│                                                                               │   src/middleware/rate_limit.ts:64  mira-work (2 comments)                    │
+│                                                                               │     Use the shared clock here, not `Date.now()`.                             │
+│                                                                               │   src/middleware/rate_limit.ts:75  kofi-r (3 comments)                       │
+│                                                                               │     The header should be `RateLimit-Remaining`.                              │
+│                                                                               │   src/middleware/rate_limit.ts:86  mira-work                                 │
+│                                                                               │     What happens when the store is down?                                     │
+│                                                                               │   src/middleware/rate_limit.ts:97  kofi-r (2 comments)                       │
+│                                                                               │     Please add a test for the reset header.                                  │
+│                                                                               │   src/middleware/rate_limit.ts:108  mira-work (3 comments)                   │
+│                                                                               │     Use the shared clock here, not `Date.now()`.                             │
+│                                                                               │   src/middleware/rate_limit.ts:119  kofi-r                                   │
+│                                                                               │     The header should be `RateLimit-Remaining`.                              │
+│                                                                               │   src/middleware/rate_limit.ts:130  mira-work (2 comments)                   │
+│                                                                               │     What happens when the store is down?                                     │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

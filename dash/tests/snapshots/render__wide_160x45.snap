@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 5                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
+│  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │ Flags     ⚑ approach-stuck · too-big                                         │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │ Approach  Questionable ×12 → Rethink → Questionable                          │
+│  WAITING ON AUTHOR 3                                                          │ Turn      yours: a reviewer commented after round 14                         │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Next      Settle the approach before the next round: answer the approach     │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │           questions, or rethink                                              │
+│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │ Check     stop: Churning · blocking 8, 8, –, 10 · settle the approach before │
+│  READY TO MERGE 1                                                             │           the next round                                                     │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ Replaced  by #823 (2 rounds, Early)                                          │
+│  OTHERS 5                                                                     │                                                                              │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ Size      +4,512 -215 · 66 files · checks success                            │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ People    by mira-dev · you: author · as mira-dev                            │
+│  ◇ New        docs#142                    Document the new export API         │ Threads   2 open · 1 outdated · 9 resolved                                   │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │ Shepherd  1 draft pending                                                    │
+│                                                                               │ Dates     updated 20h ago · opened 9d ago                                    │
+│                                                                               │ URL       https://github.com/acme/widgets/pull/813                           │
+│                                                                               │                                                                              │
+│                                                                               │ Description                                                                  │
+│                                                                               │ Moves the exporter to streaming writers so large exports stop running out of │
+│                                                                               │ memory.                                                                      │
+│                                                                               │                                                                              │
+│                                                                               │ - New StreamWriter trait                                                     │
+│                                                                               │ - CSV and JSON writers ported                                                │
+│                                                                               │ - Retries and progress in the writer                                         │
+│                                                                               │                                                                              │
+│                                                                               │ Superseded by #823, which lands the writer first.                            │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
