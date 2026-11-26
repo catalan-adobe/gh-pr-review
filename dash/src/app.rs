@@ -327,11 +327,14 @@ impl App {
         let label = pr.label.name();
         let mut buf = Vec::new();
         pattern.atoms.iter().all(|atom| {
-            fields
-                .iter()
-                .map(String::as_str)
-                .chain([label])
-                .any(|f| atom.score(Utf32Str::new(f, &mut buf), matcher).is_some())
+            let mut hits = fields.iter().map(String::as_str).chain([label]);
+            // A negative atom (`!word`) scores when its field does not hold the word: then it
+            // must hold for every field, not for one.
+            if atom.negative {
+                hits.all(|f| atom.score(Utf32Str::new(f, &mut buf), matcher).is_some())
+            } else {
+                hits.any(|f| atom.score(Utf32Str::new(f, &mut buf), matcher).is_some())
+            }
         })
     }
 
@@ -809,6 +812,10 @@ mod tests {
         assert_eq!(only("wdgt strm"), vec!["Churning widgets#813", "Early widgets#823"]);
         assert_eq!(only("acme/api pagin"), vec!["Converging api#512"]);
         assert!(only("zzzz-nothing").is_empty());
+        assert_eq!(
+            only("acme/api !nit"),
+            vec!["Early api#331", "Converging api#512", "Ready api#486", "Converging api#477"]
+        );
     }
 
     #[test]
