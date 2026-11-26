@@ -12,8 +12,12 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, Wrap};
+use std::rc::Rc;
 
 const KEY_WIDTH: usize = 10;
+
+/// The selected PR's `show --json`: loaded, still loading (`None`), or failed.
+type Detail = Result<Option<Rc<Show>>, String>;
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     if area.height < 3 || area.width < 10 {
@@ -53,7 +57,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let body = Rect { y: area.y + 3, height: area.height.saturating_sub(3), ..area };
     let show = match app.selected_show() {
-        Some(ShowState::Loaded(s)) => Ok(Some(s.as_ref().clone())),
+        Some(ShowState::Loaded(s)) => Ok(Some(Rc::clone(s))),
         Some(ShowState::Failed(e)) => Err(e.clone()),
         Some(ShowState::Loading) | None => Ok(None),
     };
@@ -134,7 +138,7 @@ fn kv(theme: &Theme, key: &str, value: Vec<Span<'static>>, width: usize) -> Vec<
         .collect()
 }
 
-fn status_line(theme: &Theme, show: &Result<Option<Show>, String>) -> Option<Line<'static>> {
+fn status_line(theme: &Theme, show: &Detail) -> Option<Line<'static>> {
     match show {
         Err(e) => Some(Line::from(vec![
             Span::styled(format!("{} ", theme.cross()), theme.bad()),
@@ -218,7 +222,7 @@ fn linked(app: &App, pr: &Pr, key: &str) -> String {
     }
 }
 
-fn overview(app: &App, pr: &Pr, show: &Result<Option<Show>, String>, width: usize) -> Text<'static> {
+fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     let t = &app.theme;
     let dot = format!(" {} ", t.dot());
     let mut lines = Vec::new();
@@ -362,7 +366,7 @@ struct RoundRow {
     source: Option<String>,
 }
 
-fn round_rows(pr: &Pr, show: &Result<Option<Show>, String>) -> Vec<RoundRow> {
+fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
     if let Ok(Some(s)) = show
         && !s.rounds.is_empty()
     {
@@ -407,13 +411,7 @@ fn short_date(s: Option<&str>) -> String {
     }
 }
 
-fn rounds_table(
-    app: &App,
-    pr: &Pr,
-    show: &Result<Option<Show>, String>,
-    focused: bool,
-    _width: usize,
-) -> Text<'static> {
+fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize) -> Text<'static> {
     let t = &app.theme;
     let rows = round_rows(pr, show);
     let mut lines = Vec::new();
@@ -485,7 +483,7 @@ fn rounds_table(
     Text::from(lines)
 }
 
-fn round_body(t: &Theme, pr: &Pr, show: &Result<Option<Show>, String>, round: u32) -> Text<'static> {
+fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32) -> Text<'static> {
     let record: Option<&RoundRecord> = match show {
         Ok(Some(s)) => s.rounds.iter().find(|r| r.round == round),
         _ => None,
@@ -536,7 +534,7 @@ fn finding_line(t: &Theme, f: &Finding, width: usize) -> Line<'static> {
     ])
 }
 
-fn findings(t: &Theme, show: &Result<Option<Show>, String>, width: usize) -> Text<'static> {
+fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
     let Ok(Some(show)) = show else {
         return Text::from(status_line(t, show).into_iter().collect::<Vec<_>>());
     };
@@ -642,7 +640,7 @@ fn thread_lines(t: &Theme, th: &Thread, width: usize) -> Vec<Line<'static>> {
     out
 }
 
-fn threads(t: &Theme, show: &Result<Option<Show>, String>, unfolded: bool, width: usize) -> Text<'static> {
+fn threads(t: &Theme, show: &Detail, unfolded: bool, width: usize) -> Text<'static> {
     let Ok(Some(show)) = show else {
         return Text::from(status_line(t, show).into_iter().collect::<Vec<_>>());
     };

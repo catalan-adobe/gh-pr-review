@@ -11,6 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How the screen is split, from the terminal size.
@@ -81,7 +82,8 @@ pub enum ListRow {
 #[derive(Debug, Clone)]
 pub enum ShowState {
     Loading,
-    Loaded(Box<Show>),
+    /// Shared, so drawing a frame does not copy the review bodies.
+    Loaded(Rc<Show>),
     Failed(String),
 }
 
@@ -228,7 +230,7 @@ impl App {
 
     pub fn set_show(&mut self, key: &str, result: Result<Show, String>) {
         let state = match result {
-            Ok(show) => ShowState::Loaded(Box::new(show)),
+            Ok(show) => ShowState::Loaded(Rc::new(show)),
             Err(e) => ShowState::Failed(e),
         };
         self.shows.insert(key.to_string(), state);
