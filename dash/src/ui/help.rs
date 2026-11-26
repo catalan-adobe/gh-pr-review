@@ -1,0 +1,91 @@
+//! The `?` overlay: the live keymap, by area, built from the bindings in use.
+
+use super::{Lines, pad};
+use crate::app::App;
+use crate::keys::{Action, Area, display_sequence};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+
+pub fn lines(app: &App) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let mut out = Vec::new();
+    for area in [Area::Move, Area::Views, Area::Pr] {
+        let actions: Vec<Action> = Action::ALL.into_iter().filter(|a| a.area() == area && a.available()).collect();
+        let rows: Vec<(String, &str)> = actions
+            .iter()
+            .filter_map(|a| {
+                let keys: Vec<String> = app.keymap.keys_for(*a).iter().map(|k| display_sequence(k, t.ascii)).collect();
+                if keys.is_empty() { None } else { Some((keys.join(" "), a.title())) }
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(Line::raw(""));
+        }
+        out.push(Line::from(Span::styled(area.title(), t.accent().add_modifier(Modifier::BOLD))));
+        for (keys, title) in rows {
+            out.push(Line::from(vec![Span::styled(pad(&keys, 18, t.ellipsis()), t.bold()), Span::raw(title)]));
+        }
+    }
+    out.push(Line::raw(""));
+    out.push(Line::from(Span::styled("In the filter and the palette", t.accent().add_modifier(Modifier::BOLD))));
+    let enter = if t.ascii { "enter" } else { "⏎" };
+    let updown = if t.ascii { "up down" } else { "↑ ↓" };
+    for (k, what) in [
+        ("type", "Match repo, number, title, author, label".to_string()),
+        (updown, "Move the selection".into()),
+        (enter, "Keep the filter / run the action".into()),
+        ("esc", "Clear the filter / close".into()),
+    ] {
+        out.push(Line::from(vec![Span::styled(pad(k, 18, ""), t.bold()), Span::raw(what)]));
+    }
+    out.push(Line::raw(""));
+    out.push(Line::from(Span::styled(
+        "Actions on a PR (round, preview, agent, worktree, delta, browser, copy, mute), jobs and",
+        t.muted(),
+    )));
+    out.push(Line::from(Span::styled(
+        "shepherd drafts come in later versions. Keys: dash.keys in the config.",
+        t.muted(),
+    )));
+    out
+}
+
+pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let content = lines(app);
+    let w = area.width.saturating_sub(4).min(92);
+    let h = (content.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
+    let max_scroll = (content.len() as u16).saturating_sub(h.saturating_sub(2));
+    app.help_scroll = app.help_scroll.min(max_scroll);
+    let border = Lines::for_theme(&t);
+    let set = ratatui::symbols::border::Set {
+        top_left: border.tl,
+        top_right: border.tr,
+        bottom_left: border.bl,
+        bottom_right: border.br,
+        vertical_left: border.v,
+        vertical_right: border.v,
+        horizontal_top: border.h,
+        horizontal_bottom: border.h,
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_set(set)
+        .border_style(t.accent())
+        .title(Line::from(Span::styled(" Keys ", t.accent().add_modifier(Modifier::BOLD))))
+        .title(Line::from(Span::styled(" esc closes ", t.muted())).right_aligned());
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(content)
+            .block(block.padding(ratatui::widgets::Padding::horizontal(1)))
+            .scroll((app.help_scroll, 0)),
+        popup,
+    );
+}

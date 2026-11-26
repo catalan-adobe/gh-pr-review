@@ -9,6 +9,7 @@ pub mod config;
 pub mod keys;
 pub mod model;
 pub mod theme;
+pub mod ui;
 
 /// Everything the event loop reacts to, on one channel.
 #[derive(Debug)]
