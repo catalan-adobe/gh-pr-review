@@ -1,0 +1,672 @@
+//! The keymap: a key sequence and the focused pane give an action.
+//!
+//! Every action has a config name (`dash.keys`), a title (help, palette) and an area. Actions
+//! of later phases (D2 jobs and actions, D3 shepherd) are listed already, with no default key,
+//! so they slot in without a new structure.
+
+use crate::config::KeySpec;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    MoveDown,
+    MoveUp,
+    First,
+    Last,
+    HalfPageDown,
+    HalfPageUp,
+    PrevGroup,
+    NextGroup,
+    FocusNext,
+    FocusPrev,
+    TabOverview,
+    TabRounds,
+    TabFindings,
+    TabThreads,
+    TabShepherd,
+    PrevTab,
+    NextTab,
+    Open,
+    Back,
+    Filter,
+    Palette,
+    Help,
+    Refresh,
+    Quit,
+    // Phase D2: actions and jobs.
+    RunRound,
+    Preview,
+    AskAgent,
+    Worktree,
+    Delta,
+    EditFinding,
+    Shepherd,
+    OpenBrowser,
+    CopyUrl,
+    Mute,
+    Jobs,
+    StopJob,
+    // Phase D3: inbox and shepherd drafts.
+    Inbox,
+    ApproveDraft,
+    EditDraft,
+    RejectDraft,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Area {
+    Move,
+    Views,
+    Pr,
+    Drafts,
+    Jobs,
+}
+
+impl Area {
+    pub fn title(self) -> &'static str {
+        match self {
+            Area::Move => "Move",
+            Area::Views => "Views",
+            Area::Pr => "Selected PR",
+            Area::Drafts => "Shepherd drafts",
+            Area::Jobs => "Jobs",
+        }
+    }
+}
+
+impl Action {
+    pub const ALL: [Action; 40] = [
+        Action::MoveDown,
+        Action::MoveUp,
+        Action::First,
+        Action::Last,
+        Action::HalfPageDown,
+        Action::HalfPageUp,
+        Action::PrevGroup,
+        Action::NextGroup,
+        Action::FocusNext,
+        Action::FocusPrev,
+        Action::TabOverview,
+        Action::TabRounds,
+        Action::TabFindings,
+        Action::TabThreads,
+        Action::TabShepherd,
+        Action::PrevTab,
+        Action::NextTab,
+        Action::Open,
+        Action::Back,
+        Action::Filter,
+        Action::Palette,
+        Action::Help,
+        Action::Refresh,
+        Action::Quit,
+        Action::RunRound,
+        Action::Preview,
+        Action::AskAgent,
+        Action::Worktree,
+        Action::Delta,
+        Action::EditFinding,
+        Action::Shepherd,
+        Action::OpenBrowser,
+        Action::CopyUrl,
+        Action::Mute,
+        Action::Jobs,
+        Action::StopJob,
+        Action::Inbox,
+        Action::ApproveDraft,
+        Action::EditDraft,
+        Action::RejectDraft,
+    ];
+
+    /// The name used in `dash.keys`.
+    pub fn name(self) -> &'static str {
+        use Action::*;
+        match self {
+            MoveDown => "move_down",
+            MoveUp => "move_up",
+            First => "first",
+            Last => "last",
+            HalfPageDown => "half_page_down",
+            HalfPageUp => "half_page_up",
+            PrevGroup => "prev_group",
+            NextGroup => "next_group",
+            FocusNext => "focus_next",
+            FocusPrev => "focus_prev",
+            TabOverview => "tab_overview",
+            TabRounds => "tab_rounds",
+            TabFindings => "tab_findings",
+            TabThreads => "tab_threads",
+            TabShepherd => "tab_shepherd",
+            PrevTab => "prev_tab",
+            NextTab => "next_tab",
+            Open => "open",
+            Back => "back",
+            Filter => "filter",
+            Palette => "palette",
+            Help => "help",
+            Refresh => "refresh",
+            Quit => "quit",
+            RunRound => "run_round",
+            Preview => "preview",
+            AskAgent => "ask_agent",
+            Worktree => "worktree",
+            Delta => "delta",
+            EditFinding => "edit_finding",
+            Shepherd => "shepherd",
+            OpenBrowser => "open_browser",
+            CopyUrl => "copy_url",
+            Mute => "mute",
+            Jobs => "jobs",
+            StopJob => "stop_job",
+            Inbox => "inbox",
+            ApproveDraft => "approve_draft",
+            EditDraft => "edit_draft",
+            RejectDraft => "reject_draft",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Action> {
+        Action::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// What it does, for the help overlay and the palette.
+    pub fn title(self) -> &'static str {
+        use Action::*;
+        match self {
+            MoveDown => "Next row",
+            MoveUp => "Previous row",
+            First => "First row",
+            Last => "Last row",
+            HalfPageDown => "Half a page down",
+            HalfPageUp => "Half a page up",
+            PrevGroup => "Previous group",
+            NextGroup => "Next group",
+            FocusNext => "Focus list / detail",
+            FocusPrev => "Focus detail / list",
+            TabOverview => "Detail: Overview",
+            TabRounds => "Detail: Rounds",
+            TabFindings => "Detail: Findings",
+            TabThreads => "Detail: Threads",
+            TabShepherd => "Detail: Shepherd",
+            PrevTab => "Previous detail tab",
+            NextTab => "Next detail tab",
+            Open => "Open the detail / the round",
+            Back => "Back, close, clear the filter",
+            Filter => "Filter the list",
+            Palette => "Command palette",
+            Help => "Help: every key",
+            Refresh => "Refresh now",
+            Quit => "Quit",
+            RunRound => "Run a review round",
+            Preview => "Preview a round",
+            AskAgent => "Ask an agent",
+            Worktree => "Shell in the review worktree",
+            Delta => "Delta since the last round",
+            EditFinding => "Open the finding in $EDITOR",
+            Shepherd => "Run the shepherd",
+            OpenBrowser => "Open in the browser",
+            CopyUrl => "Copy the PR URL",
+            Mute => "Mute the PR",
+            Jobs => "Jobs",
+            StopJob => "Stop the job",
+            Inbox => "Shepherd inbox",
+            ApproveDraft => "Approve the draft",
+            EditDraft => "Edit the draft",
+            RejectDraft => "Reject the draft",
+        }
+    }
+
+    pub fn area(self) -> Area {
+        use Action::*;
+        match self {
+            MoveDown | MoveUp | First | Last | HalfPageDown | HalfPageUp | PrevGroup | NextGroup | FocusNext
+            | FocusPrev | TabOverview | TabRounds | TabFindings | TabThreads | TabShepherd | PrevTab | NextTab => {
+                Area::Move
+            }
+            Back | Filter | Palette | Help | Refresh | Quit | Inbox | Jobs => Area::Views,
+            Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
+            | CopyUrl | Mute => Area::Pr,
+            ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
+            StopJob => Area::Jobs,
+        }
+    }
+
+    /// `None` when the action works in this version, else the phase that brings it.
+    pub fn phase(self) -> Option<&'static str> {
+        use Action::*;
+        match self {
+            RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser | CopyUrl
+            | Mute | Jobs | StopJob => Some("D2"),
+            Inbox | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
+            _ => None,
+        }
+    }
+
+    pub fn available(self) -> bool {
+        self.phase().is_none()
+    }
+}
+
+/// Which pane has the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    List,
+    Detail,
+}
+
+/// Where a binding applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    List,
+    Detail,
+}
+
+impl Scope {
+    fn applies(self, focus: Focus) -> bool {
+        matches!((self, focus), (Scope::Global, _) | (Scope::List, Focus::List) | (Scope::Detail, Focus::Detail))
+    }
+}
+
+/// One key press: a code and its modifiers. Shift is folded into the character for letters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    pub code: KeyCode,
+    pub mods: KeyModifiers,
+}
+
+impl KeyChord {
+    pub const fn new(code: KeyCode, mods: KeyModifiers) -> KeyChord {
+        KeyChord { code, mods }
+    }
+
+    pub const fn plain(c: char) -> KeyChord {
+        KeyChord::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    pub fn from_event(ev: &KeyEvent) -> KeyChord {
+        let mut mods = ev.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
+        let code = match ev.code {
+            KeyCode::Char(c) => {
+                mods.remove(KeyModifiers::SHIFT);
+                // Terminals report ctrl+d as Char('d') with CONTROL; keep letters lowercase there.
+                if mods.contains(KeyModifiers::CONTROL) { KeyCode::Char(c.to_ascii_lowercase()) } else { ev.code }
+            }
+            KeyCode::BackTab => {
+                mods.remove(KeyModifiers::SHIFT);
+                KeyCode::BackTab
+            }
+            other => other,
+        };
+        KeyChord { code, mods }
+    }
+
+    /// Parses one chord: `j`, `G`, `ctrl+d`, `shift+tab`, `enter`, `down`, `f5`, `space`.
+    pub fn parse(s: &str) -> Result<KeyChord, String> {
+        let mut mods = KeyModifiers::NONE;
+        let parts: Vec<&str> = if s == "+" { vec!["+"] } else { s.split('+').collect() };
+        let (last, prefix) = parts.split_last().ok_or_else(|| format!("empty key {s:?}"))?;
+        for m in prefix {
+            match m.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" | "c" => mods |= KeyModifiers::CONTROL,
+                "alt" | "meta" | "m" => mods |= KeyModifiers::ALT,
+                "shift" | "s" => mods |= KeyModifiers::SHIFT,
+                other => return Err(format!("unknown modifier {other:?} in {s:?}")),
+            }
+        }
+        let lower = last.to_ascii_lowercase();
+        let code = match lower.as_str() {
+            "enter" | "return" => KeyCode::Enter,
+            "esc" | "escape" => KeyCode::Esc,
+            "tab" if mods.contains(KeyModifiers::SHIFT) => {
+                mods.remove(KeyModifiers::SHIFT);
+                KeyCode::BackTab
+            }
+            "tab" => KeyCode::Tab,
+            "backtab" => KeyCode::BackTab,
+            "space" => KeyCode::Char(' '),
+            "up" => KeyCode::Up,
+            "down" => KeyCode::Down,
+            "left" => KeyCode::Left,
+            "right" => KeyCode::Right,
+            "pageup" | "pgup" => KeyCode::PageUp,
+            "pagedown" | "pgdn" => KeyCode::PageDown,
+            "home" => KeyCode::Home,
+            "end" => KeyCode::End,
+            "backspace" => KeyCode::Backspace,
+            "delete" | "del" => KeyCode::Delete,
+            f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<u8>().is_ok() => {
+                KeyCode::F(f[1..].parse().unwrap_or(1))
+            }
+            _ => {
+                let mut chars = last.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => {
+                        if mods.contains(KeyModifiers::SHIFT) && c.is_ascii_alphabetic() {
+                            mods.remove(KeyModifiers::SHIFT);
+                            KeyCode::Char(c.to_ascii_uppercase())
+                        } else if mods.contains(KeyModifiers::CONTROL) {
+                            KeyCode::Char(c.to_ascii_lowercase())
+                        } else {
+                            KeyCode::Char(c)
+                        }
+                    }
+                    _ => return Err(format!("unknown key {last:?} in {s:?}")),
+                }
+            }
+        };
+        let chord = KeyChord { code, mods };
+        if chord.is_reserved() {
+            return Err(format!("{s:?} is left to terminal multiplexers"));
+        }
+        Ok(chord)
+    }
+
+    /// `ctrl+b`, `ctrl+a` and `ctrl+space` are the usual multiplexer prefixes: never bound.
+    pub fn is_reserved(&self) -> bool {
+        self.mods == KeyModifiers::CONTROL && matches!(self.code, KeyCode::Char('a' | 'b' | ' '))
+    }
+
+    pub fn display(&self, ascii: bool) -> String {
+        let mut out = String::new();
+        if self.mods.contains(KeyModifiers::CONTROL) {
+            out.push_str("ctrl+");
+        }
+        if self.mods.contains(KeyModifiers::ALT) {
+            out.push_str("alt+");
+        }
+        if self.mods.contains(KeyModifiers::SHIFT) {
+            out.push_str("shift+");
+        }
+        let name = match self.code {
+            KeyCode::Char(' ') => "space".into(),
+            KeyCode::Char(c) => c.to_string(),
+            KeyCode::Enter => if ascii { "enter" } else { "⏎" }.into(),
+            KeyCode::Esc => "esc".into(),
+            KeyCode::Tab => "tab".into(),
+            KeyCode::BackTab => "shift+tab".into(),
+            KeyCode::Up => if ascii { "up" } else { "↑" }.into(),
+            KeyCode::Down => if ascii { "down" } else { "↓" }.into(),
+            KeyCode::Left => if ascii { "left" } else { "←" }.into(),
+            KeyCode::Right => if ascii { "right" } else { "→" }.into(),
+            KeyCode::PageUp => "pgup".into(),
+            KeyCode::PageDown => "pgdn".into(),
+            KeyCode::Home => "home".into(),
+            KeyCode::End => "end".into(),
+            KeyCode::Backspace => "backspace".into(),
+            KeyCode::Delete => "del".into(),
+            KeyCode::F(n) => format!("f{n}"),
+            other => format!("{other:?}").to_lowercase(),
+        };
+        out.push_str(&name);
+        out
+    }
+}
+
+/// Parses a key sequence: `gg`, `g g`, `ctrl+d`, `shift+tab`. Several plain characters with no
+/// `+` and no space form a sequence (`gg`); named keys (`enter`) are single keys.
+pub fn parse_sequence(s: &str) -> Result<Vec<KeyChord>, String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Err("empty key".into());
+    }
+    let tokens: Vec<&str> = s.split_whitespace().collect();
+    if tokens.len() > 1 {
+        return tokens.iter().map(|t| KeyChord::parse(t)).collect();
+    }
+    match KeyChord::parse(s) {
+        Ok(c) => Ok(vec![c]),
+        Err(e) => {
+            if !s.contains('+') && s.chars().count() > 1 && s.chars().all(|c| c.is_ascii_graphic()) {
+                s.chars().map(|c| KeyChord::parse(&c.to_string())).collect()
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+pub fn display_sequence(keys: &[KeyChord], ascii: bool) -> String {
+    let parts: Vec<String> = keys.iter().map(|k| k.display(ascii)).collect();
+    if keys.iter().all(|k| matches!(k.code, KeyCode::Char(_)) && k.mods.is_empty()) {
+        parts.concat()
+    } else {
+        parts.join(" ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub keys: Vec<KeyChord>,
+    pub action: Action,
+    pub scope: Scope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lookup {
+    Action(Action),
+    /// The keys so far start a longer binding (`g` of `gg`).
+    Pending,
+    None,
+}
+
+#[derive(Debug, Clone)]
+pub struct Keymap {
+    bindings: Vec<Binding>,
+}
+
+fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
+    use Action::*;
+    use Scope::*;
+    vec![
+        ("j", MoveDown, Global),
+        ("down", MoveDown, Global),
+        ("k", MoveUp, Global),
+        ("up", MoveUp, Global),
+        ("gg", First, Global),
+        ("home", First, Global),
+        ("G", Last, Global),
+        ("end", Last, Global),
+        ("ctrl+d", HalfPageDown, Global),
+        ("pagedown", HalfPageDown, Global),
+        ("ctrl+u", HalfPageUp, Global),
+        ("pageup", HalfPageUp, Global),
+        ("[", PrevGroup, Global),
+        ("]", NextGroup, Global),
+        ("tab", FocusNext, Global),
+        ("shift+tab", FocusPrev, Global),
+        ("1", TabOverview, Global),
+        ("2", TabRounds, Global),
+        ("3", TabFindings, Global),
+        ("4", TabThreads, Global),
+        ("5", TabShepherd, Global),
+        ("h", PrevTab, Detail),
+        ("left", PrevTab, Detail),
+        ("l", NextTab, Detail),
+        ("right", NextTab, Detail),
+        ("enter", Open, Global),
+        ("esc", Back, Global),
+        ("/", Filter, Global),
+        (":", Palette, Global),
+        ("?", Help, Global),
+        ("R", Refresh, Global),
+        ("q", Quit, Global),
+    ]
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        let bindings = default_bindings()
+            .into_iter()
+            .map(|(k, action, scope)| Binding { keys: parse_sequence(k).expect("default keys parse"), action, scope })
+            .collect();
+        Keymap { bindings }
+    }
+}
+
+impl Keymap {
+    /// The defaults with `dash.keys` applied. An entry replaces every default key of its action;
+    /// a key taken from another action is removed there. Returns warnings for bad entries.
+    /// Actions of a later phase are accepted and ignored, so one config serves every version.
+    pub fn with_overrides(overrides: &BTreeMap<String, KeySpec>) -> (Keymap, Vec<String>) {
+        let mut map = Keymap::default();
+        let mut warnings = Vec::new();
+        for (name, spec) in overrides {
+            let Some(action) = Action::from_name(name) else {
+                warnings.push(format!("dash.keys: unknown action {name:?}"));
+                continue;
+            };
+            if !action.available() {
+                continue;
+            }
+            let mut seqs = Vec::new();
+            for k in spec.keys() {
+                match parse_sequence(k) {
+                    Ok(seq) => seqs.push(seq),
+                    Err(e) => warnings.push(format!("dash.keys.{name}: {e}")),
+                }
+            }
+            if seqs.is_empty() {
+                continue;
+            }
+            let scope = map.bindings.iter().find(|b| b.action == action).map_or(Scope::Global, |b| b.scope);
+            map.bindings.retain(|b| b.action != action && !seqs.contains(&b.keys));
+            for keys in seqs {
+                map.bindings.push(Binding { keys, action, scope });
+            }
+        }
+        (map, warnings)
+    }
+
+    pub fn lookup(&self, seq: &[KeyChord], focus: Focus) -> Lookup {
+        let candidates = self.bindings.iter().filter(|b| b.scope.applies(focus));
+        let mut exact: Option<&Binding> = None;
+        let mut longer = false;
+        for b in candidates {
+            if b.keys == seq {
+                // A binding for the focused pane wins over a global one.
+                if exact.is_none_or(|e| e.scope == Scope::Global && b.scope != Scope::Global) {
+                    exact = Some(b);
+                }
+            } else if b.keys.len() > seq.len() && b.keys.starts_with(seq) {
+                longer = true;
+            }
+        }
+        match (exact, longer) {
+            (Some(b), _) => Lookup::Action(b.action),
+            (None, true) => Lookup::Pending,
+            (None, false) => Lookup::None,
+        }
+    }
+
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// Every key sequence of an action, in definition order.
+    pub fn keys_for(&self, action: Action) -> Vec<&[KeyChord]> {
+        self.bindings.iter().filter(|b| b.action == action).map(|b| b.keys.as_slice()).collect()
+    }
+
+    /// The first key of an action, for hints (`?`, footer, palette).
+    pub fn hint(&self, action: Action, ascii: bool) -> Option<String> {
+        self.keys_for(action).first().map(|k| display_sequence(k, ascii))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seq(s: &str) -> Vec<KeyChord> {
+        parse_sequence(s).unwrap()
+    }
+
+    #[test]
+    fn parses_keys() {
+        assert_eq!(seq("j"), vec![KeyChord::plain('j')]);
+        assert_eq!(seq("G"), vec![KeyChord::plain('G')]);
+        assert_eq!(seq("shift+g"), vec![KeyChord::plain('G')]);
+        assert_eq!(seq("ctrl+d"), vec![KeyChord::new(KeyCode::Char('d'), KeyModifiers::CONTROL)]);
+        assert_eq!(seq("shift+tab"), vec![KeyChord::new(KeyCode::BackTab, KeyModifiers::NONE)]);
+        assert_eq!(seq("gg"), vec![KeyChord::plain('g'), KeyChord::plain('g')]);
+        assert_eq!(seq("g g"), seq("gg"));
+        assert_eq!(seq("enter"), vec![KeyChord::new(KeyCode::Enter, KeyModifiers::NONE)]);
+        assert_eq!(seq("f5"), vec![KeyChord::new(KeyCode::F(5), KeyModifiers::NONE)]);
+        assert!(parse_sequence("hyper+x").is_err());
+    }
+
+    #[test]
+    fn multiplexer_prefixes_are_refused() {
+        for k in ["ctrl+b", "ctrl+a", "ctrl+space"] {
+            assert!(parse_sequence(k).is_err(), "{k}");
+        }
+    }
+
+    #[test]
+    fn events_normalize_shift_and_ctrl() {
+        let ev = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
+        assert_eq!(KeyChord::from_event(&ev), KeyChord::plain('G'));
+        let ev = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(KeyChord::from_event(&ev), KeyChord::new(KeyCode::BackTab, KeyModifiers::NONE));
+        let ev = KeyEvent::new(KeyCode::Char('D'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        assert_eq!(KeyChord::from_event(&ev), KeyChord::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    }
+
+    #[test]
+    fn key_and_focus_give_an_action() {
+        let map = Keymap::default();
+        assert_eq!(map.lookup(&seq("j"), Focus::List), Lookup::Action(Action::MoveDown));
+        assert_eq!(map.lookup(&seq("j"), Focus::Detail), Lookup::Action(Action::MoveDown));
+        assert_eq!(map.lookup(&seq("l"), Focus::Detail), Lookup::Action(Action::NextTab));
+        assert_eq!(map.lookup(&seq("l"), Focus::List), Lookup::None);
+        assert_eq!(map.lookup(&seq("g"), Focus::List), Lookup::Pending);
+        assert_eq!(map.lookup(&seq("gg"), Focus::List), Lookup::Action(Action::First));
+        assert_eq!(map.lookup(&seq("ctrl+d"), Focus::List), Lookup::Action(Action::HalfPageDown));
+        assert_eq!(map.lookup(&seq("3"), Focus::List), Lookup::Action(Action::TabFindings));
+        assert_eq!(map.lookup(&seq("R"), Focus::Detail), Lookup::Action(Action::Refresh));
+    }
+
+    #[test]
+    fn later_phase_actions_are_not_bound() {
+        let map = Keymap::default();
+        for k in ["r", "p", "a", "w", "d", "e", "s", "o", "y", "x", "A", "E", "X", "K", "I", "J"] {
+            assert_eq!(map.lookup(&seq(k), Focus::List), Lookup::None, "{k}");
+            assert_eq!(map.lookup(&seq(k), Focus::Detail), Lookup::None, "{k}");
+        }
+        for b in map.bindings() {
+            assert!(b.action.available(), "{:?}", b.action);
+            assert!(!b.keys.iter().any(KeyChord::is_reserved));
+        }
+    }
+
+    #[test]
+    fn config_overrides_replace_keys() {
+        let mut o = BTreeMap::new();
+        o.insert("move_down".to_string(), KeySpec::Many(vec!["n".into(), "down".into()]));
+        o.insert("refresh".to_string(), KeySpec::One("j".into()));
+        o.insert("run_round".to_string(), KeySpec::One("r".into()));
+        o.insert("bogus".to_string(), KeySpec::One("z".into()));
+        o.insert("help".to_string(), KeySpec::One("ctrl+b".into()));
+        let (map, warnings) = Keymap::with_overrides(&o);
+        assert_eq!(map.lookup(&seq("n"), Focus::List), Lookup::Action(Action::MoveDown));
+        assert_eq!(map.lookup(&seq("j"), Focus::List), Lookup::Action(Action::Refresh));
+        assert_eq!(map.lookup(&seq("R"), Focus::List), Lookup::None);
+        // D2 actions stay unbound in D1.
+        assert_eq!(map.lookup(&seq("r"), Focus::List), Lookup::None);
+        // A bad entry keeps the default key.
+        assert_eq!(map.lookup(&seq("?"), Focus::List), Lookup::Action(Action::Help));
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn every_action_has_a_unique_name() {
+        use std::collections::HashSet;
+        let names: HashSet<_> = Action::ALL.iter().map(|a| a.name()).collect();
+        assert_eq!(names.len(), Action::ALL.len());
+        for a in Action::ALL {
+            assert_eq!(Action::from_name(a.name()), Some(a));
+        }
+    }
+}
