@@ -1,0 +1,30 @@
+[package]
+name = "gh-pr-review-dash"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Terminal dashboard for the gh pr-review GitHub CLI extension"
+license = "Apache-2.0"
+repository = "https://github.com/catalan-adobe/gh-pr-review"
+publish = false
+
+[[bin]]
+name = "gh-pr-review-dash"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.29"
+nucleo-matcher = "0.3.1"
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tui-markdown = { version = "0.3.13", default-features = false }
+unicode-width = "0.2"
+
+[dev-dependencies]
+insta = "1.49.0"
+unicode-width = "0.2"
+
+[profile.dev.package]
+insta.opt-level = 3
+similar.opt-level = 3

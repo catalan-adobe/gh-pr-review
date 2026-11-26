@@ -1,0 +1,1096 @@
+{
+  "schema": 1,
+  "generated_at": "2026-11-26T09:12:00Z",
+  "accounts": [
+    {
+      "host": "github.com",
+      "user": "mira-dev",
+      "ok": true
+    },
+    {
+      "host": "github.com",
+      "user": "mira-work",
+      "ok": true
+    },
+    {
+      "host": "git.example.com",
+      "user": "mira",
+      "ok": false,
+      "error": "token expired; run gh auth login --hostname git.example.com"
+    }
+  ],
+  "hidden": {
+    "bots": 41,
+    "stale": 12,
+    "ignored": 2
+  },
+  "gc_candidates": 3,
+  "prs": [
+    {
+      "key": "github.com/acme/widgets#813",
+      "url": "https://github.com/acme/widgets/pull/813",
+      "title": "Rework the widget export pipeline around streaming writers",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 4512,
+        "deletions": 215,
+        "files": 66
+      },
+      "created_at": "2026-11-17T09:12:00Z",
+      "updated_at": "2026-11-25T13:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "a reviewer commented after round 14"
+      },
+      "label": "churning",
+      "flags": [
+        "approach-stuck",
+        "too-big"
+      ],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-24T07:12:00Z",
+          "head": "679a403",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 7,
+          "minor": 3,
+          "blocking": 9,
+          "source": "backfill"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-24T09:24:00Z",
+          "head": "7bbbdb9",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 3,
+          "important": 9,
+          "minor": 2,
+          "blocking": 12,
+          "source": "backfill"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-24T11:36:00Z",
+          "head": "8e8423c",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 7,
+          "minor": 4,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 4,
+          "at": "2026-11-24T13:48:00Z",
+          "head": "92bb907",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 8,
+          "minor": 1,
+          "blocking": 10,
+          "source": "backfill"
+        },
+        {
+          "round": 5,
+          "at": "2026-11-24T16:00:00Z",
+          "head": "a6dd9e8",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 7,
+          "minor": 2,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 6,
+          "at": "2026-11-24T18:12:00Z",
+          "head": "b9a6d13",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 7,
+          "minor": 3,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 7,
+          "at": "2026-11-24T20:24:00Z",
+          "head": "cddd54c",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 6,
+          "minor": 2,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 8,
+          "at": "2026-11-24T22:36:00Z",
+          "head": "d1feeec",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 7,
+          "minor": 1,
+          "blocking": 9,
+          "source": "backfill"
+        },
+        {
+          "round": 9,
+          "at": "2026-11-25T00:48:00Z",
+          "head": "e4c736f",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 8,
+          "minor": 2,
+          "blocking": 9,
+          "source": "backfill"
+        },
+        {
+          "round": 10,
+          "at": "2026-11-25T03:00:00Z",
+          "head": "f8e8c15",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 6,
+          "minor": 4,
+          "blocking": 7,
+          "source": "backfill"
+        },
+        {
+          "round": 11,
+          "at": "2026-11-25T05:12:00Z",
+          "head": "0bb1198",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 6,
+          "minor": 1,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 12,
+          "at": "2026-11-25T07:24:00Z",
+          "head": "1fe8863",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 7,
+          "minor": 2,
+          "blocking": 8,
+          "source": "backfill"
+        },
+        {
+          "round": 13,
+          "at": "2026-11-25T09:36:00Z",
+          "head": "2309277",
+          "approach": "rethink",
+          "ready": "no",
+          "critical": null,
+          "important": null,
+          "minor": null,
+          "blocking": null,
+          "source": "model"
+        },
+        {
+          "round": 14,
+          "at": "2026-11-25T11:48:00Z",
+          "head": "36d3c7f",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 3,
+          "important": 7,
+          "minor": 2,
+          "blocking": 10,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 2,
+        "outdated_unresolved": 1,
+        "resolved": 9
+      },
+      "restart_of": null,
+      "superseded_by": "github.com/acme/widgets#823",
+      "worktree": "/home/mira/repos/acme/widgets.reviews/pr-813/813",
+      "shepherd_pending": 1,
+      "loop_check": {
+        "decision": "stop",
+        "diagnosis": "Churning · blocking 8, 8, –, 10 · settle the approach before the next round"
+      }
+    },
+    {
+      "key": "github.com/acme/widgets#823",
+      "url": "https://github.com/acme/widgets/pull/823",
+      "title": "Streaming export writers, take two",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 2939,
+        "deletions": 215,
+        "files": 62
+      },
+      "created_at": "2026-11-24T09:12:00Z",
+      "updated_at": "2026-11-26T08:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "2 commits since round 2"
+      },
+      "label": "early",
+      "flags": [
+        "too-big"
+      ],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-25T07:12:00Z",
+          "head": "e0f8e05",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 7,
+          "minor": 1,
+          "blocking": 9,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-25T13:12:00Z",
+          "head": "f42f63e",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 6,
+          "minor": 3,
+          "blocking": 7,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": "github.com/acme/widgets#813",
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/widgets.reviews/pr-823/823",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#331",
+      "url": "https://github.com/acme/api/pull/331",
+      "title": "Add rate-limit headers to the public API",
+      "author": "jonas-w",
+      "account": "mira-work",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 612,
+        "deletions": 48,
+        "files": 14
+      },
+      "created_at": "2026-11-03T09:12:00Z",
+      "updated_at": "2026-11-26T04:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "review requested again after a push"
+      },
+      "label": "early",
+      "flags": [
+        "threads-stale"
+      ],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-13T21:12:00Z",
+          "head": "e2dbdfc",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 4,
+          "minor": 2,
+          "blocking": 4,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-18T01:12:00Z",
+          "head": "f6fc7fa",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 2,
+          "important": 6,
+          "minor": 1,
+          "blocking": 8,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 4,
+        "outdated_unresolved": 10,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/api.reviews/pr-331/331",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#504",
+      "url": "https://github.com/acme/api/pull/504",
+      "title": "Validate webhook payload signatures",
+      "author": "lena-p",
+      "account": "mira-work",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 717,
+        "deletions": 90,
+        "files": 11
+      },
+      "created_at": "2026-11-23T09:12:00Z",
+      "updated_at": "2026-11-26T08:47:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "review requested"
+      },
+      "label": "nit-loop",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-26T05:12:00Z",
+          "head": "2b58232",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 1,
+          "minor": 3,
+          "blocking": 1,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-26T05:42:00Z",
+          "head": "3e217b5",
+          "approach": "sound",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 1,
+          "minor": 2,
+          "blocking": 1,
+          "source": "model"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-26T06:12:00Z",
+          "head": "4258e80",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 3,
+          "minor": 1,
+          "blocking": 3,
+          "source": "model"
+        },
+        {
+          "round": 4,
+          "at": "2026-11-26T06:42:00Z",
+          "head": "567988e",
+          "approach": "sound",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 2,
+          "minor": 2,
+          "blocking": 2,
+          "source": "model"
+        },
+        {
+          "round": 5,
+          "at": "2026-11-26T07:12:00Z",
+          "head": "6942d17",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 3,
+          "minor": 0,
+          "blocking": 3,
+          "source": "model"
+        },
+        {
+          "round": 6,
+          "at": "2026-11-26T07:42:00Z",
+          "head": "7d794e2",
+          "approach": "sound",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 3,
+          "minor": 1,
+          "blocking": 3,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/api.reviews/pr-504/504",
+      "shepherd_pending": 1,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#512",
+      "url": "https://github.com/acme/api/pull/512",
+      "title": "Paginate the audit log endpoint",
+      "author": "noor-a",
+      "account": "mira-work",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 1180,
+        "deletions": 240,
+        "files": 19
+      },
+      "created_at": "2026-11-22T09:12:00Z",
+      "updated_at": "2026-11-26T07:12:00Z",
+      "turn": {
+        "who": "author",
+        "reason": "you left 1 open finding in round 7"
+      },
+      "label": "converging",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-25T16:12:00Z",
+          "head": "2fe8865",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 1,
+          "important": 4,
+          "minor": 2,
+          "blocking": 5,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-25T18:30:00Z",
+          "head": "32b1dfe",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 0,
+          "important": 2,
+          "minor": 3,
+          "blocking": 2,
+          "source": "model"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-25T20:48:00Z",
+          "head": "46d3c71",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 0,
+          "important": 2,
+          "minor": 1,
+          "blocking": 2,
+          "source": "model"
+        },
+        {
+          "round": 4,
+          "at": "2026-11-25T23:06:00Z",
+          "head": "5a09ec7",
+          "approach": "questionable",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 1,
+          "minor": 2,
+          "blocking": 1,
+          "source": "model"
+        },
+        {
+          "round": 5,
+          "at": "2026-11-26T01:24:00Z",
+          "head": "6dd38cf",
+          "approach": "questionable",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 1,
+          "minor": 0,
+          "blocking": 1,
+          "source": "model"
+        },
+        {
+          "round": 6,
+          "at": "2026-11-26T03:42:00Z",
+          "head": "71f42d3",
+          "approach": "questionable",
+          "ready": "yes",
+          "critical": 0,
+          "important": 0,
+          "minor": 1,
+          "blocking": 0,
+          "source": "model"
+        },
+        {
+          "round": 7,
+          "at": "2026-11-26T06:00:00Z",
+          "head": "84cd756",
+          "approach": "questionable",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 1,
+          "minor": 0,
+          "blocking": 1,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/api.reviews/pr-512/512",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#790",
+      "url": "https://github.com/acme/widgets/pull/790",
+      "title": "Move theme tokens into a shared package",
+      "author": "kofi-r",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 540,
+        "deletions": 310,
+        "files": 18
+      },
+      "created_at": "2026-11-20T09:12:00Z",
+      "updated_at": "2026-11-25T22:12:00Z",
+      "turn": {
+        "who": "author",
+        "reason": "you asked for changes in round 5"
+      },
+      "label": "churning",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-23T09:12:00Z",
+          "head": "a6969e6",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 1,
+          "important": 5,
+          "minor": 2,
+          "blocking": 6,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-23T21:12:00Z",
+          "head": "b96fe69",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 2,
+          "important": 7,
+          "minor": 1,
+          "blocking": 9,
+          "source": "model"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-24T09:12:00Z",
+          "head": "cd9654a",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 1,
+          "important": 6,
+          "minor": 0,
+          "blocking": 7,
+          "source": "model"
+        },
+        {
+          "round": 4,
+          "at": "2026-11-24T21:12:00Z",
+          "head": "d1b7f48",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 2,
+          "important": 6,
+          "minor": 3,
+          "blocking": 8,
+          "source": "model"
+        },
+        {
+          "round": 5,
+          "at": "2026-11-25T09:12:00Z",
+          "head": "e48036d",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 2,
+          "important": 7,
+          "minor": 1,
+          "blocking": 9,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/widgets.reviews/pr-790/790",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/cli#88",
+      "url": "https://github.com/acme/cli/pull/88",
+      "title": "Add a --dry-run flag to the deploy command",
+      "author": "sam-o",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 230,
+        "deletions": 12,
+        "files": 4
+      },
+      "created_at": "2026-11-24T09:12:00Z",
+      "updated_at": "2026-11-25T04:12:00Z",
+      "turn": {
+        "who": "author",
+        "reason": "you asked for changes in round 1"
+      },
+      "label": "early",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-25T03:12:00Z",
+          "head": "2bb9e0f",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 1,
+          "important": 2,
+          "minor": 2,
+          "blocking": 3,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/cli.reviews/pr-88/88",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#486",
+      "url": "https://github.com/acme/api/pull/486",
+      "title": "Cache tenant lookups per request",
+      "author": "mira-work",
+      "account": "mira-work",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 310,
+        "deletions": 70,
+        "files": 6
+      },
+      "created_at": "2026-11-21T09:12:00Z",
+      "updated_at": "2026-11-26T05:12:00Z",
+      "turn": {
+        "who": "merge",
+        "reason": "approved by lena-p · checks green"
+      },
+      "label": "ready",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-24T17:12:00Z",
+          "head": "ae69c15",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 3,
+          "minor": 1,
+          "blocking": 3,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-25T01:12:00Z",
+          "head": "b132198",
+          "approach": "sound",
+          "ready": "yes",
+          "critical": 0,
+          "important": 0,
+          "minor": 2,
+          "blocking": 0,
+          "source": "model"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-25T09:12:00Z",
+          "head": "c569863",
+          "approach": "sound",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 1,
+          "minor": 0,
+          "blocking": 1,
+          "source": "model"
+        },
+        {
+          "round": 4,
+          "at": "2026-11-25T17:12:00Z",
+          "head": "d98a277",
+          "approach": "sound",
+          "ready": "yes",
+          "critical": 0,
+          "important": 0,
+          "minor": 0,
+          "blocking": 0,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/api.reviews/pr-486/486",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/docs#142",
+      "url": "https://github.com/acme/docs/pull/142",
+      "title": "Document the new export API",
+      "author": "lena-p",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 180,
+        "deletions": 20,
+        "files": 3
+      },
+      "created_at": "2026-11-25T09:12:00Z",
+      "updated_at": "2026-11-26T02:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "waiting on a review from kofi-r"
+      },
+      "label": "new",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#801",
+      "url": "https://github.com/acme/widgets/pull/801",
+      "title": "Fix the flaky snapshot test on Windows",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 24,
+        "deletions": 6,
+        "files": 2
+      },
+      "created_at": "2026-11-22T09:12:00Z",
+      "updated_at": "2026-11-25T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "waiting on kofi-r"
+      },
+      "label": "in-review",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 1,
+        "outdated_unresolved": 0,
+        "resolved": 2
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#477",
+      "url": "https://github.com/acme/api/pull/477",
+      "title": "Remove the legacy v1 auth middleware",
+      "author": "jonas-w",
+      "account": "mira-work",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 90,
+        "deletions": 1460,
+        "files": 31
+      },
+      "created_at": "2026-11-18T09:12:00Z",
+      "updated_at": "2026-11-25T18:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "waiting on a review from noor-a"
+      },
+      "label": "converging",
+      "flags": [],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-11-23T21:12:00Z",
+          "head": "6f46903",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 1,
+          "important": 5,
+          "minor": 1,
+          "blocking": 6,
+          "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-24T17:12:00Z",
+          "head": "7367301",
+          "approach": "sound",
+          "ready": "no",
+          "critical": 0,
+          "important": 4,
+          "minor": 0,
+          "blocking": 4,
+          "source": "model"
+        },
+        {
+          "round": 3,
+          "at": "2026-11-25T13:12:00Z",
+          "head": "863073c",
+          "approach": "sound",
+          "ready": "yes-with-fixes",
+          "critical": 0,
+          "important": 2,
+          "minor": 2,
+          "blocking": 2,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/api.reviews/pr-477/477",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/cli#91",
+      "url": "https://github.com/acme/cli/pull/91",
+      "title": "Bump the minimum Node version to 22",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": true,
+      "checks": "pending",
+      "size": {
+        "additions": 14,
+        "deletions": 14,
+        "files": 3
+      },
+      "created_at": "2026-11-26T03:12:00Z",
+      "updated_at": "2026-11-26T03:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "draft"
+      },
+      "label": "new",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/legacy#12",
+      "url": "https://github.com/acme/legacy/pull/12",
+      "title": "Port the importer to the new SDK",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": "failure",
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-27T09:12:00Z",
+      "updated_at": "2026-10-16T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 41 days"
+      },
+      "label": "stale",
+      "flags": [
+        "too-big"
+      ],
+      "rounds": [
+        {
+          "round": 1,
+          "at": "2026-10-15T17:12:00Z",
+          "head": "2d3ac9e",
+          "approach": "questionable",
+          "ready": "no",
+          "critical": 2,
+          "important": 5,
+          "minor": 3,
+          "blocking": 7,
+          "source": "model"
+        }
+      ],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": "/home/mira/repos/acme/legacy.reviews/pr-12/12",
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "git.example.com/platform/infra#57",
+      "url": "https://git.example.com/platform/infra/pull/57",
+      "title": "Rotate the staging certificates automatically",
+      "author": "pat-l",
+      "account": "mira",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": "success",
+      "size": {
+        "additions": 148,
+        "deletions": 30,
+        "files": 5
+      },
+      "created_at": "2026-11-25T13:12:00Z",
+      "updated_at": "2026-11-25T13:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "review requested"
+      },
+      "label": "new",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    }
+  ]
+}

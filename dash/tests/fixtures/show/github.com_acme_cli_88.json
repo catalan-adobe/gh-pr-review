@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "key": "github.com/acme/cli#88",
+  "description": "Add a --dry-run flag to the deploy command.\n\nSee the linked issue for context.",
+  "rounds": [
+    {
+      "round": 1,
+      "source": "model",
+      "mode": "full",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-25T03:12:00Z",
+      "head_sha": "2bb9e0f46f21bd9c1df4e825821f29ecbf2d9a8c",
+      "commits_since": 0,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 1,
+      "important": 2,
+      "minor": 2,
+      "blocking": 3,
+      "findings": [
+        {
+          "id": "F1",
+          "severity": "critical",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": true,
+          "file": "internal/deploy/plan.go",
+          "line": 47,
+          "title": "Plan output is not stable across runs"
+        },
+        {
+          "id": "F2",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": true,
+          "file": "internal/deploy/plan_test.go",
+          "line": 64,
+          "title": "Exit code is 0 when the plan fails"
+        },
+        {
+          "id": "F3",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": true,
+          "file": "cmd/deploy.go",
+          "line": 81,
+          "title": "`--dry-run` still uploads the bundle"
+        },
+        {
+          "id": "F4",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": true,
+          "file": "internal/deploy/plan.go",
+          "line": 98,
+          "title": "Plan output is not stable across runs"
+        }
+      ],
+      "later": [],
+      "body": "### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[cmd/deploy.go:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **[cmd/deploy.go:47]** Plan output is not stable across runs. This breaks callers that rely on the old behaviour.\n\n#### ⚠️ Important (Should Fix)\n\n- **[cmd/deploy.go:50]** Plan output is not stable across runs. Worth fixing before merge.\n- **[internal/deploy/plan.go:63]** Exit code is 0 when the plan fails. Worth fixing before merge.\n\n#### Minor\n\n- **[cmd/deploy.go:53]** Plan output is not stable across runs. Optional.\n- **[internal/deploy/plan.go:66]** Exit code is 0 when the plan fails. Optional.\n\n**Ready to merge?** No\n\n"
+    }
+  ],
+  "threads": []
+}

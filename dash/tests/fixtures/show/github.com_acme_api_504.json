@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "key": "github.com/acme/api#504",
+  "description": "Checks the `X-Acme-Signature` header on every webhook call.\n\nCloses #498.",
+  "rounds": [
+    {
+      "round": 1,
+      "source": "model",
+      "mode": "full",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T05:12:00Z",
+      "head_sha": "2b582327f82d5cf0dd98aa0fa8829c3694a0f846",
+      "commits_since": 0,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 0,
+      "important": 1,
+      "minor": 3,
+      "blocking": 1,
+      "findings": [],
+      "later": [],
+      "body": "### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:50]** Rate-limit window resets on every deploy. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:53]** Test fixture uses a real-looking secret. Optional.\n- **[src/middleware/rate_limit.ts:66]** Signature check compares strings with `==`, not in constant time. Optional.\n- **[src/routes/audit.ts:79]** Missing signature header returns 500 instead of 401. Optional.\n\n**Ready to merge?** No\n\n"
+    },
+    {
+      "round": 2,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T05:42:00Z",
+      "head_sha": "3e217b5c9c7792f6980d90fe679a25c7df27db30",
+      "commits_since": 3,
+      "approach": "sound",
+      "ready": "yes-with-fixes",
+      "decision": "comment",
+      "critical": 0,
+      "important": 1,
+      "minor": 2,
+      "blocking": 1,
+      "findings": [],
+      "later": [],
+      "body": "### Round 2 · since round 1\n3 fixed · 0 still open · 1 new · open blocking: 1\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:57]** Error body leaks the internal tenant id. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:60]** Signature check compares strings with `==`, not in constant time. Optional.\n- **[src/middleware/rate_limit.ts:73]** Missing signature header returns 500 instead of 401. Optional.\n\n**Ready to merge?** Yes, with fixes\n\n"
+    },
+    {
+      "round": 3,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T06:12:00Z",
+      "head_sha": "4258e80df4acf867fcf8e63821907309865c5a25",
+      "commits_since": 2,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 0,
+      "important": 3,
+      "minor": 1,
+      "blocking": 3,
+      "findings": [],
+      "later": [],
+      "body": "### Round 3 · since round 2\n4 fixed · 1 still open · 2 new · open blocking: 3\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:64]** Cursor is not URL-safe when it contains `+`. Worth fixing before merge.\n- **[src/cache/tenant.ts:77]** Test fixture uses a real-looking secret. Worth fixing before merge.\n- **[test/webhooks.test.ts:90]** Signature check compares strings with `==`, not in constant time. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:67]** Missing signature header returns 500 instead of 401. Optional.\n\n**Ready to merge?** No\n\n"
+    },
+    {
+      "round": 4,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T06:42:00Z",
+      "head_sha": "567988ec5e01df07b3a4ee65698a40505c50fc3e",
+      "commits_since": 1,
+      "approach": "sound",
+      "ready": "yes-with-fixes",
+      "decision": "comment",
+      "critical": 0,
+      "important": 2,
+      "minor": 2,
+      "blocking": 2,
+      "findings": [],
+      "later": [],
+      "body": "### Round 4 · since round 3\n1 fixed · 0 still open · 2 new · open blocking: 2\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:71]** Test fixture uses a real-looking secret. Worth fixing before merge.\n- **[src/cache/tenant.ts:84]** Signature check compares strings with `==`, not in constant time. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:74]** Timestamp tolerance is not enforced, so old payloads replay. Optional.\n- **[src/middleware/rate_limit.ts:87]** Header name casing differs from the documented one. Optional.\n\n**Ready to merge?** Yes, with fixes\n\n"
+    },
+    {
+      "round": 5,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T07:12:00Z",
+      "head_sha": "6942d17f2dbbd73c56df21b1bf4c7dd79cf05e03",
+      "commits_since": 4,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 0,
+      "important": 3,
+      "minor": 0,
+      "blocking": 3,
+      "findings": [],
+      "later": [],
+      "body": "### Round 5 · since round 4\n2 fixed · 1 still open · 2 new · open blocking: 3\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:78]** Signature check compares strings with `==`, not in constant time. Worth fixing before merge.\n- **[src/cache/tenant.ts:91]** Missing signature header returns 500 instead of 401. Worth fixing before merge.\n- **[test/webhooks.test.ts:104]** Timestamp tolerance is not enforced, so old payloads replay. Worth fixing before merge.\n\n#### Minor\n\nNone.\n\n**Ready to merge?** No\n\n"
+    },
+    {
+      "round": 6,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-26T07:42:00Z",
+      "head_sha": "7d794e21dd38e61b7dbfa6b15cf03a0d5e82fcd9",
+      "commits_since": 3,
+      "approach": "sound",
+      "ready": "yes-with-fixes",
+      "decision": "comment",
+      "critical": 0,
+      "important": 3,
+      "minor": 1,
+      "blocking": 3,
+      "findings": [
+        {
+          "id": "F1",
+          "severity": "important",
+          "status": "open",
+          "first_round": 3,
+          "in_delta": false,
+          "file": "src/middleware/rate_limit.ts",
+          "line": 47,
+          "title": "Missing signature header returns 500 instead of 401"
+        },
+        {
+          "id": "F2",
+          "severity": "important",
+          "status": "open",
+          "first_round": 5,
+          "in_delta": false,
+          "file": "src/routes/audit.ts",
+          "line": 64,
+          "title": "Timestamp tolerance is not enforced, so old payloads replay"
+        },
+        {
+          "id": "F3",
+          "severity": "important",
+          "status": "new",
+          "first_round": 6,
+          "in_delta": true,
+          "file": "src/db/audit_repo.ts",
+          "line": 81,
+          "title": "Header name casing differs from the documented one"
+        },
+        {
+          "id": "F4",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 6,
+          "in_delta": true,
+          "file": "src/cache/tenant.ts",
+          "line": 98,
+          "title": "Rate-limit window resets on every deploy"
+        },
+        {
+          "id": "F5",
+          "severity": "important",
+          "status": "fixed",
+          "first_round": 4,
+          "in_delta": false,
+          "file": "test/webhooks.test.ts",
+          "line": 115,
+          "title": "Error body leaks the internal tenant id"
+        },
+        {
+          "id": "F6",
+          "severity": "important",
+          "status": "fixed",
+          "first_round": 2,
+          "in_delta": false,
+          "file": "src/routes/webhooks.ts",
+          "line": 132,
+          "title": "Cursor is not URL-safe when it contains `+`"
+        }
+      ],
+      "later": [
+        {
+          "id": "L1",
+          "file": "src/db/audit_repo.ts",
+          "line": 123,
+          "title": "Consider a builder for export options"
+        },
+        {
+          "id": "L2",
+          "file": "src/cache/tenant.ts",
+          "line": 146,
+          "title": "Split the module once the PR lands"
+        },
+        {
+          "id": "L3",
+          "file": "test/webhooks.test.ts",
+          "line": 169,
+          "title": "Log the tenant id at debug level only"
+        }
+      ],
+      "body": "### Round 6 · since round 5\n3 fixed · 1 still open · 2 new · open blocking: 3\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:85]** Missing signature header returns 500 instead of 401. Worth fixing before merge.\n- **[src/cache/tenant.ts:98]** Timestamp tolerance is not enforced, so old payloads replay. Worth fixing before merge.\n- **[test/webhooks.test.ts:111]** Header name casing differs from the documented one. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:88]** Rate-limit window resets on every deploy. Optional.\n\n**Ready to merge?** Yes, with fixes\n\n"
+    }
+  ],
+  "threads": []
+}

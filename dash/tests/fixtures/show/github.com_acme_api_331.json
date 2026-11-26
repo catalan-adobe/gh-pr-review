@@ -1,0 +1,240 @@
+{
+  "schema": 1,
+  "key": "github.com/acme/api#331",
+  "description": "Add rate-limit headers to the public API.\n\nSee the linked issue for context.",
+  "rounds": [
+    {
+      "round": 1,
+      "source": "model",
+      "mode": "full",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-13T21:12:00Z",
+      "head_sha": "e2dbdfcbbf6f6921fa056d56f6d92f6fe6fc32b3",
+      "commits_since": 0,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 0,
+      "important": 4,
+      "minor": 2,
+      "blocking": 4,
+      "findings": [],
+      "later": [],
+      "body": "### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:50]** Rate-limit window resets on every deploy. Worth fixing before merge.\n- **[src/cache/tenant.ts:63]** Error body leaks the internal tenant id. Worth fixing before merge.\n- **[test/webhooks.test.ts:76]** Cursor is not URL-safe when it contains `+`. Worth fixing before merge.\n- **[src/routes/webhooks.ts:89]** Test fixture uses a real-looking secret. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:53]** Test fixture uses a real-looking secret. Optional.\n- **[src/middleware/rate_limit.ts:66]** Signature check compares strings with `==`, not in constant time. Optional.\n\n**Ready to merge?** No\n\n"
+    },
+    {
+      "round": 2,
+      "source": "model",
+      "mode": "incremental",
+      "reviewer": "mira-dev",
+      "posted_at": "2026-11-18T01:12:00Z",
+      "head_sha": "f6fc7faa2fa84e0fac1d13a6dd5eea8a2b15c561",
+      "commits_since": 2,
+      "approach": "sound",
+      "ready": "no",
+      "decision": "request-changes",
+      "critical": 2,
+      "important": 6,
+      "minor": 1,
+      "blocking": 8,
+      "findings": [
+        {
+          "id": "F1",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/middleware/rate_limit.ts",
+          "line": 47,
+          "title": "Missing signature header returns 500 instead of 401"
+        },
+        {
+          "id": "F2",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/routes/audit.ts",
+          "line": 64,
+          "title": "Timestamp tolerance is not enforced, so old payloads replay"
+        },
+        {
+          "id": "F3",
+          "severity": "critical",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/db/audit_repo.ts",
+          "line": 81,
+          "title": "Header name casing differs from the documented one"
+        },
+        {
+          "id": "F4",
+          "severity": "critical",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/cache/tenant.ts",
+          "line": 98,
+          "title": "Rate-limit window resets on every deploy"
+        },
+        {
+          "id": "F5",
+          "severity": "important",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "test/webhooks.test.ts",
+          "line": 115,
+          "title": "Error body leaks the internal tenant id"
+        },
+        {
+          "id": "F6",
+          "severity": "important",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/routes/webhooks.ts",
+          "line": 132,
+          "title": "Cursor is not URL-safe when it contains `+`"
+        },
+        {
+          "id": "F7",
+          "severity": "important",
+          "status": "fixed",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/middleware/rate_limit.ts",
+          "line": 149,
+          "title": "Test fixture uses a real-looking secret"
+        },
+        {
+          "id": "F8",
+          "severity": "important",
+          "status": "fixed",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/routes/audit.ts",
+          "line": 166,
+          "title": "Signature check compares strings with `==`, not in constant time"
+        }
+      ],
+      "later": [],
+      "body": "### Round 2 · since round 1\n3 fixed · 6 still open · 2 new · open blocking: 8\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **[src/routes/webhooks.ts:54]** Timestamp tolerance is not enforced, so old payloads replay. This breaks callers that rely on the old behaviour.\n- **[src/middleware/rate_limit.ts:67]** Header name casing differs from the documented one. This breaks callers that rely on the old behaviour.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:57]** Error body leaks the internal tenant id. Worth fixing before merge.\n- **[src/cache/tenant.ts:70]** Cursor is not URL-safe when it contains `+`. Worth fixing before merge.\n- **[test/webhooks.test.ts:83]** Test fixture uses a real-looking secret. Worth fixing before merge.\n- **[src/routes/webhooks.ts:96]** Signature check compares strings with `==`, not in constant time. Worth fixing before merge.\n- **[src/middleware/rate_limit.ts:109]** Missing signature header returns 500 instead of 401. Worth fixing before merge.\n- **[src/routes/audit.ts:122]** Timestamp tolerance is not enforced, so old payloads replay. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:60]** Signature check compares strings with `==`, not in constant time. Optional.\n\n**Ready to merge?** No\n\n"
+    }
+  ],
+  "threads": [
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 31,
+      "state": "outdated",
+      "author": "kofi-r",
+      "comments": 2,
+      "body": "The header should be `RateLimit-Remaining`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 42,
+      "state": "outdated",
+      "author": "mira-work",
+      "comments": 3,
+      "body": "What happens when the store is down?"
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 53,
+      "state": "outdated",
+      "author": "kofi-r",
+      "comments": 1,
+      "body": "Please add a test for the reset header."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 64,
+      "state": "outdated",
+      "author": "mira-work",
+      "comments": 2,
+      "body": "Use the shared clock here, not `Date.now()`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 75,
+      "state": "outdated",
+      "author": "kofi-r",
+      "comments": 3,
+      "body": "The header should be `RateLimit-Remaining`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 86,
+      "state": "outdated",
+      "author": "mira-work",
+      "comments": 1,
+      "body": "What happens when the store is down?"
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 97,
+      "state": "outdated",
+      "author": "kofi-r",
+      "comments": 2,
+      "body": "Please add a test for the reset header."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 108,
+      "state": "outdated",
+      "author": "mira-work",
+      "comments": 3,
+      "body": "Use the shared clock here, not `Date.now()`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 119,
+      "state": "outdated",
+      "author": "kofi-r",
+      "comments": 1,
+      "body": "The header should be `RateLimit-Remaining`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 130,
+      "state": "outdated",
+      "author": "mira-work",
+      "comments": 2,
+      "body": "What happens when the store is down?"
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 141,
+      "state": "open",
+      "author": "kofi-r",
+      "comments": 3,
+      "body": "Please add a test for the reset header."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 152,
+      "state": "open",
+      "author": "mira-work",
+      "comments": 1,
+      "body": "Use the shared clock here, not `Date.now()`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 163,
+      "state": "open",
+      "author": "kofi-r",
+      "comments": 2,
+      "body": "The header should be `RateLimit-Remaining`."
+    },
+    {
+      "path": "src/middleware/rate_limit.ts",
+      "line": 174,
+      "state": "open",
+      "author": "mira-work",
+      "comments": 3,
+      "body": "What happens when the store is down?"
+    }
+  ]
+}

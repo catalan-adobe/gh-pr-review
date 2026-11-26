@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "key": "github.com/acme/widgets#801",
+  "description": "Fix the flaky snapshot test on Windows.\n\nSee the linked issue for context.",
+  "rounds": [],
+  "threads": [
+    {
+      "path": "tests/snapshot.rs",
+      "line": 31,
+      "state": "open",
+      "author": "kofi-r",
+      "comments": 2,
+      "body": "Normalize line endings in the helper instead of every test."
+    },
+    {
+      "path": "tests/snapshot.rs",
+      "line": 12,
+      "state": "resolved",
+      "author": "kofi-r",
+      "comments": 1,
+      "body": "Typo."
+    },
+    {
+      "path": "tests/snapshot.rs",
+      "line": 18,
+      "state": "resolved",
+      "author": "kofi-r",
+      "comments": 1,
+      "body": "Same here."
+    }
+  ]
+}

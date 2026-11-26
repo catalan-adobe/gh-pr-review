@@ -1,0 +1,150 @@
+//! The `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
+//!
+//! Everything has a default and a missing file is fine. Keys the dashboard does not know yet
+//! (`max_jobs`, `agent`, `launcher`, …) are ignored, so one config serves every version.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub refresh_minutes: f64,
+    pub theme: ThemeConfig,
+    pub keys: BTreeMap<String, KeySpec>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { refresh_minutes: 5.0, theme: ThemeConfig::default(), keys: BTreeMap::new() }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ThemeConfig {
+    pub mode: ThemeMode,
+    pub accent: String,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        ThemeConfig { mode: ThemeMode::Auto, accent: "cyan".into() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn parse(s: &str) -> Option<ThemeMode> {
+        match s {
+            "auto" => Some(ThemeMode::Auto),
+            "dark" => Some(ThemeMode::Dark),
+            "light" => Some(ThemeMode::Light),
+            _ => None,
+        }
+    }
+}
+
+/// One key (`"r"`) or several (`["j", "down"]`) for an action.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum KeySpec {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl KeySpec {
+    pub fn keys(&self) -> Vec<&str> {
+        match self {
+            KeySpec::One(k) => vec![k.as_str()],
+            KeySpec::Many(ks) => ks.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+/// `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
+pub fn config_path() -> Option<PathBuf> {
+    let base = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(x) if !x.is_empty() => PathBuf::from(x),
+        _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
+    };
+    Some(base.join("gh-pr-review").join("config.json"))
+}
+
+/// Parses the whole shared config file and returns its `dash` section.
+pub fn parse(text: &str) -> Result<Config, String> {
+    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    match root.get("dash") {
+        None | Some(serde_json::Value::Null) => Ok(Config::default()),
+        Some(dash) => {
+            let cfg: Config = serde_json::from_value(dash.clone()).map_err(|e| format!("dash: {e}"))?;
+            if cfg.refresh_minutes.is_nan() || cfg.refresh_minutes <= 0.0 {
+                return Err("dash.refresh_minutes must be a positive number".into());
+            }
+            Ok(cfg)
+        }
+    }
+}
+
+/// Loads the config from `path`. A missing file gives the defaults; a bad one gives the
+/// defaults and a warning.
+pub fn load(path: Option<&Path>) -> (Config, Option<String>) {
+    let Some(path) = path else {
+        return (Config::default(), None);
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => match parse(&text) {
+            Ok(cfg) => (cfg, None),
+            Err(e) => (Config::default(), Some(format!("config {}: {e}; using defaults", path.display()))),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
+        Err(e) => (Config::default(), Some(format!("config {}: {e}; using defaults", path.display()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_dash_section_gives_defaults() {
+        assert_eq!(parse(r#"{"stale_days": 30}"#).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn reads_the_dash_section_and_ignores_later_keys() {
+        let cfg = parse(
+            r#"{"dash": {"refresh_minutes": 2, "max_jobs": 3, "agent": {"command": "pi"},
+                "theme": {"mode": "light", "accent": "magenta"},
+                "keys": {"move_down": ["j", "n"], "run_round": "r"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.refresh_minutes, 2.0);
+        assert_eq!(cfg.theme.mode, ThemeMode::Light);
+        assert_eq!(cfg.theme.accent, "magenta");
+        assert_eq!(cfg.keys["move_down"].keys(), vec!["j", "n"]);
+    }
+
+    #[test]
+    fn bad_values_are_errors() {
+        assert!(parse(r#"{"dash": {"theme": {"mode": "sepia"}}}"#).is_err());
+        assert!(parse(r#"{"dash": {"refresh_minutes": 0}}"#).is_err());
+        assert!(parse("{").is_err());
+    }
+
+    #[test]
+    fn missing_file_is_fine() {
+        let (cfg, warn) = load(Some(Path::new("/nonexistent/gh-pr-review/config.json")));
+        assert_eq!(cfg, Config::default());
+        assert!(warn.is_none());
+    }
+}
