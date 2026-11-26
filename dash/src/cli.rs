@@ -1,0 +1,238 @@
+//! Runs `gh pr-review` (or reads fixtures) in worker threads.
+//!
+//! `GH_PR_REVIEW_BIN` names the CLI: a path to the script, or a command line such as the
+//! default `gh pr-review`. With `--fixtures <dir>` the dashboard reads `<dir>/status.json` and
+//! `<dir>/show/<key>.json` instead, for development and demos.
+
+use crate::app::{Effect, WorkerMsg};
+use crate::model::{Show, Status, parse_show, parse_status};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::Sender;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The program and its leading arguments, e.g. `["gh", "pr-review"]`.
+    Cli(Vec<String>),
+    Fixtures(PathBuf),
+}
+
+impl Source {
+    /// Parses `GH_PR_REVIEW_BIN`: an existing file is one program (its path may hold spaces),
+    /// anything else is split on whitespace. Empty or unset gives `gh pr-review`.
+    pub fn from_bin(bin: Option<&str>) -> Source {
+        match bin.map(str::trim) {
+            Some(b) if !b.is_empty() => {
+                if Path::new(b).is_file() {
+                    Source::Cli(vec![b.to_string()])
+                } else {
+                    Source::Cli(b.split_whitespace().map(str::to_string).collect())
+                }
+            }
+            _ => Source::Cli(vec!["gh".into(), "pr-review".into()]),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Source::Cli(argv) => argv.join(" "),
+            Source::Fixtures(dir) => format!("fixtures {}", dir.display()),
+        }
+    }
+
+    pub fn status(&self, cached: bool) -> Result<Status, String> {
+        let what = if cached { "status --json --cached" } else { "status --json" };
+        let text = match self {
+            Source::Fixtures(dir) => read_fixture(&dir.join("status.json"))?,
+            Source::Cli(argv) => {
+                let mut args = vec!["status", "--json"];
+                if cached {
+                    args.push("--cached");
+                }
+                let timeout = if cached { 15 } else { 180 };
+                run(argv, &args, Duration::from_secs(timeout)).map_err(|e| format!("{what}: {e}"))?
+            }
+        };
+        parse_status(&text).map_err(|e| format!("{what}: {e}"))
+    }
+
+    pub fn show(&self, key: &str, url: &str) -> Result<Show, String> {
+        let text = match self {
+            Source::Fixtures(dir) => {
+                let name = fixture_name(key);
+                if !dir.join("show").join(&name).is_file() {
+                    return Err(format!("show --json: no fixture show/{name}"));
+                }
+                read_fixture(&dir.join("show").join(name))?
+            }
+            Source::Cli(argv) => {
+                let target = if url.is_empty() { key } else { url };
+                run(argv, &["show", target, "--json"], Duration::from_secs(90)).map_err(|e| format!("show: {e}"))?
+            }
+        };
+        parse_show(&text).map_err(|e| format!("show --json: {e}"))
+    }
+}
+
+/// `github.com/acme/widgets#813` → `github.com_acme_widgets_813.json`.
+pub fn fixture_name(key: &str) -> String {
+    let safe: String =
+        key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    format!("{safe}.json")
+}
+
+fn read_fixture(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("fixture {}: {e}", path.display()))
+}
+
+/// Runs `argv + args` with a timeout and returns its stdout. stderr's last line explains a failure.
+pub fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, String> {
+    let (prog, lead) = argv.split_first().ok_or("GH_PR_REVIEW_BIN is empty")?;
+    let mut child = Command::new(prog)
+        .args(lead)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {prog}: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("no stdout")?;
+    let mut stderr = child.stderr.take().ok_or("no stderr")?;
+    let out = thread::spawn(move || {
+        let mut s = String::new();
+        stdout.read_to_string(&mut s).map(|_| s)
+    });
+    let err = thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s);
+        s
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {}s", timeout.as_secs()));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let stdout = out.join().map_err(|_| "stdout reader panicked")?.map_err(|e| e.to_string())?;
+    let stderr = err.join().unwrap_or_default();
+    if status.success() {
+        Ok(stdout)
+    } else {
+        let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
+        Err(if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") })
+    }
+}
+
+/// Runs an effect in a worker thread; the result comes back on `tx`.
+pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
+    let source = source.clone();
+    thread::spawn(move || match effect {
+        Effect::LoadInitial => {
+            let cached = source.status(true);
+            if tx.send(crate::Event::Worker(WorkerMsg::Status { cached: true, result: cached })).is_err() {
+                return;
+            }
+            let result = source.status(false);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Status { cached: false, result }));
+        }
+        Effect::Refresh => {
+            let result = source.status(false);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Status { cached: false, result }));
+        }
+        Effect::LoadShow { key, url } => {
+            let result = source.show(&key, &url);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { key, result }));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixtures() -> Source {
+        Source::Fixtures(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")))
+    }
+
+    #[test]
+    fn bin_parsing() {
+        assert_eq!(Source::from_bin(None), Source::Cli(vec!["gh".into(), "pr-review".into()]));
+        assert_eq!(Source::from_bin(Some("  ")), Source::from_bin(None));
+        assert_eq!(
+            Source::from_bin(Some("/opt/x/gh-pr-review --flag")),
+            Source::Cli(vec!["/opt/x/gh-pr-review".into(), "--flag".into()])
+        );
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert_eq!(Source::from_bin(Some(manifest)), Source::Cli(vec![manifest.into()]));
+    }
+
+    #[test]
+    fn every_fixture_parses() {
+        let src = fixtures();
+        let status = src.status(false).unwrap();
+        assert_eq!(status.prs.len(), 14);
+        let mut found = 0;
+        for pr in &status.prs {
+            let path =
+                PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/show")).join(fixture_name(&pr.key));
+            if path.exists() {
+                let show = src.show(&pr.key, &pr.url).unwrap();
+                assert_eq!(show.key, pr.key);
+                assert_eq!(show.rounds.len(), pr.rounds.len(), "{}", pr.key);
+                found += 1;
+            } else {
+                let err = src.show(&pr.key, &pr.url).unwrap_err();
+                assert!(err.contains("fixture"), "{err}");
+            }
+        }
+        assert!(found >= 10);
+    }
+
+    #[test]
+    fn fixtures_cover_every_label_flag_and_link() {
+        use crate::model::Label::*;
+        let status = fixtures().status(true).unwrap();
+        for label in [Ready, Early, Converging, NitLoop, Churning, New, InReview, Stale] {
+            assert!(status.prs.iter().any(|p| p.label == label), "{label:?}");
+        }
+        for flag in ["too-big", "approach-stuck", "threads-stale"] {
+            assert!(status.prs.iter().any(|p| p.flags.iter().any(|f| f == flag)), "{flag}");
+        }
+        let old = status.prs.iter().find(|p| p.superseded_by.is_some()).unwrap();
+        let new = status.find(old.superseded_by.as_deref().unwrap()).unwrap();
+        assert_eq!(new.restart_of.as_deref(), Some(old.key.as_str()));
+        assert!(old.rounds.iter().any(|r| r.is_rethink() && r.blocking.is_none()));
+        assert!(status.accounts.iter().any(|a| !a.ok));
+    }
+
+    #[test]
+    fn schema_mismatch_in_a_fixture_is_refused() {
+        let src = Source::Fixtures(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bad")));
+        let err = src.status(false).unwrap_err();
+        assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_a_command_and_reports_failures() {
+        let sh = vec!["sh".to_string(), "-c".to_string()];
+        assert_eq!(run(&sh, &["printf ok"], Duration::from_secs(5)).unwrap(), "ok");
+        let err = run(&sh, &["echo nope >&2; exit 3"], Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err, "exited with code 3: nope");
+        let err = run(&sh, &["sleep 5"], Duration::from_millis(200)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        let err = run(&["/nonexistent/gh-pr-review".to_string()], &[], Duration::from_secs(1)).unwrap_err();
+        assert!(err.starts_with("cannot run"), "{err}");
+    }
+}
