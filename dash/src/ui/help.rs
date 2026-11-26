@@ -64,20 +64,9 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let popup = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
     let max_scroll = (content.len() as u16).saturating_sub(h.saturating_sub(2));
     app.help_scroll = app.help_scroll.min(max_scroll);
-    let border = Lines::for_theme(&t);
-    let set = ratatui::symbols::border::Set {
-        top_left: border.tl,
-        top_right: border.tr,
-        bottom_left: border.bl,
-        bottom_right: border.br,
-        vertical_left: border.v,
-        vertical_right: border.v,
-        horizontal_top: border.h,
-        horizontal_bottom: border.h,
-    };
     let block = Block::new()
         .borders(Borders::ALL)
-        .border_set(set)
+        .border_set(Lines::for_theme(&t).border_set())
         .border_style(t.accent())
         .title(Line::from(Span::styled(" Keys ", t.accent().add_modifier(Modifier::BOLD))))
         .title(Line::from(Span::styled(" esc closes ", t.muted())).right_aligned());

@@ -255,6 +255,23 @@ fn styles_no_color() {
 // ── errors ─────────────────────────────────────────────────────────────────
 
 #[test]
+fn never_panics_at_any_size_tab_or_mode() {
+    let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
+    // Every tab, a round's review, threads unfolded, help, palette and filter.
+    let paths = ["", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2"];
+    for (w, h) in sizes {
+        for keys in paths {
+            let mut app = app(&DARK);
+            app.size = (w, h);
+            press(&mut app, keys);
+            render(&mut app, w, h);
+            press(&mut app, "jjGkk");
+            render(&mut app, w, h);
+        }
+    }
+}
+
+#[test]
 fn schema_mismatch_shows_an_error_line_80x24() {
     use gh_pr_review_dash::app::WorkerMsg;
     let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());

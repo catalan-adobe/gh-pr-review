@@ -399,8 +399,10 @@ fn round_rows(pr: &Pr, show: &Result<Option<Show>, String>) -> Vec<RoundRow> {
 /// `2026-11-24T08:37:12Z` → `11-24 08:37`.
 fn short_date(s: Option<&str>) -> String {
     match s {
-        Some(s) if s.len() >= 16 => format!("{} {}", &s[5..10], &s[11..16]),
-        Some(s) => s.to_string(),
+        Some(s) => match (s.get(5..10), s.get(11..16)) {
+            (Some(day), Some(time)) => format!("{day} {time}"),
+            _ => s.to_string(),
+        },
         None => "-".into(),
     }
 }
@@ -731,5 +733,7 @@ mod tests {
         assert_eq!(thousands(215), "215");
         assert_eq!(thousands(1_000_000), "1,000,000");
         assert_eq!(short_date(Some("2026-11-24T08:37:12Z")), "11-24 08:37");
+        assert_eq!(short_date(Some("2026-11-2é08:37:12Z")), "2026-11-2é08:37:12Z");
+        assert_eq!(short_date(Some("soon")), "soon");
     }
 }

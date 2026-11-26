@@ -35,6 +35,20 @@ pub struct Lines {
 }
 
 impl Lines {
+    /// The border set for a popup block.
+    pub fn border_set(&self) -> ratatui::symbols::border::Set<'static> {
+        ratatui::symbols::border::Set {
+            top_left: self.tl,
+            top_right: self.tr,
+            bottom_left: self.bl,
+            bottom_right: self.br,
+            vertical_left: self.v,
+            vertical_right: self.v,
+            horizontal_top: self.h,
+            horizontal_bottom: self.h,
+        }
+    }
+
     pub fn for_theme(theme: &Theme) -> Lines {
         if theme.ascii {
             Lines {
