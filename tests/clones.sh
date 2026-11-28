@@ -245,12 +245,12 @@ S
 chmod +x "$t/slowbin/git"
 lookup() { # <cache-home> <out>: find_clone h o r in a new process, with the slow git
 	PATH="$t/slowbin:$PATH" XDG_CACHE_HOME="$1" bash -c 'for lib in config state clones; do source "$1/lib/$lib.sh"; done
-		ops="$2.trace"
+		ops="$2"
 		mkdir() { command mkdir "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ mkdir $* rc=$rc" >>"$ops"; return $rc; }
 		rm() { command rm "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ rm $* rc=$rc" >>"$ops"; return $rc; }
 		mv() { command mv "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ mv $* rc=$rc" >>"$ops"; return $rc; }
 		kill() { builtin kill "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ kill $* rc=$rc" >>"$ops"; return $rc; }
-		find_clone h o r && echo "$CLONE_KIND $CLONE_DIR"' _ "$root" "$2" >"$2" 2>&1 && echo rc=0 >>"$2" || echo "rc=$?" >>"$2"
+		find_clone h o r && echo "$CLONE_KIND $CLONE_DIR"' _ "$root" "$2.trace" >"$2" 2>&1 && echo rc=0 >>"$2" || echo "rc=$?" >>"$2"
 }
 lookup "$t/cache2" "$t/l1" &
 lookup "$t/cache2" "$t/l2" &
