@@ -269,6 +269,7 @@ cache_clone_make() { # <cache> <host/owner/repo> <url>
 	local lock="$1/locks/$2" path="$1/clones/$2"
 	private_mkdir "$1" "$(dirname "$lock")" || return 1
 	lock_take "$lock" "run making the cache clone of $2" 3600 || return 1
+	echo "lock trace $$: ${LOCK_TRACE:-}" >&2
 	if [[ ! -e "$path" && ! -L "$path" ]]; then
 		echo "Note: no local clone of $2; making a cache clone: $path" >&2
 		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$lock/clone"); then

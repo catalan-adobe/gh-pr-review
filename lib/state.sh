@@ -81,13 +81,16 @@ lock_refuse() { # <dir> <what> <reason> [<note>]
 # taking over: refused, with the command that removes it.
 lock_take() { # <lock> <what> [<wait>]
 	local lock="$1" take="$1.takeover" pid tpid n tries=0 waited=0 taking=false
+	LOCK_TRACE="start ${EPOCHREALTIME:-};"
 	while ! mkdir "$lock" 2>/dev/null; do
+		LOCK_TRACE+="mkdir-fail ${EPOCHREALTIME:-};"
 		tries=$((tries + 1))
 		if [[ $tries -gt 100 ]]; then
 			echo "Error: could not take the lock: $lock" >&2
 			return 1
 		fi
 		pid=$(lock_pid "$lock")
+		LOCK_TRACE+="pid=$pid d=$([[ -d "$lock" ]] && echo 1 || echo 0) ${EPOCHREALTIME:-};"
 		# Released meanwhile: try again.
 		[[ -d "$lock" ]] || continue
 		if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
@@ -95,6 +98,7 @@ lock_take() { # <lock> <what> [<wait>]
 				"A run killed while taking it leaves it so" || return 1
 		fi
 		if kill -0 "$pid" 2>/dev/null; then
+			LOCK_TRACE+="alive;"
 			# Waiting, 0.2 s at a time: each turn is a fresh try.
 			if [[ $waited -lt $((${3:-0} * 5)) ]]; then
 				[[ $waited -gt 0 ]] || echo "Waiting for another $2 (pid $pid). Lock: $lock" >&2
@@ -106,6 +110,7 @@ lock_take() { # <lock> <what> [<wait>]
 			echo "Error: another $2 is running (pid $pid). Lock: $lock" >&2
 			return 1
 		fi
+		LOCK_TRACE+="dead;"
 		if ! mkdir "$take" 2>/dev/null; then
 			# Another run is taking over: wait while its PID lives, until it releases lock.takeover.
 			n=0
@@ -145,6 +150,7 @@ lock_take() { # <lock> <what> [<wait>]
 		fi
 		rm -rf "$take"
 	done
+	LOCK_TRACE+="got ${EPOCHREALTIME:-} taking=$taking;"
 	# A takeover ends once the pid file is there.
 	if ! lock_pid_write "$lock"; then
 		rm -rf "$lock"
