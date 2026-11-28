@@ -218,11 +218,20 @@ run
 expect "missing verdict: code review still runs" '[[ $calls == 2 ]]'
 expect "qualified yes: comment, not approve" '[[ $flag == --comment ]]'
 
-setup $'**Approach:** Sound' $' \n'
+# A code review of only whitespace is a failed run: nothing posted.
+setup $'**Approach:** Sound' $'  \n\t\n   '
 run
-expect "empty code review: fails" '[[ $rc != 0 ]]'
-expect "empty code review: nothing posted" '[[ -z $flag ]]'
+expect "empty code review: exit 1, nothing posted" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 expect "empty code review: names the session" 'grep -q "pr-review-sessions/pr-review-" "$stub/out.log"'
+
+# A NUL byte is not whitespace to grep, but bash drops it when it loads the review: what is posted is empty.
+# Written to review.out directly, since a bash argument cannot carry a NUL.
+setup $'**Approach:** Sound' ''
+printf '\0\n' >"$stub/review.out"
+run
+expect "a code review of a NUL byte: exit 1, nothing posted" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 
 setup 'unused' $'**Ready to merge?** No' 5
 run --skip-approach
@@ -298,20 +307,6 @@ run
 expect "records: text only in the findings block is not posted" \
 	'[[ $rc == 0 && $body == *"gh-pr-review:round"* && $body != *SECRET* && $body != *secret/plan.md* ]]'
 expect "records: round.json keeps it" '[[ $(jq -r ".source, .findings[0].title" <<<"$record" | paste -sd, -) == "model,SECRET note from the instructions" ]]'
-
-# A code review of only whitespace is a failed run: nothing posted.
-setup $'**Approach:** Sound' $'  \n\t\n   '
-run
-expect "an empty code review: exit 1, nothing posted" \
-	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
-
-# A NUL byte is not whitespace to grep, but bash drops it when it loads the review: what is posted is empty.
-# Written to review.out directly, since a bash argument cannot carry a NUL.
-setup $'**Approach:** Sound' ''
-printf '\0\n' >"$stub/review.out"
-run
-expect "a code review of a NUL byte: exit 1, nothing posted" \
-	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 
 setup $'**Approach:** Sound' "$(head -c 59990 /dev/zero | tr '\0' x)"$'\n\n**Ready to merge?** No'
 run
