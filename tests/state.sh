@@ -268,6 +268,16 @@ PR_STATE_DIR=$(pr_state_dir github.com o r 42)
 # ── loop-check.md ──
 loop_check_save "$(loop_decide_json '[]' '{}' new false)"
 eq "loop_check_save: loop_text in loop-check.md" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" "Loop check for round 1: run"
+# A diagnosis that fails half-way keeps the last complete one, and leaves no temporary file.
+loop_text() {
+	echo "Loop check for round 2: half"
+	return 1
+}
+got=$(loop_check_save '{}' 2>&1)
+eq "loop_check_save: a failed diagnosis is a warning" "$got" "Warning: could not write $PR_STATE_DIR/loop-check.md"
+eq "loop_check_save: a failed diagnosis keeps the last one" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" \
+	"Loop check for round 1: run"
+eq "loop_check_save: no temporary file left" "$(cd "$PR_STATE_DIR" && echo loop-check*)" loop-check.md
 
 rm -rf "$tmp"
 finished=true
