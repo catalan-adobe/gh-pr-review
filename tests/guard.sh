@@ -114,6 +114,14 @@ expect "tripwire: its snapshot leaves a stale index unchanged" '[[ "$(cksum <"$i
 sum=$(stale "$idx" 3)
 git -C "$idx" status >/dev/null
 expect "pi_env: git status rewrites the stale index outside it (control)" '[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
+# `git diff` refreshes the index on its own (diff.autoRefreshIndex), optional locks or not.
+sum=$(stale "$idx" 4)
+pi_env "$t/bin" bash -c 'cd "$1" && git diff >/dev/null' _ "$idx"
+expect "pi_env: git diff leaves a stale index unchanged" '[[ "$(cksum <"$idx/.git/index")" == "$sum" ]]'
+sum=$(stale "$idx" 5)
+GIT_OPTIONAL_LOCKS=0 git -C "$idx" diff >/dev/null
+expect "pi_env: git diff rewrites the stale index outside it, even without optional locks (control)" \
+	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
 expect "pi_env: the wrapper is git on PATH" '[[ "$(pi_env "$t/bin" bash -c "command -v git")" == "$t/bin/git" ]]'
 expect "pi_env: real git is the git outside it" '[[ "$(pi_env "$t/bin" printenv GH_PR_REVIEW_REAL_GIT)" == "$real" ]]'
 
