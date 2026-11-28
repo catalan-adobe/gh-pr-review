@@ -233,6 +233,31 @@ check "a review worktree as the clone: refused" "$(review_worktree "$t/repos/r.r
 check "a review worktree as the clone: no .reviews next to it" "$(ls "$t/repos/r.reviews/h/o/r/main")" 10
 rmdir "$clone/src"
 
+# ── a clone reached through a symlink: the .reviews folder goes next to the real clone ──
+git init -q "$t/outer"
+ln -s "$clone" "$t/outer/dep"
+outer_status=$(git -C "$t/outer" status --porcelain --untracked-files=all)
+PR_STATE_DIR="$t/state/h/o/r/14"
+review_worktree "$t/outer/dep" h/o/r/14 sym "$head1" 2>"$t/err"
+check "a symlink in another checkout: the worktree is next to the real clone" "$WORKTREE_DIR" "$t/repos/r.reviews/h/o/r/sym/14"
+check "a symlink in another checkout: nothing new in that checkout" \
+	"$(git -C "$t/outer" status --porcelain --untracked-files=all) $(find "$t/outer" -mindepth 1 -maxdepth 1 ! -name .git)" "$outer_status $t/outer/dep"
+ln -s "$clone" "$t/link-r"
+PR_STATE_DIR="$t/state/h/o/r/15"
+review_worktree "$t/link-r" h/o/r/15 sym "$head1" 2>"$t/err"
+check "a symlink outside any checkout: the worktree is next to the real clone" \
+	"$WORKTREE_DIR $(git -C "$WORKTREE_DIR" rev-parse HEAD) $([[ -e "$t/link-r.reviews" ]] && echo there || echo none)" \
+	"$t/repos/r.reviews/h/o/r/sym/15 $head1 none"
+# A folder of the .reviews tree that leads into another checkout: the worktree would land in that working tree.
+ln -s "$t/outer" "$t/repos/r.reviews/h/o/r/into"
+PR_STATE_DIR="$t/state/h/o/r/16"
+review_worktree "$clone" h/o/r/16 into "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "a .reviews folder that leads into another checkout: refused" \
+	"$rc $(grep -c "would be inside the working tree of $t/outer" "$t/err")" "1 1"
+check "a .reviews folder that leads into another checkout: nothing made there" \
+	"$(git -C "$t/outer" status --porcelain --untracked-files=all) $(find "$t/outer" -mindepth 1 -maxdepth 1 ! -name .git)" "$outer_status $t/outer/dep"
+rm "$t/repos/r.reviews/h/o/r/into" "$t/outer/dep" "$t/link-r"
+
 # ── a review folder deleted outside git, and another clone of the repo put at its path ──
 # The clone still lists the path as its worktree; the folder there is not one. It is never reset or cleaned.
 PR_STATE_DIR="$t/state/h/o/r/12"

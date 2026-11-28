@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
-# Uses rgit, rgit_net and clone_root (lib/clones.sh), pr_json_get and pr_json_set (lib/state.sh) and delta_object_id
-# (lib/delta.sh).
+# Uses rgit, rgit_net, clone_root, git_dir_of and toplevel_of (lib/clones.sh), pr_json_get and pr_json_set
+# (lib/state.sh) and delta_object_id (lib/delta.sh).
 #
 # A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
 # numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
@@ -98,6 +98,14 @@ missing_path() { # <path>
 	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
 }
 
+# Prints the top folder of the working tree that <path>'s nearest existing folder is in, symlinks resolved; fails
+# when it is in none (or <path> leads nowhere: mkdir says why).
+working_tree_at() { # <path>
+	local dir=$1
+	while [[ ! -e "$dir" && ! -L "$dir" && "$dir" == */* ]]; do dir=${dir%/*}; done
+	[[ -d "${dir:-/}" ]] && toplevel_of "${dir:-/}"
+}
+
 # True when <path> is a linked worktree of <clone> that the run may reset. A path in the clone's worktree list is not
 # enough: the folder there now may be another repository (the worktree deleted outside git, a clone put in its
 # place). Git, run in <path>, must agree: <path> is its top folder, its common git dir is the clone's, and its own git
@@ -123,16 +131,17 @@ owned_worktree() { # <clone> <path>
 # user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved default force list
+	local clone path="" saved default force list outer
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
 		echo "Error: not a commit ID: '$4'" >&2
 		return 1
 	}
-	clone=$(cd "$1" && pwd) || return 1
-	# <clone>.reviews goes next to the clone: never inside a working tree.
-	if [[ "$(clone_root "$clone" || true)" != "$(cd "$clone" && pwd -P)" ]]; then
+	# The clone's real folder, symlinks resolved: <clone>.reviews goes next to it, never next to a symlink to it (which
+	# may sit in another working tree), and never inside a working tree.
+	clone=$(cd "$1" && pwd -P) || return 1
+	if [[ "$(clone_root "$clone" || true)" != "$clone" ]]; then
 		echo "Error: $clone is not the top folder of a clone." >&2
 		return 1
 	fi
@@ -157,6 +166,11 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# The folder is gone. When the clone still lists a worktree at this very path (deleted outside git), --force
 		# replaces that one entry (not a locked one). No `git worktree prune`: the clone's other worktrees, missing
 		# or not (on a volume that is not mounted), keep their registrations.
+		# A folder on the way (a symlink in .reviews, a repository made there) may lead into a working tree.
+		if outer=$(working_tree_at "$path"); then
+			echo "Error: $path would be inside the working tree of $outer; nothing was made." >&2
+			return 1
+		fi
 		force=()
 		list=$(rgit -C "$clone" worktree list --porcelain) || return 1
 		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then

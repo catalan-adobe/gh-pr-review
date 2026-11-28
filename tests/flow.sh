@@ -1572,7 +1572,8 @@ mine() { # my clone's branches, HEAD, remote-tracking refs and status
 before=$(mine)
 LH1=$(seed rev-parse h) LB1=$(seed rev-parse main)
 echo "$LH1" >"$stub/heads"
-wt="$stub/home/repos/r.reviews/github.com/o/r/h/1"
+# Next to my clone's real folder, symlinks resolved (a temp folder's path may go through one).
+wt="$(cd "$stub" && pwd -P)/home/repos/r.reviews/github.com/o/r/h/1"
 run_local
 expect "local clone: found by the scan" '[[ $rc == 0 ]] && grep -qF "clone: $clone (scan)" "$stub/out.log"'
 expect "local clone: pi runs in the review worktree, at the PR head" \
@@ -1776,6 +1777,16 @@ expect "local sandbox: a replaced PR head: pi's git shows the real commit" \
 	'[[ $(cat "$stub/pi.diff") == a.js && $(cat "$stub/pi.file") == "$real_a" ]]'
 git -C "$clone" replace -d "$LH2" >/dev/null
 rm "$stub/pi.script"
+
+# --clone through a symlink to my clone inside another checkout of mine: the review worktree is the one next to the
+# real clone, and nothing new appears in that checkout.
+ln -s "$clone" "$other/dep"
+other_status=$(git -C "$other" status --porcelain --untracked-files=all)
+rm -rf "$stub/home/.local/state"
+run_local --clone "$other/dep" --no-post
+expect "local clone: --clone through a symlink in another checkout: the worktree next to the real clone, nothing in that checkout" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(git -C "$other" status --porcelain --untracked-files=all) == "$other_status" ]]'
+rm "$other/dep"
 
 # A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
 setup $'**Approach:** Sound' "$clean"
