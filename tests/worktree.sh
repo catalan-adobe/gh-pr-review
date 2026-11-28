@@ -307,6 +307,27 @@ PR_STATE_DIR="$t/state/h/o/r/7"
 (umask 022 && review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err")
 check "private: an existing .reviews folder at 0755 is made 0700" "$(mode "$t/repos/r.reviews")" drwx------
 
+# ── the clone's lock for a PR ──
+# Keyed by the clone's physical path, in its .reviews folder: a symlink to the clone names the same lock.
+ln -s "$clone" "$t/clone-link"
+got=$(
+	bash -c 'for lib in clones state worktree; do source "$1/lib/$lib.sh"; done
+	clone_lock "$2" h/o/r/7 && echo "$CLONE_LOCK" && cat "$CLONE_LOCK/pid" && echo "$$" && sleep 1' _ "$root" "$t/clone-link" 2>&1 &
+	sleep 0.5
+	bash -c 'for lib in clones state worktree; do source "$1/lib/$lib.sh"; done
+		clone_lock "$2" h/o/r/7 || echo "refused $CLONE_LOCK."' _ "$root" "$clone" 2>&1
+	wait
+)
+check "clone lock: in <clone>.reviews/.locks/<pr-key>, through a symlink too" "$(sed -n 1p <<<"$got")" "$t/repos/r.reviews/.locks/h/o/r/7"
+check "clone lock: with the run's PID" "$(sed -n 2p <<<"$got")" "$(sed -n 3p <<<"$got")"
+check "clone lock: another run on the same clone and PR is refused" "$(sed -n 4,5p <<<"$got")" \
+	"Error: another review of this PR is running (pid $(sed -n 3p <<<"$got")). Lock: $t/repos/r.reviews/.locks/h/o/r/7
+refused ."
+check "clone lock: another PR of the clone is not" "$(bash -c 'for lib in clones state worktree; do source "$1/lib/$lib.sh"; done
+	clone_lock "$2" h/o/r/8 && lock_release "$CLONE_LOCK" && [[ ! -e "$CLONE_LOCK" ]] && echo ok' _ "$root" "$clone" 2>&1)" ok
+check "clone lock: nothing in the clone or its .git" "$(find "$clone" -name '.locks' | wc -l | tr -d ' ')" 0
+rm "$t/clone-link"
+
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"

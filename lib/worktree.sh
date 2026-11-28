@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
-# Uses rgit, rgit_net and clone_root (lib/clones.sh), pr_json_get and pr_json_set (lib/state.sh) and delta_object_id
-# (lib/delta.sh).
+# Uses rgit, rgit_net, clone_root and private_mkdir (lib/clones.sh), pr_json_get, pr_json_set and lock_take
+# (lib/state.sh) and delta_object_id (lib/delta.sh).
 #
 # A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
 # numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
@@ -111,6 +111,22 @@ owned_worktree() { # <clone> <path>
 	gitdir=$(git_dir_of "$want" --git-dir) || return 1
 	[[ "${gitdir%/*}" == "$common/worktrees" && -f "$gitdir/gitdir" ]] || return 1
 	[[ "$(cd "$(dirname "$(cat "$gitdir/gitdir")")" 2>/dev/null && pwd -P)" == "$want" ]]
+}
+
+# Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
+# caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
+# folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
+# fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
+# the clone's or its .git.
+# shellcheck disable=SC2034 # the global is the result, read by the caller
+clone_lock() { # <clone> <pr-key>
+	local reviews
+	CLONE_LOCK=""
+	pr_refs "$2" >/dev/null || return 1
+	reviews="$(cd "$1" && pwd -P).reviews" || return 1
+	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
+	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
+	CLONE_LOCK="$reviews/.locks/$2"
 }
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
