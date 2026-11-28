@@ -97,7 +97,7 @@ git -C "$t/hooked" commit -q --allow-empty -m h
 expect "pi_env: the hook runs outside it (control)" '[[ -e "$t/hook.ran" ]]'
 # An index whose stat info is stale: `git status` refreshes it and writes it back, unless optional locks are off.
 stale() { # <repo> <n>: a different mtime each time, so the index is stale again even after a rewrite
-	touch -t "20000101000$2" "$1/f"
+	touch -t "2000010100$(printf %02d "$2")" "$1/f"
 	cksum <"$1/.git/index"
 }
 idx="$t/idx"
@@ -130,12 +130,27 @@ sum=$(stale "$idx" 7)
 GIT_OPTIONAL_LOCKS=0 git -c diff.autoRefreshIndex=false -C "$idx" describe --always --dirty >/dev/null
 expect "pi_env: git describe --dirty rewrites the stale index outside it, whatever the settings (control)" \
 	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
-for args in "describe --always" "describe --tags --always HEAD~1"; do
+# Git takes any unique prefix of an option (--dir, --brok=x): git-ro refuses those too, and an ambiguous --d.
+sum=$(stale "$idx" 10)
+GIT_OPTIONAL_LOCKS=0 git -c diff.autoRefreshIndex=false -C "$idx" describe --always --dir >/dev/null
+expect "pi_env: git describe --dir rewrites the stale index outside it (control)" \
+	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
+n=10
+for args in "describe --always" "describe --tags --always HEAD~1" "describe --debug --always" "describe --tags --always" \
+	"describe --always --abbrev=7"; do
 	expect "git-ro passes: $args" "ro $args"
 done
-for args in "describe --dirty" "describe --always --dirty=-mod" "describe --broken" "-c x.y=z describe --tags --broken=-b"; do
-	expect "git-ro refuses: $args" \
-		"! ro $args && grep -q '^git describe --dirty and --broken are not allowed in a read-only review' \"\$t/ro.out\""
+ro_idx() { # git args... (through the wrapper on pi's PATH, from the stale-index repo)
+	pi_env "$t/bin" bash -c 'cd "$1" && shift && git "$@"' _ "$idx" "$@" >"$t/ro.out" 2>&1
+}
+for args in "describe --dirty" "describe --always --dirty=-mod" "describe --broken" "-c x.y=z describe --tags --broken=-b" \
+	"describe --always --dir" "describe --always --dirt" "describe --always --di=-m" "describe --always --d" \
+	"describe --always --br" "describe --always --brok=x" "describe --always --b" "describe --always --dirt=-m HEAD"; do
+	n=$((n + 1))
+	sum=$(stale "$idx" "$n")
+	expect "git-ro refuses: $args, and the stale index is unchanged" \
+		"! ro_idx $args && grep -q '^git describe --dirty and --broken are not allowed in a read-only review' \"\$t/ro.out\" &&
+			[[ \"\$(cksum <\"\$idx/.git/index\")\" == \"\$sum\" ]]"
 done
 # A file system monitor is a hook core.hooksPath does not cover.
 printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\n' "$t" >"$t/fsmonitor"

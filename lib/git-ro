@@ -27,14 +27,14 @@ while [[ $i -le $# ]]; do
 done
 
 # describe --dirty and --broken refresh the index, and no setting turns that off (pi_env does for status and diff).
+# Git takes any unique prefix of an option name (--dir, --brok=x): refused too, and so is an ambiguous --d.
 if [[ "$sub" == describe ]]; then
 	for arg in "${@:i+1}"; do
-		case "$arg" in
-		--dirty | --dirty=* | --broken | --broken=*)
+		name=${arg%%=*}
+		if [[ ${#name} -gt 2 && (--dirty == "$name"* || --broken == "$name"*) ]]; then
 			echo "git describe --dirty and --broken are not allowed in a read-only review: they write the index" >&2
 			exit 1
-			;;
-		esac
+		fi
 	done
 fi
 
