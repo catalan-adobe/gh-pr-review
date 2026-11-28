@@ -87,6 +87,16 @@ is_worktree_of() { # <clone> <path>
 	return 1
 }
 
+# <path> made absolute with its symlinks resolved, as git records a worktree's path, when its last parts do not exist.
+missing_path() { # <path>
+	local dir=$1 rest=""
+	while [[ -n "$dir" && ! -d "$dir" ]]; do
+		rest="/${dir##*/}$rest"
+		dir=${dir%/*}
+	done
+	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
+}
+
 # True when <path> is a linked worktree of <clone> that the run may reset. A path in the clone's worktree list is not
 # enough: the folder there now may be another repository (the worktree deleted outside git, a clone put in its
 # place). Git, run in <path>, must agree: <path> is its top folder, its common git dir is the clone's, and its own git
@@ -108,7 +118,7 @@ owned_worktree() { # <clone> <path>
 # A folder in the way is never deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha>
-	local clone path="" saved default
+	local clone path="" saved default force list
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -134,14 +144,22 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha>
 
 	if [[ -z "$path" ]]; then
 		path="$default"
-		rgit -C "$clone" worktree prune || return 1
 		if [[ -e "$path" || -L "$path" ]]; then
 			echo "Error: $path is in the way: it is not a worktree of $clone." >&2
 			echo "    It was left as is. Move it away, or pass --fresh." >&2
 			return 1
 		fi
+		# The folder is gone. When the clone still lists a worktree at this very path (deleted outside git), --force
+		# replaces that one entry (not a locked one). No `git worktree prune`: the clone's other worktrees, missing
+		# or not (on a volume that is not mounted), keep their registrations.
+		force=()
+		list=$(rgit -C "$clone" worktree list --porcelain) || return 1
+		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then
+			force=(--force)
+		fi
 		mkdir -p "$(dirname "$path")" || return 1
-		rgit -C "$clone" worktree add --quiet --detach --end-of-options "$path" "$4" || return 1
+		rgit -C "$clone" worktree add --quiet --detach ${force[@]+"${force[@]}"} --end-of-options "$path" "$4" ||
+			return 1
 	else
 		if [[ -n "$(rgit -C "$path" status --porcelain)" ]]; then
 			echo "Warning: the review worktree was dirty; resetting it: $path" >&2

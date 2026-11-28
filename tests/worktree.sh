@@ -249,11 +249,27 @@ review_worktree "$clone" h/o/r/12 swap2 "$head2" 2>"$t/err" && rc=0 || rc=$?
 check "a plain folder at the path: refused, untouched" "$rc:$(cat "$t/repos/r.reviews/h/o/r/swap2/12/sub/x")" 1:mine
 rm -rf "$swap" "$t/repos/r.reviews/h/o/r/swap2/12"
 
-# ── a deleted worktree folder is made again ──
+# ── a deleted worktree folder is made again; another missing worktree of the clone keeps its registration ──
+# $t/usb: a worktree of mine on a volume that is not mounted now. Only explicit maintenance may prune it.
+git -C "$clone" -c core.hooksPath=/dev/null worktree add -q --detach "$t/usb" HEAD
+mv "$t/usb" "$t/usb-away"
+usb_admin=$(git -C "$t/usb-away" rev-parse --git-dir)
 PR_STATE_DIR="$t/state/h/o/r/10"
 rm -rf "$t/repos/r.reviews/h/o/r/main/10"
 review_worktree "$clone" h/o/r/10 main "$head2" 2>"$t/err"
 check "deleted worktree: made again" "$(git -C "$WORKTREE_DIR" rev-parse HEAD)" "$head2"
+check "deleted worktree: a single registration of its path" "$(git -C "$clone" worktree list --porcelain | grep -c "^worktree $WORKTREE_DIR$")" 1
+check "another missing worktree: still registered" "$(git -C "$clone" worktree list --porcelain | grep -c "^worktree $t/usb$") $([[ -d "$usb_admin" ]] && echo kept)" "1 kept"
+mv "$t/usb-away" "$t/usb"
+check "another missing worktree: works again once back" "$(git -C "$t/usb" rev-parse HEAD)" "$(git -C "$clone" rev-parse HEAD)"
+# A deleted review folder whose registration I locked: left alone, an error.
+git -C "$clone" worktree lock "$WORKTREE_DIR"
+rm -rf "$WORKTREE_DIR"
+review_worktree "$clone" h/o/r/10 main "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "deleted and locked: refused, still registered" "$rc $(git -C "$clone" worktree list --porcelain | grep -c "^worktree $t/repos/r.reviews/h/o/r/main/10$")" "1 1"
+git -C "$clone" worktree unlock "$t/repos/r.reviews/h/o/r/main/10"
+review_worktree "$clone" h/o/r/10 main "$head2" 2>"$t/err"
+check "deleted, then unlocked: made again" "$(git -C "$WORKTREE_DIR" rev-parse HEAD)" "$head2"
 
 check "hooks never ran" "$([[ -e "$t/hook-ran" ]] && echo ran || echo no)" no
 git -C "$clone" worktree add -q --detach "$t/control" HEAD
