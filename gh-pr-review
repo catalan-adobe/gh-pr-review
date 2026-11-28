@@ -22,9 +22,9 @@
 #   --doctor        Check all prerequisites and exit
 #   -h, --help      Show this help
 #
-# Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout (nothing
-#   posted, the session is kept), 5 no new commits since the last round, 6 the rounds changed while the review ran
-#   (nothing posted, the session is kept).
+# Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout, or it could
+#   not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept), 5 no new
+#   commits since the last round, 6 the rounds changed while the review ran (nothing posted, the session is kept).
 #
 # Examples:
 #   gh pr-review https://github.com/owner/repo/pull/42

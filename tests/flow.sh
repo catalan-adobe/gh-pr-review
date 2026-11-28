@@ -1442,6 +1442,9 @@ expect "tripwire: a before-snapshot that can't be saved exits 4, with no model c
 	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
 		grep -q "could not be saved" "$stub/out.log" && grep -q "Session: $stub/work/pr-review-sessions/pr-review-" "$stub/out.log"'
 rm "$stub/bin/mkdir"
+run --help
+expect "--help: exit 4 names both causes, a changed checkout and one that could not be read or saved" \
+	'[[ $rc == 0 && "$(tr -s " \n" " " <"$stub/out.log")" == *"4 the reviewer changed the review checkout, or it could not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept)"* ]]'
 
 # The reviewer's sandbox, on real git: the clone comes from a local bare repo (url.<path>.insteadOf through
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
