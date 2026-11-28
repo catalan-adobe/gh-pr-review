@@ -217,10 +217,12 @@ run_dir_finish() { # <run-dir> <K | preview>
 
 # Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it, moved
 # in once complete, so a failed or interrupted check keeps the last diagnosis, and two checks never mix their output.
-# A failure is a warning only.
+# A loop-check.md that is there and not a file (a folder, which mv would move the temporary file into) is not
+# replaced. A failure is a warning only.
 loop_check_save() { # <decision-json>
 	local file="${PR_STATE_DIR:?}/loop-check.md" tmp=""
-	if ! pr_state_mkdir || ! tmp=$(mktemp "$file.XXXXXX") || ! loop_text "$1" >"$tmp" || ! mv "$tmp" "$file"; then
+	if ! pr_state_mkdir || ! tmp=$(mktemp "$file.XXXXXX") || ! loop_text "$1" >"$tmp" ||
+		[[ -e "$file" && ! -f "$file" ]] || ! mv "$tmp" "$file"; then
 		[[ -z "$tmp" ]] || rm -f "$tmp"
 		echo "Warning: could not write $file" >&2
 	fi
