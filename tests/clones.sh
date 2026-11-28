@@ -96,6 +96,12 @@ check "config: the skip names the reason" "$(grep -c "skipping the configured cl
 echo '{' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "config: an invalid file is an error" "$(pick h o r)" error
 check "config: the error names the file" "$(grep -c "invalid config file (not one JSON object): $XDG_CONFIG_HOME/gh-pr-review/config.json" "$t/notes")" 1
+# A config without roots, or with roots null, keeps the ~/repos scan (an explicit [] turns it off: at the end).
+for cfg in '{clones: {"h/o/other": "~/repos/other"}}' '{roots: null}'; do
+	rm -f "$XDG_STATE_HOME/gh-pr-review/clones.json"
+	jq -n "$cfg" >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+	check "config $cfg: the ~/repos scan" "$(pick h o r)" "scan $HOME/repos/fork"
+done
 
 clone "$t/old-partial"
 git -C "$t/old-partial" config extensions.partialClone origin
@@ -132,4 +138,6 @@ check "the cache clone is not remembered" "$(jq -r '."h/o/r" // "none"' "$XDG_ST
 check "cache clone reused" "$(GIT_CONFIG_VALUE_0=https://nowhere/x.git pick h o r)" "cache $cache"
 jq -n '{roots: ["~/nope"]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "missing root: the cache clone" "$(pick h o r)" "cache $cache"
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "roots []: no scan of ~/repos, the cache clone" "$(pick h o r)" "cache $cache"
 exit "$fail"

@@ -107,9 +107,10 @@ find_clone() { # <host> <owner> <repo>
 		return 0
 	fi
 
-	# A value of the wrong type prints nothing: no clones, no roots.
+	# A value of the wrong type: no clones, no roots. Missing, null or "" roots: the default; [] turns the scan off.
 	clones=$(config_get '.clones | objects' '{}') || return 1
-	roots=$(config_get '.roots | if type == "string" then [.] else arrays end' '["~/repos"]') || return 1
+	roots=$(config_get '.roots | if . == null or . == "" then null elif type == "string" then [.] elif type == "array"
+		then . else [] end' '["~/repos"]') || return 1
 	path=$(jq -r --arg k "$key" 'to_entries[] | select((.key | ascii_downcase) == $k) | .value | strings' \
 		<<<"${clones:-"{}"}" | head -n1)
 	if [[ -n "$path" ]]; then
