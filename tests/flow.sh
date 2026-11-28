@@ -28,7 +28,7 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
 	echo '[]' >"$stub/rest-reviews.json"
 	echo '[]' >"$stub/rest-comments.json"
-	rm -f "$stub/git.base" "$stub/git.missing" "$stub/git.rebased" "$stub/git.retargeted" "$stub/git.diff-fails" "$stub/git.far-base" "$stub/git.deepened"
+	rm -f "$stub/git.base" "$stub/git.missing" "$stub/git.rebased" "$stub/git.retargeted" "$stub/git.diff-fails" "$stub/git.far-base" "$stub/git.deepened" "$stub/git.old"
 	# The PR head the Nth "pr view" returns: line N of heads, or its last line. The clone checks out line 1.
 	echo head1 >"$stub/heads"
 	cat >"$stub/bin/gh" <<S
@@ -75,12 +75,14 @@ S
 	# git.base). Any other SHA resolves to itself, unless listed in git.missing. The previous head is an ancestor of the head unless git.rebased exists, and the previous base one of the base unless
 	# git.retargeted exists. git.diff-fails makes `git diff` fail.
 	# git.far-base: no merge-base until a `fetch --deepen` (logged in git.deepened); "never": not even then.
+	# git.old: a git older than 2.31, which ignores the config in GIT_CONFIG_COUNT.
 	cat >"$stub/bin/git" <<'S'
 #!/usr/bin/env bash
 s=$(cd "$(dirname "$0")/.." && pwd)
 H=$(head -1 "$s/heads" 2>/dev/null || echo aaaa) B=$(cat "$s/git.base" 2>/dev/null || echo bbbb)
 for a in "$@"; do [[ "$a" == clone ]] && mkdir -p "${@: -1}"; done
 case "$*" in
+*"config --get gh-pr-review.probe") [[ -f "$s/git.old" || ${GIT_CONFIG_KEY_0:-} != gh-pr-review.probe ]] || echo "${GIT_CONFIG_VALUE_0:-}" ;;
 *"rev-parse --is-shallow-repository"*) echo false ;;
 *"rev-parse --verify"*)
 	sha=${*: -1}
@@ -107,6 +109,16 @@ S
 	cat >"$stub/bin/pi" <<S
 #!/usr/bin/env bash
 echo call >>"$stub/pi.calls"
+# pi.evil: each pass tries git stash (refused); the code review then tries git checkout -b evil (refused) and runs the
+# real git with the arguments in pi.evil (the tripwire's case).
+if [[ -f "$stub/pi.evil" ]]; then
+	git stash >>"$stub/pi.git" 2>&1 || true
+	if [[ "\${*: -1}" != *"long-time maintainer"* ]]; then
+		git checkout -b evil >>"$stub/pi.git" 2>&1 || true
+		read -ra evil <"$stub/pi.evil"
+		"\$GH_PR_REVIEW_REAL_GIT" -C . "\${evil[@]}" >>"$stub/pi.git" 2>&1
+	fi
+fi
 if [[ "\${*: -1}" == *"long-time maintainer"* ]]; then [[ "${4:-}" == owner ]] && exit 7
 	printf '%s' "\${*: -1}" >"$stub/owner-prompt.txt"; cat "$stub/approach.out"; else
 	[[ "${4:-}" == code ]] && exit 7
@@ -1503,6 +1515,90 @@ expect "record failed in round 3: round 4 has no previous-round rules and no pre
 		[[ -z $(session_file previous-findings.md) ]]'
 expect "record failed in round 3: round 4, a clean full review, approves" \
 	'[[ $flag == --approve && $(jq -c "[.counts.open_blocking, .decision]" <<<"$record") == "[0,\"approve\"]" ]]'
+
+# A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
+setup $'**Approach:** Sound' "$clean"
+touch "$stub/git.old"
+run --doctor
+expect "old git: --doctor reports a git that ignores GIT_CONFIG_COUNT" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep -q "git ignores GIT_CONFIG_COUNT" "$stub/out.log" && grep -q "2.31" "$stub/out.log"'
+run
+expect "old git: a run stops before any model call and posts nothing" \
+	'[[ $rc == 1 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "git ignores GIT_CONFIG_COUNT" "$stub/out.log"'
+rm "$stub/git.old"
+run --doctor
+expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUNT (control)" \
+	'[[ $rc == 0 ]] && grep -q "^✓ git reads config from the environment" "$stub/out.log"'
+
+# A before-snapshot the run can't save: no baseline to compare with, so no model call.
+real_mkdir=$(command -v mkdir)
+cat >"$stub/bin/mkdir" <<S
+#!/usr/bin/env bash
+case "\${*: -1}" in */tripwire/*/before) echo "mkdir: \${*: -1}: Permission denied" >&2; exit 1 ;; esac
+exec "$real_mkdir" "\$@"
+S
+chmod +x "$stub/bin/mkdir"
+run
+expect "tripwire: a before-snapshot that can't be saved exits 4, with no model call, nothing posted, the session named" \
+	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "could not be saved" "$stub/out.log" && grep -q "Session: $(prdir)/run-" "$stub/out.log"'
+rm "$stub/bin/mkdir"
+run --help
+expect "--help: exit 4 names both causes, a changed checkout and one that could not be read or saved" \
+	'[[ $rc == 0 && "$(tr -s " \n" " " <"$stub/out.log")" == *"4 the reviewer changed the review checkout, or it could not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept)"* ]]'
+
+# The reviewer's sandbox, on real git: the clone comes from a local bare repo (url.<path>.insteadOf through
+# GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
+setup $'**Approach:** Sound' "$clean"
+rm "$stub/bin/git"
+# The fixture repos and the run use this stub's git config only: no signing, hooks or other settings of mine, from
+# files or the environment.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" \
+	"${!GIT_CONFIG_VALUE_@}"
+export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
+	GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
+export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
+git init -q --bare "$stub/r.git"
+git -C "$stub/r.git" symbolic-ref HEAD refs/heads/main
+git init -q "$stub/src"
+git -C "$stub/src" commit -q --allow-empty -m base
+git -C "$stub/src" push -q "$stub/r.git" HEAD:refs/heads/main
+echo x >"$stub/src/d.js"
+git -C "$stub/src" add d.js
+git -C "$stub/src" commit -q -m change
+git -C "$stub/src" push -q "$stub/r.git" HEAD:refs/pull/1/head
+git -C "$stub/src" rev-parse HEAD >"$stub/heads"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$stub/r.git.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/o/r.git
+echo "commit -q --allow-empty -m x" >"$stub/pi.evil"
+run
+expect "read-only reviewer: both passes get the read-only git" \
+	'[[ $calls == 2 && $(grep -c "^git stash is not allowed in a read-only review$" "$stub/pi.git") == 2 ]] &&
+		grep -q "^git checkout is not allowed in a read-only review$" "$stub/pi.git"'
+expect "read-only reviewer: a commit past the wrapper exits 4, says what changed, posts nothing, keeps the session" \
+	'[[ $rc == 4 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "^+HEAD" "$stub/out.log" && [[ -s $(echo "$(prdir)"/run-*/tripwire/review/after/worktree.txt) ]]'
+rm "$stub/pi.git"
+echo "branch side" >"$stub/pi.evil"
+run
+expect "read-only reviewer: a new branch in the clone only warns, and the review is posted" \
+	'[[ $rc == 0 && -e "$stub/posted.json" ]] && grep -q "^Warning: the clone.s refs" "$stub/out.log" &&
+		grep -q "refs/heads/side" "$stub/out.log"'
+expect "read-only reviewer: the clone's warning is saved in the session" \
+	'grep -q "^Warning: the clone.s refs" "$(prdir)"/round-*/warnings.txt &&
+		grep -q "refs/heads/side" "$(prdir)"/round-*/warnings.txt'
+rm "$stub/pi.git"
+echo "config status.showUntrackedFiles bogus" >"$stub/pi.evil"
+run
+expect "read-only reviewer: a checkout it leaves unreadable exits 4, says why, posts nothing" \
+	'[[ $rc == 4 && $calls == 2 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "could not be read" "$stub/out.log" && grep -q "status failed" "$stub/out.log"'
+rm "$stub/pi.evil"
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=status.showUntrackedFiles GIT_CONFIG_VALUE_1=bogus
+run
+expect "read-only reviewer: a checkout it can't read before the call: exit 4, no model call, nothing posted" \
+	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "could not be read" "$stub/out.log"'
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
 
 finished=true
 exit "$fail"
