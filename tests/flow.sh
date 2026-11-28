@@ -241,6 +241,8 @@ expect "empty code review: names the session" 'grep -q "gh-pr-review/github.com/
 setup 'unused' $'**Ready to merge?** No' 5
 run --skip-approach
 expect "skip-approach: discussion fetch failure fails the run" '[[ $rc != 0 && -z $flag ]]'
+expect "discussion fetch fails: exit 1, the run folder named, the lock released" \
+	'[[ $rc == 1 && $(runs) == run-* && ! -e $(prdir)/lock ]] && grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
 setup 'unused' $'**Ready to merge?** No'
 run --skip-approach
