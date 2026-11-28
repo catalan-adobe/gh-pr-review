@@ -26,7 +26,9 @@ pi_env() { # <bin-dir> <command> [args...]
 		GIT_OPTIONAL_LOCKS=0 "$@"
 }
 
-# What the reviewer must not change. worktree.txt: the review worktree's HEAD (commit and branch) and status.
+# What the reviewer must not change. worktree.txt: the review worktree's HEAD (commit and branch) and status, with
+# every untracked file and every submodule whatever the config says (status.showUntrackedFiles, diff.ignoreSubmodules,
+# submodule.<name>.ignore).
 # clone.txt: the clone's refs but refs/pr-review/, its HEAD and its stash. Errors go in the files: they compare too.
 tripwire_snapshot() { # <clone> <worktree> <out-dir>
 	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false)
@@ -34,7 +36,8 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir>
 	{
 		echo "HEAD $(git -C "$2" "${g[@]}" rev-parse HEAD 2>&1)"
 		echo "branch $(git -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
-		git -C "$2" "${g[@]}" status --porcelain 2>&1 || echo "status failed: $?"
+		git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1 ||
+			echo "status failed: $?"
 	} >"$3/worktree.txt"
 	{
 		{ git -C "$1" "${g[@]}" for-each-ref --format='%(objectname) %(refname)' 2>&1 || echo "for-each-ref failed"; } |

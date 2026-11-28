@@ -152,6 +152,38 @@ git -C "$t/review" checkout -q -b evil
 snap 7
 check 5 7
 expect "tripwire: a branch checked out in the worktree gives 4" '[[ $rc == 4 ]]'
+git -C "$t/review" checkout -q --detach main
+# Operator config that hides changes from a plain `git status`: the snapshot must see them anyway.
+git -C "$repo" config status.showUntrackedFiles no
+snap 8
+touch "$t/review/new-file"
+snap 9
+check 8 9
+expect "tripwire: a new file gives 4 with status.showUntrackedFiles=no" \
+	'[[ $rc == 4 ]] && grep -q "new-file" "$t/check.out"'
+rm "$t/review/new-file"
+git -C "$repo" config status.showUntrackedFiles normal
+mkdir "$t/review/untracked"
+touch "$t/review/untracked/a"
+snap 10
+touch "$t/review/untracked/b"
+snap 11
+check 10 11
+expect "tripwire: a new file in an untracked folder gives 4" '[[ $rc == 4 ]] && grep -q "untracked/b" "$t/check.out"'
+rm -r "$t/review/untracked"
+git -C "$repo" config --unset status.showUntrackedFiles
+git init -q "$t/sub"
+git -C "$t/sub" commit -q --allow-empty -m s
+git init -q "$t/sup"
+git -C "$t/sup" -c protocol.file.allow=always submodule add -q "$t/sub" s 2>/dev/null
+git -C "$t/sup" commit -qm add
+git -C "$t/sup" config diff.ignoreSubmodules all
+tripwire_snapshot "$t/sup" "$t/sup" "$t/snap-sup1"
+git -C "$t/sup/s" commit -q --allow-empty -m s2
+tripwire_snapshot "$t/sup" "$t/sup" "$t/snap-sup2"
+rc=0
+tripwire_check "$t/snap-sup1" "$t/snap-sup2" >"$t/check.out" 2>&1 || rc=$?
+expect "tripwire: a commit in a submodule gives 4 with diff.ignoreSubmodules=all" '[[ $rc == 4 ]]'
 
 finished=true
 exit "$fail"
