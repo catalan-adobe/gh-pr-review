@@ -11,10 +11,11 @@ pi_bin() { # <dir>
 }
 
 # 0 when git reads config from the environment (GIT_CONFIG_COUNT: git 2.31 and later). pi_env turns credentials and
-# hooks off that way; an older git ignores it.
+# hooks off that way; an older git ignores it. The probe runs without GIT_CONFIG (`git config` would read that file
+# only) and without a parent git's -c settings (GIT_CONFIG_PARAMETERS, which win).
 git_env_config() {
-	[[ $(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gh-pr-review.probe GIT_CONFIG_VALUE_0=ok \
-		git config --get gh-pr-review.probe 2>/dev/null) == ok ]]
+	[[ $(env -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gh-pr-review.probe \
+		GIT_CONFIG_VALUE_0=ok git config --get gh-pr-review.probe 2>/dev/null) == ok ]]
 }
 
 # Runs a command (pi) in the sandbox: the wrapper in <bin-dir> first on PATH, the real git (the git on PATH now) in

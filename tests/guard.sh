@@ -210,6 +210,11 @@ mkdir -p "$t/oldgit"
 printf '#!/bin/sh\nunset GIT_CONFIG_COUNT\nexec "%s" "$@"\n' "$real" >"$t/oldgit/git"
 chmod +x "$t/oldgit/git"
 expect "git_env_config: a git that reads GIT_CONFIG_COUNT passes" 'git_env_config'
+# GIT_CONFIG points `git config` at one file, and a parent git's -c settings win: neither may fail the probe.
+expect "git_env_config: a git that reads GIT_CONFIG_COUNT passes with GIT_CONFIG=/dev/null exported" \
+	'(export GIT_CONFIG=/dev/null && git_env_config)'
+expect "git_env_config: a git that reads GIT_CONFIG_COUNT passes with an inherited probe setting" \
+	'(export GIT_CONFIG_PARAMETERS="'"'"'gh-pr-review.probe'"'"'='"'"'no'"'"'" && git_env_config)'
 expect "git_env_config: a git that ignores GIT_CONFIG_COUNT fails" '! PATH="$t/oldgit:$PATH" git_env_config'
 PATH="$t/oldgit:$PATH" pi_env "$t/bin" touch "$t/old.ran" 2>"$t/old.err" || true
 expect "pi_env: with a git that ignores GIT_CONFIG_COUNT, it refuses to run the command" \
