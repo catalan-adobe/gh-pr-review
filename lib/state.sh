@@ -7,6 +7,16 @@ state_root() {
 	echo "${GH_PR_REVIEW_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-pr-review}"
 }
 
+# Makes a relative $GH_PR_REVIEW_STATE absolute, against the current folder. Called once at launch, before any path
+# is derived from it: a run changes folder (into its checkout), and every path must keep meaning the same folder.
+state_root_pin() {
+	local p="${GH_PR_REVIEW_STATE:-}"
+	[[ -n "$p" && "$p" != /* ]] || return 0
+	while [[ "$p" == ./* ]]; do p=${p#./}; done
+	[[ "$p" != . ]] || p=
+	GH_PR_REVIEW_STATE="$PWD${p:+/$p}"
+}
+
 # Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. GitHub names are case-insensitive, so host, owner
 # and repo are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the
 # state folder.

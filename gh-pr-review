@@ -51,6 +51,8 @@ for LIB_FILE in "$LIB_DIR"/*.sh; do
 	# shellcheck source=/dev/null
 	source "$LIB_FILE"
 done
+# A relative state folder is the launch folder's, for the whole run.
+state_root_pin
 
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.

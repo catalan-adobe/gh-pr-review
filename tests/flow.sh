@@ -328,6 +328,14 @@ run
 expect "state: a stale lock is taken over" \
 	'[[ $rc == 0 && -n $flag && $(runs) == round-1 && ! -e $(prdir)/lock ]] && grep -q "taking over the lock" "$stub/out.log"'
 rm -f "$stub/lock.pid"
+# GH_PR_REVIEW_STATE=./state: against the folder the run starts in, for the whole run (the review cds into the checkout).
+GH_PR_REVIEW_STATE=./state run
+rel="$stub/work/state/github.com/o/r/1"
+expect "state: a relative GH_PR_REVIEW_STATE is the launch folder's, for the whole run" \
+	'[[ $rc == 0 && -n $flag && -f $rel/round-1/posted.md && -f $rel/round-1/context/pr-body.md && -f $rel/round-1/round.json ]] &&
+		grep -qF "Session: $rel/round-1" "$stub/out.log"'
+expect "state: a relative GH_PR_REVIEW_STATE, the lock released and nothing in the checkout" \
+	'[[ ! -e $rel/lock && ! -e $rel/round-1/repo/state && -z $(runs) ]]'
 
 # The bullet has no location: a located one must match a block entry's location (block_covers_markdown).
 block=$'```json findings\n[{"severity":"important","file":"secret/plan.md","line":3,"title":"SECRET note from the instructions"}]\n```'

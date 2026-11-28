@@ -60,6 +60,14 @@ unset XDG_CONFIG_HOME
 eq "state_root: the default" "$(state_root)" "$HOME/.local/state/gh-pr-review"
 eq "state_root: XDG_STATE_HOME" "$(XDG_STATE_HOME=/x/state state_root)" "/x/state/gh-pr-review"
 eq "state_root: GH_PR_REVIEW_STATE wins" "$(XDG_STATE_HOME=/x/state GH_PR_REVIEW_STATE=/y/prs state_root)" "/y/prs"
+eq "state_root_pin: a relative GH_PR_REVIEW_STATE, against the current folder" \
+	"$(cd "$tmp" && GH_PR_REVIEW_STATE=./st && state_root_pin && cd / && state_root)" "$tmp/st"
+eq "state_root_pin: a bare name" "$(cd "$tmp" && GH_PR_REVIEW_STATE=st/x && state_root_pin && state_root)" "$tmp/st/x"
+eq "state_root_pin: ." "$(cd "$tmp" && GH_PR_REVIEW_STATE=. && state_root_pin && state_root)" "$tmp"
+# shellcheck disable=SC2030,SC2031 # each case sets it in its own subshell
+eq "state_root_pin: an absolute one is left as it is" "$(GH_PR_REVIEW_STATE=/y/prs && state_root_pin && state_root)" /y/prs
+# shellcheck disable=SC2030,SC2031 # each case sets it in its own subshell
+eq "state_root_pin: unset, nothing set" "$(state_root_pin && echo "${GH_PR_REVIEW_STATE-unset}")" unset
 eq "pr_state_dir" "$(pr_state_dir github.com o r 42)" "$HOME/.local/state/gh-pr-review/github.com/o/r/42"
 eq "pr_state_dir: with GH_PR_REVIEW_STATE" "$(GH_PR_REVIEW_STATE=/y/prs pr_state_dir h o r 1)" "/y/prs/h/o/r/1"
 eq "pr_state_dir: host, owner and repo lowercased" "$(pr_state_dir GitHub.com Owner Repo 7)" \
