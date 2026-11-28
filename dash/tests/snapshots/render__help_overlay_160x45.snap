@@ -11,30 +11,30 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◐ Early      widgets#823  2 █▆ │ gg home           First row                                                              │9 → 10                           │
 │  ◐ Early      api#331      2 ▅█ │ G end             Last row                                                               │                                 │
 │  ◇ New        infra#57          │ ctrl+d pgdn       Half a page down                                                       │ionable                          │
-│  WAITING ON AUTHOR 3            │ ctrl+u pgup       Half a page up                                                         │round 14                         │
+│  WAITING ON AUTHOR 3            │ ctrl+u pgup       Half a page up                                                         │                                 │
 │  ● Churning   widgets#790  5 ▆█▆│ [                 Previous group                                                         │t round: answer the approach     │
 │  ○ Converging api#512      7 █▄▄│ ]                 Next group                                                             │                                 │
-│  ◐ Early      cli#88       1 █  │ tab               Focus list / detail                                                    │ 10 · settle the approach before │
+│  ? Unknown    cli#88       2 █? │ tab               Focus list / detail                                                    │rounds 12 and 14                 │
 │  READY TO MERGE 1               │ shift+tab         Focus detail / list                                                    │                                 │
 │  ✓ Ready      api#486      4 █▁▃│ 1                 Detail: Overview                                                       │                                 │
-│  OTHERS 5                       │ 2                 Detail: Rounds                                                         │                                 │
-│  ○ Converging api#477      3 █▆▃│ 3                 Detail: Findings                                                       │ccess                            │
-│  ◇ New        cli#91            │ 4                 Detail: Threads                                                        │a-dev                            │
-│  ◇ New        docs#142          │ 5                 Detail: Shepherd                                                       │                                 │
-│  ◌ In review  widgets#801       │ h ←               Previous detail tab                                                    │ews/pr-813/813                   │
+│  OTHERS 5                       │ 2                 Detail: Rounds                                                         │ccess                            │
+│  ○ Converging api#477      3 █▆▃│ 3                 Detail: Findings                                                       │a-dev                            │
+│  ◇ New        cli#91            │ 4                 Detail: Threads                                                        │                                 │
+│  ◇ New        docs#142          │ 5                 Detail: Shepherd                                                       │ews/pr-813/813                   │
+│  ◌ In review  widgets#801       │ h ←               Previous detail tab                                                    │                                 │
 │  … Stale      legacy#12    1 █  │ l →               Next detail tab                                                        │                                 │
-│                                 │                                                                                          │                                 │
-│                                 │ Views                                                                                    │ll/813                           │
+│                                 │                                                                                          │ll/813                           │
+│                                 │ Views                                                                                    │                                 │
 │                                 │ esc               Back, close, clear the filter                                          │                                 │
-│                                 │ /                 Filter the list                                                        │                                 │
-│                                 │ :                 Command palette                                                        │arge exports stop running out of │
+│                                 │ /                 Filter the list                                                        │arge exports stop running out of │
+│                                 │ :                 Command palette                                                        │                                 │
 │                                 │ ?                 Help: every key                                                        │                                 │
 │                                 │ R                 Refresh now                                                            │                                 │
 │                                 │ q                 Quit                                                                   │                                 │
 │                                 │                                                                                          │                                 │
 │                                 │ Selected PR                                                                              │                                 │
-│                                 │ ⏎                 Open the detail / the round                                            │                                 │
-│                                 │                                                                                          │irst.                            │
+│                                 │ ⏎                 Open the detail / the round                                            │irst.                            │
+│                                 │                                                                                          │                                 │
 │                                 │ In the filter and the palette                                                            │                                 │
 │                                 │ type              Match repo, number, title, author, label                               │                                 │
 │                                 │ ↑ ↓               Move the selection                                                     │                                 │

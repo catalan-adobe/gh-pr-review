@@ -782,7 +782,7 @@ mod tests {
                 "## Waiting on author 3",
                 "Churning widgets#790",
                 "Converging api#512",
-                "Early cli#88",
+                "Unknown cli#88",
                 "## Ready to merge 1",
                 "Ready api#486",
                 "## Others 5",

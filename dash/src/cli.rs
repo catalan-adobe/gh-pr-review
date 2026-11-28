@@ -203,7 +203,7 @@ mod tests {
     fn fixtures_cover_every_label_flag_and_link() {
         use crate::model::Label::*;
         let status = fixtures().status(true).unwrap();
-        for label in [Ready, Early, Converging, NitLoop, Churning, New, InReview, Stale] {
+        for label in [Ready, Early, Converging, NitLoop, Churning, Unknown, New, InReview, Stale] {
             assert!(status.prs.iter().any(|p| p.label == label), "{label:?}");
         }
         for flag in ["too-big", "approach-stuck", "threads-stale"] {
@@ -214,6 +214,57 @@ mod tests {
         assert_eq!(new.restart_of.as_deref(), Some(old.key.as_str()));
         assert!(old.rounds.iter().any(|r| r.is_rethink() && r.blocking.is_none()));
         assert!(status.accounts.iter().any(|a| !a.ok));
+        for decision in ["stop", "nothing-new"] {
+            assert!(
+                status.prs.iter().any(|p| p.loop_check.as_ref().and_then(|c| c.decision.as_deref()) == Some(decision))
+            );
+        }
+    }
+
+    /// The `show` fixtures hold every shape of round record the CLI prints today.
+    #[test]
+    fn show_fixtures_cover_every_record_shape() {
+        use crate::model::{Blocking, FindingStatus, Label};
+        let src = fixtures();
+        let status = src.status(true).unwrap();
+        let shows: Vec<_> = status.prs.iter().filter_map(|p| src.show(&p.key, &p.url).ok()).collect();
+        let records: Vec<_> = shows.iter().flat_map(|s| s.rounds.iter()).collect();
+        for source in ["model", "parsed", "backfill"] {
+            assert!(records.iter().any(|r| r.source.as_deref() == Some(source)), "{source}");
+        }
+        for mode in ["full", "incremental", "rebased"] {
+            assert!(records.iter().any(|r| r.mode.as_deref() == Some(mode)), "{mode}");
+        }
+        for status in [FindingStatus::New, FindingStatus::Open, FindingStatus::Fixed, FindingStatus::Declined] {
+            assert!(records.iter().any(|r| r.findings().iter().any(|f| f.status == status)), "{status:?}");
+        }
+        // One later round with fixed, declined, regressed and Later findings together.
+        assert!(records.iter().any(|r| {
+            let has = |s| r.findings().iter().any(|f| f.status == s);
+            has(FindingStatus::Fixed)
+                && has(FindingStatus::Declined)
+                && has(FindingStatus::Regressed)
+                && !r.later.is_empty()
+        }));
+        assert!(records.iter().any(|r| r.findings().iter().any(|f| f.unverified)));
+        assert!(records.iter().any(|r| r.findings().iter().any(|f| f.title.is_none())));
+        assert!(records.iter().any(|r| r.blocking() == Blocking::Unknown && !r.has_findings_list()));
+        assert!(records.iter().any(|r| r.blocking() != Blocking::Unknown && r.findings_dropped));
+        assert!(records.iter().any(|r| r.blocking() == Blocking::NoReview));
+        assert!(records.iter().any(|r| r.ready_overridden));
+        assert!(records.iter().any(|r| r.forced));
+        assert!(records.iter().any(|r| r.loop_state.as_ref().and_then(|l| l.label) == Some(Label::NitLoop)));
+        assert!(shows.iter().any(|s| !s.ignored.is_empty()));
+        // Each show agrees with its status entry: the same rounds, counts and label.
+        for show in &shows {
+            let pr = status.find(&show.key).unwrap();
+            let summary: Vec<Blocking> = pr.blocking_series();
+            let records: Vec<Blocking> = show.rounds.iter().map(|r| r.blocking()).collect();
+            assert_eq!(summary, records, "{}", show.key);
+            if let Some(d) = &show.decision {
+                assert_eq!(pr.loop_check.as_ref().and_then(|c| c.label), d.label, "{}", show.key);
+            }
+        }
     }
 
     #[test]

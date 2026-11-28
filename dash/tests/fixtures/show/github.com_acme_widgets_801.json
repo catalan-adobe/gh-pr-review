@@ -3,6 +3,8 @@
   "key": "github.com/acme/widgets#801",
   "description": "Fix the flaky snapshot test on Windows.\n\nSee the linked issue for context.",
   "rounds": [],
+  "decision": null,
+  "ignored": [],
   "threads": [
     {
       "path": "tests/snapshot.rs",

@@ -14,7 +14,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │  WAITING ON AUTHOR 3                                                                                                 │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
-│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy command                                 │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
 │  READY TO MERGE 1                                                                                                    │
 │  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
 │  OTHERS 5                                                                                                            │
@@ -28,8 +28,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Approach  Sound ×6                                                                                                   │
 │ Turn      yours: review requested                                                                                    │
 │ Next      Approve, and file the remaining findings as follow-ups                                                     │
+│ Check     stop before round 7: nit-loop in rounds 5 and 6                                                            │
 │                                                                                                                      │
-│ Size      +717 -90 · 11 files · checks success                                                                       │
+│ Size      +717 -60 · 11 files · checks success                                                                       │
 │ People    by lena-p · you: reviewer · as mira-work                                                                   │
 │ Worktree  /home/mira/repos/acme/api.reviews/pr-504/504                                                               │
 │ Shepherd  1 draft pending                                                                                            │
@@ -38,7 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │ Description                                                                                                          │
 │ Checks the X-Acme-Signature header on every webhook call.                                                            │
-│                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

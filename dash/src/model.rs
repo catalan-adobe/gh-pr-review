@@ -76,13 +76,13 @@ pub struct Status {
     pub schema: serde_json::Value,
     #[serde(default)]
     pub generated_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub accounts: Vec<Account>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub hidden: Hidden,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub gc_candidates: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub prs: Vec<Pr>,
 }
 
@@ -128,9 +128,9 @@ pub struct Pr {
     pub author: String,
     #[serde(default)]
     pub account: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub roles: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub draft: bool,
     #[serde(default)]
     pub checks: Option<String>,
@@ -140,15 +140,15 @@ pub struct Pr {
     pub created_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub turn: Turn,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub label: Label,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub flags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub rounds: Vec<RoundSummary>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub threads: ThreadCounts,
     #[serde(default)]
     pub restart_of: Option<String>,
@@ -156,10 +156,11 @@ pub struct Pr {
     pub superseded_by: Option<String>,
     #[serde(default)]
     pub worktree: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub shepherd_pending: u32,
+    /// The loop check for the next round (`--check --json`), or `null`.
     #[serde(default)]
-    pub loop_check: Option<LoopCheck>,
+    pub loop_check: Option<LoopDecision>,
 }
 
 impl Pr {
@@ -167,8 +168,8 @@ impl Pr {
         PrRef::parse(&self.key)
     }
 
-    /// Blocking count per round, `None` for a round without a code review (Rethink) or unknown.
-    pub fn blocking_series(&self) -> Vec<Option<u32>> {
+    /// Blocking count per round: a count, no code review (Rethink), or unknown.
+    pub fn blocking_series(&self) -> Vec<Blocking> {
         self.rounds.iter().map(RoundSummary::blocking_value).collect()
     }
 
@@ -219,7 +220,7 @@ pub struct Size {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Turn {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub who: Who,
     #[serde(default)]
     pub reason: Option<String>,
@@ -283,6 +284,8 @@ pub enum Label {
     Converging,
     NitLoop,
     Churning,
+    /// The last code review's blocking count is unknown (null): never ready, never bad.
+    Unknown,
     New,
     InReview,
     Stale,
@@ -300,31 +303,34 @@ impl Label {
             Label::Converging => "Converging",
             Label::NitLoop => "Nit loop",
             Label::Churning => "Churning",
+            Label::Unknown => "Unknown",
             Label::New => "New",
             Label::InReview => "In review",
             Label::Stale => "Stale",
             Label::Superseded => "Superseded",
-            Label::Other => "Unknown",
+            Label::Other => "Other",
         }
     }
 
-    /// Order inside a group: Churning, Nit loop, Converging, Early, Ready, New, then the rest.
+    /// Order inside a group: Churning, Nit loop, Converging, Early, Unknown, Ready, New, then the rest.
     pub fn rank(self) -> u8 {
         match self {
             Label::Churning => 0,
             Label::NitLoop => 1,
             Label::Converging => 2,
             Label::Early => 3,
-            Label::Ready => 4,
-            Label::New => 5,
-            Label::InReview => 6,
-            Label::Superseded => 7,
-            Label::Stale => 8,
-            Label::Other => 9,
+            Label::Unknown => 4,
+            Label::Ready => 5,
+            Label::New => 6,
+            Label::InReview => 7,
+            Label::Superseded => 8,
+            Label::Stale => 9,
+            Label::Other => 10,
         }
     }
 
-    /// The suggested move for a label and its flags (tracking spec, "The loop check").
+    /// The suggested move for a label and its flags (tracking spec, "The loop check"). Only a fallback: the CLI's
+    /// `loop_check.suggestion` wins when it is there.
     pub fn suggestion(self, flags: &[String]) -> Option<&'static str> {
         let has = |f: &str| flags.iter().any(|x| x == f);
         match self {
@@ -341,6 +347,26 @@ impl Label {
     }
 }
 
+/// A round's blocking count (Critical + Important), as the sparkline and the tables show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocking {
+    Count(u32),
+    /// A round without a code review (a Rethink): no count, and none expected.
+    NoReview,
+    /// A code review whose count is unknown (`null`): shown as `?`, never as 0.
+    Unknown,
+}
+
+impl Blocking {
+    pub fn count(self) -> Option<u32> {
+        match self {
+            Blocking::Count(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// One round in `status --json`: the list's sparkline and the Rounds tab before `show` loads.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct RoundSummary {
     #[serde(default)]
@@ -353,6 +379,9 @@ pub struct RoundSummary {
     pub approach: Option<String>,
     #[serde(default)]
     pub ready: Option<String>,
+    /// `false` for a round without a code review. Missing: read from `approach` (`rethink`).
+    #[serde(default)]
+    pub code_review: Option<bool>,
     #[serde(default)]
     pub critical: Option<u32>,
     #[serde(default)]
@@ -367,11 +396,14 @@ pub struct RoundSummary {
 
 impl RoundSummary {
     pub fn is_rethink(&self) -> bool {
-        self.approach.as_deref() == Some("rethink")
+        match self.code_review {
+            Some(review) => !review,
+            None => self.approach.as_deref() == Some("rethink"),
+        }
     }
 
-    pub fn blocking_value(&self) -> Option<u32> {
-        if self.is_rethink() { None } else { self.blocking }
+    pub fn blocking_value(&self) -> Blocking {
+        if self.is_rethink() { Blocking::NoReview } else { self.blocking.map_or(Blocking::Unknown, Blocking::Count) }
     }
 }
 
@@ -385,15 +417,34 @@ pub struct ThreadCounts {
     pub resolved: u32,
 }
 
+/// The loop check for the next round, as `gh pr-review <PR> --check --json` prints it (`loop_decide` in
+/// `lib/loop.jq`): `status --json` carries it as a PR's `loop_check`, `show --json` as `decision`.
 #[derive(Debug, Clone, Deserialize, Default)]
-pub struct LoopCheck {
+pub struct LoopDecision {
+    #[serde(default)]
+    pub next_round: Option<u32>,
+    /// One label per round, oldest first; `rethink` for a round without a code review (read as `Other`).
+    #[serde(default, deserialize_with = "nullable")]
+    pub labels: Vec<Label>,
+    #[serde(default)]
+    pub label: Option<Label>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub flags: Vec<String>,
+    /// Blocking count per round, `null` for a Rethink or an unknown count.
+    #[serde(default, deserialize_with = "nullable")]
+    pub series: Vec<Option<u32>>,
+    /// `run`, `warn`, `stop` or `nothing-new`.
     #[serde(default)]
     pub decision: Option<String>,
     #[serde(default)]
-    pub diagnosis: Option<String>,
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub suggestion: Option<String>,
 }
 
-/// `show <PR> --json`: what only the detail pane needs.
+/// `show <PR> --json`: what only the detail pane needs. Its `rounds` are the round records as
+/// `gh pr-review rounds <PR> --json` prints them (`records` there), each with its review `body`;
+/// `decision` and `ignored` are that command's too.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Show {
     pub schema: serde_json::Value,
@@ -401,9 +452,14 @@ pub struct Show {
     pub key: String,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "records", deserialize_with = "nullable")]
     pub rounds: Vec<RoundRecord>,
+    /// Boxed: it would make every `Show` (and every worker message) twice as large.
     #[serde(default)]
+    pub decision: Option<Box<LoopDecision>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub ignored: Vec<Ignored>,
+    #[serde(default, deserialize_with = "nullable")]
     pub threads: Vec<Thread>,
 }
 
@@ -411,30 +467,130 @@ impl Show {
     pub fn latest(&self) -> Option<&RoundRecord> {
         self.rounds.iter().max_by_key(|r| r.round)
     }
+
+    /// The newest round with a code review: the one whose findings count.
+    pub fn latest_code_review(&self) -> Option<&RoundRecord> {
+        self.rounds.iter().filter(|r| r.is_code_review()).max_by_key(|r| r.round)
+    }
+
+    /// A round's loop label: the CLI's label for it now (`decision.labels`, oldest first), else the one its
+    /// record was posted with (`loop.label`). `None` for a round without a code review.
+    pub fn label_of(&self, round: u32) -> Option<Label> {
+        let i = self.rounds.iter().position(|r| r.round == round)?;
+        let record = &self.rounds[i];
+        if !record.is_code_review() {
+            return None;
+        }
+        let now = self.decision.as_ref().and_then(|d| d.labels.get(i)).copied().filter(|l| *l != Label::Other);
+        now.or_else(|| record.loop_state.as_ref().and_then(|l| l.label))
+    }
 }
 
+/// A generated review left out of the rounds: its author is not a member or collaborator of the repo.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Ignored {
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub association: Option<String>,
+}
+
+/// A round record (`round.json`, the hidden marker, or a backfill), as `rounds --json` prints it.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct RoundRecord {
     #[serde(default)]
     pub round: u32,
+    /// `model` (the findings block), `parsed` (the Markdown) or `backfill` (an old review, or a marker without
+    /// its counts).
     #[serde(default)]
     pub source: Option<String>,
+    /// `full`, `incremental` or `rebased`.
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
+    pub mode_reason: Option<String>,
+    #[serde(default)]
     pub reviewer: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub review_id: Option<u64>,
     #[serde(default)]
     pub posted_at: Option<String>,
     #[serde(default)]
+    pub base_sha: Option<String>,
+    #[serde(default)]
     pub head_sha: Option<String>,
+    #[serde(default)]
+    pub previous_head_sha: Option<String>,
+    /// Not in the record: `show` counts the commits since the previous round.
     #[serde(default)]
     pub commits_since: Option<u32>,
     #[serde(default)]
     pub approach: Option<String>,
     #[serde(default)]
     pub ready: Option<String>,
+    /// The review said Yes while the record has open blockers: the record wins.
+    #[serde(default, deserialize_with = "nullable")]
+    pub ready_overridden: bool,
     #[serde(default)]
     pub decision: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub preview: bool,
+    /// `false` for a round without a code review (a Rethink).
+    #[serde(default)]
+    pub code_review: Option<bool>,
+    /// The round ran past a loop-check stop (`--force-round`).
+    #[serde(default, deserialize_with = "nullable")]
+    pub forced: bool,
+    /// Missing (`None`) when the list was dropped; see `has_findings_list`.
+    #[serde(default)]
+    pub findings: Option<Vec<Finding>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub findings_dropped: bool,
+    #[serde(default, deserialize_with = "nullable")]
+    pub later: Vec<LaterItem>,
+    #[serde(default)]
+    pub last_ids: Option<LastIds>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub counts: Counts,
+    /// The loop label and check when the round was posted (from incremental rounds on).
+    #[serde(default, rename = "loop")]
+    pub loop_state: Option<RoundLoop>,
+    /// Not in the record: the posted review, Markdown.
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+impl RoundRecord {
+    pub fn is_code_review(&self) -> bool {
+        self.code_review != Some(false)
+    }
+
+    /// False when the list was dropped (cut from a marker, or a round whose record failed): an empty list is a
+    /// round with no findings, a missing one is unknown.
+    pub fn has_findings_list(&self) -> bool {
+        self.findings.is_some() && !self.findings_dropped
+    }
+
+    pub fn findings(&self) -> &[Finding] {
+        self.findings.as_deref().unwrap_or_default()
+    }
+
+    pub fn blocking(&self) -> Blocking {
+        if !self.is_code_review() {
+            Blocking::NoReview
+        } else {
+            self.counts.open_blocking.map_or(Blocking::Unknown, Blocking::Count)
+        }
+    }
+}
+
+/// A record's counts. Every value can be `null`: unknown, never 0.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Counts {
+    #[serde(default)]
+    pub open_blocking: Option<u32>,
     #[serde(default)]
     pub critical: Option<u32>,
     #[serde(default)]
@@ -442,31 +598,61 @@ pub struct RoundRecord {
     #[serde(default)]
     pub minor: Option<u32>,
     #[serde(default)]
-    pub blocking: Option<u32>,
+    pub new: Option<u32>,
     #[serde(default)]
-    pub findings: Vec<Finding>,
+    pub fixed: Option<u32>,
     #[serde(default)]
-    pub later: Vec<LaterItem>,
+    pub declined: Option<u32>,
     #[serde(default)]
-    pub body: Option<String>,
+    pub regressed: Option<u32>,
+    #[serde(default)]
+    pub later: Option<u32>,
+    #[serde(default)]
+    pub unverified: Option<u32>,
+}
+
+/// The highest finding (`F`) and Later (`L`) numbers the history used.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LastIds {
+    #[serde(default, rename = "F")]
+    pub f: Option<u32>,
+    #[serde(default, rename = "L")]
+    pub l: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct RoundLoop {
+    #[serde(default)]
+    pub label: Option<Label>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub flags: Vec<String>,
+    /// The loop check's decision before the round: `run`, `warn` or `stop`.
+    #[serde(default)]
+    pub decision: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Finding {
     #[serde(default)]
     pub id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub severity: Severity,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub status: FindingStatus,
     #[serde(default)]
     pub first_round: Option<u32>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub in_delta: bool,
     #[serde(default)]
     pub file: Option<String>,
     #[serde(default)]
     pub line: Option<u32>,
+    /// Left out of a marker when the review does not show it as is.
     #[serde(default)]
-    pub title: String,
+    pub title: Option<String>,
+    /// Carried from the last round: the reviewer did not re-check it.
+    #[serde(default, deserialize_with = "nullable")]
+    pub unverified: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -474,11 +660,13 @@ pub struct LaterItem {
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
+    pub severity: Option<Severity>,
+    #[serde(default)]
     pub file: Option<String>,
     #[serde(default)]
     pub line: Option<u32>,
     #[serde(default)]
-    pub title: String,
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -510,7 +698,7 @@ pub struct Thread {
     pub path: Option<String>,
     #[serde(default)]
     pub line: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub state: ThreadState,
     #[serde(default)]
     pub author: Option<String>,
@@ -529,6 +717,15 @@ pub enum ThreadState {
     Resolved,
     #[serde(other)]
     Other,
+}
+
+/// `null` reads as the default: the CLI prints `null` for an empty or unknown value.
+fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 /// Seconds since the Unix epoch for an RFC 3339 time such as `2026-11-26T09:12:00Z`.
@@ -639,6 +836,103 @@ mod tests {
     #[test]
     fn rethink_rounds_have_no_blocking_value() {
         let r = RoundSummary { approach: Some("rethink".into()), blocking: Some(0), ..Default::default() };
-        assert_eq!(r.blocking_value(), None);
+        assert_eq!(r.blocking_value(), Blocking::NoReview);
+        let r = RoundSummary { code_review: Some(false), blocking: None, ..Default::default() };
+        assert_eq!(r.blocking_value(), Blocking::NoReview);
+        // A code review without a count is unknown, never 0.
+        let r = RoundSummary { approach: Some("sound".into()), blocking: None, ..Default::default() };
+        assert_eq!(r.blocking_value(), Blocking::Unknown);
+    }
+
+    /// `gh pr-review rounds <PR> --json`, cut down, as the CLI prints it: a backfilled round, a model round with
+    /// the loop, and a round whose record failed (unknown counts, no findings list).
+    const ROUNDS_JSON: &str = r#"{
+      "records": [
+        {"schema":1,"source":"backfill","pr":{"host":"github.com","owner":"o","repo":"r","number":1},"round":1,
+         "mode":"full","mode_reason":null,"reviewer":"a","model":"m","posted_at":"2026-11-26T15:51:39Z",
+         "base_sha":null,"head_sha":"e958","previous_head_sha":null,"approach":"questionable","ready":"no",
+         "ready_overridden":false,"decision":"comment","preview":false,"code_review":true,
+         "findings":[{"id":"F1","severity":"important","status":"new","first_round":1,"in_delta":false,
+                      "file":"a.sh","line":9,"title":"A title"}],
+         "later":[],"last_ids":{"F":1,"L":0},
+         "counts":{"open_blocking":1,"critical":0,"important":1,"minor":0,"new":1,"fixed":0,"declined":0,
+                   "regressed":0,"later":0,"unverified":0},"review_id":6077063113},
+        {"schema":1,"source":"model","round":2,"mode":"incremental",
+         "mode_reason":"previous head is an ancestor of the head","approach":"sound","ready":"yes",
+         "ready_overridden":true,"code_review":true,
+         "findings":[{"id":"F1","severity":"important","status":"open","first_round":1,"in_delta":false,
+                      "line":61,"unverified":true},
+                     {"id":"F2","severity":"minor","status":"regressed","first_round":1,"in_delta":true,
+                      "file":"b.sh","line":null,"title":null},
+                     {"id":"F3","severity":"minor","status":"someday"}],
+         "later":[{"id":"L1","severity":"important","file":"c.sh","line":99}],
+         "counts":{"open_blocking":1,"critical":0,"important":1,"minor":1,"new":0,"fixed":0,"declined":0,
+                   "regressed":1,"later":1,"unverified":1},
+         "loop":{"label":"converging","flags":["too-big"],"decision":"run"},"forced":true,"future":{"x":1}},
+        {"schema":1,"source":"backfill","round":3,"mode":"full","code_review":true,"later":[],
+         "findings_dropped":true,"last_ids":{"F":2,"L":1},
+         "counts":{"open_blocking":null,"critical":null,"important":null,"minor":null,"new":null,"fixed":null,
+                   "declined":null,"regressed":null,"later":null,"unverified":null}},
+        {"schema":1,"source":"model","round":4,"approach":"rethink","code_review":false,"findings":[],
+         "counts":{"open_blocking":null},"loop":{"label":"rethink","flags":[],"decision":"stop"}}
+      ],
+      "decision":{"next_round":5,"labels":["early","early","unknown","rethink"],"label":"unknown","flags":[],
+                  "series":[1,1,null,null],"decision":"run","reason":"unknown in round 3","suggestion":null},
+      "ignored":[{"login":"x","association":"CONTRIBUTOR"}]
+    }"#;
+
+    #[test]
+    fn reads_round_records_as_rounds_json_prints_them() {
+        // `show --json` is `rounds --json` with a schema, a key, bodies and threads: `records` reads as `rounds`.
+        let text = ROUNDS_JSON.replacen('{', r#"{"schema":1,"key":"github.com/o/r#1","#, 1);
+        let show = parse_show(&text).unwrap();
+        let [r1, r2, r3, r4] = &show.rounds[..] else { panic!("{} rounds", show.rounds.len()) };
+
+        assert_eq!(r1.source.as_deref(), Some("backfill"));
+        assert_eq!(r1.mode_reason, None);
+        assert_eq!(r1.review_id, Some(6_077_063_113));
+        assert_eq!(r1.blocking(), Blocking::Count(1));
+        assert_eq!(r1.findings()[0].title.as_deref(), Some("A title"));
+
+        assert_eq!(r2.mode_reason.as_deref(), Some("previous head is an ancestor of the head"));
+        assert!(r2.ready_overridden && r2.forced);
+        let state = r2.loop_state.as_ref().unwrap();
+        assert_eq!((state.label, state.decision.as_deref()), (Some(Label::Converging), Some("run")));
+        let f = r2.findings();
+        assert!(f[0].unverified && f[0].title.is_none() && f[0].file.is_none());
+        assert_eq!(f[1].status, FindingStatus::Regressed);
+        assert_eq!(f[2].status, FindingStatus::Other);
+        assert_eq!(r2.later[0].title, None);
+        assert_eq!(r2.counts.unverified, Some(1));
+
+        // Unknown counts and a dropped list: never 0, never "no findings".
+        assert_eq!(r3.blocking(), Blocking::Unknown);
+        assert_eq!(r3.counts.critical, None);
+        assert!(!r3.has_findings_list() && r3.findings().is_empty());
+        assert!(r1.has_findings_list());
+
+        assert_eq!(r4.blocking(), Blocking::NoReview);
+        assert_eq!(show.latest_code_review().map(|r| r.round), Some(3));
+
+        let d = show.decision.as_ref().unwrap();
+        assert_eq!(d.label, Some(Label::Unknown));
+        assert_eq!(d.labels[3], Label::Other);
+        assert_eq!(d.series, vec![Some(1), Some(1), None, None]);
+        assert_eq!(show.label_of(3), Some(Label::Unknown));
+        assert_eq!(show.label_of(4), None);
+        assert_eq!(show.ignored[0].login.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn nulls_read_as_defaults() {
+        let s = parse_status(
+            r#"{"schema":1,"accounts":null,"prs":[{"key":"h/o/r#1","flags":null,"roles":null,"rounds":[
+                {"round":1,"blocking":null}],"loop_check":null,"label":"unknown","draft":null}]}"#,
+        )
+        .unwrap();
+        let pr = &s.prs[0];
+        assert!(pr.flags.is_empty() && !pr.draft && pr.loop_check.is_none());
+        assert_eq!(pr.label, Label::Unknown);
+        assert_eq!(pr.blocking_series(), vec![Blocking::Unknown]);
     }
 }

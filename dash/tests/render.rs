@@ -192,6 +192,28 @@ fn findings_tab_160x45() {
 }
 
 #[test]
+fn unknown_counts_rounds_tab_160x45() {
+    let mut app = app(&DARK);
+    // cli#88: round 2's record failed, so its counts are unknown (`?`, never 0) and its list is gone.
+    press(&mut app, "jjjjjjj\n2G");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+#[test]
+fn unknown_counts_round_review_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "jjjjjjj\n2G\n");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+#[test]
+fn dropped_findings_list_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "jjjjjjj\n3");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+#[test]
 fn threads_tab_160x45() {
     let mut app = app(&DARK);
     press(&mut app, "jjj4");

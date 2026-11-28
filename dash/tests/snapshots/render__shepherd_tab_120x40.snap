@@ -14,7 +14,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │  WAITING ON AUTHOR 3                                                                                                 │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
-│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy command                                 │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
 │  READY TO MERGE 1                                                                                                    │
 │  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
 │  OTHERS 5                                                                                                            │

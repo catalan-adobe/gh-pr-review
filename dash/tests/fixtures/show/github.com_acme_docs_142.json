@@ -3,5 +3,7 @@
   "key": "github.com/acme/docs#142",
   "description": "Document the new export API.\n\nSee the linked issue for context.",
   "rounds": [],
+  "decision": null,
+  "ignored": [],
   "threads": []
 }

@@ -14,7 +14,7 @@ expression: out
 |  WAITING ON AUTHOR 3                                                                                                 |
 |  ! Churning   widgets#790  5 +#+*#        Move theme tokens into a shared package                                    |
 |  o Converging api#512      7 #~~.._.      Paginate the audit log endpoint                                            |
-|  - Early      cli#88       1 #            Add a --dry-run flag to the deploy command                                 |
+|  ? Unknown    cli#88       2 #?           Add a --dry-run flag to the deploy command                                 |
 |  READY TO MERGE 1                                                                                                    |
 |  + Ready      api#486      4 #_-_         Cache tenant lookups per request                                           |
 |  OTHERS 5                                                                                                            |
@@ -27,9 +27,9 @@ expression: out
 | Loop      ! Churning - 14 rounds - blocking 9 -> 10                                                                  |
 | Flags     ! approach-stuck - too-big                                                                                 |
 | Approach  Questionable x12 -> Rethink -> Questionable                                                                |
-| Turn      yours: a reviewer commented after round 14                                                                 |
+| Turn      yours: 2 commits since round 14                                                                            |
 | Next      Settle the approach before the next round: answer the approach questions, or rethink                       |
-| Check     stop: Churning · blocking 8, 8, –, 10 · settle the approach before the next round                          |
+| Check     stop before round 15: churning in rounds 12 and 14                                                         |
 | Replaced  by #823 (2 rounds, Early)                                                                                  |
 |                                                                                                                      |
 | Size      +4,512 -215 - 66 files - checks success                                                                    |

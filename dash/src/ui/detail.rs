@@ -5,7 +5,9 @@ use super::markdown;
 use super::{pad, truncate};
 use crate::app::{App, ShowState, Tab};
 use crate::keys::Focus;
-use crate::model::{Finding, FindingStatus, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, parse_time};
+use crate::model::{
+    Blocking, Finding, FindingStatus, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, parse_time,
+};
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -66,7 +68,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let (text, wrap): (Text<'static>, bool) = match app.tab {
         Tab::Overview => (overview(app, &pr, &show, width), true),
         Tab::Rounds => match app.detail.round_view {
-            Some(round) => (round_body(&t, &pr, &show, round), true),
+            Some(round) => (round_body(&t, &pr, &show, round, width), true),
             None => {
                 let text = rounds_table(app, &pr, &show, focused, width);
                 // Keep the cursor row in view (3 lines of heading above the rows).
@@ -227,18 +229,21 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     let dot = format!(" {} ", t.dot());
     let mut lines = Vec::new();
 
-    let series = pr.blocking_series();
-    let counted: Vec<u32> = series.iter().flatten().copied().collect();
+    // Code-review rounds only: a Rethink has no count, an unknown count is `?`.
+    let reviewed: Vec<Blocking> = pr.blocking_series().into_iter().filter(|b| *b != Blocking::NoReview).collect();
     let mut loop_spans = vec![
         Span::styled(format!("{} {}", t.label_symbol(pr.label), pr.label.name()), t.label(pr.label)),
         Span::raw(format!("{dot}{} round{}", pr.rounds.len(), if pr.rounds.len() == 1 { "" } else { "s" })),
     ];
-    match (counted.first(), counted.last()) {
-        (Some(first), Some(last)) if counted.len() > 1 => {
-            loop_spans.push(Span::raw(format!("{dot}blocking {first} {} {last}", t.arrow())))
-        }
-        (Some(only), _) => loop_spans.push(Span::raw(format!("{dot}blocking {only}"))),
-        _ => {}
+    match reviewed.as_slice() {
+        [] => {}
+        [only] => loop_spans.push(Span::raw(format!("{dot}blocking {}", blocking_text(*only)))),
+        [first, .., last] => loop_spans.push(Span::raw(format!(
+            "{dot}blocking {} {} {}",
+            blocking_text(*first),
+            t.arrow(),
+            blocking_text(*last)
+        ))),
     }
     lines.extend(kv(t, "Loop", loop_spans, width));
     if !pr.flags.is_empty() {
@@ -256,17 +261,25 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     }
     let turn_style = if pr.turn.who == Who::Me { t.accent() } else { Style::new() };
     lines.extend(kv(t, "Turn", vec![Span::styled(turn_text(pr), turn_style)], width));
-    if let Some(s) = pr.label.suggestion(&pr.flags) {
-        lines.extend(kv(t, "Next", vec![Span::raw(s.to_string())], width));
+    let suggestion = pr.loop_check.as_ref().and_then(|lc| lc.suggestion.clone());
+    if let Some(s) = suggestion.or_else(|| pr.label.suggestion(&pr.flags).map(str::to_string)) {
+        lines.extend(kv(t, "Next", vec![Span::raw(s)], width));
     }
-    if let Some(lc) = &pr.loop_check {
+    // A plain "run" says nothing the label does not.
+    if let Some(lc) = pr.loop_check.as_ref().filter(|lc| lc.decision.as_deref() != Some("run")) {
         let mut v = Vec::new();
         if let Some(d) = &lc.decision {
-            let style = if d == "stop" { t.bad().add_modifier(Modifier::BOLD) } else { t.warn() };
+            let style = match d.as_str() {
+                "stop" => t.bad().add_modifier(Modifier::BOLD),
+                "warn" => t.warn(),
+                _ => t.muted(),
+            };
+            let next = lc.next_round.map(|n| format!(" before round {n}")).unwrap_or_default();
             v.push(Span::styled(d.clone(), style));
+            v.push(Span::raw(next));
         }
-        if let Some(diag) = &lc.diagnosis {
-            v.push(Span::raw(format!("{}{diag}", if v.is_empty() { "" } else { ": " })));
+        if let Some(reason) = lc.reason.as_deref().filter(|r| !r.is_empty()) {
+            v.push(Span::raw(format!("{}{reason}", if v.is_empty() { "" } else { ": " })));
         }
         if !v.is_empty() {
             lines.extend(kv(t, "Check", v, width));
@@ -354,6 +367,29 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     Text::from(lines)
 }
 
+/// A blocking count for a person: the number, `?` when unknown, `-` without a code review.
+fn blocking_text(b: Blocking) -> String {
+    match b {
+        Blocking::Count(n) => n.to_string(),
+        Blocking::Unknown => "?".into(),
+        Blocking::NoReview => "-".into(),
+    }
+}
+
+/// A count of a code review: the number, or `?` when the record says it is unknown (never 0).
+fn count_text(n: Option<u32>) -> String {
+    n.map_or("?".into(), |n| n.to_string())
+}
+
+fn mode_short(mode: Option<&str>) -> &str {
+    match mode {
+        Some("incremental") => "incr",
+        Some("rebased") => "rebase",
+        Some(m) => m,
+        None => "-",
+    }
+}
+
 /// One table row of the Rounds tab, from the full record or the list summary.
 struct RoundRow {
     round: u32,
@@ -362,7 +398,12 @@ struct RoundRow {
     commits_since: Option<u32>,
     approach: Option<String>,
     ready: Option<String>,
-    counts: [Option<u32>; 4],
+    ready_overridden: bool,
+    /// Critical, Important and Minor.
+    counts: [Option<u32>; 3],
+    blocking: Blocking,
+    label: Option<Label>,
+    mode: Option<String>,
     source: Option<String>,
 }
 
@@ -380,7 +421,11 @@ fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
                 commits_since: r.commits_since,
                 approach: r.approach.clone(),
                 ready: r.ready.clone(),
-                counts: [r.critical, r.important, r.minor, r.blocking],
+                ready_overridden: r.ready_overridden,
+                counts: [r.counts.critical, r.counts.important, r.counts.minor],
+                blocking: r.blocking(),
+                label: s.label_of(r.round),
+                mode: r.mode.clone(),
                 source: r.source.clone(),
             })
             .collect();
@@ -394,7 +439,11 @@ fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
             commits_since: None,
             approach: r.approach.clone(),
             ready: r.ready.clone(),
-            counts: [r.critical, r.important, r.minor, r.blocking],
+            ready_overridden: false,
+            counts: [r.critical, r.important, r.minor],
+            blocking: r.blocking_value(),
+            label: None,
+            mode: None,
             source: r.source.clone(),
         })
         .collect()
@@ -421,18 +470,15 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
         return Text::from(lines);
     }
     lines.push(Line::from(Span::styled(
-        "   # Date        Commit  +c Approach     Ready       C  I  M Blk Source",
+        "   # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source",
         t.muted().add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::raw(""));
-    let blocking: Vec<u32> = rows.iter().filter_map(|r| r.counts[3]).collect();
-    let max_blocking = blocking.iter().copied().max().unwrap_or(0);
+    let max_blocking = rows.iter().filter_map(|r| r.blocking.count()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate() {
         let selected = i == app.detail.cursor;
-        let rethink = r.approach.as_deref() == Some("rethink");
-        let cell = |v: Option<u32>| {
-            if rethink { "-".to_string() } else { v.map_or("-".into(), |n| n.to_string()) }
-        };
+        let reviewed = r.blocking != Blocking::NoReview;
+        let cell = |v: Option<u32>| if reviewed { count_text(v) } else { "-".into() };
         let marker =
             if selected { Span::styled(t.bar(), if focused { t.accent() } else { t.muted() }) } else { Span::raw(" ") };
         let approach_style = match r.approach.as_deref() {
@@ -442,16 +488,22 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
             _ => t.muted(),
         };
         let ready_style = match r.ready.as_deref() {
+            _ if r.ready_overridden => t.warn(),
             Some("yes") => t.good(),
             Some("yes-with-fixes") => t.accent(),
             _ => Style::new(),
         };
-        let blk = r.counts[3];
-        let blk_style = match blk {
-            _ if rethink => t.muted(),
-            Some(0) => t.good(),
-            Some(b) if b == max_blocking && b > 0 => t.bad().add_modifier(Modifier::BOLD),
-            _ => Style::new(),
+        let ready = ready_short(r.ready.as_deref(), r.ready_overridden);
+        let blk_style = match r.blocking {
+            Blocking::NoReview => t.muted(),
+            Blocking::Unknown => t.warn(),
+            Blocking::Count(0) => t.good(),
+            Blocking::Count(b) if b == max_blocking => t.bad().add_modifier(Modifier::BOLD),
+            Blocking::Count(_) => Style::new(),
+        };
+        let label = match r.label {
+            Some(l) => Span::styled(t.label_symbol(l), t.label(l)),
+            None => Span::raw(" "),
         };
         let num_style = if selected { t.bold() } else { Style::new() };
         let head: String = r.head.as_deref().unwrap_or("-").chars().take(7).collect();
@@ -465,14 +517,45 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
             Span::raw(format!(" {:>2} ", r.commits_since.map_or("".into(), |c| c.to_string()))),
             Span::styled(pad(&approach_name(r.approach.as_deref()), 12, ""), approach_style),
             Span::raw(" "),
-            Span::styled(pad(ready_name(r.ready.as_deref()), 10, ""), ready_style),
+            Span::styled(pad(ready, 5, ""), ready_style),
             Span::raw(format!(" {:>2} {:>2} {:>2} ", cell(r.counts[0]), cell(r.counts[1]), cell(r.counts[2]))),
-            Span::styled(format!("{:>3}", cell(blk)), blk_style),
+            Span::styled(format!("{:>3}", blocking_text(r.blocking)), blk_style),
+            Span::raw(" "),
+            label,
+            Span::raw(" "),
+            Span::styled(pad(mode_short(r.mode.as_deref()), 6, ""), t.muted()),
             Span::raw(" "),
             Span::styled(r.source.clone().unwrap_or_default(), t.muted()),
         ]));
     }
     lines.push(Line::raw(""));
+    let mut notes = Vec::new();
+    if rows.iter().any(|r| r.blocking == Blocking::Unknown) {
+        notes.push("? unknown count".to_string());
+    }
+    if rows.iter().any(|r| r.ready_overridden) {
+        notes.push("* said ready with blockers open".to_string());
+    }
+    if !notes.is_empty() {
+        lines.push(Line::from(Span::styled(notes.join(&format!(" {} ", t.dot())), t.muted())));
+    }
+    if let Ok(Some(s)) = show
+        && !s.ignored.is_empty()
+    {
+        let mut who: Vec<String> =
+            s.ignored.iter().map(|i| format!("@{}", i.login.as_deref().unwrap_or("ghost"))).collect();
+        who.sort();
+        who.dedup();
+        let n = s.ignored.len();
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Ignored: {n} generated review{} by {} (not a member or collaborator of the repo)",
+                if n == 1 { "" } else { "s" },
+                who.join(", ")
+            ),
+            t.muted(),
+        )));
+    }
     let hint = if matches!(show, Ok(Some(_))) {
         let key = app.keymap.hint(crate::keys::Action::Open, t.ascii).unwrap_or_else(|| "enter".into());
         Line::from(vec![Span::styled(key, t.accent()), Span::styled(" shows the round's review", t.muted())])
@@ -483,7 +566,124 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
     Text::from(lines)
 }
 
-fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32) -> Text<'static> {
+/// The Ready column: five characters, `*` when the review said ready with blockers open.
+fn ready_short(r: Option<&str>, overridden: bool) -> &'static str {
+    match (r, overridden) {
+        (Some("yes"), true) => "Yes*",
+        (Some("yes-with-fixes"), true) => "Fix*",
+        (Some("yes-with-fixes"), false) => "Fixes",
+        (other, _) => ready_name(other),
+    }
+}
+
+/// The facts of a round's record, above its review: how it was reviewed, its counts and the loop.
+fn round_facts(t: &Theme, show: &Show, r: &RoundRecord, width: usize) -> Vec<Line<'static>> {
+    let dot = format!(" {} ", t.dot());
+    let mut lines = Vec::new();
+
+    let mut review = Vec::new();
+    if let Some(mode) = &r.mode {
+        review.push(match r.mode_reason.as_deref().filter(|m| !m.is_empty()) {
+            Some(why) => format!("{mode} ({why})"),
+            None => mode.clone(),
+        });
+    }
+    if let Some(source) = &r.source {
+        review.push(format!("source {source}"));
+    }
+    if let Some(who) = &r.reviewer {
+        review.push(format!("by {who}"));
+    }
+    if !review.is_empty() {
+        lines.extend(kv(t, "Review", vec![Span::raw(review.join(&dot))], width));
+    }
+
+    if r.is_code_review() {
+        let c = &r.counts;
+        let mut counts = vec![Span::styled(
+            format!("blocking {}", blocking_text(r.blocking())),
+            if r.blocking() == Blocking::Unknown { t.warn() } else { t.bold() },
+        )];
+        let mut rest = vec![
+            format!("{} critical", count_text(c.critical)),
+            format!("{} important", count_text(c.important)),
+            format!("{} minor", count_text(c.minor)),
+        ];
+        // The changes since the last round: only the known, non-zero ones.
+        for (n, what) in [
+            (c.new, "new"),
+            (c.fixed, "fixed"),
+            (c.declined, "declined"),
+            (c.regressed, "regressed"),
+            (c.later, "for later"),
+            (c.unverified, "not re-checked"),
+        ] {
+            if let Some(n) = n.filter(|n| *n > 0) {
+                rest.push(format!("{n} {what}"));
+            }
+        }
+        counts.push(Span::raw(format!("{dot}{}", rest.join(&dot))));
+        lines.extend(kv(t, "Counts", counts, width));
+        if r.blocking() == Blocking::Unknown {
+            lines.extend(kv(
+                t,
+                "",
+                vec![Span::styled("unknown, not 0: there is no reliable count for this round", t.muted())],
+                width,
+            ));
+        }
+    } else {
+        lines.extend(kv(
+            t,
+            "Counts",
+            vec![Span::styled("no code review (the approach needs a rethink)", t.muted())],
+            width,
+        ));
+    }
+
+    let mut lp = Vec::new();
+    if let Some(l) = show.label_of(r.round) {
+        lp.push(Span::styled(format!("{} {}", t.label_symbol(l), l.name()), t.label(l)));
+    }
+    if let Some(state) = &r.loop_state {
+        if !state.flags.is_empty() {
+            lp.push(Span::styled(format!("{dot}{} {}", t.flag(), state.flags.join(", ")), t.warn()));
+        }
+        if let Some(d) = &state.decision {
+            let style = if d == "stop" { t.bad() } else { Style::new() };
+            lp.push(Span::raw(format!("{dot}check before it: ")));
+            lp.push(Span::styled(d.clone(), style));
+        }
+    }
+    if r.forced {
+        lp.push(Span::styled(format!("{dot}forced past the stop (--force-round)"), t.warn()));
+    }
+    if !lp.is_empty() {
+        lines.extend(kv(t, "Loop", lp, width));
+    }
+    if r.ready_overridden {
+        lines.extend(kv(
+            t,
+            "Ready",
+            vec![Span::styled(
+                format!("the review said {}, but blockers are open: the record wins", ready_name(r.ready.as_deref())),
+                t.warn(),
+            )],
+            width,
+        ));
+    }
+    if !r.has_findings_list() && r.is_code_review() {
+        lines.extend(kv(
+            t,
+            "Findings",
+            vec![Span::styled("list dropped: no reliable list for this round", t.warn())],
+            width,
+        ));
+    }
+    lines
+}
+
+fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32, width: usize) -> Text<'static> {
     let record: Option<&RoundRecord> = match show {
         Ok(Some(s)) => s.rounds.iter().find(|r| r.round == round),
         _ => None,
@@ -502,6 +702,10 @@ fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32) -> Text<'static> {
         Span::styled(format!("{dot}esc back"), t.muted()),
     ]));
     lines.push(Line::raw(""));
+    if let (Some(r), Ok(Some(s))) = (record, show) {
+        lines.extend(round_facts(t, s, r, width));
+        lines.push(Line::raw(""));
+    }
     match (record.and_then(|r| r.body.as_deref()), show) {
         (Some(body), _) => lines.extend(markdown::render(body, t).lines),
         (None, Ok(Some(_))) => lines.push(Line::from(Span::styled("No review body for this round.", t.muted()))),
@@ -510,27 +714,36 @@ fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32) -> Text<'static> {
     Text::from(lines)
 }
 
-fn finding_line(t: &Theme, f: &Finding, width: usize) -> Line<'static> {
+fn finding_line(t: &Theme, f: &Finding, id_width: usize, width: usize) -> Line<'static> {
     let loc = match (&f.file, f.line) {
         (Some(file), Some(line)) => format!("{file}:{line}"),
         (Some(file), None) => file.clone(),
+        (None, Some(line)) => format!("line {line}"),
         _ => String::new(),
     };
     let id = f.id.clone().unwrap_or_default();
-    let since = f.first_round.map(|r| format!(" r{r}")).unwrap_or_default();
+    let mut since = f.first_round.map(|r| format!(" r{r}")).unwrap_or_default();
+    if f.unverified {
+        since = format!(" not re-checked{since}");
+    }
     let loc = truncate(&loc, 40, t.ellipsis());
     // "  C F12 " + location + "  " + title + since
-    let used = 8 + super::width(&loc) + 2 + since.len();
-    let title = truncate(&f.title, width.saturating_sub(used), t.ellipsis());
+    let used = 4 + id_width + super::width(&loc) + 2 + since.len();
+    let (title, title_style) = match f.title.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(title) => (title.to_string(), Style::new()),
+        // A marker leaves out a title its review does not show as is.
+        None => ("(no title in the record)".to_string(), t.muted()),
+    };
+    let title = truncate(&title, width.saturating_sub(used), t.ellipsis());
     Line::from(vec![
         Span::raw("  "),
         Span::styled(t.severity_symbol(f.severity), t.severity(f.severity)),
         Span::raw(" "),
-        Span::styled(pad(&id, 4, ""), t.muted()),
+        Span::styled(pad(&id, id_width, ""), t.muted()),
         Span::styled(loc, t.accent()),
         Span::raw("  "),
-        Span::raw(title),
-        Span::styled(since, t.muted()),
+        Span::styled(title, title_style),
+        Span::styled(since, if f.unverified { t.warn() } else { t.muted() }),
     ])
 }
 
@@ -538,34 +751,56 @@ fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
     let Ok(Some(show)) = show else {
         return Text::from(status_line(t, show).into_iter().collect::<Vec<_>>());
     };
-    let Some(latest) = show.latest() else {
-        return Text::from(Line::from(Span::styled("No rounds yet, so no findings.", t.muted())));
+    let Some(latest) = show.latest_code_review() else {
+        let text = if show.rounds.is_empty() {
+            "No rounds yet, so no findings."
+        } else {
+            "No round has reviewed the code yet (the approach needs a rethink), so no findings."
+        };
+        return Text::from(Line::from(Span::styled(text, t.muted())));
     };
+    let c = &latest.counts;
     let mut lines = vec![Line::from(vec![
         Span::styled(format!("Round {}", latest.round), t.bold()),
         Span::styled(
             format!(
-                " {} {} critical {} {} important {} {} minor",
-                t.dot(),
-                latest.critical.map_or("-".into(), |n| n.to_string()),
-                t.dot(),
-                latest.important.map_or("-".into(), |n| n.to_string()),
-                t.dot(),
-                latest.minor.map_or("-".into(), |n| n.to_string()),
+                " {d} blocking {} {d} {} critical {d} {} important {d} {} minor",
+                blocking_text(latest.blocking()),
+                count_text(c.critical),
+                count_text(c.important),
+                count_text(c.minor),
+                d = t.dot(),
             ),
             t.muted(),
         ),
     ])];
-    if latest.findings.is_empty() && latest.later.is_empty() {
-        lines.push(Line::raw(""));
+    if let Some(newest) = show.latest().filter(|r| r.round > latest.round) {
         lines.push(Line::from(Span::styled(
             format!(
-                "This round has counts only (source: {}): no findings to list.",
-                latest.source.as_deref().unwrap_or("unknown")
+                "Round {} reviewed the approach only (a rethink): these are round {}'s.",
+                newest.round, latest.round
             ),
             t.muted(),
         )));
+    }
+    let unknown = latest.blocking() == Blocking::Unknown;
+    if !latest.has_findings_list() {
+        // A dropped list is unknown, not empty: never "no findings".
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled("No reliable findings list: this round's record dropped it.", t.warn())));
+        let counts = if unknown { "Its blocker count is unknown too." } else { "The counts above are all there is." };
+        lines.push(Line::from(Span::styled(counts, t.muted())));
+    } else if latest.findings().is_empty() && latest.later.is_empty() {
+        lines.push(Line::raw(""));
+        let text = if unknown {
+            Span::styled("No findings could be read, and the blocker count is unknown.", t.warn())
+        } else {
+            Span::styled("No findings in this round.", t.muted())
+        };
+        lines.push(Line::from(text));
         return Text::from(lines);
+    } else if unknown {
+        lines.push(Line::from(Span::styled("The blocker count of this round is unknown.", t.warn())));
     }
     let groups: [(&str, FindingStatus, Style); 3] = [
         ("Open", FindingStatus::Open, t.bold()),
@@ -583,10 +818,13 @@ fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
         ]));
         lines.extend(items);
     };
-    let mut sorted: Vec<&Finding> = latest.findings.iter().collect();
+    let mut sorted: Vec<&Finding> = latest.findings().iter().collect();
     sorted.sort_by_key(|f| f.severity);
+    // The ID column fits the longest ID ("F136") and a space.
+    let ids = latest.findings().iter().map(|f| f.id.as_deref()).chain(latest.later.iter().map(|l| l.id.as_deref()));
+    let id_width = ids.map(|id| super::width(id.unwrap_or_default()) + 1).max().unwrap_or(0).max(4);
     for (name, status, style) in groups {
-        let items = sorted.iter().filter(|f| f.status == status).map(|f| finding_line(t, f, width)).collect();
+        let items = sorted.iter().filter(|f| f.status == status).map(|f| finding_line(t, f, id_width, width)).collect();
         emit(&mut lines, name, style, items);
     }
     let later: Vec<Line<'static>> = latest
@@ -595,20 +833,23 @@ fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
         .map(|l| {
             let f = Finding {
                 id: l.id.clone(),
+                severity: l.severity.unwrap_or_default(),
                 file: l.file.clone(),
                 line: l.line,
                 title: l.title.clone(),
                 ..Finding::default()
             };
-            finding_line(t, &f, width).patch_style(t.muted())
+            finding_line(t, &f, id_width, width).patch_style(t.muted())
         })
         .collect();
     emit(&mut lines, "Later", t.bold(), later);
-    for (name, status) in [("Fixed", FindingStatus::Fixed), ("Declined", FindingStatus::Declined)] {
+    for (name, status) in
+        [("Fixed", FindingStatus::Fixed), ("Declined", FindingStatus::Declined), ("Other", FindingStatus::Other)]
+    {
         let items = sorted
             .iter()
             .filter(|f| f.status == status)
-            .map(|f| finding_line(t, f, width).patch_style(t.dim()))
+            .map(|f| finding_line(t, f, id_width, width).patch_style(t.dim()))
             .collect();
         emit(&mut lines, name, t.muted().add_modifier(Modifier::BOLD), items);
     }

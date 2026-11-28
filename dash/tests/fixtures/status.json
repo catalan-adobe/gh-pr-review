@@ -46,7 +46,7 @@
       "updated_at": "2026-11-25T13:12:00Z",
       "turn": {
         "who": "me",
-        "reason": "a reviewer commented after round 14"
+        "reason": "2 commits since round 14"
       },
       "label": "churning",
       "flags": [
@@ -60,6 +60,7 @@
           "head": "679a403",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 7,
           "minor": 3,
@@ -72,6 +73,7 @@
           "head": "7bbbdb9",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 3,
           "important": 9,
           "minor": 2,
@@ -84,6 +86,7 @@
           "head": "8e8423c",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 7,
           "minor": 4,
@@ -96,6 +99,7 @@
           "head": "92bb907",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 8,
           "minor": 1,
@@ -108,6 +112,7 @@
           "head": "a6dd9e8",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 7,
           "minor": 2,
@@ -120,6 +125,7 @@
           "head": "b9a6d13",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 7,
           "minor": 3,
@@ -132,6 +138,7 @@
           "head": "cddd54c",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 6,
           "minor": 2,
@@ -144,6 +151,7 @@
           "head": "d1feeec",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 7,
           "minor": 1,
@@ -156,6 +164,7 @@
           "head": "e4c736f",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 8,
           "minor": 2,
@@ -168,6 +177,7 @@
           "head": "f8e8c15",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 6,
           "minor": 4,
@@ -180,6 +190,7 @@
           "head": "0bb1198",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 6,
           "minor": 1,
@@ -192,6 +203,7 @@
           "head": "1fe8863",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 7,
           "minor": 2,
@@ -204,6 +216,7 @@
           "head": "2309277",
           "approach": "rethink",
           "ready": "no",
+          "code_review": false,
           "critical": null,
           "important": null,
           "minor": null,
@@ -216,6 +229,7 @@
           "head": "36d3c7f",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 3,
           "important": 7,
           "minor": 2,
@@ -233,8 +247,47 @@
       "worktree": "/home/mira/repos/acme/widgets.reviews/pr-813/813",
       "shepherd_pending": 1,
       "loop_check": {
+        "next_round": 15,
+        "labels": [
+          "early",
+          "early",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "churning",
+          "rethink",
+          "churning"
+        ],
+        "label": "churning",
+        "flags": [
+          "approach-stuck",
+          "too-big"
+        ],
+        "series": [
+          9,
+          12,
+          8,
+          10,
+          8,
+          8,
+          8,
+          9,
+          9,
+          7,
+          8,
+          8,
+          null,
+          10
+        ],
         "decision": "stop",
-        "diagnosis": "Churning · blocking 8, 8, –, 10 · settle the approach before the next round"
+        "reason": "churning in rounds 12 and 14",
+        "suggestion": "Settle the approach before the next round: answer the approach questions, or rethink"
       }
     },
     {
@@ -270,6 +323,7 @@
           "head": "e0f8e05",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 7,
           "minor": 1,
@@ -282,6 +336,7 @@
           "head": "f42f63e",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 6,
           "minor": 3,
@@ -298,7 +353,24 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/widgets.reviews/pr-823/823",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 3,
+        "labels": [
+          "early",
+          "early"
+        ],
+        "label": "early",
+        "flags": [
+          "too-big"
+        ],
+        "series": [
+          9,
+          7
+        ],
+        "decision": "run",
+        "reason": "early in round 2",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/api#331",
@@ -333,6 +405,7 @@
           "head": "e2dbdfc",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 4,
           "minor": 2,
@@ -345,6 +418,7 @@
           "head": "f6fc7fa",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 6,
           "minor": 1,
@@ -361,7 +435,22 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/api.reviews/pr-331/331",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 3,
+        "labels": [
+          "early",
+          "early"
+        ],
+        "label": "early",
+        "flags": [],
+        "series": [
+          4,
+          8
+        ],
+        "decision": "run",
+        "reason": "early in round 2",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/api#504",
@@ -376,7 +465,7 @@
       "checks": "success",
       "size": {
         "additions": 717,
-        "deletions": 90,
+        "deletions": 60,
         "files": 11
       },
       "created_at": "2026-11-23T09:12:00Z",
@@ -394,6 +483,7 @@
           "head": "2b58232",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 3,
@@ -405,7 +495,8 @@
           "at": "2026-11-26T05:42:00Z",
           "head": "3e217b5",
           "approach": "sound",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 2,
@@ -418,6 +509,7 @@
           "head": "4258e80",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 3,
           "minor": 1,
@@ -429,7 +521,8 @@
           "at": "2026-11-26T06:42:00Z",
           "head": "567988e",
           "approach": "sound",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 2,
           "minor": 2,
@@ -442,6 +535,7 @@
           "head": "6942d17",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 3,
           "minor": 0,
@@ -453,7 +547,8 @@
           "at": "2026-11-26T07:42:00Z",
           "head": "7d794e2",
           "approach": "sound",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 3,
           "minor": 1,
@@ -470,7 +565,30 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/api.reviews/pr-504/504",
       "shepherd_pending": 1,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 7,
+        "labels": [
+          "early",
+          "early",
+          "nit-loop",
+          "nit-loop",
+          "nit-loop",
+          "nit-loop"
+        ],
+        "label": "nit-loop",
+        "flags": [],
+        "series": [
+          1,
+          1,
+          3,
+          2,
+          3,
+          3
+        ],
+        "decision": "stop",
+        "reason": "nit-loop in rounds 5 and 6",
+        "suggestion": "Approve, and file the remaining findings as follow-ups"
+      }
     },
     {
       "key": "github.com/acme/api#512",
@@ -484,8 +602,8 @@
       "draft": false,
       "checks": "success",
       "size": {
-        "additions": 1180,
-        "deletions": 240,
+        "additions": 610,
+        "deletions": 140,
         "files": 19
       },
       "created_at": "2026-11-22T09:12:00Z",
@@ -503,6 +621,7 @@
           "head": "2fe8865",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 4,
           "minor": 2,
@@ -515,6 +634,7 @@
           "head": "32b1dfe",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 2,
           "minor": 3,
@@ -527,6 +647,7 @@
           "head": "46d3c71",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 2,
           "minor": 1,
@@ -538,7 +659,8 @@
           "at": "2026-11-25T23:06:00Z",
           "head": "5a09ec7",
           "approach": "questionable",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 2,
@@ -549,8 +671,9 @@
           "round": 5,
           "at": "2026-11-26T01:24:00Z",
           "head": "6dd38cf",
-          "approach": "questionable",
-          "ready": "yes-with-fixes",
+          "approach": "sound",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 0,
@@ -561,8 +684,9 @@
           "round": 6,
           "at": "2026-11-26T03:42:00Z",
           "head": "71f42d3",
-          "approach": "questionable",
+          "approach": "sound",
           "ready": "yes",
+          "code_review": true,
           "critical": 0,
           "important": 0,
           "minor": 1,
@@ -573,8 +697,9 @@
           "round": 7,
           "at": "2026-11-26T06:00:00Z",
           "head": "84cd756",
-          "approach": "questionable",
+          "approach": "sound",
           "ready": "yes-with-fixes",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 0,
@@ -591,7 +716,32 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/api.reviews/pr-512/512",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 8,
+        "labels": [
+          "early",
+          "early",
+          "converging",
+          "converging",
+          "converging",
+          "ready",
+          "converging"
+        ],
+        "label": "converging",
+        "flags": [],
+        "series": [
+          5,
+          2,
+          2,
+          1,
+          1,
+          0,
+          1
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 7",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/widgets#790",
@@ -606,7 +756,7 @@
       "checks": "success",
       "size": {
         "additions": 540,
-        "deletions": 310,
+        "deletions": 210,
         "files": 18
       },
       "created_at": "2026-11-20T09:12:00Z",
@@ -624,6 +774,7 @@
           "head": "a6969e6",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 5,
           "minor": 2,
@@ -636,6 +787,7 @@
           "head": "b96fe69",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 7,
           "minor": 1,
@@ -648,11 +800,12 @@
           "head": "cd9654a",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 6,
           "minor": 0,
           "blocking": 7,
-          "source": "model"
+          "source": "parsed"
         },
         {
           "round": 4,
@@ -660,6 +813,7 @@
           "head": "d1b7f48",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 6,
           "minor": 3,
@@ -672,6 +826,7 @@
           "head": "e48036d",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 7,
           "minor": 1,
@@ -688,7 +843,28 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/widgets.reviews/pr-790/790",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 6,
+        "labels": [
+          "early",
+          "early",
+          "churning",
+          "churning",
+          "churning"
+        ],
+        "label": "churning",
+        "flags": [],
+        "series": [
+          6,
+          9,
+          7,
+          8,
+          9
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 5",
+        "suggestion": "Look at what keeps coming back, and decide it with the author before the next round"
+      }
     },
     {
       "key": "github.com/acme/cli#88",
@@ -710,9 +886,9 @@
       "updated_at": "2026-11-25T04:12:00Z",
       "turn": {
         "who": "author",
-        "reason": "you asked for changes in round 1"
+        "reason": "you commented in round 2"
       },
-      "label": "early",
+      "label": "unknown",
       "flags": [],
       "rounds": [
         {
@@ -721,11 +897,25 @@
           "head": "2bb9e0f",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 2,
-          "minor": 2,
+          "minor": 1,
           "blocking": 3,
           "source": "model"
+        },
+        {
+          "round": 2,
+          "at": "2026-11-25T18:40:00Z",
+          "head": "5c0e2a1",
+          "approach": "sound",
+          "ready": "no",
+          "code_review": true,
+          "critical": null,
+          "important": null,
+          "minor": null,
+          "blocking": null,
+          "source": "backfill"
         }
       ],
       "threads": {
@@ -737,7 +927,22 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/cli.reviews/pr-88/88",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 3,
+        "labels": [
+          "early",
+          "unknown"
+        ],
+        "label": "unknown",
+        "flags": [],
+        "series": [
+          3,
+          null
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 2",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/api#486",
@@ -770,6 +975,7 @@
           "head": "ae69c15",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 3,
           "minor": 1,
@@ -782,6 +988,7 @@
           "head": "b132198",
           "approach": "sound",
           "ready": "yes",
+          "code_review": true,
           "critical": 0,
           "important": 0,
           "minor": 2,
@@ -793,7 +1000,8 @@
           "at": "2026-11-25T09:12:00Z",
           "head": "c569863",
           "approach": "sound",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 1,
           "minor": 0,
@@ -806,6 +1014,7 @@
           "head": "d98a277",
           "approach": "sound",
           "ready": "yes",
+          "code_review": true,
           "critical": 0,
           "important": 0,
           "minor": 0,
@@ -822,7 +1031,26 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/api.reviews/pr-486/486",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 5,
+        "labels": [
+          "early",
+          "ready",
+          "converging",
+          "ready"
+        ],
+        "label": "ready",
+        "flags": [],
+        "series": [
+          3,
+          0,
+          1,
+          0
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 4",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/docs#142",
@@ -909,8 +1137,8 @@
       "checks": "success",
       "size": {
         "additions": 90,
-        "deletions": 1460,
-        "files": 31
+        "deletions": 640,
+        "files": 21
       },
       "created_at": "2026-11-18T09:12:00Z",
       "updated_at": "2026-11-25T18:12:00Z",
@@ -927,6 +1155,7 @@
           "head": "6f46903",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 1,
           "important": 5,
           "minor": 1,
@@ -939,6 +1168,7 @@
           "head": "7367301",
           "approach": "sound",
           "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 4,
           "minor": 0,
@@ -950,7 +1180,8 @@
           "at": "2026-11-25T13:12:00Z",
           "head": "863073c",
           "approach": "sound",
-          "ready": "yes-with-fixes",
+          "ready": "no",
+          "code_review": true,
           "critical": 0,
           "important": 2,
           "minor": 2,
@@ -967,7 +1198,24 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/api.reviews/pr-477/477",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 4,
+        "labels": [
+          "early",
+          "early",
+          "converging"
+        ],
+        "label": "converging",
+        "flags": [],
+        "series": [
+          6,
+          4,
+          2
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 3",
+        "suggestion": null
+      }
     },
     {
       "key": "github.com/acme/cli#91",
@@ -1038,6 +1286,7 @@
           "head": "2d3ac9e",
           "approach": "questionable",
           "ready": "no",
+          "code_review": true,
           "critical": 2,
           "important": 5,
           "minor": 3,
@@ -1054,7 +1303,22 @@
       "superseded_by": null,
       "worktree": "/home/mira/repos/acme/legacy.reviews/pr-12/12",
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": {
+        "next_round": 2,
+        "labels": [
+          "early"
+        ],
+        "label": "early",
+        "flags": [
+          "too-big"
+        ],
+        "series": [
+          7
+        ],
+        "decision": "nothing-new",
+        "reason": "no new commits since round 1",
+        "suggestion": null
+      }
     },
     {
       "key": "git.example.com/platform/infra#57",

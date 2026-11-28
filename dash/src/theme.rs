@@ -83,7 +83,7 @@ impl Theme {
             Label::NitLoop => Style::new().fg(self.yellow),
             Label::Churning => Style::new().fg(self.red),
             Label::Stale | Label::Superseded => self.dim(),
-            Label::New | Label::InReview | Label::Other => Style::new(),
+            Label::New | Label::InReview | Label::Unknown | Label::Other => Style::new(),
         }
     }
 
@@ -115,7 +115,9 @@ impl Theme {
             (Label::Stale, true) => "z",
             (Label::Superseded, false) => "↷",
             (Label::Superseded, true) => ">",
-            (Label::Other, _) => "?",
+            (Label::Unknown, _) => "?",
+            (Label::Other, false) => "·",
+            (Label::Other, true) => "#",
         }
     }
 
@@ -193,10 +195,12 @@ mod tests {
                 Label::Early,
                 Label::NitLoop,
                 Label::Churning,
+                Label::Unknown,
                 Label::New,
                 Label::InReview,
                 Label::Stale,
                 Label::Superseded,
+                Label::Other,
             ];
             let syms: HashSet<_> = labels.iter().map(|l| t.label_symbol(*l)).collect();
             assert_eq!(syms.len(), labels.len());

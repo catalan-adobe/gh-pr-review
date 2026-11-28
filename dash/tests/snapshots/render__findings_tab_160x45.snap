@@ -8,34 +8,34 @@ expression: "text(&render(&mut app, 160, 45))"
 │  YOUR TURN 5                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
 │▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · 3 critical · 7 important · 2 minor                                │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
 │  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │ OPEN 3                                                                       │
-│  WAITING ON AUTHOR 3                                                          │   C F1  src/export/stream.rs:47  Exporter holds the whole dataset in memo… r1│
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   I F2  src/export/csv.rs:64  Error from the CSV writer is swallowed and … r2│
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   I F3  src/export/mod.rs:81  Two code paths build the column header list… r4│
-│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │                                                                              │
-│  READY TO MERGE 1                                                             │ NEW 3                                                                        │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │   I F5  tests/export_roundtrip.rs:115  Retry loop can write duplicate ro… r14│
-│  OTHERS 5                                                                     │   I F6  docs/export.md:132  Writer trait leaks a buffer size that caller… r14│
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │   m F7  src/export/writer.rs:149  Round-trip test only covers ASCII colu… r14│
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
-│  ◇ New        docs#142                    Document the new export API         │ REGRESSED 1                                                                  │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   C F4  src/cli/export.rs:98  The new `--format` flag bypasses the existi… r3│
-│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │                                                                              │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │ OPEN 7                                                                       │
+│  WAITING ON AUTHOR 3                                                          │   I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   I F127 docs/export.md:282  Error message names the wrong option r12        │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
+│  READY TO MERGE 1                                                             │   I F125 src/export/writer.rs:208  Pagination skips a row… not re-checked r12│
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
+│  OTHERS 5                                                                     │   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12  │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ NEW 5                                                                        │
+│  ◇ New        docs#142                    Document the new export API         │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and th… r14│
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   C F133 src/export/writer.rs:104  Signature check compares strings with… r14│
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
+│                                                                               │   I F135 docs/export.md:178  The new --format flag bypasses the existing… r14│
+│                                                                               │   I F136 src/export/json.rs:215  Retry loop can write duplicate rows aft… r14│
+│                                                                               │                                                                              │
 │                                                                               │ LATER 2                                                                      │
-│                                                                               │   m L1  src/export/mod.rs:123  Consider a builder for export options         │
-│                                                                               │   m L2  src/cli/export.rs:146  Split the module once the PR lands            │
+│                                                                               │   I L1   src/cli/export.rs:38  Consider a builder for the options            │
+│                                                                               │   m L2   src/export/writer.rs:91  Split the module once the PR lands         │
 │                                                                               │                                                                              │
 │                                                                               │ FIXED 2                                                                      │
-│                                                                               │   C F9  src/export/csv.rs:183  Progress callback runs on the writer thre… r11│
-│                                                                               │   I F8  src/export/stream.rs:166  Temporary file is not removed on the e… r12│
+│                                                                               │   C F122 src/export/csv.rs:97  Exporter holds the whole dataset in memor… r12│
+│                                                                               │   I F123 src/export/mod.rs:134  Missing header returns 500 instead of 401 r12│
 │                                                                               │                                                                              │
 │                                                                               │ DECLINED 1                                                                   │
-│                                                                               │   m F10 src/export/mod.rs:200  Docs describe a `--stream` flag that the C… r9│
-│                                                                               │                                                                              │
-│                                                                               │                                                                              │
-│                                                                               │                                                                              │
+│                                                                               │   I F124 src/cli/export.rs:171  Cache key ignores the tenant region r12      │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │

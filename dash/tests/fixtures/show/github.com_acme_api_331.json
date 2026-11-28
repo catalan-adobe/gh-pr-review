@@ -4,123 +4,302 @@
   "description": "Add rate-limit headers to the public API.\n\nSee the linked issue for context.",
   "rounds": [
     {
+      "schema": 1,
+      "source": "model",
+      "pr": {
+        "host": "github.com",
+        "owner": "acme",
+        "repo": "api",
+        "number": 331
+      },
       "round": 1,
-      "source": "model",
       "mode": "full",
+      "mode_reason": "no previous round",
       "reviewer": "mira-dev",
+      "model": "provider/model-b",
       "posted_at": "2026-11-13T21:12:00Z",
-      "head_sha": "e2dbdfcbbf6f6921fa056d56f6d92f6fe6fc32b3",
-      "commits_since": 0,
+      "base_sha": "0cff066362f188239878ec637c40639ec1dee5eb",
+      "head_sha": "e2dbdfc39ed2aaed2a3fe4496662a98bc84a3287",
+      "previous_head_sha": null,
       "approach": "sound",
       "ready": "no",
-      "decision": "request-changes",
-      "critical": 0,
-      "important": 4,
-      "minor": 2,
-      "blocking": 4,
-      "findings": [],
-      "later": [],
-      "body": "### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\nNone.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:50]** Rate-limit window resets on every deploy. Worth fixing before merge.\n- **[src/cache/tenant.ts:63]** Error body leaks the internal tenant id. Worth fixing before merge.\n- **[test/webhooks.test.ts:76]** Cursor is not URL-safe when it contains `+`. Worth fixing before merge.\n- **[src/routes/webhooks.ts:89]** Test fixture uses a real-looking secret. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:53]** Test fixture uses a real-looking secret. Optional.\n- **[src/middleware/rate_limit.ts:66]** Signature check compares strings with `==`, not in constant time. Optional.\n\n**Ready to merge?** No\n\n"
-    },
-    {
-      "round": 2,
-      "source": "model",
-      "mode": "incremental",
-      "reviewer": "mira-dev",
-      "posted_at": "2026-11-18T01:12:00Z",
-      "head_sha": "f6fc7faa2fa84e0fac1d13a6dd5eea8a2b15c561",
-      "commits_since": 2,
-      "approach": "sound",
-      "ready": "no",
-      "decision": "request-changes",
-      "critical": 2,
-      "important": 6,
-      "minor": 1,
-      "blocking": 8,
+      "ready_overridden": false,
+      "decision": "comment",
+      "preview": false,
+      "code_review": true,
       "findings": [
         {
           "id": "F1",
           "severity": "important",
-          "status": "open",
+          "status": "new",
           "first_round": 1,
           "in_delta": false,
-          "file": "src/middleware/rate_limit.ts",
-          "line": 47,
-          "title": "Missing signature header returns 500 instead of 401"
+          "file": "src/routes/webhooks.ts",
+          "line": 20,
+          "title": "Two code paths build the column header list differently"
         },
+        {
+          "id": "F2",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/db/audit_repo.ts",
+          "line": 57,
+          "title": "The new --format flag bypasses the existing validation"
+        },
+        {
+          "id": "F3",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/cache/tenant.ts",
+          "line": 94,
+          "title": "Retry loop can write duplicate rows after a timeout"
+        },
+        {
+          "id": "F4",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "test/webhooks.test.ts",
+          "line": 131,
+          "title": "Writer trait leaks a buffer size that callers must not depend on"
+        },
+        {
+          "id": "F5",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/middleware/auth.ts",
+          "line": 168,
+          "title": "Round-trip test only covers ASCII names"
+        },
+        {
+          "id": "F6",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/routes/audit.ts",
+          "line": 205,
+          "title": "Docs describe a flag that the CLI does not accept"
+        }
+      ],
+      "later": [],
+      "last_ids": {
+        "F": 6,
+        "L": 0
+      },
+      "counts": {
+        "open_blocking": 4,
+        "critical": 0,
+        "important": 4,
+        "minor": 2,
+        "new": 6,
+        "fixed": 0,
+        "declined": 0,
+        "regressed": 0,
+        "later": 0,
+        "unverified": 0
+      },
+      "loop": {
+        "label": "early",
+        "flags": [],
+        "decision": "run"
+      },
+      "forced": false,
+      "review_id": 6071844270,
+      "commits_since": 0,
+      "body": "### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n- **`src/routes/webhooks.ts:20`** — Two code paths build the column header list differently.\n- **`src/db/audit_repo.ts:57`** — The new --format flag bypasses the existing validation.\n- **`src/cache/tenant.ts:94`** — Retry loop can write duplicate rows after a timeout.\n- **`test/webhooks.test.ts:131`** — Writer trait leaks a buffer size that callers must not depend on.\n\n#### 💡 Minor (Nice to Have)\n\n- **`src/middleware/auth.ts:168`** — Round-trip test only covers ASCII names.\n- **`src/routes/audit.ts:205`** — Docs describe a flag that the CLI does not accept.\n\n### Assessment\n\n**Ready to merge?** No\n\n---\n*Review generated by gh pr-review · model: provider/model-b*"
+    },
+    {
+      "schema": 1,
+      "source": "model",
+      "pr": {
+        "host": "github.com",
+        "owner": "acme",
+        "repo": "api",
+        "number": 331
+      },
+      "round": 2,
+      "mode": "incremental",
+      "mode_reason": "previous head is an ancestor of the head",
+      "reviewer": "mira-dev",
+      "model": "provider/model-b",
+      "posted_at": "2026-11-18T01:12:00Z",
+      "base_sha": "0cff066362f188239878ec637c40639ec1dee5eb",
+      "head_sha": "f6fc7fabc5e7c5b76c0f9651c7c61486b60c4585",
+      "previous_head_sha": "e2dbdfc39ed2aaed2a3fe4496662a98bc84a3287",
+      "approach": "sound",
+      "ready": "no",
+      "ready_overridden": false,
+      "decision": "comment",
+      "preview": false,
+      "code_review": true,
+      "findings": [
         {
           "id": "F2",
           "severity": "important",
           "status": "open",
           "first_round": 1,
           "in_delta": false,
-          "file": "src/routes/audit.ts",
-          "line": 64,
-          "title": "Timestamp tolerance is not enforced, so old payloads replay"
+          "file": "src/db/audit_repo.ts",
+          "line": 57,
+          "title": "The new --format flag bypasses the existing validation"
         },
         {
           "id": "F3",
-          "severity": "critical",
-          "status": "new",
-          "first_round": 2,
-          "in_delta": true,
-          "file": "src/db/audit_repo.ts",
-          "line": 81,
-          "title": "Header name casing differs from the documented one"
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/cache/tenant.ts",
+          "line": 94,
+          "title": "Retry loop can write duplicate rows after a timeout"
         },
         {
           "id": "F4",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "test/webhooks.test.ts",
+          "line": 131,
+          "title": "Writer trait leaks a buffer size that callers must not depend on"
+        },
+        {
+          "id": "F6",
+          "severity": "minor",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/routes/audit.ts",
+          "line": 205,
+          "title": "Docs describe a flag that the CLI does not accept"
+        },
+        {
+          "id": "F7",
           "severity": "critical",
           "status": "new",
           "first_round": 2,
           "in_delta": true,
-          "file": "src/cache/tenant.ts",
-          "line": 98,
-          "title": "Rate-limit window resets on every deploy"
+          "file": "src/lib/pagination.ts",
+          "line": 242,
+          "title": "Exporter holds the whole dataset in memory before writing"
         },
         {
-          "id": "F5",
-          "severity": "important",
+          "id": "F8",
+          "severity": "critical",
           "status": "new",
           "first_round": 2,
-          "in_delta": true,
-          "file": "test/webhooks.test.ts",
-          "line": 115,
-          "title": "Error body leaks the internal tenant id"
+          "in_delta": false,
+          "file": "src/config.ts",
+          "line": 279,
+          "title": "Error from the writer is swallowed and the run reports success"
         },
         {
-          "id": "F6",
+          "id": "F9",
           "severity": "important",
           "status": "new",
           "first_round": 2,
           "in_delta": true,
           "file": "src/routes/webhooks.ts",
-          "line": 132,
-          "title": "Cursor is not URL-safe when it contains `+`"
+          "line": 316,
+          "title": "Progress callback runs on the writer thread and can block it"
         },
         {
-          "id": "F7",
+          "id": "F10",
+          "severity": "important",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": false,
+          "file": "src/db/audit_repo.ts",
+          "line": 353,
+          "title": "Cursor is not URL-safe when it contains +"
+        },
+        {
+          "id": "F11",
+          "severity": "important",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/cache/tenant.ts",
+          "line": 390,
+          "title": "Missing header returns 500 instead of 401"
+        },
+        {
+          "id": "F1",
           "severity": "important",
           "status": "fixed",
           "first_round": 1,
           "in_delta": false,
-          "file": "src/middleware/rate_limit.ts",
-          "line": 149,
-          "title": "Test fixture uses a real-looking secret"
+          "file": "src/routes/webhooks.ts",
+          "line": 20,
+          "title": "Two code paths build the column header list differently"
         },
         {
-          "id": "F8",
-          "severity": "important",
+          "id": "F5",
+          "severity": "minor",
           "status": "fixed",
           "first_round": 1,
           "in_delta": false,
-          "file": "src/routes/audit.ts",
-          "line": 166,
-          "title": "Signature check compares strings with `==`, not in constant time"
+          "file": "src/middleware/auth.ts",
+          "line": 168,
+          "title": "Round-trip test only covers ASCII names"
         }
       ],
       "later": [],
-      "body": "### Round 2 · since round 1\n3 fixed · 6 still open · 2 new · open blocking: 8\n\n### Approach\n\nThe change follows the existing extension points. Nothing to settle before the code review.\n\n**Approach:** Sound\n\n### Strengths\n\n- **[src/routes/webhooks.ts:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **[src/routes/webhooks.ts:54]** Timestamp tolerance is not enforced, so old payloads replay. This breaks callers that rely on the old behaviour.\n- **[src/middleware/rate_limit.ts:67]** Header name casing differs from the documented one. This breaks callers that rely on the old behaviour.\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/db/audit_repo.ts:57]** Error body leaks the internal tenant id. Worth fixing before merge.\n- **[src/cache/tenant.ts:70]** Cursor is not URL-safe when it contains `+`. Worth fixing before merge.\n- **[test/webhooks.test.ts:83]** Test fixture uses a real-looking secret. Worth fixing before merge.\n- **[src/routes/webhooks.ts:96]** Signature check compares strings with `==`, not in constant time. Worth fixing before merge.\n- **[src/middleware/rate_limit.ts:109]** Missing signature header returns 500 instead of 401. Worth fixing before merge.\n- **[src/routes/audit.ts:122]** Timestamp tolerance is not enforced, so old payloads replay. Worth fixing before merge.\n\n#### Minor\n\n- **[src/routes/webhooks.ts:60]** Signature check compares strings with `==`, not in constant time. Optional.\n\n**Ready to merge?** No\n\n"
+      "last_ids": {
+        "F": 11,
+        "L": 0
+      },
+      "counts": {
+        "open_blocking": 8,
+        "critical": 2,
+        "important": 6,
+        "minor": 1,
+        "new": 5,
+        "fixed": 2,
+        "declined": 0,
+        "regressed": 0,
+        "later": 0,
+        "unverified": 0
+      },
+      "loop": {
+        "label": "early",
+        "flags": [],
+        "decision": "run"
+      },
+      "forced": false,
+      "review_id": 6460308827,
+      "commits_since": 2,
+      "body": "### Round 2 · since round 1\n2 fixed · 4 still open · 5 new (3 in the new commits) · open blocking: 8 (was 4) · loop: early\n\nApproach unchanged: Sound\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **`src/lib/pagination.ts:242`** — Exporter holds the whole dataset in memory before writing.\n- **`src/config.ts:279`** — Error from the writer is swallowed and the run reports success.\n\n#### ⚠️ Important (Should Fix)\n\n- **F2 · `src/db/audit_repo.ts:57`** — The new --format flag bypasses the existing validation.\n- **F3 · `src/cache/tenant.ts:94`** — Retry loop can write duplicate rows after a timeout.\n- **F4 · `test/webhooks.test.ts:131`** — Writer trait leaks a buffer size that callers must not depend on.\n- **`src/routes/webhooks.ts:316`** — Progress callback runs on the writer thread and can block it.\n- **`src/db/audit_repo.ts:353`** — Cursor is not URL-safe when it contains +.\n- **`src/cache/tenant.ts:390`** — Missing header returns 500 instead of 401.\n\n#### 💡 Minor (Nice to Have)\n\n- **F6 · `src/routes/audit.ts:205`** — Docs describe a flag that the CLI does not accept.\n\n<details><summary>Fixed since the last round (2)</summary>\n\n- **F1** — Fixed in the new commits.\n- **F5** — Fixed in the new commits.\n\n</details>\n\n### Assessment\n\n**Ready to merge?** No\n\n---\n*Review generated by gh pr-review · model: provider/model-b*"
+    }
+  ],
+  "decision": {
+    "next_round": 3,
+    "labels": [
+      "early",
+      "early"
+    ],
+    "label": "early",
+    "flags": [],
+    "series": [
+      4,
+      8
+    ],
+    "decision": "run",
+    "reason": "early in round 2",
+    "suggestion": null
+  },
+  "ignored": [
+    {
+      "login": "drive-by-dev",
+      "association": "CONTRIBUTOR"
     }
   ],
   "threads": [

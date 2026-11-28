@@ -4,131 +4,372 @@
   "description": "Restart of #813. Lands the `StreamWriter` trait and the CSV writer only; retries stay in the job runner.\n\nFollow-ups: JSON writer, progress reporting.",
   "rounds": [
     {
+      "schema": 1,
+      "source": "model",
+      "pr": {
+        "host": "github.com",
+        "owner": "acme",
+        "repo": "widgets",
+        "number": 823
+      },
       "round": 1,
-      "source": "model",
       "mode": "full",
+      "mode_reason": "no previous round",
       "reviewer": "mira-dev",
+      "model": "provider/model-a",
       "posted_at": "2026-11-25T07:12:00Z",
-      "head_sha": "e0f8e05c7342dd715acf613eaec96f8ecdbb3409",
-      "commits_since": 0,
+      "base_sha": "fe61fb078da8ea0e358c9668f30afeeebdc2eba4",
+      "head_sha": "e0f8e05606d8e428bf116605e68fb03cccc9638b",
+      "previous_head_sha": null,
       "approach": "questionable",
       "ready": "no",
-      "decision": "request-changes",
-      "critical": 2,
-      "important": 7,
-      "minor": 1,
-      "blocking": 9,
-      "findings": [],
-      "later": [],
-      "body": "### Approach\n\nThe change works, but it puts two concerns in one place that the repo keeps apart.\nSee the questions in round 1; they are still open.\n\n**Approach:** Questionable\n\n### Strengths\n\n- **[src/export/writer.rs:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **[src/export/writer.rs:47]** Exporter holds the whole dataset in memory before writing. This breaks callers that rely on the old behaviour.\n- **[src/export/stream.rs:60]** Error from the CSV writer is swallowed and the export reports success. This breaks callers that rely on the old behaviour.\n\n```rust\n// suggested shape\nfn flush(&mut self) -> io::Result<()> {\n    self.inner.flush()\n}\n```\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/export/mod.rs:50]** The new `--format` flag bypasses the existing validation. Worth fixing before merge.\n- **[src/cli/export.rs:63]** Retry loop can write duplicate rows after a timeout. Worth fixing before merge.\n- **[tests/export_roundtrip.rs:76]** Writer trait leaks a buffer size that callers must not depend on. Worth fixing before merge.\n- **[docs/export.md:89]** Round-trip test only covers ASCII column names. Worth fixing before merge.\n- **[src/export/writer.rs:102]** Temporary file is not removed on the error path. Worth fixing before merge.\n- **[src/export/stream.rs:115]** Progress callback runs on the writer thread and can block it. Worth fixing before merge.\n- **[src/export/csv.rs:128]** Docs describe a `--stream` flag that the CLI does not accept. Worth fixing before merge.\n\n#### Minor\n\n- **[docs/export.md:53]** Round-trip test only covers ASCII column names. Optional.\n\n**Ready to merge?** No\n\n"
-    },
-    {
-      "round": 2,
-      "source": "model",
-      "mode": "incremental",
-      "reviewer": "mira-dev",
-      "posted_at": "2026-11-25T13:12:00Z",
-      "head_sha": "f42f63e07b909a073c3c1b32d15e8a29ae6dbfc5",
-      "commits_since": 2,
-      "approach": "questionable",
-      "ready": "no",
-      "decision": "request-changes",
-      "critical": 1,
-      "important": 6,
-      "minor": 3,
-      "blocking": 7,
+      "ready_overridden": false,
+      "decision": "comment",
+      "preview": false,
+      "code_review": true,
       "findings": [
         {
           "id": "F1",
           "severity": "critical",
-          "status": "open",
+          "status": "new",
           "first_round": 1,
           "in_delta": false,
           "file": "src/export/stream.rs",
-          "line": 47,
+          "line": 20,
           "title": "Exporter holds the whole dataset in memory before writing"
         },
         {
           "id": "F2",
-          "severity": "important",
-          "status": "open",
+          "severity": "critical",
+          "status": "new",
           "first_round": 1,
           "in_delta": false,
           "file": "src/export/csv.rs",
-          "line": 64,
-          "title": "Error from the CSV writer is swallowed and the export reports success"
+          "line": 57,
+          "title": "Error from the writer is swallowed and the run reports success"
         },
         {
           "id": "F3",
           "severity": "important",
           "status": "new",
-          "first_round": 2,
-          "in_delta": true,
+          "first_round": 1,
+          "in_delta": false,
           "file": "src/export/mod.rs",
-          "line": 81,
+          "line": 94,
           "title": "Two code paths build the column header list differently"
         },
         {
           "id": "F4",
           "severity": "important",
           "status": "new",
-          "first_round": 2,
-          "in_delta": true,
+          "first_round": 1,
+          "in_delta": false,
           "file": "src/cli/export.rs",
-          "line": 98,
-          "title": "The new `--format` flag bypasses the existing validation"
+          "line": 131,
+          "title": "The new --format flag bypasses the existing validation"
         },
         {
           "id": "F5",
           "severity": "important",
           "status": "new",
-          "first_round": 2,
-          "in_delta": true,
-          "file": "tests/export_roundtrip.rs",
-          "line": 115,
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/writer.rs",
+          "line": 168,
           "title": "Retry loop can write duplicate rows after a timeout"
         },
         {
           "id": "F6",
           "severity": "important",
           "status": "new",
-          "first_round": 2,
-          "in_delta": true,
-          "file": "docs/export.md",
-          "line": 132,
+          "first_round": 1,
+          "in_delta": false,
+          "file": "tests/export_roundtrip.rs",
+          "line": 205,
           "title": "Writer trait leaks a buffer size that callers must not depend on"
         },
         {
           "id": "F7",
           "severity": "important",
-          "status": "fixed",
+          "status": "new",
           "first_round": 1,
           "in_delta": false,
-          "file": "src/export/writer.rs",
-          "line": 149,
-          "title": "Round-trip test only covers ASCII column names"
+          "file": "docs/export.md",
+          "line": 242,
+          "title": "Progress callback runs on the writer thread and can block it"
         },
         {
           "id": "F8",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/json.rs",
+          "line": 279,
+          "title": "Cursor is not URL-safe when it contains +"
+        },
+        {
+          "id": "F9",
+          "severity": "important",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/stream.rs",
+          "line": 316,
+          "title": "Missing header returns 500 instead of 401"
+        },
+        {
+          "id": "F10",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/csv.rs",
+          "line": 353,
+          "title": "Round-trip test only covers ASCII names"
+        }
+      ],
+      "later": [],
+      "last_ids": {
+        "F": 10,
+        "L": 0
+      },
+      "counts": {
+        "open_blocking": 9,
+        "critical": 2,
+        "important": 7,
+        "minor": 1,
+        "new": 10,
+        "fixed": 0,
+        "declined": 0,
+        "regressed": 0,
+        "later": 0,
+        "unverified": 0
+      },
+      "loop": {
+        "label": "early",
+        "flags": [
+          "too-big"
+        ],
+        "decision": "run"
+      },
+      "forced": false,
+      "review_id": 6717792578,
+      "commits_since": 0,
+      "body": "### Approach\n\nThe change works, but it puts two concerns in one place that the repo keeps apart. See the questions in round 1; they are still open.\n\n**Approach:** Questionable\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **`src/export/stream.rs:20`** — Exporter holds the whole dataset in memory before writing.\n- **`src/export/csv.rs:57`** — Error from the writer is swallowed and the run reports success.\n\n#### ⚠️ Important (Should Fix)\n\n- **`src/export/mod.rs:94`** — Two code paths build the column header list differently.\n- **`src/cli/export.rs:131`** — The new --format flag bypasses the existing validation.\n- **`src/export/writer.rs:168`** — Retry loop can write duplicate rows after a timeout.\n- **`tests/export_roundtrip.rs:205`** — Writer trait leaks a buffer size that callers must not depend on.\n- **`docs/export.md:242`** — Progress callback runs on the writer thread and can block it.\n- **`src/export/json.rs:279`** — Cursor is not URL-safe when it contains +.\n- **`src/export/stream.rs:316`** — Missing header returns 500 instead of 401.\n\n#### 💡 Minor (Nice to Have)\n\n- **`src/export/csv.rs:353`** — Round-trip test only covers ASCII names.\n\n### Assessment\n\n**Ready to merge?** No\n\n---\n*Review generated by gh pr-review · model: provider/model-a*"
+    },
+    {
+      "schema": 1,
+      "source": "model",
+      "pr": {
+        "host": "github.com",
+        "owner": "acme",
+        "repo": "widgets",
+        "number": 823
+      },
+      "round": 2,
+      "mode": "rebased",
+      "mode_reason": "previous head is not an ancestor of the head (rebase or force-push)",
+      "reviewer": "mira-dev",
+      "model": "provider/model-a",
+      "posted_at": "2026-11-25T13:12:00Z",
+      "base_sha": "fe61fb078da8ea0e358c9668f30afeeebdc2eba4",
+      "head_sha": "f42f63e82e1459e5c0de68ae8b6f4882dcb1c67a",
+      "previous_head_sha": "e0f8e05606d8e428bf116605e68fb03cccc9638b",
+      "approach": "questionable",
+      "ready": "no",
+      "ready_overridden": false,
+      "decision": "comment",
+      "preview": false,
+      "code_review": true,
+      "findings": [
+        {
+          "id": "F4",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/cli/export.rs",
+          "line": 131,
+          "title": "The new --format flag bypasses the existing validation"
+        },
+        {
+          "id": "F5",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/writer.rs",
+          "line": 168,
+          "title": "Retry loop can write duplicate rows after a timeout"
+        },
+        {
+          "id": "F6",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "tests/export_roundtrip.rs",
+          "line": 205,
+          "title": "Writer trait leaks a buffer size that callers must not depend on"
+        },
+        {
+          "id": "F7",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "docs/export.md",
+          "line": 242,
+          "title": "Progress callback runs on the writer thread and can block it"
+        },
+        {
+          "id": "F8",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/json.rs",
+          "line": 279,
+          "title": "Cursor is not URL-safe when it contains +"
+        },
+        {
+          "id": "F9",
+          "severity": "important",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/stream.rs",
+          "line": 316,
+          "title": "Missing header returns 500 instead of 401"
+        },
+        {
+          "id": "F10",
+          "severity": "minor",
+          "status": "open",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/csv.rs",
+          "line": 353,
+          "title": "Round-trip test only covers ASCII names"
+        },
+        {
+          "id": "F11",
+          "severity": "critical",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/export/mod.rs",
+          "line": 390,
+          "title": "Signature check compares strings with ==, not in constant time"
+        },
+        {
+          "id": "F12",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": true,
+          "file": "src/cli/export.rs",
+          "line": 27,
+          "title": "Docs describe a flag that the CLI does not accept"
+        },
+        {
+          "id": "F13",
+          "severity": "minor",
+          "status": "new",
+          "first_round": 2,
+          "in_delta": false,
+          "file": "src/export/writer.rs",
+          "line": 64,
+          "title": "Unused generic parameter on the job type"
+        },
+        {
+          "id": "F1",
           "severity": "critical",
           "status": "fixed",
           "first_round": 1,
           "in_delta": false,
           "file": "src/export/stream.rs",
-          "line": 166,
-          "title": "Temporary file is not removed on the error path"
+          "line": 20,
+          "title": "Exporter holds the whole dataset in memory before writing"
+        },
+        {
+          "id": "F2",
+          "severity": "critical",
+          "status": "fixed",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/csv.rs",
+          "line": 57,
+          "title": "Error from the writer is swallowed and the run reports success"
+        },
+        {
+          "id": "F3",
+          "severity": "important",
+          "status": "fixed",
+          "first_round": 1,
+          "in_delta": false,
+          "file": "src/export/mod.rs",
+          "line": 94,
+          "title": "Two code paths build the column header list differently"
         }
       ],
       "later": [
         {
           "id": "L1",
-          "file": "src/export/mod.rs",
-          "line": 123,
-          "title": "Consider a builder for export options"
+          "severity": "important",
+          "file": "src/export/stream.rs",
+          "line": 119,
+          "title": "Consider a builder for the options"
         }
       ],
-      "body": "### Round 2 · since round 1\n3 fixed · 5 still open · 2 new · open blocking: 7\n\n### Approach\n\nThe change works, but it puts two concerns in one place that the repo keeps apart.\nSee the questions in round 1; they are still open.\n\n**Approach:** Questionable\n\n### Strengths\n\n- **[src/export/writer.rs:12]** Clear separation between setup and the hot path.\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **[src/export/writer.rs:54]** Error from the CSV writer is swallowed and the export reports success. This breaks callers that rely on the old behaviour.\n\n```rust\n// suggested shape\nfn flush(&mut self) -> io::Result<()> {\n    self.inner.flush()\n}\n```\n\n#### ⚠️ Important (Should Fix)\n\n- **[src/export/mod.rs:57]** Retry loop can write duplicate rows after a timeout. Worth fixing before merge.\n- **[src/cli/export.rs:70]** Writer trait leaks a buffer size that callers must not depend on. Worth fixing before merge.\n- **[tests/export_roundtrip.rs:83]** Round-trip test only covers ASCII column names. Worth fixing before merge.\n- **[docs/export.md:96]** Temporary file is not removed on the error path. Worth fixing before merge.\n- **[src/export/writer.rs:109]** Progress callback runs on the writer thread and can block it. Worth fixing before merge.\n- **[src/export/stream.rs:122]** Docs describe a `--stream` flag that the CLI does not accept. Worth fixing before merge.\n\n#### Minor\n\n- **[docs/export.md:60]** Temporary file is not removed on the error path. Optional.\n- **[src/export/writer.rs:73]** Progress callback runs on the writer thread and can block it. Optional.\n- **[src/export/stream.rs:86]** Docs describe a `--stream` flag that the CLI does not accept. Optional.\n\n**Ready to merge?** No\n\n"
+      "last_ids": {
+        "F": 13,
+        "L": 1
+      },
+      "counts": {
+        "open_blocking": 7,
+        "critical": 1,
+        "important": 6,
+        "minor": 3,
+        "new": 3,
+        "fixed": 3,
+        "declined": 0,
+        "regressed": 0,
+        "later": 1,
+        "unverified": 0
+      },
+      "loop": {
+        "label": "early",
+        "flags": [
+          "too-big"
+        ],
+        "decision": "run"
+      },
+      "forced": false,
+      "review_id": 6395801502,
+      "commits_since": 2,
+      "body": "### Round 2 · since round 1\n3 fixed · 7 still open · 3 new (2 in the new commits) · 1 for later · open blocking: 7 (was 9) · loop: early\n\nApproach unchanged: Questionable\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n- **`src/export/mod.rs:390`** — Signature check compares strings with ==, not in constant time.\n\n#### ⚠️ Important (Should Fix)\n\n- **F4 · `src/cli/export.rs:131`** — The new --format flag bypasses the existing validation.\n- **F5 · `src/export/writer.rs:168`** — Retry loop can write duplicate rows after a timeout.\n- **F6 · `tests/export_roundtrip.rs:205`** — Writer trait leaks a buffer size that callers must not depend on.\n- **F7 · `docs/export.md:242`** — Progress callback runs on the writer thread and can block it.\n- **F8 · `src/export/json.rs:279`** — Cursor is not URL-safe when it contains +.\n- **F9 · `src/export/stream.rs:316`** — Missing header returns 500 instead of 401.\n\n#### 💡 Minor (Nice to Have)\n\n- **F10 · `src/export/csv.rs:353`** — Round-trip test only covers ASCII names.\n- **`src/cli/export.rs:27`** — Docs describe a flag that the CLI does not accept.\n- **`src/export/writer.rs:64`** — Unused generic parameter on the job type.\n\n<details><summary>Fixed since the last round (3)</summary>\n\n- **F1** — Fixed in the new commits.\n- **F2** — Fixed in the new commits.\n- **F3** — Fixed in the new commits.\n\n</details>\n\n<details>\n<summary>Later (1)</summary>\n\n- **`src/export/stream.rs:119`** — Consider a builder for the options.\n\n</details>\n\n### Assessment\n\n**Ready to merge?** No\n\n---\n*Review generated by gh pr-review · model: provider/model-a*"
     }
   ],
+  "decision": {
+    "next_round": 3,
+    "labels": [
+      "early",
+      "early"
+    ],
+    "label": "early",
+    "flags": [
+      "too-big"
+    ],
+    "series": [
+      9,
+      7
+    ],
+    "decision": "run",
+    "reason": "early in round 2",
+    "suggestion": null
+  },
+  "ignored": [],
   "threads": []
 }

@@ -10,40 +10,40 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
 │  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │ ### Round 14 · since round 13                                                │
-│  WAITING ON AUTHOR 3                                                          │                                                                              │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ 3 fixed · 8 still open · 2 new · open blocking: 10                           │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │                                                                              │
-│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │ ### Approach                                                                 │
-│  READY TO MERGE 1                                                             │                                                                              │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ The change works, but it puts two concerns in one place that the repo keeps  │
-│  OTHERS 5                                                                     │ apart. See the questions in round 1; they are still open.                    │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │ Review    incremental (previous head is an ancestor of the head) · source    │
+│  WAITING ON AUTHOR 3                                                          │           model · by mira-dev                                                │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Counts    blocking 10 · 3 critical · 7 important · 2 minor · 5 new · 2 fixed │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │           · 1 declined · 2 for later · 1 not re-checked                      │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ Loop      ● Churning · ⚑ approach-stuck, too-big · check before it: stop ·   │
+│  READY TO MERGE 1                                                             │           forced past the stop (--force-round)                               │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │                                                                              │
+│  OTHERS 5                                                                     │ ### Round 14 · since round 12                                                │
 │  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ Approach: Questionable                                                       │
-│  ◇ New        docs#142                    Document the new export API         │                                                                              │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │ ### Strengths                                                                │
-│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │                                                                              │
-│                                                                               │ - [src/export/writer.rs:12] Clear separation between setup and the hot path. │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
+│  ◇ New        docs#142                    Document the new export API         │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │                                                                              │
+│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │ Approach unchanged: Questionable                                             │
 │                                                                               │                                                                              │
 │                                                                               │ ### Issues                                                                   │
 │                                                                               │                                                                              │
 │                                                                               │ #### 🚨 Critical (Must Fix Before Merge)                                     │
 │                                                                               │                                                                              │
-│                                                                               │ - [src/export/writer.rs:138] Error from the CSV writer is swallowed and the  │
-│                                                                               │ export reports success. This breaks callers that rely on the old behaviour.  │
-│                                                                               │ - [src/export/stream.rs:151] Two code paths build the column header list     │
-│                                                                               │ differently. This breaks callers that rely on the old behaviour.             │
-│                                                                               │ - [src/export/csv.rs:164] The new --format flag bypasses the existing        │
-│                                                                               │ validation. This breaks callers that rely on the old behaviour.              │
-│                                                                               │                                                                              │
-│                                                                               │ ```rust                                                                      │
-│                                                                               │ // suggested shape                                                           │
-│                                                                               │ fn flush(&mut self) -> io::Result<()> {                                      │
-│                                                                               │     self.inner.flush()                                                       │
-│                                                                               │ }                                                                            │
-│                                                                               │ ```                                                                          │
+│                                                                               │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
+│                                                                               │ reports success.                                                             │
+│                                                                               │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
+│                                                                               │ constant time.                                                               │
+│                                                                               │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
+│                                                                               │ path.                                                                        │
 │                                                                               │                                                                              │
 │                                                                               │ #### ⚠ Important (Should Fix)                                                │
+│                                                                               │                                                                              │
+│                                                                               │ - F126 · tests/export_roundtrip.rs:245 — Config default differs between the  │
+│                                                                               │ CLI and the docs.                                                            │
+│                                                                               │ - F127 · docs/export.md:282 — Error message names the wrong option.          │
+│                                                                               │ - F128 · src/export/json.rs:319 — The dry-run path still opens a connection. │
+│                                                                               │ - F129 · src/export/stream.rs:356 — Two code paths build the column header   │
+│                                                                               │ list differently.                                                            │
+│                                                                               │ - docs/export.md:178 — The new --format flag bypasses the existing           │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
 │ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -14,7 +14,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  WAITING ON AUTHOR 3                                                          │   src/middleware/rate_limit.ts:152  mira-work                                │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │     Use the shared clock here, not `Date.now()`.                             │
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
-│  ◐ Early      cli#88       1 █            Add a --dry-run flag to the deploy… │     The header should be `RateLimit-Remaining`.                              │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │     The header should be `RateLimit-Remaining`.                              │
 │  READY TO MERGE 1                                                             │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
 │  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │     What happens when the store is down?                                     │
 │  OTHERS 5                                                                     │                                                                              │
