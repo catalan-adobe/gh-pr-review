@@ -437,7 +437,7 @@ check "relative paths: round 2 reuses the worktree" "$rc $WORKTREE_DIR $(cat "$t
 check "relative paths: round 2, my clone's config is unchanged" "$(cksum <"$relc/.git/config")" "$rel_config"
 # A worktree made with relative links (registered, its gitdir backlink relative to the clone's worktrees/<id>) is the
 # PR's when it is the saved one. git 2.48 and later only.
-if [[ $(git worktree add -h 2>&1 || true) == *relative-paths* ]]; then
+if [[ $(git -C "$relc" worktree add -h 2>&1 || true) == *relative-paths* ]]; then
 	relw="$t/rel/r.reviews/h/o/r/mine/8"
 	mkdir -p "$(dirname "$relw")"
 	git -C "$relc" worktree add -q --relative-paths --detach "$relw" "$head1"
