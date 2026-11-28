@@ -13,8 +13,12 @@ fail=0
 
 t=$(mktemp -d)
 t=$(cd "$t" && pwd -P)
-export HOME="$t/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a \
-	GIT_COMMITTER_EMAIL=a@x
+# The test repos use this test's git config only: no signing, hooks or other settings of mine, from files or the
+# environment.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+export HOME="$t/home" XDG_CONFIG_HOME="$t/home/.config" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$t/home/.gitconfig"
+export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
 mkdir -p "$HOME"
 real=$(command -v git)
 
