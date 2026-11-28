@@ -263,11 +263,13 @@ lines or 25 files), the flag #8 and #9 carried through 7 and 4 rounds. They ship
 |---|---|---|
 | 3a: one state folder per PR, with a lock | 1 | `main` |
 | 3b: a read-only reviewer | 4 | `main` |
-| 3c: local clones, review worktrees and private refs | 2, 3 | 3a |
+| 3c: local clones, review worktrees and private refs | 2, 3 | 3a and 3b |
 | 3d: `gh pr-review gc`, docs and a real run | 5, 6 | 3c |
 
 3a and 3b are independent. 3b guards today's throwaway clone (`tripwire_snapshot <repo> <repo>`); 3c passes the clone
-and the review worktree.
+and the review worktree. 3c needs both: a review worktree shares refs, objects, stash and config with the user's clone,
+so it is not the default until both pi passes run with the read-only git and the tripwire (3b) and the state folder and
+lock (3a) are in.
 
 **Task 1 (3a).**
 - Today the run folder is `$(pwd)/pr-review-sessions/pr-review-XXXXX`, under whatever folder the command runs from.
