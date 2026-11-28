@@ -2,12 +2,15 @@
 # Runs the whole gh-pr-review script with stub git, gh and pi, and checks the orchestration:
 # how many model calls run, what the code review gets, and what is posted.
 # Conditions are single-quoted on purpose: expect() evals them after each run sets rc, calls, body and flag.
-# GH_PR_REVIEW_TEST_BASH: the bash that runs the extension (default: bash from PATH), e.g.
-# GH_PR_REVIEW_TEST_BASH=/bin/bash bash tests/flow.sh runs it under macOS bash 3.2.
+# GH_PR_REVIEW_TEST_BASH: the bash that runs the extension (default: bash from PATH): a command name, or a path,
+# relative to the folder the tests start in, e.g. GH_PR_REVIEW_TEST_BASH=/bin/bash bash tests/flow.sh runs it under
+# macOS bash 3.2.
 # shellcheck disable=SC2016,SC2034,SC2329 # SC2329: helpers such as no_session run inside expect's eval
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 ext_bash=${GH_PR_REVIEW_TEST_BASH:-bash}
+# A relative path is the launch folder's: each run changes folder before it starts the extension.
+[[ "$ext_bash" != */* || "$ext_bash" == /* ]] || ext_bash="$PWD/$ext_bash"
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
 trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
