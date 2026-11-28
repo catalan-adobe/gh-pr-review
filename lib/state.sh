@@ -7,6 +7,16 @@ state_root() {
 	echo "${GH_PR_REVIEW_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-pr-review}"
 }
 
+# Makes a relative $GH_PR_REVIEW_STATE absolute, against the current folder. Called once at launch, before any path
+# is derived from it: a run changes folder (into its checkout), and every path must keep meaning the same folder.
+state_root_pin() {
+	local p="${GH_PR_REVIEW_STATE:-}"
+	[[ -n "$p" && "$p" != /* ]] || return 0
+	while [[ "$p" == ./* ]]; do p=${p#./}; done
+	[[ "$p" != . ]] || p=
+	GH_PR_REVIEW_STATE="$PWD${p:+/$p}"
+}
+
 # Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. GitHub names are case-insensitive, so host, owner
 # and repo are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the
 # state folder.
@@ -21,36 +31,73 @@ pr_state_dir() { # <host> <owner> <repo> <N>
 	echo "$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")/$4"
 }
 
+# Prints the seconds since <path> last changed, or fails when it is not there.
+path_age() { # <path>
+	local mtime
+	mtime=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || return 1
+	[[ "$mtime" =~ ^[0-9]+$ ]] || return 1
+	echo $(($(date +%s) - mtime))
+}
+
+# Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
+# umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
+# when it was there.
+pr_state_mkdir() {
+	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
+}
+
 # Takes the PR's lock: the folder <PR_STATE_DIR>/lock with this process's PID in lock/pid, released on exit. While
 # the PID in a lock is alive, another run is refused. A lock whose PID is gone (a killed run) is taken over. A lock
 # without a pid file may be one another run is still writing: it is taken over only when it stays so for ~2 s.
+# One run at a time takes a lock over: the one that makes <PR_STATE_DIR>/lock.takeover. Under it, the lock is checked
+# again and replaced only when it is still the one seen gone, so a run that saw the same dead PID never removes the
+# lock another run just took. A lock.takeover older than 5 s is left by a run that died while taking over: removed.
 pr_lock() {
-	local lock="${PR_STATE_DIR:?}/lock" pid n=0
-	mkdir -p "$PR_STATE_DIR" || return 1
-	if ! mkdir "$lock" 2>/dev/null; then
+	local lock="${PR_STATE_DIR:?}/lock" take="${PR_STATE_DIR:?}/lock.takeover" pid age n tries=0 taking=false
+	pr_state_mkdir || return 1
+	while ! mkdir "$lock" 2>/dev/null; do
+		tries=$((tries + 1))
+		if [[ $tries -gt 100 ]]; then
+			echo "Error: could not take the lock: $lock" >&2
+			return 1
+		fi
 		pid=$(cat "$lock/pid" 2>/dev/null || true)
+		n=0
 		while [[ -z "$pid" && -d "$lock" && $n -lt 20 ]]; do
 			sleep 0.1
 			n=$((n + 1))
 			pid=$(cat "$lock/pid" 2>/dev/null || true)
 		done
+		# Released meanwhile: try again.
+		[[ -d "$lock" ]] || continue
 		if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
 			echo "Error: another review of this PR is running (pid $pid). Lock: $lock" >&2
 			return 1
 		fi
-		echo "Note: taking over the lock of a run that is gone (pid ${pid:-unknown}): $lock" >&2
-		rm -rf "$lock"
-		mkdir "$lock" 2>/dev/null || {
-			echo "Error: could not take the lock: $lock" >&2
-			return 1
-		}
-	fi
-	# Written whole, then moved in: a reader never sees a partial pid file.
+		if ! mkdir "$take" 2>/dev/null; then
+			if age=$(path_age "$take") && [[ $age -ge 5 ]]; then rm -rf "$take"; else sleep 0.1; fi
+			continue
+		fi
+		# Still the lock seen gone: the same dead PID, or still no pid file and unchanged for 2 s.
+		if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$pid" ]] &&
+			{ [[ -n "$pid" ]] || { age=$(path_age "$lock") && [[ $age -ge 2 ]]; }; }; then
+			echo "Note: taking over the lock of a run that is gone (pid ${pid:-unknown}): $lock" >&2
+			rm -rf "$lock"
+			if mkdir "$lock" 2>/dev/null; then
+				taking=true
+				break
+			fi
+		fi
+		rm -rf "$take"
+	done
+	# Written whole, then moved in: a reader never sees a partial pid file. A takeover ends once it is there.
 	if ! { echo "$$" >"$lock/pid.$$" && mv "$lock/pid.$$" "$lock/pid"; }; then
 		rm -rf "$lock"
+		[[ $taking == false ]] || rm -rf "$take"
 		echo "Error: could not write the lock: $lock" >&2
 		return 1
 	fi
+	[[ $taking == false ]] || rm -rf "$take"
 	trap pr_unlock EXIT
 }
 
@@ -61,30 +108,39 @@ pr_unlock() {
 	rm -rf "$lock"
 }
 
-# Prints the value of <key> in <PR_STATE_DIR>/pr.json (a string raw, anything else as compact JSON), or nothing when it is not there. An invalid
-# file is an error that names it.
-pr_json_get() { # <key>
-	local file="${PR_STATE_DIR:?}/pr.json"
-	[[ -e "$file" ]] || return 0
-	jq -erc --arg k "$1" 'if type == "object" then .[$k] | select(. != null) else error end' "$file" 2>/dev/null ||
-		jq -e 'type == "object"' "$file" >/dev/null 2>&1 || {
-		echo "Error: invalid PR state file: $file" >&2
+# Fails, with an error that names it, when <file> is not exactly one JSON object.
+pr_json_check() { # <file>
+	jq -se 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1 || {
+		echo "Error: invalid PR state file: $1" >&2
 		return 1
 	}
 }
 
-# Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing.
+# Prints the value of <key> in <PR_STATE_DIR>/pr.json (a string raw, anything else as compact JSON), or nothing when
+# it is not there. A file that is not one JSON object is an error that names it.
+pr_json_get() { # <key>
+	local file="${PR_STATE_DIR:?}/pr.json"
+	[[ -e "$file" ]] || return 0
+	pr_json_check "$file" || return 1
+	jq -rc --arg k "$1" '.[$k] | select(. != null)' "$file" 2>/dev/null || {
+		echo "Error: could not read $1 from the PR state file: $file" >&2
+		return 1
+	}
+}
+
+# Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing. A file that is not one JSON object
+# is an error that names it, and is left as it is.
 pr_json_set() { # <key> <value>
 	local file="${PR_STATE_DIR:?}/pr.json" json='{}'
-	mkdir -p "$PR_STATE_DIR" || return 1
-	if [[ -e "$file" ]] && ! json=$(jq -ce 'if type == "object" then . else error end' "$file" 2>/dev/null); then
-		echo "Error: invalid PR state file: $file" >&2
-		return 1
+	pr_state_mkdir || return 1
+	if [[ -e "$file" ]]; then
+		pr_json_check "$file" || return 1
+		json=$(jq -c . "$file") || return 1
 	fi
 	jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$file.$$" && mv "$file.$$" "$file"
 }
 
-# Makes the run folder <PR_STATE_DIR>/run-<UTC time> and prints its path. The time is free among the run- and
+# Makes the run folder <PR_STATE_DIR>/run-<UTC time>, 0700, and prints its path. The time is free among the run- and
 # preview- folders (else it gets a suffix: -2, -3…), so the preview name the folder may take is free too.
 run_dir_new() {
 	local stamp name n=1
@@ -94,7 +150,7 @@ run_dir_new() {
 		n=$((n + 1))
 		name="$stamp-$n"
 	done
-	mkdir -p "${PR_STATE_DIR:?}" && mkdir "$PR_STATE_DIR/run-$name" && echo "$PR_STATE_DIR/run-$name"
+	pr_state_mkdir && mkdir -m 700 "$PR_STATE_DIR/run-$name" && echo "$PR_STATE_DIR/run-$name"
 }
 
 # Gives a finished run folder (run-<time>) its final name and prints its path: round-<K> after a post, or
@@ -117,10 +173,14 @@ run_dir_finish() { # <run-dir> <K | preview>
 	echo "$1"
 }
 
-# Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md. A failure is a warning only.
+# Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it, moved
+# in once complete, so a failed or interrupted check keeps the last diagnosis, and two checks never mix their output.
+# A failure is a warning only.
 loop_check_save() { # <decision-json>
-	if ! mkdir -p "${PR_STATE_DIR:?}" || ! loop_text "$1" >"$PR_STATE_DIR/loop-check.md"; then
-		echo "Warning: could not write $PR_STATE_DIR/loop-check.md" >&2
+	local file="${PR_STATE_DIR:?}/loop-check.md" tmp=""
+	if ! pr_state_mkdir || ! tmp=$(mktemp "$file.XXXXXX") || ! loop_text "$1" >"$tmp" || ! mv "$tmp" "$file"; then
+		[[ -z "$tmp" ]] || rm -f "$tmp"
+		echo "Warning: could not write $file" >&2
 	fi
 	return 0
 }

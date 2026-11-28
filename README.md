@@ -111,14 +111,15 @@ point; this PR branches inside the JSON exporter instead ...
 
 ## Artifacts
 
-Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE`,
-else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`:
+Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE` (a
+relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`.
+The PR's folder and its run folders are readable by you only (0700), whatever the umask:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs, so a second one on this machine is refused; a lock left by a killed
-  run is taken over
+  run is taken over, by one run at a time (`lock.takeover/`, held for that moment only)
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
 
 The review runs in a worktree of a local clone of the repository, at

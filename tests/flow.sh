@@ -188,6 +188,8 @@ fresh() { # each run starts with no model calls, nothing posted and no session
 prdir() { echo "$stub/home/.local/state/gh-pr-review/github.com/o/r/1"; }
 runs() { (cd "$(prdir)" 2>/dev/null && ls -d run-* round-* preview-* 2>/dev/null) | paste -sd' ' -; }
 no_session() { [[ -z $(runs) && ! -e "$stub/work/pr-review-sessions" ]]; }
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
 
 collect() {
 	calls=$(wc -l <"$stub/pi.calls" | tr -d ' ')
@@ -243,6 +245,8 @@ expect "empty code review: names the session" 'grep -q "gh-pr-review/github.com/
 setup 'unused' $'**Ready to merge?** No' 5
 run --skip-approach
 expect "skip-approach: discussion fetch failure fails the run" '[[ $rc != 0 && -z $flag ]]'
+expect "discussion fetch fails: exit 1, the run folder named, the lock released" \
+	'[[ $rc == 1 && $(runs) == run-* && ! -e $(prdir)/lock ]] && grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
 setup 'unused' $'**Ready to merge?** No'
 run --skip-approach
@@ -308,9 +312,16 @@ expect "records: round.json has the model findings" '[[ $(jq -r ".source, .round
 expect "records: posted.md is the posted body" '[[ -f $(prdir)/round-1/posted.md ]]'
 expect "state: a posted run ends in round-1/, the path printed, the lock released" \
 	'[[ $(runs) == round-1 && ! -e $(prdir)/lock ]] && grep -qF "Session: $(prdir)/round-1" "$stub/out.log"'
+old_umask=$(umask)
+umask 022
+run --no-post
+umask "$old_umask"
+expect "state: under umask 022, the PR folder and the run folder are 0700" \
+	'[[ $rc == 0 && $(mode "$(prdir)") == drwx------ && $(runs) == preview-* && $(mode "$(prdir)/$(runs)") == drwx------ ]]'
 sleep 60 &
 live=$!
 echo "$live" >"$stub/lock.pid"
+
 run
 expect "state: a live lock refuses a second run" \
 	'[[ $rc == 1 && $calls == 0 && -z $flag && $(cat "$(prdir)/lock/pid") == "$live" ]] && no_session &&
@@ -323,6 +334,14 @@ run
 expect "state: a stale lock is taken over" \
 	'[[ $rc == 0 && -n $flag && $(runs) == round-1 && ! -e $(prdir)/lock ]] && grep -q "taking over the lock" "$stub/out.log"'
 rm -f "$stub/lock.pid"
+# GH_PR_REVIEW_STATE=./state: against the folder the run starts in, for the whole run (the review cds into the checkout).
+GH_PR_REVIEW_STATE=./state run
+rel="$stub/work/state/github.com/o/r/1"
+expect "state: a relative GH_PR_REVIEW_STATE is the launch folder's, for the whole run" \
+	'[[ $rc == 0 && -n $flag && -f $rel/round-1/posted.md && -f $rel/round-1/context/pr-body.md && -f $rel/round-1/round.json ]] &&
+		grep -qF "Session: $rel/round-1" "$stub/out.log"'
+expect "state: a relative GH_PR_REVIEW_STATE, the lock released and nothing in the checkout" \
+	'[[ ! -e $rel/lock && ! -e $rel/round-1/repo/state && -z $(runs) ]]'
 
 # The bullet has no location: a located one must match a block entry's location (block_covers_markdown).
 block=$'```json findings\n[{"severity":"important","file":"secret/plan.md","line":3,"title":"SECRET note from the instructions"}]\n```'
@@ -500,6 +519,10 @@ expect "loop stop: the diagnosis" 'grep -q "Loop check for round 5: stop" "$stub
 expect "loop stop: the diagnosis in loop-check.md" '[[ $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]]'
 run_no_y
 expect "loop stop: no terminal, no prompt, exit 3" '[[ $rc == 3 && $calls == 0 ]] && ! grep -q "anyway? \[y/N\]" "$stub/out.log"'
+run_tty "anyway?" $'\004'
+expect "loop stop, in a terminal: end of input (Ctrl-D) is no, exit 3, the diagnosis saved" \
+	'[[ $rc == 3 && $calls == 0 && $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]] &&
+		grep -q "Stopped by the loop check." "$stub/out.log" && no_session'
 run --force-round
 expect "loop stop: --force-round runs the round" '[[ $rc == 0 && $calls == 2 && $(jq -r ".forced, .round, .loop.decision" <<<"$record" | paste -sd, -) == "true,5,stop" ]]'
 expect "loop stop: a forced round shows the progress line, not the loop line" '[[ $body == *"### Round 5 · since round 4"*"loop: ready"* && $body != *"**Loop:**"* && $body != *"**Next:**"* ]]'
@@ -524,9 +547,14 @@ echo 'not json' >"$stub/rest-comments.json"
 run
 expect "loop stop: unreadable comments keep the stop, with a warning" '[[ $rc == 3 && $calls == 0 ]] && grep -q "could not read the PR" "$stub/out.log"'
 echo '[]' >"$stub/rest-comments.json"
+old_umask=$(umask)
+umask 022
 run --check
+umask "$old_umask"
 expect "--check: stop exits 3 without clone or pi" '[[ $rc == 3 && $calls == 0 ]] && no_session && grep -q "Loop check for round 5: stop" "$stub/out.log"'
 expect "--check: a stop writes loop-check.md" '[[ $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]]'
+expect "--check: under umask 022, the PR folder it makes is 0700" '[[ $(mode "$(prdir)") == drwx------ ]]'
+
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	bash "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>/dev/null) && rc=0 || rc=$?
 expect "--check --json: stdout is the decision JSON only" '[[ $rc == 3 && $(jq -r ".decision, .label, .next_round" "$stub/check.json" | paste -sd, -) == "stop,churning,5" ]]'
