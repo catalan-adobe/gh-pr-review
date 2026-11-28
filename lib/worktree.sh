@@ -87,8 +87,24 @@ is_worktree_of() { # <clone> <path>
 	return 1
 }
 
-# Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree that is still
-# registered, else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a warning when it was dirty.
+# True when <path> is a linked worktree of <clone> that the run may reset. A path in the clone's worktree list is not
+# enough: the folder there now may be another repository (the worktree deleted outside git, a clone put in its
+# place). Git, run in <path>, must agree: <path> is its top folder, its common git dir is the clone's, and its own git
+# dir is the clone's worktrees/<id>, whose gitdir file points back at <path>.
+owned_worktree() { # <clone> <path>
+	local want common gitdir
+	[[ -d "$2" && ! -L "$2" ]] || return 1
+	want=$(cd "$2" && pwd -P) || return 1
+	is_worktree_of "$1" "$want" || return 1
+	common=$(git_dir_of "$1" --git-common-dir) || return 1
+	[[ "$(toplevel_of "$want")" == "$want" && "$(git_dir_of "$want" --git-common-dir)" == "$common" ]] || return 1
+	gitdir=$(git_dir_of "$want" --git-dir) || return 1
+	[[ "${gitdir%/*}" == "$common/worktrees" && -f "$gitdir/gitdir" ]] || return 1
+	[[ "$(cd "$(dirname "$(cat "$gitdir/gitdir")")" 2>/dev/null && pwd -P)" == "$want" ]]
+}
+
+# Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
+# (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a warning when it was dirty.
 # A folder in the way is never deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha>
@@ -107,10 +123,13 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha>
 	fi
 	default="$(dirname "$clone")/$(basename "$clone").reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
-	if [[ -n "$saved" ]] && is_worktree_of "$clone" "$saved"; then
+	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
 		path="$saved"
-	elif is_worktree_of "$clone" "$default"; then
-		path="$default"
+	else
+		if [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
+			echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
+		fi
+		owned_worktree "$clone" "$default" && path="$default"
 	fi
 
 	if [[ -z "$path" ]]; then

@@ -215,6 +215,40 @@ check "a review worktree as the clone: refused" "$(review_worktree "$t/repos/r.r
 check "a review worktree as the clone: no .reviews next to it" "$(ls "$t/repos/r.reviews/h/o/r/main")" 10
 rmdir "$clone/src"
 
+# ── a review folder deleted outside git, and another clone of the repo put at its path ──
+# The clone still lists the path as its worktree; the folder there is not one. It is never reset or cleaned.
+PR_STATE_DIR="$t/state/h/o/r/12"
+review_worktree "$clone" h/o/r/12 swap "$head2" 2>"$t/err"
+swap="$WORKTREE_DIR"
+rm -rf "$swap"
+git clone -q "$url" "$swap"
+git -C "$swap" checkout -q -b work
+echo edit >>"$swap/f"
+echo new >"$swap/untracked"
+other() { # the independent clone's state
+	git -C "$swap" symbolic-ref HEAD
+	git -C "$swap" rev-parse HEAD
+	git -C "$swap" status --porcelain
+	cat "$swap/f" "$swap/untracked"
+}
+other_before=$(other)
+# head1 is in that clone too (its feat/x), so a checkout there would succeed.
+review_worktree "$clone" h/o/r/12 swap "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "another clone at the path: refused" "$rc:$(grep -c "$swap is in the way" "$t/err")" 1:1
+check "another clone at the path: untouched" "$(other)" "$other_before"
+# Its branch renamed, the PR's default path is elsewhere: a new worktree there; the clone at the saved path is untouched.
+review_worktree "$clone" h/o/r/12 swap2 "$head2" 2>"$t/err"
+check "another clone at the saved path: a new worktree at the default path" "$WORKTREE_DIR" "$t/repos/r.reviews/h/o/r/swap2/12"
+check "another clone at the saved path: a note" "$(grep -c "$swap is no longer this PR's review worktree" "$t/err")" 1
+check "another clone at the saved path: untouched" "$(other)" "$other_before"
+# A plain folder of mine at the path.
+rm -rf "$t/repos/r.reviews/h/o/r/swap2/12"
+mkdir -p "$t/repos/r.reviews/h/o/r/swap2/12/sub"
+echo mine >"$t/repos/r.reviews/h/o/r/swap2/12/sub/x"
+review_worktree "$clone" h/o/r/12 swap2 "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "a plain folder at the path: refused, untouched" "$rc:$(cat "$t/repos/r.reviews/h/o/r/swap2/12/sub/x")" 1:mine
+rm -rf "$swap" "$t/repos/r.reviews/h/o/r/swap2/12"
+
 # ── a deleted worktree folder is made again ──
 PR_STATE_DIR="$t/state/h/o/r/10"
 rm -rf "$t/repos/r.reviews/h/o/r/main/10"
