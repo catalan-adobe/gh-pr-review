@@ -288,6 +288,66 @@ check 10 11
 expect "tripwire: a new file in an untracked folder gives 4" '[[ $rc == 4 ]] && grep -q "untracked/b" "$t/check.out"'
 rm -r "$t/review/untracked"
 git -C "$repo" config --unset status.showUntrackedFiles
+# The review worktree shares the clone's refs and stash. A new stash entry made in the worktree (on its HEAD, detached)
+# can only be the reviewer's, and so can a change to the PR's own refs (the snapshot's 4th argument: nothing else
+# writes them while pi runs) or to the worktree's own refs (refs/worktree/, refs/bisect/). Another PR's run on the
+# same clone writes its own refs/pr-review/ folder: not watched.
+prrefs=refs/pr-review/github.com/o/r/1
+git -C "$repo" update-ref "$prrefs/head" main
+git -C "$repo" update-ref refs/pr-review/github.com/o/r/2/head main
+osnap() { tripwire_snapshot "$repo" "$t/review" "$t/osnap$1" "$prrefs"; }
+ocheck() { # before after: osnap numbers
+	rc=0
+	tripwire_check "$t/osnap$1" "$t/osnap$2" "$t/warnings.txt" >"$t/check.out" 2>&1 || rc=$?
+}
+rm -f "$t/warnings.txt"
+osnap 1
+echo scratch >>"$t/review/f"
+git -C "$t/review" stash -q
+osnap 2
+ocheck 1 2
+expect "tripwire: a stash entry made in the review worktree gives 4 and names it, though its files are as before" \
+	'[[ $rc == 4 && ! -e "$t/warnings.txt" && -z $(git -C "$t/review" status --porcelain) ]] &&
+		grep -q "stashed in the review worktree" "$t/check.out" && grep -q "WIP on (no branch)" "$t/check.out"'
+git -C "$repo" stash drop -q
+osnap 3
+ocheck 2 3
+expect "tripwire: that entry dropped gives 0, with a warning: only a new entry is the reviewer's" \
+	'[[ $rc == 0 ]] && grep -q "^Warning" "$t/check.out"'
+rm -f "$t/warnings.txt"
+echo scratch >>"$repo/f"
+git -C "$repo" stash -q
+osnap 4
+ocheck 3 4
+expect "tripwire: a stash entry made in the clone, on its branch, gives 0 with a warning" \
+	'[[ $rc == 0 ]] && grep -q "^Warning" "$t/check.out" && grep -q "stash@{0}: WIP on main" "$t/check.out"'
+git -C "$repo" stash drop -q
+osnap 5
+echo scratch >>"$t/review/f"
+git -C "$t/review" stash store -m "not a stash, says its message" "$(git -C "$t/review" stash create)"
+git -C "$t/review" checkout -q -- f
+osnap 6
+ocheck 5 6
+expect "tripwire: an entry stored from the review worktree with any message gives 4 (its commit says where it was made)" \
+	'[[ $rc == 4 ]] && grep -q "stashed in the review worktree" "$t/check.out"'
+git -C "$repo" stash drop -q
+osnap 7
+git -C "$repo" update-ref "$prrefs/head" main~1
+osnap 8
+ocheck 7 8
+expect "tripwire: the PR's own refs/pr-review refs moved gives 4" '[[ $rc == 4 ]] && grep -q "$prrefs/head" "$t/check.out"'
+git -C "$repo" update-ref refs/pr-review/github.com/o/r/2/head main~1
+osnap 9
+ocheck 8 9
+expect "tripwire: another PR's refs/pr-review refs are not watched" '[[ $rc == 0 && ! -s "$t/check.out" ]]'
+git -C "$t/review" update-ref refs/worktree/x main
+osnap 10
+ocheck 9 10
+expect "tripwire: a ref of the review worktree's own (refs/worktree/) gives 4" \
+	'[[ $rc == 4 ]] && grep -q "refs/worktree/x" "$t/check.out"'
+git -C "$t/review" update-ref -d refs/worktree/x
+git -C "$repo" update-ref -d "$prrefs/head"
+git -C "$repo" update-ref -d refs/pr-review/github.com/o/r/2/head
 # A worktree the snapshot can't read: no snapshot (1). Two failed snapshots would compare equal.
 snap_rc() { # <clone> <worktree> <out-dir>: tripwire_snapshot's exit code
 	local rc=0

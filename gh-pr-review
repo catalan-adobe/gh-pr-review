@@ -264,17 +264,20 @@ write_pr_context() {
 }
 
 # ── passes ──────────────────────────────────────────────────────────────────────────
-# One headless pi call: prompt file in, model output file out. A failed call stops the run. pi runs in the git
-# sandbox (lib/guard.sh), between two snapshots of the review checkout: a reviewer that changed it stops the run with
-# exit 4, before anything is posted. So does a checkout a snapshot can't read, or a snapshot that can't be saved: a
-# change would go unseen. A change in the clone only is a warning, kept in the session's warnings.txt.
+# One headless pi call: prompt file in, model output file out. A failed call stops the run. pi runs in REVIEW_DIR, in
+# the git sandbox (lib/guard.sh), between two snapshots of the review checkout and of the clone it belongs to
+# (CLONE_DIR: the user's clone, or with --fresh the same throwaway clone). A reviewer that changed the review worktree,
+# its own refs or the PR's refs/pr-review refs, or stashed in the review worktree (the stash is the clone's too),
+# stops the run with exit 4, before anything is posted. So does a checkout a snapshot can't read, or a snapshot that
+# can't be saved: a change would go unseen. A change in the clone only (its branches, HEAD, stash), which may be the
+# user's own work while pi runs, is a warning, kept in the session's warnings.txt.
 run_pi() { # <prompt-file> <output-file>
 	local snap code=0 changed=0
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before" || unreadable_checkout "$snap/before" $?
+	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
 	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after" || unreadable_checkout "$snap/after" $?
+	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/after" "$PR_REFS" || unreadable_checkout "$snap/after" $?
 	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
 		echo "" >&2

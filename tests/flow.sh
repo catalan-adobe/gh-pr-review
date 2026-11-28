@@ -112,15 +112,21 @@ S
 #!/usr/bin/env bash
 echo call >>"$stub/pi.calls"
 pwd >"$stub/pi.pwd"
-# pi.evil: each pass tries git stash (refused); the code review then tries git checkout -b evil (refused) and runs the
-# real git with the arguments in pi.evil (the tripwire's case).
+# pi.evil: each pass logs its folder and tries git stash (refused); the code review then tries git checkout -b evil
+# (refused) and runs the real git with the arguments in pi.evil (the tripwire's case).
 if [[ -f "$stub/pi.evil" ]]; then
+	echo "pwd: \$(pwd)" >>"$stub/pi.git"
 	git stash >>"$stub/pi.git" 2>&1 || true
 	if [[ "\${*: -1}" != *"long-time maintainer"* ]]; then
 		git checkout -b evil >>"$stub/pi.git" 2>&1 || true
 		read -ra evil <"$stub/pi.evil"
 		"\$GH_PR_REVIEW_REAL_GIT" -C . "\${evil[@]}" >>"$stub/pi.git" 2>&1
 	fi
+fi
+# pi.script: a bash script the code review runs in its folder, with pi's environment (the real git is
+# \$GH_PR_REVIEW_REAL_GIT).
+if [[ -f "$stub/pi.script" && "\${*: -1}" != *"long-time maintainer"* ]]; then
+	bash "$stub/pi.script" >>"$stub/pi.git" 2>&1
 fi
 if [[ "\${*: -1}" == *"long-time maintainer"* ]]; then [[ "${4:-}" == owner ]] && exit 7
 	printf '%s' "\${*: -1}" >"$stub/owner-prompt.txt"; cat "$stub/approach.out"; else
@@ -1532,9 +1538,19 @@ run_local() { # [extra args...]: a run without --fresh
 	# The record of this run only: the earlier rounds' folders are still there.
 	record=$(cat "$(sed -n 's/^    Session: //p' "$stub/out.log" | tail -1)/round.json" 2>/dev/null || true)
 }
+# The real-git cases run without the stub git, with real_git_env.
+real_git_env() { # the fixture repos and the run use this stub's git config only: no signing, hooks or other settings
+	# of mine, from files or the environment
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+		GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" \
+		"${!GIT_CONFIG_VALUE_@}"
+	export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
+		GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
+	export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
+}
 setup $'**Approach:** Sound' "$r1"
 rm "$stub/bin/git"
-export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+real_git_env
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$stub/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/o/r.git
 seed() { git -C "$stub/seed" "$@"; }
 git init -q -b main "$stub/seed"
@@ -1617,6 +1633,100 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 expect "local clone: GIT_DIR and GIT_INDEX_FILE from the caller are cleared; that repo is untouched" \
 	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(other_state) == "$other_before" && $(mine) == "$before" ]]'
 
+# ── the reviewer's sandbox in the shared review worktree ──
+# Both passes run pi in the review worktree, with the read-only git, between two snapshots of the worktree and of my
+# clone. Each run here is a round 1: no PR state, no reviews on GitHub, the head branch "h" again (its worktree, $wt,
+# is reused).
+run_sandboxed() {
+	rm -rf "$stub/home/.local/state" "$stub/pi.git"
+	echo '[]' >"$stub/rest-reviews.json"
+	echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
+	run_local
+}
+rm -f "$stub/head-ref"
+printf '%s' "$clean" >"$stub/review.out"
+everything() { # my clone, all of it: refs, HEAD, index, stash, config and files
+	mine
+	git -C "$clone" rev-parse HEAD
+	cksum <"$clone/.git/index"
+	git -C "$clone" stash list
+	git -C "$clone" config --local --list
+	(cd "$clone" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | xargs cksum)
+}
+# A warning about my clone: in the output, and in the run folder's warnings.txt.
+clone_warning() { # <text in the diff>
+	grep -q "^Warning: the clone.s refs, HEAD or stash changed" "$stub/out.log" && grep -qF -- "$1" "$stub/out.log" &&
+		grep -q "^Warning: the clone.s refs, HEAD or stash changed" "$(prdir)/round-1/warnings.txt" &&
+		grep -qF -- "$1" "$(prdir)/round-1/warnings.txt"
+}
+not_posted() { # exit 4, nothing posted, the run folder kept as run-<time>
+	[[ $rc == 4 && ! -e "$stub/posted.json" && $(runs) == run-* ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -qF "Session: $(prdir)/run-" "$stub/out.log"
+}
+all_before=$(everything)
+echo "status --short" >"$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: both passes run in the review worktree, with the read-only git (stash, checkout -b refused)" \
+	'[[ $rc == 0 && $calls == 2 && -e "$stub/posted.json" && $(grep -cxF "pwd: $wt" "$stub/pi.git") == 2 &&
+		$(grep -c "^git stash is not allowed in a read-only review$" "$stub/pi.git") == 2 ]] &&
+		grep -q "^git checkout is not allowed in a read-only review$" "$stub/pi.git" && [[ ! -e "$(prdir)/round-1/warnings.txt" ]]'
+expect "local sandbox: both passes are snapshotted" \
+	'[[ -s "$(prdir)/round-1/tripwire/approach/after/clone.txt" && -s "$(prdir)/round-1/tripwire/review/after/clone.txt" ]]'
+expect "local sandbox: the snapshots of my clone are my clone's (its HEAD is on main), not the worktree's" \
+	'grep -q "^HEAD [0-9a-f]* refs/heads/main$" "$(prdir)/round-1/tripwire/review/before/clone.txt"'
+expect "local sandbox: my clone is unchanged: refs, HEAD, index, stash, config and files" \
+	'[[ $(everything) == "$all_before" ]]'
+
+echo "commit -q --allow-empty -m x" >"$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: a commit past the wrapper in the review worktree: exit 4, nothing posted, the run folder kept" \
+	'not_posted && grep -q "^+HEAD" "$stub/out.log" && [[ -s $(echo "$(prdir)"/run-*/tripwire/review/after/worktree.txt) ]]'
+expect "local sandbox: after that commit, my clone is unchanged: refs, HEAD, index, stash, config and files" \
+	'[[ $(everything) == "$all_before" ]]'
+
+echo "-C $clone branch side" >"$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: a branch made in my clone past the wrapper only warns (it can't be told from mine), and posts" \
+	'[[ $rc == 0 && -e "$stub/posted.json" ]] && clone_warning "refs/heads/side"'
+git -C "$clone" branch -q -D side
+
+echo "-C $clone checkout -q --detach" >"$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: my clone's HEAD moved past the wrapper (detached on the same commit) only warns, and posts" \
+	'[[ $rc == 0 && -e "$stub/posted.json" ]] && clone_warning "-HEAD $LB1 refs/heads/main"'
+# Back on main, and the checkout rewrote my index: the state to compare with from here.
+git -C "$clone" symbolic-ref HEAD refs/heads/main
+all_before=$(everything)
+rm "$stub/pi.evil"
+
+printf 'echo scratch >>"%s/a.js"\n"$GH_PR_REVIEW_REAL_GIT" -C "%s" stash -q\n' "$clone" "$clone" >"$stub/pi.script"
+run_sandboxed
+expect "local sandbox: a stash entry made in my clone (on its branch) only warns, and posts" \
+	'[[ $rc == 0 && -e "$stub/posted.json" ]] && clone_warning "stash@{0}: WIP on main"'
+# The entry dropped; the stash's reset rewrote my index (the same entries).
+git -C "$clone" stash drop -q
+all_before=$(everything)
+
+# The stash is the clone's and its worktrees': an entry stashed in the review worktree (detached, on its HEAD) is the
+# reviewer changing my stash, though the worktree's files are back as they were.
+# shellcheck disable=SC2016 # expanded by the script's bash
+printf 'echo scratch >>a.js\n"$GH_PR_REVIEW_REAL_GIT" stash -q\n' >"$stub/pi.script"
+run_sandboxed
+expect "local sandbox: a stash entry made in the review worktree: exit 4, nothing posted, the entry named" \
+	'not_posted && grep -q "stashed in the review worktree" "$stub/out.log" &&
+		grep -q "WIP on (no branch): ${LH2:0:7}" "$stub/out.log" && [[ -z $(git -C "$wt" status --porcelain) ]]'
+git -C "$clone" stash drop -q
+rm "$stub/pi.script"
+
+echo "update-ref refs/pr-review/github.com/o/r/1/base HEAD" >"$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: the PR's own refs/pr-review refs moved by the reviewer: exit 4, nothing posted" \
+	'not_posted && grep -q "refs/pr-review/github.com/o/r/1/base" "$stub/out.log"'
+rm "$stub/pi.evil"
+run_sandboxed
+expect "local sandbox: my clone is unchanged after all these runs (control)" \
+	'[[ $rc == 0 && $(everything) == "$all_before" ]]'
+
 # A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
 setup $'**Approach:** Sound' "$clean"
 touch "$stub/git.old"
@@ -1652,14 +1762,7 @@ expect "--help: exit 4 names both causes, a changed checkout and one that could 
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
 setup $'**Approach:** Sound' "$clean"
 rm "$stub/bin/git"
-# The fixture repos and the run use this stub's git config only: no signing, hooks or other settings of mine, from
-# files or the environment.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
-	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" \
-	"${!GIT_CONFIG_VALUE_@}"
-export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
-	GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
-export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
+real_git_env
 git init -q --bare "$stub/r.git"
 git -C "$stub/r.git" symbolic-ref HEAD refs/heads/main
 git init -q "$stub/src"
@@ -1688,7 +1791,14 @@ expect "read-only reviewer: a new branch in the clone only warns, and the review
 expect "read-only reviewer: the clone's warning is saved in the session" \
 	'grep -q "^Warning: the clone.s refs" "$(prdir)"/round-*/warnings.txt &&
 		grep -q "refs/heads/side" "$(prdir)"/round-*/warnings.txt'
-rm "$stub/pi.git"
+rm "$stub/pi.git" "$stub/pi.evil"
+# shellcheck disable=SC2016 # expanded by the script's bash
+printf 'echo scratch >>d.js\n"$GH_PR_REVIEW_REAL_GIT" stash -q\n' >"$stub/pi.script"
+run
+expect "read-only reviewer: a stash entry made in the --fresh checkout, on its HEAD, exits 4 and posts nothing" \
+	'[[ $rc == 4 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "stashed in the review worktree" "$stub/out.log"'
+rm "$stub/pi.git" "$stub/pi.script"
 echo "config status.showUntrackedFiles bogus" >"$stub/pi.evil"
 run
 expect "read-only reviewer: a checkout it leaves unreadable exits 4, says why, posts nothing" \
