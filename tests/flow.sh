@@ -1656,6 +1656,17 @@ git -C "$clone" config --unset gc.autoPackLimit
 git -C "$clone" config --unset gc.autoDetach
 git -C "$clone" config --unset maintenance.autoDetach
 
+# core.fsmonitor in my clone's config is a hook that core.hooksPath does not turn off: a whole round, with a dirty
+# worktree to check and reset, never runs it.
+printf '#!/bin/sh\ntouch "%s/fsmonitor-ran"\nexit 1\n' "$stub" >"$stub/fsmonitor"
+chmod +x "$stub/fsmonitor"
+git -C "$clone" config core.fsmonitor "$stub/fsmonitor"
+echo scratch >"$wt/a.js"
+run_local --no-post --force-round
+git -C "$clone" config --unset core.fsmonitor
+expect "local clone: a whole round never runs my clone's core.fsmonitor hook" \
+	'[[ $rc == 0 && ! -e "$stub/fsmonitor-ran" ]] && grep -qF "review worktree was dirty; resetting it: $wt" "$stub/out.log"'
+
 # ── the reviewer's sandbox in the shared review worktree ──
 # Both passes run pi in the review worktree, with the read-only git, between two snapshots of the worktree and of my
 # clone. Each run here is a round 1: no PR state, no reviews on GitHub, the head branch "h" again (its worktree, $wt,

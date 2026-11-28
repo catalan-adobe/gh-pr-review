@@ -371,6 +371,24 @@ else
 	echo "skip relative paths: a worktree with relative links needs git 2.48 or later"
 fi
 
+# ── core.fsmonitor in my clone's config: a hook git runs to list changed files ──
+# core.hooksPath does not turn it off; the run's git does (core.fsmonitor=false), through worktree add, the dirty
+# check, the reset and the clean.
+fsc="$t/fsmon/r"
+git clone -q "$url" "$fsc"
+printf '#!/bin/sh\ntouch "%s/fsmonitor-ran"\nexit 1\n' "$t" >"$t/fsmon/hook"
+chmod +x "$t/fsmon/hook"
+git -C "$fsc" config core.fsmonitor "$t/fsmon/hook"
+PR_STATE_DIR="$t/state/fsmon/7"
+fetch_pr "$fsc" "$url" h/o/r/7 main
+review_worktree "$fsc" h/o/r/7 feat/x "$head1" 2>"$t/err"
+echo junk >"$WORKTREE_DIR/untracked"
+review_worktree "$fsc" h/o/r/7 feat/x "$head2" 2>"$t/err"
+check "fsmonitor: never ran (worktree made, then reset)" \
+	"$(git -C "$WORKTREE_DIR" -c core.fsmonitor=false rev-parse HEAD) $([[ -e "$t/fsmonitor-ran" ]] && echo ran || echo no)" "$head2 no"
+git -C "$WORKTREE_DIR" status --porcelain >/dev/null
+check "fsmonitor: control: plain git status runs it" "$([[ -e "$t/fsmonitor-ran" ]] && echo ran || echo no)" ran
+
 # ── automatic maintenance never runs: an offline worktree keeps its registration ──
 # A clone above its auto-gc threshold (more packs than gc.autoPackLimit=1, gc in the foreground), with a worktree on a
 # volume that is not mounted whose index is older than gc.worktreePruneExpire (3 months): `gc --auto`, which a fetch

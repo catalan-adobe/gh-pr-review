@@ -2,15 +2,17 @@
 # Find the local clone of a repo, or make a cache clone. Functions only.
 # Uses config_get (lib/config.sh) and state_root (lib/state.sh).
 
-# Git against a clone, with the clone's hooks off and no automatic maintenance: a `gc --auto` (which a fetch starts)
-# runs `git worktree prune`, which drops the registration of a worktree of the user's on a volume that is not mounted.
-# The fetches also say --no-auto-maintenance. rgit_net adds GIT_AUTH, the per-command credential helper that the
-# review run defines (unset: no extra options, as with file:// remotes in the tests).
+# Git against a clone, with the clone's hooks off (core.fsmonitor too, a hook that core.hooksPath leaves on) and no
+# automatic maintenance: a `gc --auto` (which a fetch starts) runs `git worktree prune`, which drops the registration
+# of a worktree of the user's on a volume that is not mounted. The fetches also say --no-auto-maintenance. rgit_net
+# adds GIT_AUTH, the per-command credential helper that the review run defines (unset: no extra options, as with
+# file:// remotes in the tests).
 rgit() {
-	git -c core.hooksPath=/dev/null -c maintenance.auto=false -c gc.auto=0 "$@"
+	git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0 "$@"
 }
 rgit_net() {
-	git -c core.hooksPath=/dev/null -c maintenance.auto=false -c gc.auto=0 ${GIT_AUTH[@]+"${GIT_AUTH[@]}"} "$@"
+	git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0 \
+		${GIT_AUTH[@]+"${GIT_AUTH[@]}"} "$@"
 }
 
 # Unsets the variables that send git to another repository, index or object store than the one -C names: a caller
