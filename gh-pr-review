@@ -1527,7 +1527,8 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			echo "Warning: could not write the round marker; posting the review without it." >&2
 		elif [[ -z "$MARKER" ]]; then
 			echo "Warning: the review leaves no room for its round marker; posting it without one." >&2
-			echo "    round.json keeps the full record: ${RECORD_FILE}" >&2
+			# Not RECORD_FILE's path: the run folder is renamed once posted. The final one is printed at the end.
+			echo "    round.json keeps the full record, in the run folder printed at the end (Session: …)." >&2
 		fi
 		[[ -z "$MARKER" ]] || MARKER+=$'\n'
 	elif [[ -n "${FALLBACK_RECORD:-}" ]]; then

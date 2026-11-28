@@ -377,6 +377,21 @@ expect "records: no room for the marker posts the header only, with a warning" \
 	'[[ $rc == 0 && $body == "<!-- gh-pr-review generated -->"$'"'"'\n'"'"'"**Approach:** Sound"* && $body != *"gh-pr-review:round"* ]] &&
 		grep -q "no room for its round marker" "$stub/out.log"'
 expect "records: round.json keeps the posted record" '[[ $(jq -r ".round, .preview, .decision" <<<"$record" | paste -sd, -) == "1,false,request-changes" ]]'
+# GitHub has no record of this round, so the warning tells where the local one is: a place that is still there once the
+# run folder has its final name. Every path the warning names exists after the run, and its round.json is in the
+# run folder printed at the end.
+warned_paths_exist() {
+	local warn w
+	warn=$(grep -A1 "no room for its round marker" "$stub/out.log" | sed -n 2p)
+	[[ "$warn" == *round.json* ]] || return 1
+	for w in $warn; do
+		w=${w%[.,:]}
+		[[ "$w" != /* || -e "$w" ]] || return 1
+	done
+}
+expect "records: no room for the marker, the record the warning points to is there after the run" \
+	'warned_paths_exist && grep -q "round.json.*Session" "$stub/out.log" &&
+		[[ -f "$(sed -n "s/^    Session: //p" "$stub/out.log" | tail -1)/round.json" ]]'
 
 # Room for the minimal marker, not for the counts: the marker says the findings are missing, and the counts come back
 # from the Markdown.
