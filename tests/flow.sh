@@ -1611,7 +1611,8 @@ expect "local clone: round-1 keeps the old head, round-2 the new one" \
 expect "local clone: still unchanged after two rounds" '[[ $(mine) == "$before" ]]'
 
 # GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE exported by the caller (a hook, an editor's task) name another repo: the
-# run clears them first, so it reviews in its worktree and that repo is untouched.
+# run clears them first, so it reviews in its worktree and that repo is untouched. GIT_CONFIG=/dev/null too: kept,
+# `git config` would see none of my clone's settings (its remotes, so no clone of the repo is found).
 other="$stub/other"
 git init -q -b main "$other"
 echo x >"$other/x"
@@ -1627,11 +1628,11 @@ other_state() {
 	ls "$other/.git"
 }
 other_before=$(other_state)
-export GIT_DIR="$other/.git" GIT_WORK_TREE="$other" GIT_INDEX_FILE="$other/.git/index"
+export GIT_DIR="$other/.git" GIT_WORK_TREE="$other" GIT_INDEX_FILE="$other/.git/index" GIT_CONFIG=/dev/null
 run_local --no-post --force-round
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-expect "local clone: GIT_DIR and GIT_INDEX_FILE from the caller are cleared; that repo is untouched" \
-	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(other_state) == "$other_before" && $(mine) == "$before" ]]'
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG
+expect "local clone: GIT_DIR, GIT_INDEX_FILE and GIT_CONFIG from the caller are cleared; that repo is untouched" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(grep -c "clone: $clone (scan)" "$stub/out.log") == 1 && $(other_state) == "$other_before" && $(mine) == "$before" ]]'
 
 # A whole round runs no automatic maintenance in my clone: above its auto-gc threshold (more packs than
 # gc.autoPackLimit=1, gc in the foreground), a worktree of mine on a volume that is not mounted, its index older than

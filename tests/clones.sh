@@ -162,6 +162,25 @@ CLONE_OVERRIDE="$HOME/repos/sparse"
 check "override: a sparse clone is an error, with the reason" "$(pick h o r) $(grep -c "sparse checkout" "$t/notes")" "error 1"
 check "override: the sparse clone stays sparse and unchanged" "$(sparse_state)" "$sparse_before"
 unset CLONE_OVERRIDE
+# GIT_CONFIG from the caller: `git config` reads that file only, while checkout still takes the clone's sparse
+# patterns. The run unsets it (git_env_clear): the sparse clone is still refused, a plain one still found.
+gc_pick() { # <override or ""> host owner repo: pick with GIT_CONFIG=/dev/null exported, after git_env_clear
+	export GIT_CONFIG=/dev/null CLONE_OVERRIDE=$1
+	[[ -n "$1" ]] || unset CLONE_OVERRIDE
+	git_env_clear
+	pick "${@:2}"
+}
+check "GIT_CONFIG=/dev/null: --clone of a sparse clone is still an error" \
+	"$(gc_pick "$HOME/repos/sparse" h o r) $(grep -c "sparse checkout" "$t/notes")" "error 1"
+check "GIT_CONFIG=/dev/null: --clone of a plain clone, no note" \
+	"$(gc_pick "$HOME/repos/a/r" h o r) $(wc -c <"$t/notes" | tr -d ' ')" "override $HOME/repos/a/r 0"
+jq -n '{clones: {"h/o/r": "~/repos/sparse"}, roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "GIT_CONFIG=/dev/null: a configured sparse clone is still skipped" \
+	"$(
+		gc_pick "" h o r >/dev/null
+		grep -c "skipping the configured clone $HOME/repos/sparse: sparse checkout" "$t/notes"
+	)" 1
+rm "$XDG_CONFIG_HOME/gh-pr-review/config.json"
 # shellcheck disable=SC2088 # a literal ~ in the config file
 jq -n '{clones: {"h/o/r": "~/repos/a/r/src"}}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "config, a subfolder: the clone's top folder" "$(pick h o r)" "config $HOME/repos/a/r"

@@ -14,10 +14,12 @@ rgit_net() {
 }
 
 # Unsets the variables that send git to another repository, index or object store than the one -C names: a caller
-# (a hook, an editor's task) may export them. Credential and URL config (GIT_CONFIG_*, GIT_ASKPASS…) stay.
+# (a hook, an editor's task) may export them. GIT_CONFIG too: `git config` would read that file only, so a query of
+# the clone's settings (core.sparseCheckout) would miss what checkout still uses. Credential and URL config
+# (GIT_CONFIG_COUNT and its pairs, GIT_ASKPASS…) stay.
 git_env_clear() {
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
-		GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+		GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG
 }
 
 # "~" and "~/x" in config paths and --clone, relative to $HOME.
