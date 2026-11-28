@@ -322,12 +322,14 @@ commit, by the same account, does not count. Run
 
 The reviewer (pi) works read-only. Its `git` is a wrapper that runs only the
 commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
-refuses the rest, with no credentials and no hooks. A snapshot of the review
-checkout (its HEAD and `git status`) is taken before and after each model call:
-if the reviewer changed it anyway, the run stops before posting, says what
-changed, keeps the session folder, and exits with code 4. A checkout the
-snapshot can't read (its HEAD or `git status` fails) stops the run the same
-way: a change would go unseen.
+refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
+keeps its authenticated `gh` access (with `--user`, that account's token), so
+the wrapper is a guard rail against mistakes, not credential isolation. A
+snapshot of the review checkout (its HEAD and `git status`) is taken before
+and after each model call: if the reviewer changed it anyway, the run stops
+before posting, says what changed, keeps the session folder, and exits with
+code 4. A checkout the snapshot can't read (its HEAD or `git status` fails)
+stops the run the same way: a change would go unseen.
 
 `gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
 or 5 (no new commits); `--check --json` prints the decision as JSON for

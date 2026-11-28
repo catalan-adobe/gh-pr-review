@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The reviewer's git sandbox: a read-only git on pi's PATH, no credentials, no hooks, and a tripwire on the review
-# worktree around each pi call. Functions only.
+# The reviewer's git sandbox: a read-only git on pi's PATH, no git credential helper or prompt, no hooks, and a
+# tripwire on the review worktree around each pi call. A guard rail, not credential isolation: pi keeps its gh access.
+# Functions only.
 
 # Puts lib/git-ro in <dir> as `git`, for pi_env.
 pi_bin() { # <dir>
