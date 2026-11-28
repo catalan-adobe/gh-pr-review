@@ -239,7 +239,7 @@ mkdir -p "$t/slowbin"
 real_git=$(command -v git)
 cat >"$t/slowbin/git" <<S
 #!/usr/bin/env bash
-case " \$* " in *" clone "*) echo clone >>"$t/clones.log"; sleep 1 ;; esac
+case " \$* " in *" clone "*) echo clone >>"$t/clones.log"; echo "pid \$PPID: git \$*" >>"$t/clones.detail"; sleep 1 ;; esac
 exec "$real_git" "\$@"
 S
 chmod +x "$t/slowbin/git"
@@ -257,6 +257,10 @@ check "two first-time lookups at once: one clone" "$(grep -c clone "$t/clones.lo
 check "two first-time lookups at once: the clone is complete" "$(git -C "$cache2" rev-parse main)" "$(git -C "$t/seed" rev-parse main)"
 check "two first-time lookups at once: no lock or temporary clone left" \
 	"locks: $(ls -A "$t/cache2/gh-pr-review/locks/h/o" 2>&1), clones: $(ls -A "$t/cache2/gh-pr-review/clones/h/o")" "locks: , clones: r"
+# On a failure, what each lookup printed and the clones git was asked for.
+if [[ "$(grep -c clone "$t/clones.log")" != 1 ]] || grep -q '^rc=[^0]' "$t/l1" "$t/l2"; then
+	for f in l1 l2 clones.detail; do sed "s|^|    $f: |" "$t/$f"; done
+fi
 
 # A cache clone left half-made (an older run killed while cloning into place, a folder made by hand) is not used.
 half() { # <cache-home> <what it is>
