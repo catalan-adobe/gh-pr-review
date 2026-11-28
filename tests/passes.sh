@@ -24,7 +24,8 @@ in_lib() { # script (runs with lib sourced and the stub pi on PATH)
 # The review checkout and run_pi use this stub's git config only: no signing, hooks or other settings of mine, from
 # files or the environment.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
-	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR GIT_CONFIG_COUNT "${!GIT_CONFIG_KEY_@}" \
+	"${!GIT_CONFIG_VALUE_@}"
 export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
 	GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
