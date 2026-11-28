@@ -29,6 +29,13 @@ path_age() { # <path>
 	echo $(($(date +%s) - mtime))
 }
 
+# Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
+# umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
+# when it was there.
+pr_state_mkdir() {
+	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
+}
+
 # Takes the PR's lock: the folder <PR_STATE_DIR>/lock with this process's PID in lock/pid, released on exit. While
 # the PID in a lock is alive, another run is refused. A lock whose PID is gone (a killed run) is taken over. A lock
 # without a pid file may be one another run is still writing: it is taken over only when it stays so for ~2 s.
@@ -37,7 +44,7 @@ path_age() { # <path>
 # lock another run just took. A lock.takeover older than 5 s is left by a run that died while taking over: removed.
 pr_lock() {
 	local lock="${PR_STATE_DIR:?}/lock" take="${PR_STATE_DIR:?}/lock.takeover" pid age n tries=0 taking=false
-	mkdir -p "$PR_STATE_DIR" || return 1
+	pr_state_mkdir || return 1
 	while ! mkdir "$lock" 2>/dev/null; do
 		tries=$((tries + 1))
 		if [[ $tries -gt 100 ]]; then
@@ -106,7 +113,7 @@ pr_json_get() { # <key>
 # Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing.
 pr_json_set() { # <key> <value>
 	local file="${PR_STATE_DIR:?}/pr.json" json='{}'
-	mkdir -p "$PR_STATE_DIR" || return 1
+	pr_state_mkdir || return 1
 	if [[ -e "$file" ]] && ! json=$(jq -ce 'if type == "object" then . else error end' "$file" 2>/dev/null); then
 		echo "Error: invalid PR state file: $file" >&2
 		return 1
@@ -114,7 +121,7 @@ pr_json_set() { # <key> <value>
 	jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$file.$$" && mv "$file.$$" "$file"
 }
 
-# Makes the run folder <PR_STATE_DIR>/run-<UTC time> and prints its path. The time is free among the run- and
+# Makes the run folder <PR_STATE_DIR>/run-<UTC time>, 0700, and prints its path. The time is free among the run- and
 # preview- folders (else it gets a suffix: -2, -3…), so the preview name the folder may take is free too.
 run_dir_new() {
 	local stamp name n=1
@@ -124,7 +131,7 @@ run_dir_new() {
 		n=$((n + 1))
 		name="$stamp-$n"
 	done
-	mkdir -p "${PR_STATE_DIR:?}" && mkdir "$PR_STATE_DIR/run-$name" && echo "$PR_STATE_DIR/run-$name"
+	pr_state_mkdir && mkdir -m 700 "$PR_STATE_DIR/run-$name" && echo "$PR_STATE_DIR/run-$name"
 }
 
 # Gives a finished run folder (run-<time>) its final name and prints its path: round-<K> after a post, or
@@ -149,7 +156,7 @@ run_dir_finish() { # <run-dir> <K | preview>
 
 # Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md. A failure is a warning only.
 loop_check_save() { # <decision-json>
-	if ! mkdir -p "${PR_STATE_DIR:?}" || ! loop_text "$1" >"$PR_STATE_DIR/loop-check.md"; then
+	if ! pr_state_mkdir || ! loop_text "$1" >"$PR_STATE_DIR/loop-check.md"; then
 		echo "Warning: could not write $PR_STATE_DIR/loop-check.md" >&2
 	fi
 	return 0

@@ -222,6 +222,32 @@ run3=$(run_dir_new)
 eq "run_dir_new: a time a preview has is not reused" "$ok" yes
 unset -f date
 
+# ── permissions ──
+# The PR's folder and its run folders are this user's only, whatever the umask, whichever call makes them first.
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
+old_umask=$(umask)
+umask 022
+for maker in lock json run check; do
+	PR_STATE_DIR="$tmp/perm-$maker/h/o/r/1"
+	case $maker in
+	lock) lock_in 'true' >/dev/null ;;
+	json) pr_json_set clone x ;;
+	run) run=$(run_dir_new) ;;
+	check) loop_check_save "$(loop_decide_json '[]' '{}' new false)" ;;
+	esac
+	eq "permissions: umask 022, the PR folder made by $maker is 0700" "$(mode "$PR_STATE_DIR")" drwx------
+	eq "permissions: umask 022, the folders above it made by $maker are 0700" "$(mode "$tmp/perm-$maker/h")" drwx------
+done
+eq "permissions: umask 022, a run folder is 0700" "$(mode "$run")" drwx------
+PR_STATE_DIR="$tmp/perm-old/h/o/r/1"
+mkdir -p "$PR_STATE_DIR"
+chmod 755 "$PR_STATE_DIR"
+run=$(run_dir_new)
+eq "permissions: a PR folder made before is made 0700" "$(mode "$PR_STATE_DIR") $(mode "$run")" "drwx------ drwx------"
+umask "$old_umask"
+PR_STATE_DIR=$(pr_state_dir github.com o r 42)
+
 # ── loop-check.md ──
 loop_check_save "$(loop_decide_json '[]' '{}' new false)"
 eq "loop_check_save: loop_text in loop-check.md" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" "Loop check for round 1: run"

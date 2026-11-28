@@ -184,6 +184,8 @@ fresh() { # each run starts with no model calls, nothing posted and no session
 prdir() { echo "$stub/home/.local/state/gh-pr-review/github.com/o/r/1"; }
 runs() { (cd "$(prdir)" 2>/dev/null && ls -d run-* round-* preview-* 2>/dev/null) | paste -sd' ' -; }
 no_session() { [[ -z $(runs) && ! -e "$stub/work/pr-review-sessions" ]]; }
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
 
 collect() {
 	calls=$(wc -l <"$stub/pi.calls" | tr -d ' ')
@@ -304,9 +306,16 @@ expect "records: round.json has the model findings" '[[ $(jq -r ".source, .round
 expect "records: posted.md is the posted body" '[[ -f $(prdir)/round-1/posted.md ]]'
 expect "state: a posted run ends in round-1/, the path printed, the lock released" \
 	'[[ $(runs) == round-1 && ! -e $(prdir)/lock ]] && grep -qF "Session: $(prdir)/round-1" "$stub/out.log"'
+old_umask=$(umask)
+umask 022
+run --no-post
+umask "$old_umask"
+expect "state: under umask 022, the PR folder and the run folder are 0700" \
+	'[[ $rc == 0 && $(mode "$(prdir)") == drwx------ && $(runs) == preview-* && $(mode "$(prdir)/$(runs)") == drwx------ ]]'
 sleep 60 &
 live=$!
 echo "$live" >"$stub/lock.pid"
+
 run
 expect "state: a live lock refuses a second run" \
 	'[[ $rc == 1 && $calls == 0 && -z $flag && $(cat "$(prdir)/lock/pid") == "$live" ]] && no_session &&
@@ -520,9 +529,14 @@ echo 'not json' >"$stub/rest-comments.json"
 run
 expect "loop stop: unreadable comments keep the stop, with a warning" '[[ $rc == 3 && $calls == 0 ]] && grep -q "could not read the PR" "$stub/out.log"'
 echo '[]' >"$stub/rest-comments.json"
+old_umask=$(umask)
+umask 022
 run --check
+umask "$old_umask"
 expect "--check: stop exits 3 without clone or pi" '[[ $rc == 3 && $calls == 0 ]] && no_session && grep -q "Loop check for round 5: stop" "$stub/out.log"'
 expect "--check: a stop writes loop-check.md" '[[ $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]]'
+expect "--check: under umask 022, the PR folder it makes is 0700" '[[ $(mode "$(prdir)") == drwx------ ]]'
+
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	bash "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>/dev/null) && rc=0 || rc=$?
 expect "--check --json: stdout is the decision JSON only" '[[ $rc == 3 && $(jq -r ".decision, .label, .next_round" "$stub/check.json" | paste -sd, -) == "stop,churning,5" ]]'
