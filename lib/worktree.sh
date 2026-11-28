@@ -175,7 +175,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha>
 }
 
 # After a post: <pr_refs>/round-<K> keeps the reviewed head, and …/round-<K>-base the round's base (default: the
-# merge-base of <sha> and <pr_refs>/base), so force-pushes cannot lose them.
+# merge-base of <sha> and <pr_refs>/base), so force-pushes cannot lose them. One transaction writes both, or neither.
 mark_round() { # <clone> <pr-key> <K> <sha> [<base-sha>]
 	local base="${5:-}" refs
 	if ! refs=$(pr_refs "$2" 2>/dev/null) || [[ ! "$3" =~ ^[0-9]+$ ]] || ! delta_object_id "$4"; then
@@ -187,19 +187,21 @@ mark_round() { # <clone> <pr-key> <K> <sha> [<base-sha>]
 		echo "Error: mark_round: not a commit ID: '$base'" >&2
 		return 1
 	}
-	rgit -C "$1" update-ref --end-of-options "$refs/round-$3" "$4" &&
-		rgit -C "$1" update-ref --end-of-options "$refs/round-$3-base" "$base"
+	printf 'update %s %s\nupdate %s %s\n' "$refs/round-$3" "$4" "$refs/round-$3-base" "$base" |
+		rgit -C "$1" update-ref --stdin
 }
 
-# The previous round's head and base, one per line: from <pr_refs>/round-<K> and …-base when the ref is there and
-# agrees with the record's head (or the record has none), else the record's. The refs survive a force-push; a ref
-# that disagrees is from an older history of the PR's rounds (a review deleted and posted again).
+# The previous round's head and base, one per line: from <pr_refs>/round-<K> and …-base when the head ref is there
+# and both refs agree with what the record knows (its head and its base, each unless empty), else the record's. The
+# refs survive a force-push; a pair that disagrees is from an older history of the PR's rounds (a review deleted and
+# posted again, maybe on the same head after a retarget).
 round_shas() { # <dir> <pr-key> <K> <record-head> <record-base>
 	local head base refs
 	if refs=$(pr_refs "$2" 2>/dev/null) && [[ "$3" =~ ^[0-9]+$ ]] &&
 		head=$(rgit -C "$1" rev-parse --verify --quiet "$refs/round-$3^{commit}") &&
-		[[ -z "$4" || "$4" == "$head" ]]; then
-		base=$(rgit -C "$1" rev-parse --verify --quiet "$refs/round-$3-base^{commit}") || base=$5
+		[[ -z "$4" || "$4" == "$head" ]] &&
+		{ base=$(rgit -C "$1" rev-parse --verify --quiet "$refs/round-$3-base^{commit}") || base=$5; } &&
+		[[ -z "$5" || "$5" == "$base" ]]; then
 		printf '%s\n%s\n' "$head" "$base"
 	else
 		printf '%s\n%s\n' "$4" "$5"

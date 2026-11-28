@@ -130,9 +130,20 @@ prev=$(round_shas "$wt" h/o/r/7 1 "$head1" "")
 check "round_shas: the refs, the base from round-1-base" "$prev" "$head1"$'\n'"$base1"
 check "round_shas: no ref, the record" "$(round_shas "$wt" h/o/r/7 5 "$head2" x)" "$head2"$'\nx'
 check "round_shas: a ref that disagrees with the record, the record" "$(round_shas "$wt" h/o/r/7 1 "$head2" x)" "$head2"$'\nx'
+check "round_shas: refs that agree with both of the record's SHAs" "$(round_shas "$wt" h/o/r/7 1 "$head1" "$base1")" "$head1"$'\n'"$base1"
+# Round 1 deleted and posted again on the same head after a retarget: the pinned base is from the old round.
+check "round_shas: a retarget on the same head, the record" "$(round_shas "$wt" h/o/r/7 1 "$head1" "$base2")" "$head1"$'\n'"$base2"
 check "round_shas: a round that is not a number, the record" "$(round_shas "$wt" h/o/r/7 '1/../1' "" y)" $'\ny'
 delta=$(DELTA_REMOTE=$url pick_delta "$wt" "$(sed -n 1p <<<"$prev")" "$(sed -n 2p <<<"$prev")" "$head2" "$(review_base "$wt" h/o/r/7)")
 check "force-push: pick_delta is rebased, not full" "$(jq -r .mode <<<"$delta")" rebased
+
+# The two pins of a round are written together or not at all.
+mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"
+touch "$clone/.git/refs/pr-review/h/o/r/7/round-1-base.lock"
+mark_round "$clone" h/o/r/7 1 "$head2" "$base2" 2>"$t/err" && rc=0 || rc=1
+rm "$clone/.git/refs/pr-review/h/o/r/7/round-1-base.lock"
+check "mark_round: a failed write leaves the old pair" \
+	"$rc $(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/round-1 refs/pr-review/h/o/r/7/round-1-base | paste -sd, -)" "1 $head1,$base1"
 
 # ── a dirty worktree, and a renamed branch ──
 echo junk >>"$wt/f"
