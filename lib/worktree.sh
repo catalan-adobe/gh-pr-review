@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
-# Uses rgit, rgit_net, clone_root, git_dir_of and toplevel_of (lib/clones.sh), pr_json_get and pr_json_set
-# (lib/state.sh) and delta_object_id (lib/delta.sh).
+# Uses rgit, rgit_net, clone_root, git_dir_of, toplevel_of and private_mkdir (lib/clones.sh), pr_json_get, pr_json_set
+# and lock_take (lib/state.sh) and delta_object_id (lib/delta.sh).
 #
 # A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
 # numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
@@ -124,14 +124,31 @@ owned_worktree() { # <clone> <path>
 	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
+# Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
+# caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
+# folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
+# fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
+# the clone's or its .git.
+# shellcheck disable=SC2034 # the global is the result, read by the caller
+clone_lock() { # <clone> <pr-key>
+	local reviews
+	CLONE_LOCK=""
+	pr_refs "$2" >/dev/null || return 1
+	reviews="$(cd "$1" && pwd -P).reviews" || return 1
+	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
+	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
+	CLONE_LOCK="$reviews/.locks/$2"
+}
+
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
 # (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
 # warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
 # when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
-# deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# deleted. <clone>.reviews is made 0700, and the folders and files the run makes in it are this user's only
+# (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved default force list outer dirty
+	local clone path="" saved reviews default force list outer dirty
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -145,7 +162,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		echo "Error: $clone is not the top folder of a clone." >&2
 		return 1
 	fi
-	default="$(dirname "$clone")/$(basename "$clone").reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
+	reviews="$(dirname "$clone")/$(basename "$clone").reviews"
+	default="$reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
 	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
 		path="$saved"
@@ -176,11 +194,12 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then
 			force=(--force)
 		fi
-		mkdir -p "$(dirname "$path")" || return 1
+		# Owner-only, the folders and the checked-out files: <clone>.reviews is a copy outside the clone's own folder.
+		private_mkdir "$reviews" "$(dirname "$path")" || return 1
 		# Absolute links: relative ones (worktree.useRelativePaths) would upgrade the clone's repositoryformatversion
 		# and set extensions.relativeWorktrees in its config.
-		rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach ${force[@]+"${force[@]}"} \
-			--end-of-options "$path" "$4" || return 1
+		(umask 077 && rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
+			${force[@]+"${force[@]}"} --end-of-options "$path" "$4") || return 1
 	else
 		# Every untracked file and submodule change, whatever the config says (status.showUntrackedFiles=no would hide
 		# what clean then deletes). A status git can't give: no reset, no clean.
@@ -194,8 +213,10 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 				echo "Warning: could not write $5" >&2
 			fi
 		fi
+		# The tool's folder is made owner-only again (it may predate that rule, or have been changed).
+		[[ ! -d "$reviews" ]] || chmod 700 "$reviews" || return 1
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
-		rgit -C "$path" checkout --quiet --detach --force "$4" || return 1
+		(umask 077 && rgit -C "$path" checkout --quiet --detach --force "$4") || return 1
 		rgit -C "$path" clean -fdq || return 1
 	fi
 

@@ -543,8 +543,10 @@ echo ""
 # One run per PR at a time on this machine; the run works in <PR_STATE_DIR>/run-<time>, renamed when it ends.
 pr_lock || exit 1
 SESSION_DIR=$(run_dir_new) || exit 1
+# The clone's lock for the PR, once taken (clone_lock): runs with other state folders use the same clone.
+CLONE_LOCK=""
 # From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure), and
-# releases the lock. The exit status stays.
+# releases the locks. The exit status stays.
 run_exit() {
 	local rc=$?
 	if [[ $rc == 0 ]]; then
@@ -552,6 +554,7 @@ run_exit() {
 	else
 		echo "    Session: ${SESSION_DIR}" >&2 || true
 	fi
+	[[ -z "$CLONE_LOCK" ]] || lock_release "$CLONE_LOCK" || true
 	pr_unlock || true
 }
 trap run_exit EXIT
@@ -585,6 +588,8 @@ if [[ "$FRESH" == "true" ]]; then
 else
 	find_clone "$GH_HOST_NAME" "$OWNER" "$REPO" || exit 1
 	echo "    clone: ${CLONE_DIR} (${CLONE_KIND})"
+	# Held until the run ends: from the fetch to the pins (mark_round), the PR's refs and worktree are this run's.
+	clone_lock "$CLONE_DIR" "$PR_KEY" || exit 1
 	echo "⏳  Fetching PR #${PR_NUM} and ${BASE_BRANCH}..."
 	fetch_pr "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
 	HEAD_SHA=$(rgit -C "$CLONE_DIR" rev-parse --verify --quiet "${PR_REFS}/head^{commit}") || exit 1

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Find the local clone of a repo, or make a cache clone. Functions only.
-# Uses config_get (lib/config.sh) and state_root (lib/state.sh).
+# Uses config_get (lib/config.sh) and state_root, lock_take and lock_release (lib/state.sh).
 
 # Git against a clone, with the clone's hooks off (core.fsmonitor too, a hook that core.hooksPath leaves on) and no
 # automatic maintenance: a `gc --auto` (which a fetch starts) runs `git worktree prune`, which drops the registration
@@ -26,6 +26,14 @@ git_env_clear() {
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 		GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG
 	export GIT_NO_REPLACE_OBJECTS=1
+}
+
+# Makes <dir> and the folders above it that are missing readable by this user only (0700) whatever the umask, then
+# makes <top> 0700 even when it was there. <top> is the tool's own top folder (<clone>.reviews, the cache folder), <dir>
+# or a folder above it: what the tool puts there is a copy of a clone, which may be private (in a 0700 folder of its
+# own), so it must not be readable by others outside that protection.
+private_mkdir() { # <top> <dir>
+	(umask 077 && mkdir -p "$2") && chmod 700 "$1"
 }
 
 # "~" and "~/x" in config paths and --clone, relative to $HOME.
@@ -166,7 +174,7 @@ remember_clone() { # <host/owner/repo> <dir>
 # Notes go to stderr. Globals, not output, because the run needs both values.
 # shellcheck disable=SC2034 # the globals are the result, read by the caller
 find_clone() { # <host> <owner> <repo>
-	local key clones roots path problem root gitdir dir time best="" best_time=-1
+	local key clones roots path problem root gitdir dir time cache best="" best_time=-1
 	key=$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")
 	CLONE_DIR=""
 	CLONE_KIND=""
@@ -236,15 +244,60 @@ find_clone() { # <host> <owner> <repo>
 		return 0
 	fi
 
-	path="${XDG_CACHE_HOME:-$HOME/.cache}/gh-pr-review/clones/$key"
-	if [[ ! -d "$path" ]]; then
-		echo "Note: no local clone of $key; making a cache clone: $path" >&2
-		mkdir -p "$(dirname "$path")"
-		rgit_net clone --bare --quiet --end-of-options "https://$1/$2/$3.git" "$path" || {
-			echo "Error: could not clone https://$1/$2/$3.git (check gh auth and network)." >&2
-			return 1
-		}
+	# The cache folder and the clone in it are this user's only, as the review worktrees next to it (private_mkdir).
+	cache="${XDG_CACHE_HOME:-$HOME/.cache}/gh-pr-review"
+	path="$cache/clones/$key"
+	private_mkdir "$cache" "$(dirname "$path")" || return 1
+	if [[ ! -e "$path" && ! -L "$path" ]]; then
+		cache_clone_make "$cache" "$key" "https://$1/$2/$3.git" || return 1
+	fi
+	problem=$(cache_clone_problem "$path" "$key")
+	if [[ -n "$problem" ]]; then
+		echo "Error: $path is not a usable cache clone of $key: $problem." >&2
+		printf 'It was left as it is. Move it away, then run again: mv -- %q %q\n' "$path" "$path.old" >&2
+		return 1
 	fi
 	CLONE_DIR="$path"
 	CLONE_KIND=cache
+}
+
+# Makes the cache clone of <host/owner/repo> at <cache>/clones/<host/owner/repo>, one run at a time: under the lock
+# <cache>/locks/<host/owner/repo> (lock_take; a run that finds it held waits for it, up to an hour), it clones into
+# the lock folder, then moves the clone into place once complete. A run killed while cloning leaves its clone in its
+# lock, removed when the next run takes the lock over. Fine when another run made it meanwhile.
+cache_clone_make() { # <cache> <host/owner/repo> <url>
+	local lock="$1/locks/$2" path="$1/clones/$2"
+	private_mkdir "$1" "$(dirname "$lock")" || return 1
+	lock_take "$lock" "run making the cache clone of $2" 3600 || return 1
+	if [[ ! -e "$path" && ! -L "$path" ]]; then
+		echo "Note: no local clone of $2; making a cache clone: $path" >&2
+		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$lock/clone"); then
+			lock_release "$lock"
+			echo "Error: could not clone $3 (check gh auth and network)." >&2
+			return 1
+		fi
+		if ! mv "$lock/clone" "$path"; then
+			lock_release "$lock"
+			echo "Error: could not move the cache clone into place: $path" >&2
+			return 1
+		fi
+	fi
+	lock_release "$lock"
+}
+
+# Why <dir> cannot serve as the cache clone of <host/owner/repo>, or nothing. It must be what cache_clone_make makes:
+# a bare repository at <dir> itself (not a folder inside another repository), with a remote for the repo and a HEAD
+# commit (a clone that was stopped has none).
+cache_clone_problem() { # <dir> <host/owner/repo>
+	if [[ ! -d "$1" ]]; then
+		echo "not a folder"
+	elif [[ "$(git_dir_of "$1" --git-dir || true)" != "$(cd "$1" && pwd -P)" ]]; then
+		echo "not a git repository"
+	elif [[ "$(rgit -C "$1" rev-parse --is-bare-repository 2>/dev/null)" != true ]]; then
+		echo "not a bare repository"
+	elif ! clone_matches "$1" "$2"; then
+		echo "no remote of it points at $2"
+	elif ! rgit -C "$1" rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null; then
+		echo "it has no commits (a clone that was stopped)"
+	fi
 }

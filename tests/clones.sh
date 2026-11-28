@@ -203,12 +203,22 @@ clone "$t/roots2/shallow" --depth 1
 jq -n --arg r "$t/roots2" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 rm "$XDG_STATE_HOME/gh-pr-review/clones.json"
 cache="$HOME/.cache/gh-pr-review/clones/h/o/r"
-check "no main clone in roots: the cache clone" "$(pick h o r)" "cache $cache"
+check "no main clone in roots: the cache clone" "$(umask 022 && pick h o r)" "cache $cache"
 check "cache clone is bare" "$(git -C "$cache" rev-parse --is-bare-repository)" true
 check "cache clone has the remote's branches" "$(git -C "$cache" rev-parse main)" "$(git -C "$t/seed" rev-parse main)"
 check "the shallow skip is noted before the fallback" "$(grep -c "skipping $t/roots2/shallow: shallow clone" "$t/notes")" 1
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
+check "cache clone: the cache folder is 0700 under umask 022" "$(mode "$HOME/.cache/gh-pr-review")" drwx------
+check "cache clone: its folders are 0700" "$(mode "$HOME/.cache/gh-pr-review/clones/h/o") $(mode "$cache")" "drwx------ drwx------"
+check "cache clone: its files are not group or other readable" "$(mode "$cache/config")" -rw-------
 check "the cache clone is not remembered" "$(jq -r '."h/o/r" // "none"' "$XDG_STATE_HOME/gh-pr-review/clones.json" 2>/dev/null || echo none)" none
 check "cache clone reused" "$(GIT_CONFIG_VALUE_0=https://nowhere/x.git pick h o r)" "cache $cache"
+chmod 755 "$HOME/.cache/gh-pr-review"
+check "cache clone reused: an existing cache folder at 0755 is made 0700" "$(
+	umask 022 && pick h o r >/dev/null
+	mode "$HOME/.cache/gh-pr-review"
+)" drwx------
 jq -n '{roots: ["~/nope"]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "missing root: the cache clone" "$(pick h o r)" "cache $cache"
 jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
@@ -220,4 +230,57 @@ clone "$t/roots3/outer/vendor/r"
 jq -n --arg r "$t/roots3" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "a clone inside a working tree: skipped, the cache clone" "$(pick h o r)" "cache $cache"
 check "a clone inside a working tree: the note names both" "$(grep -c "skipping $t/roots3/outer/vendor/r: inside the working tree of $t/roots3/outer" "$t/notes")" 1
+
+# ── making the cache clone: one run at a time, moved into place once complete ──
+# Two first-time reviews of the repo at once (two PRs: their PR locks differ). A git whose clone takes a second makes
+# both see no cache clone; one of them makes it, the other waits for it and uses it.
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+mkdir -p "$t/slowbin"
+real_git=$(command -v git)
+cat >"$t/slowbin/git" <<S
+#!/usr/bin/env bash
+case " \$* " in *" clone "*) echo clone >>"$t/clones.log"; sleep 1 ;; esac
+exec "$real_git" "\$@"
+S
+chmod +x "$t/slowbin/git"
+lookup() { # <cache-home> <out>: find_clone h o r in a new process, with the slow git
+	PATH="$t/slowbin:$PATH" XDG_CACHE_HOME="$1" bash -c 'for lib in config state clones; do source "$1/lib/$lib.sh"; done
+		find_clone h o r && echo "$CLONE_KIND $CLONE_DIR"' _ "$root" >"$2" 2>&1 && echo rc=0 >>"$2" || echo "rc=$?" >>"$2"
+}
+lookup "$t/cache2" "$t/l1" &
+lookup "$t/cache2" "$t/l2" &
+wait
+cache2="$t/cache2/gh-pr-review/clones/h/o/r"
+check "two first-time lookups at once: both succeed, with the cache clone" \
+	"$(grep -h -e '^cache' -e '^rc=' "$t/l1" "$t/l2" | paste -sd' ' -)" "cache $cache2 rc=0 cache $cache2 rc=0"
+check "two first-time lookups at once: one clone" "$(grep -c clone "$t/clones.log")" 1
+check "two first-time lookups at once: the clone is complete" "$(git -C "$cache2" rev-parse main)" "$(git -C "$t/seed" rev-parse main)"
+check "two first-time lookups at once: no lock or temporary clone left" \
+	"locks: $(ls -A "$t/cache2/gh-pr-review/locks/h/o" 2>&1), clones: $(ls -A "$t/cache2/gh-pr-review/clones/h/o")" "locks: , clones: r"
+
+# A cache clone left half-made (an older run killed while cloning into place, a folder made by hand) is not used.
+half() { # <cache-home> <what it is>
+	check "a half-made cache clone ($2): refused" "$(XDG_CACHE_HOME="$1" pick h o r)" error
+	check "a half-made cache clone ($2): reported" \
+		"$(grep -c "^Error: $1/gh-pr-review/clones/h/o/r is not a usable cache clone of h/o/r" "$t/notes")" 1
+	check "a half-made cache clone ($2): left as it is" "$([[ -d "$1/gh-pr-review/clones/h/o/r" ]] && echo there)" there
+}
+mkdir -p "$t/cache3/gh-pr-review/clones/h/o/r"
+half "$t/cache3" "an empty folder"
+git init -q --bare "$t/cache4/gh-pr-review/clones/h/o/r"
+git -C "$t/cache4/gh-pr-review/clones/h/o/r" config remote.origin.url https://h/o/r.git
+half "$t/cache4" "a repository without commits"
+git clone -q https://h/o/r.git "$t/cache5/gh-pr-review/clones/h/o/r"
+half "$t/cache5" "not bare"
+git clone -q --bare https://h/o/r.git "$t/cache6/gh-pr-review/clones/h/o/r"
+git -C "$t/cache6/gh-pr-review/clones/h/o/r" config remote.origin.url https://h/x/y.git
+half "$t/cache6" "of another repo"
+# The tool's own temporary clone, in the lock of a run that was killed while cloning: the lock is taken over, the
+# leftover removed with it, and the cache clone made.
+dead=$(bash -c 'echo $$')
+mkdir -p "$t/cache7/gh-pr-review/locks/h/o/r/clone"
+echo "$dead" >"$t/cache7/gh-pr-review/locks/h/o/r/pid"
+check "a killed run's lock and temporary clone: taken over, the cache clone made" "$(XDG_CACHE_HOME="$t/cache7" pick h o r)" \
+	"cache $t/cache7/gh-pr-review/clones/h/o/r"
+check "a killed run's lock and temporary clone: nothing left of them" "$([[ -e "$t/cache7/gh-pr-review/locks/h/o/r" ]] && echo there || echo gone)" gone
 exit "$fail"

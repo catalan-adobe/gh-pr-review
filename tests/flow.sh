@@ -1788,6 +1788,66 @@ expect "local clone: --clone through a symlink in another checkout: the worktree
 	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(git -C "$other" status --porcelain --untracked-files=all) == "$other_status" ]]'
 rm "$other/dep"
 
+# ── two state folders, one clone ──
+# Runs with different state folders (GH_PR_REVIEW_STATE=./state from two folders) take different PR locks, but the
+# same clone, refs and review worktree. The clone's lock for the PR, in <clone>.reviews/.locks, lets one at a time
+# use them, from before the fetch until the run ends. The lock is named by the clone's physical path.
+clock="$stub/home/repos/r.reviews/.locks/github.com/o/r/1"
+run_in() { # <folder> <log> [extra args...]: a run without --fresh from <folder>, its state folder ./state there
+	local dir=$1 log=$2
+	shift 2
+	mkdir -p "$dir"
+	(cd "$dir" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE=./state \
+		"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 -y "$@" >"$log" 2>&1)
+}
+rm -rf "$stub/pi.git" "$stub/posted.json" "$stub/pi.held" "$stub/pi.started" "$stub/pi.go"
+: >"$stub/pi.calls"
+# The first code review to get here holds until pi.go; any later one goes on.
+printf 'if mkdir "%s/pi.held" 2>/dev/null; then\n\ttouch "%s/pi.started"\n\twhile [[ ! -e "%s/pi.go" ]]; do sleep 0.1; done\nfi\n' \
+	"$stub" "$stub" "$stub" >"$stub/pi.script"
+run_in "$stub/w1" "$stub/out1.log" &
+first=$!
+for ((i = 0; i < 600; i++)); do
+	[[ ! -e "$stub/pi.started" ]] || break
+	sleep 0.1
+done
+held=$([[ -d "$clock" ]] && kill -0 "$(cat "$clock/pid")" 2>/dev/null && echo held || echo none)
+calls_before=$(wc -l <"$stub/pi.calls" | tr -d ' ')
+run_in "$stub/w2" "$stub/out2.log" && rc=0 || rc=$?
+calls_after=$(wc -l <"$stub/pi.calls" | tr -d ' ')
+touch "$stub/pi.go"
+wait "$first" && rc1=0 || rc1=$?
+expect "two state folders: the first run holds the clone's lock for the PR while it reviews" '[[ $held == held ]]'
+expect "two state folders: the second is refused while the first holds it: no fetch, no model call" \
+	'[[ $rc == 1 && $calls_after == "$calls_before" ]] && grep -qF "another review of this PR" "$stub/out2.log" &&
+		grep -qF "Lock: $(cd "$stub/home/repos" && pwd -P)/r.reviews/.locks/github.com/o/r/1" "$stub/out2.log" &&
+		! grep -q "Fetching" "$stub/out2.log"'
+expect "two state folders: the first run ends normally and releases the clone lock" \
+	'[[ $rc1 == 0 && ! -e "$clock" ]] && grep -q "^    Session: $stub/w1/state/" "$stub/out1.log"'
+rm -f "$stub/pi.script" "$stub/posted.json"
+run_in "$stub/w2" "$stub/out2.log" && rc=0 || rc=$?
+expect "two state folders: once the first has ended, the second runs, posts, and releases the clone lock" \
+	'[[ $rc == 0 && -e "$stub/posted.json" && ! -e "$clock" ]] && grep -q "Fetching" "$stub/out2.log"'
+touch "$stub/post.fail"
+run_in "$stub/w2" "$stub/out2.log" --force-round && rc=0 || rc=$?
+rm "$stub/post.fail"
+expect "clone lock: released after a failure (exit 1)" '[[ $rc == 1 && -d $stub/home/repos/r.reviews && ! -e "$clock" ]]'
+echo "commit -q --allow-empty -m x" >"$stub/pi.evil"
+run_in "$stub/w2" "$stub/out2.log" --force-round && rc=0 || rc=$?
+rm -f "$stub/pi.evil" "$stub/pi.git"
+expect "clone lock: released after exit 4" '[[ $rc == 4 && ! -e "$clock" ]]'
+expect "clone lock: no takeover lock left" '[[ -z $(find "$stub/home/repos/r.reviews/.locks" -name "*takeover*") ]]'
+mkdir -p "$clock"
+sleep 30 &
+holder=$!
+echo "$holder" >"$clock/pid"
+: >"$stub/pi.calls"
+run_in "$stub/w3" "$stub/out3.log" --fresh && rc=0 || rc=$?
+kill "$holder"
+wait "$holder" 2>/dev/null || true
+rm -rf "$clock"
+expect "clone lock: --fresh needs none (a held one does not stop it)" '[[ $rc == 0 ]] && grep -q "(fresh)" "$stub/out3.log"'
+
 # A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
 setup $'**Approach:** Sound' "$clean"
 touch "$stub/git.old"
