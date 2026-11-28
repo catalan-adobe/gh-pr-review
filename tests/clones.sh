@@ -239,7 +239,7 @@ mkdir -p "$t/slowbin"
 real_git=$(command -v git)
 cat >"$t/slowbin/git" <<S
 #!/usr/bin/env bash
-case " \$* " in *" clone "*) echo clone >>"$t/clones.log"; echo "\${EPOCHREALTIME:-} parent \$PPID (its parent \$(ps -o ppid= -p \$PPID | tr -d " ")): lock pid \$(cat "$t/cache2/gh-pr-review/locks/h/o/r/pid" 2>&1); lock dir \$(ls -di "$t/cache2/gh-pr-review/locks/h/o/r" 2>&1)" >>"$t/clones.detail"; sleep 1 ;; esac
+case " \$* " in *" clone "*) echo clone >>"$t/clones.log"; echo "pid \$PPID: git \$*" >>"$t/clones.detail"; sleep 1 ;; esac
 exec "$real_git" "\$@"
 S
 chmod +x "$t/slowbin/git"
