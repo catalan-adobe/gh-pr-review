@@ -163,6 +163,14 @@ check "in the way: fails" "$rc" 1
 check "in the way: names the path" "$(grep -c "$t/repos/r.reviews/stray/9 is in the way" "$t/err")" 1
 check "in the way: left in place" "$(cat "$t/repos/r.reviews/stray/9/mine.txt")" keep
 
+# ── a folder in my clone, or a linked worktree, is not a clone: no .reviews folder inside a working tree ──
+mkdir -p "$clone/src"
+check "a subfolder of the clone: refused" "$(review_worktree "$clone/src" 9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
+check "a subfolder of the clone: no .reviews in it" "$(ls -a "$clone/src")" $'.\n..'
+check "a review worktree as the clone: refused" "$(review_worktree "$t/repos/r.reviews/main/10" 9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
+check "a review worktree as the clone: no .reviews next to it" "$(ls "$t/repos/r.reviews/main")" 10
+rmdir "$clone/src"
+
 # ── a deleted worktree folder is made again ──
 PR_STATE_DIR="$t/state/h/o/r/10"
 rm -rf "$t/repos/r.reviews/main/10"

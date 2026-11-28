@@ -53,15 +53,72 @@ clone_matches() { # <dir> <host/owner/repo, lowercase>
 	return 1
 }
 
-# Why a folder cannot serve as the review clone, or nothing. Shallow and partial clones fetch on demand
-# from inside `git show`, which needs the credentials that the reviewer's sandbox removes.
+# The absolute path of <dir>'s --git-dir or --git-common-dir, symlinks resolved, as git run in <dir> sees it.
+git_dir_of() { # <dir> --git-dir|--git-common-dir
+	local d
+	d=$(cd "$1" && rgit rev-parse "$2" 2>/dev/null) && [[ -n "$d" ]] || return 1
+	(cd "$1" && cd "$d" && pwd -P)
+}
+
+# The top folder of the working tree <dir> is in, symlinks resolved, or nothing and a failure.
+toplevel_of() { # <dir>
+	local d
+	d=$(cd "$1" && rgit rev-parse --show-toplevel 2>/dev/null) && [[ -n "$d" ]] || return 1
+	(cd "$d" && pwd -P)
+}
+
+# Prints the main clone of the repository <dir> is in (any folder of it, a linked worktree, its .git folder): the
+# main worktree's top folder, or a bare repository's folder, symlinks resolved. Fails when <dir> is in no repository
+# or git, run from that folder, does not name the same repository.
+clone_root() { # <dir>
+	local common line main="" bare=false
+	[[ -d "$1" ]] || return 1
+	common=$(git_dir_of "$1" --git-common-dir) || return 1
+	# The first entry of the list is the main worktree; a bare repository's has a "bare" line.
+	while IFS= read -r line; do
+		[[ -n "$line" ]] || break
+		case "$line" in
+		"worktree "*) main=${line#worktree } ;;
+		bare) bare=true ;;
+		esac
+	done < <(rgit -C "$1" worktree list --porcelain 2>/dev/null)
+	[[ -n "$main" && -d "$main" ]] || return 1
+	main=$(cd "$main" && pwd -P) || return 1
+	if [[ "$bare" == true ]]; then
+		[[ "$main" == "$common" ]] || return 1
+	else
+		[[ "$(git_dir_of "$main" --git-common-dir)" == "$common" && "$(toplevel_of "$main")" == "$main" ]] || return 1
+	fi
+	printf '%s\n' "$main"
+}
+
+# Why a folder cannot serve as the review clone, or nothing. It must be a main clone's top folder (clone_root), and
+# its <dir>.reviews folder must not land in a working tree: not in a clone the folder sits in. Shallow and partial
+# clones fetch on demand from inside `git show`, which needs the credentials that the reviewer's sandbox removes.
 clone_problem() { # <dir>
-	if [[ ! -d "$1" ]] || ! rgit -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+	local root outer
+	if [[ ! -d "$1" ]] || ! root=$(clone_root "$1"); then
 		echo "not a git repository"
+	elif [[ "$root" != "$(cd "$1" && pwd -P)" ]]; then
+		echo "not the top folder of a clone (that is $root)"
+	elif outer=$(toplevel_of "$(dirname "$root")"); then
+		echo "inside the working tree of $outer, where its .reviews folder would go"
 	elif [[ "$(rgit -C "$1" rev-parse --is-shallow-repository)" == true ]]; then
 		echo "shallow clone"
 	elif is_partial_clone "$1"; then
 		echo "partial clone"
+	fi
+}
+
+# The main clone for a --clone or config path: the path itself when it is one, else its clone_root, with a note.
+# Unchanged when it is in no repository (clone_problem says so).
+clone_path() { # <path> <what, for the note>
+	local root
+	if root=$(clone_root "$1") && [[ "$root" != "$(cd "$1" && pwd -P)" ]]; then
+		echo "Note: $2 $1 is in the clone $root; using that" >&2
+		printf '%s\n' "$root"
+	else
+		printf '%s\n' "$1"
 	fi
 }
 
@@ -102,7 +159,7 @@ find_clone() { # <host> <owner> <repo>
 	CLONE_KIND=""
 
 	if [[ -n "${CLONE_OVERRIDE:-}" ]]; then
-		path=$(expand_home "$CLONE_OVERRIDE")
+		path=$(clone_path "$(expand_home "$CLONE_OVERRIDE")" --clone)
 		problem=$(clone_problem "$path")
 		if [[ -n "$problem" ]]; then
 			echo "Error: --clone $path: $problem" >&2
@@ -121,7 +178,7 @@ find_clone() { # <host> <owner> <repo>
 	path=$(jq -r --arg k "$key" 'to_entries[] | select((.key | ascii_downcase) == $k) | .value | strings' \
 		<<<"${clones:-"{}"}" | head -n1)
 	if [[ -n "$path" ]]; then
-		path=$(expand_home "$path")
+		path=$(clone_path "$(expand_home "$path")" "the configured clone")
 		problem=$(clone_problem "$path")
 		if [[ -z "$problem" ]]; then
 			CLONE_DIR=$(cd "$path" && pwd)

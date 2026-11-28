@@ -119,7 +119,40 @@ check "override: another repo, with a note" "$(pick h o x) $(grep -c "no remote 
 export CLONE_OVERRIDE="$HOME/repos/shallow"
 check "override: a shallow clone is an error" "$(pick h o r)" error
 check "override: the error says why" "$(grep -c "shallow clone" "$t/notes")" 1
+
+# ── a folder in a clone, a linked worktree, a .git folder, a bare repo: the main clone, never a folder inside one ──
+mkdir -p "$HOME/repos/a/r/src/deep"
+CLONE_OVERRIDE="$HOME/repos/a/r/src/deep"
+check "override, a subfolder: the clone's top folder" "$(pick h o r)" "override $HOME/repos/a/r"
+check "override, a subfolder: a note names both" "$(grep -c "Note: --clone $HOME/repos/a/r/src/deep is in the clone $HOME/repos/a/r; using that" "$t/notes")" 1
+git -C "$HOME/repos/a/r" worktree add -q --detach "$t/linked-a"
+CLONE_OVERRIDE="$t/linked-a"
+check "override, a linked worktree: its main clone" "$(pick h o r)" "override $HOME/repos/a/r"
+CLONE_OVERRIDE="$t/linked-a/"
+check "override, a linked worktree with a trailing slash: its main clone" "$(pick h o r)" "override $HOME/repos/a/r"
+CLONE_OVERRIDE="$HOME/repos/a/r/.git"
+check "override, the .git folder: the clone" "$(pick h o r)" "override $HOME/repos/a/r"
+git clone -q --bare https://h/o/r.git "$t/bare.git"
+CLONE_OVERRIDE="$t/bare.git"
+check "override, a bare repo: itself, no note" "$(pick h o r) $(wc -c <"$t/notes" | tr -d ' ')" "override $t/bare.git 0"
+CLONE_OVERRIDE="$t/bare.git/refs/heads"
+check "override, a folder of a bare repo: the bare repo" "$(pick h o r)" "override $t/bare.git"
+mkdir -p "$t/plain"
+CLONE_OVERRIDE="$t/plain"
+check "override, not in a repo: an error" "$(pick h o r) $(grep -c "not a git repository" "$t/notes")" "error 1"
 unset CLONE_OVERRIDE
+# shellcheck disable=SC2088 # a literal ~ in the config file
+jq -n '{clones: {"h/o/r": "~/repos/a/r/src"}}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "config, a subfolder: the clone's top folder" "$(pick h o r)" "config $HOME/repos/a/r"
+check "config, a subfolder: a note" "$(grep -c "the configured clone $HOME/repos/a/r/src is in the clone $HOME/repos/a/r" "$t/notes")" 1
+jq -n --arg p "$t/linked-a" '{clones: {"h/o/r": $p}}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "config, a linked worktree: its main clone" "$(pick h o r)" "config $HOME/repos/a/r"
+rm "$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "clone_problem: a subfolder is not a clone's top folder" "$(clone_problem "$HOME/repos/a/r/src")" "not the top folder of a clone (that is $HOME/repos/a/r)"
+check "clone_problem: a linked worktree is not either" "$(clone_problem "$t/linked-a")" "not the top folder of a clone (that is $HOME/repos/a/r)"
+check "clone_problem: a bare repo is fine" "$(clone_problem "$t/bare.git")" ""
+jq -n --arg p "$HOME/repos/a/r/src" '{"h/o/r": $p}' >"$XDG_STATE_HOME/gh-pr-review/clones.json"
+check "clones.json: a subfolder is not used" "$(pick h o r)" "scan $HOME/repos/fork"
 
 # ── roots without a match: the cache clone ──
 mkdir -p "$t/roots2/deep/node_modules" "$t/roots2/y.reviews"
@@ -140,4 +173,11 @@ jq -n '{roots: ["~/nope"]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "missing root: the cache clone" "$(pick h o r)" "cache $cache"
 jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "roots []: no scan of ~/repos, the cache clone" "$(pick h o r)" "cache $cache"
+
+# A clone inside another clone's working tree: its .reviews folder would land there, so it is skipped.
+git init -q "$t/roots3/outer"
+clone "$t/roots3/outer/vendor/r"
+jq -n --arg r "$t/roots3" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a clone inside a working tree: skipped, the cache clone" "$(pick h o r)" "cache $cache"
+check "a clone inside a working tree: the note names both" "$(grep -c "skipping $t/roots3/outer/vendor/r: inside the working tree of $t/roots3/outer" "$t/notes")" 1
 exit "$fail"

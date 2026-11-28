@@ -64,6 +64,11 @@ review_worktree() { # <clone> <N> <head-branch> <sha>
 		return 1
 	}
 	clone=$(cd "$1" && pwd) || return 1
+	# <clone>.reviews goes next to the clone: never inside a working tree.
+	if [[ "$(clone_root "$clone" || true)" != "$(cd "$clone" && pwd -P)" ]]; then
+		echo "Error: $clone is not the top folder of a clone." >&2
+		return 1
+	fi
 	default="$(dirname "$clone")/$(basename "$clone").reviews/$(branch_slug "$3")/$2"
 	saved=$(pr_json_get worktree) || return 1
 	if [[ -n "$saved" ]] && is_worktree_of "$clone" "$saved"; then
