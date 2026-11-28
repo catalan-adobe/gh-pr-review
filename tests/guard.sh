@@ -172,6 +172,17 @@ check 10 11
 expect "tripwire: a new file in an untracked folder gives 4" '[[ $rc == 4 ]] && grep -q "untracked/b" "$t/check.out"'
 rm -r "$t/review/untracked"
 git -C "$repo" config --unset status.showUntrackedFiles
+# A worktree the snapshot can't read: no snapshot. Two failed snapshots would compare equal.
+expect "tripwire: a snapshot of a detached HEAD succeeds" 'tripwire_snapshot "$repo" "$t/review" "$t/snap-ok"'
+git -C "$repo" config status.showUntrackedFiles bogus
+expect "tripwire: a snapshot fails when status fails" \
+	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-bad" 2>/dev/null && grep -q "^status failed" "$t/snap-bad/worktree.txt"'
+git -C "$repo" config --unset status.showUntrackedFiles
+git init -q "$t/unborn"
+expect "tripwire: a snapshot fails when HEAD can't be read" \
+	'! tripwire_snapshot "$t/unborn" "$t/unborn" "$t/snap-unborn" 2>/dev/null'
+expect "tripwire: a snapshot fails when the worktree is gone" \
+	'! tripwire_snapshot "$repo" "$t/nowhere" "$t/snap-gone" 2>/dev/null'
 git init -q "$t/sub"
 git -C "$t/sub" commit -q --allow-empty -m s
 git init -q "$t/sup"

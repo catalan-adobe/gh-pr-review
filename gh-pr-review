@@ -241,14 +241,14 @@ write_pr_context() {
 # ── passes ──────────────────────────────────────────────────────────────────────────
 # One headless pi call: prompt file in, model output file out. A failed call stops the run. pi runs in the git
 # sandbox (lib/guard.sh), between two snapshots of the review checkout: a reviewer that changed it stops the run with
-# exit 4, before anything is posted.
+# exit 4, before anything is posted. So does a checkout a snapshot can't read: a change would go unseen.
 run_pi() { # <prompt-file> <output-file>
 	local snap code=0 changed=0
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before"
+	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before" || unreadable_checkout "$snap/before"
 	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after"
+	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after" || unreadable_checkout "$snap/after"
 	tripwire_check "$snap/before" "$snap/after" || changed=$?
 	if [[ $changed -ne 0 ]]; then
 		echo "" >&2
@@ -262,6 +262,16 @@ run_pi() { # <prompt-file> <output-file>
 		echo "    Check the session directory for details: ${SESSION_DIR}" >&2
 		exit 1
 	fi
+}
+
+# Stops the run with exit 4: the review checkout could not be read (its snapshot says why), so a change by the
+# reviewer could not be seen.
+unreadable_checkout() { # <snapshot-dir>
+	echo "" >&2
+	echo "Not posted (exit 4): the review checkout could not be read, so a change by the reviewer could not be seen:" >&2
+	sed 's/^/    /' "$1/worktree.txt" >&2
+	echo "    The checkout is left as it is. Session: ${SESSION_DIR}" >&2
+	exit 4
 }
 
 # The run's extra guidance as a prompt section. Empty in, empty out.

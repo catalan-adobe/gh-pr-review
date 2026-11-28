@@ -28,16 +28,22 @@ pi_env() { # <bin-dir> <command> [args...]
 
 # What the reviewer must not change. worktree.txt: the review worktree's HEAD (commit and branch) and status, with
 # every untracked file and every submodule whatever the config says (status.showUntrackedFiles, diff.ignoreSubmodules,
-# submodule.<name>.ignore).
-# clone.txt: the clone's refs but refs/pr-review/, its HEAD and its stash. Errors go in the files: they compare too.
+# submodule.<name>.ignore). clone.txt: the clone's refs but refs/pr-review/, its HEAD and its stash. Errors go in the
+# files. 1 when the worktree's HEAD or status can't be read (a detached HEAD is fine): two such snapshots would compare
+# equal, so the worktree can't be checked.
 tripwire_snapshot() { # <clone> <worktree> <out-dir>
-	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false) ok=0 head branch code=0
 	mkdir -p "$3"
+	head=$(git -C "$2" "${g[@]}" rev-parse --verify HEAD 2>&1) || ok=1
+	branch=$(git -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1) || code=$?
+	[[ $code -le 1 ]] || ok=1
 	{
-		echo "HEAD $(git -C "$2" "${g[@]}" rev-parse HEAD 2>&1)"
-		echo "branch $(git -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
-		git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1 ||
+		echo "HEAD $head"
+		echo "branch $branch"
+		git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1 || {
 			echo "status failed: $?"
+			ok=1
+		}
 	} >"$3/worktree.txt"
 	{
 		{ git -C "$1" "${g[@]}" for-each-ref --format='%(objectname) %(refname)' 2>&1 || echo "for-each-ref failed"; } |
@@ -45,6 +51,7 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir>
 		echo "HEAD $(git -C "$1" "${g[@]}" rev-parse HEAD 2>&1) $(git -C "$1" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
 		git -C "$1" "${g[@]}" stash list 2>&1 || echo "stash list failed: $?"
 	} >"$3/clone.txt"
+	return "$ok"
 }
 
 # 0 when nothing changed. 4 when the worktree changed: prints what did. A change in the clone only (a commit or a

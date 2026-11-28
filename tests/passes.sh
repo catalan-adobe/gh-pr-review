@@ -21,7 +21,9 @@ in_lib() { # script (runs with lib sourced and the stub pi on PATH)
 	PATH="$stub:$PATH" bash -c "set -euo pipefail; source '$stub/lib.sh'; source '$root/lib/guard.sh'
 		SESSION_DIR='$stub' REVIEW_DIR='$stub/repo' MODEL=m; $1" 2>&1 || echo "(exit $?)"
 }
+# The review checkout has a commit: the tripwire can't read an unborn HEAD.
 git init -q "$stub/repo"
+git -C "$stub/repo" -c user.name=a -c user.email=a@x commit -q --allow-empty -m c
 
 printf 'PROMPT' >"$stub/p.md"
 # shellcheck disable=SC2016 # the stub must expand $* when it runs, not now

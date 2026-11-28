@@ -1443,7 +1443,18 @@ run
 expect "read-only reviewer: a new branch in the clone only warns, and the review is posted" \
 	'[[ $rc == 0 && -e "$stub/posted.json" ]] && grep -q "^Warning: the clone.s refs" "$stub/out.log" &&
 		grep -q "refs/heads/side" "$stub/out.log"'
-unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+rm "$stub/pi.git"
+echo "config status.showUntrackedFiles bogus" >"$stub/pi.evil"
+run
+expect "read-only reviewer: a checkout it leaves unreadable exits 4, says why, posts nothing" \
+	'[[ $rc == 4 && $calls == 2 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "could not be read" "$stub/out.log" && grep -q "status failed" "$stub/out.log"'
+rm "$stub/pi.evil"
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=status.showUntrackedFiles GIT_CONFIG_VALUE_1=bogus
+run
+expect "read-only reviewer: a checkout it can't read before the call: exit 4, no model call, nothing posted" \
+	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "could not be read" "$stub/out.log"'
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
 
 finished=true
 exit "$fail"
