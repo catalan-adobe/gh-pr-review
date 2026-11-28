@@ -305,6 +305,14 @@ run
 expect "an empty code review: exit 1, nothing posted" \
 	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 
+# A NUL byte is not whitespace to grep, but bash drops it when it loads the review: what is posted is empty.
+# Written to review.out directly, since a bash argument cannot carry a NUL.
+setup $'**Approach:** Sound' ''
+printf '\0\n' >"$stub/review.out"
+run
+expect "a code review of a NUL byte: exit 1, nothing posted" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
+
 setup $'**Approach:** Sound' "$(head -c 59990 /dev/zero | tr '\0' x)"$'\n\n**Ready to merge?** No'
 run
 expect "records: no room for the marker posts the header only, with a warning" \

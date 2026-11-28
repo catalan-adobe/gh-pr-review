@@ -1159,7 +1159,8 @@ else
 	CODE_REVIEW=$(cat "$REVIEW_BODY_FILE")
 	# Only a Rethink may post the approach alone; an empty code review is a failed run.
 	# grep, not ${CODE_REVIEW//[[:space:]]/}: bash 3.2 (macOS /bin/bash) takes minutes on a long review with that.
-	if ! grep -q '[^[:space:]]' "$REVIEW_BODY_FILE"; then
+	# It checks CODE_REVIEW, the value posted, not the file: bash drops a NUL byte the file may hold.
+	if ! grep -q '[^[:space:]]' <<<"$CODE_REVIEW"; then
 		echo "Error: the code review came back empty — pi may have failed or timed out." >&2
 		echo "    Nothing was posted. Session: ${SESSION_DIR}" >&2
 		echo "    Try another model: --model github-copilot/gpt-5.5" >&2
