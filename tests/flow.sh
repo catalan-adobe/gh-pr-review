@@ -62,7 +62,9 @@ case "\$*" in
 	echo "\$n" >"$stub/heads.n"
 	head=\$(sed -n "\${n}p" "$stub/heads")
 	[[ -n "\$head" ]] || head=\$(tail -1 "$stub/heads")
-	echo '{"title":"T","body":"B","headRefName":"h","baseRefName":"main","author":{"login":"bob"},"additions":1,"deletions":0,"changedFiles":1,"headRefOid":"'"\$head"'"}' ;;
+	# head-ref: the PR's head branch, "h" unless it says otherwise.
+	ref=\$(cat "$stub/head-ref" 2>/dev/null || echo h)
+	echo '{"title":"T","body":"B","headRefName":"'"\$ref"'","baseRefName":"main","author":{"login":"bob"},"additions":1,"deletions":0,"changedFiles":1,"headRefOid":"'"\$head"'"}' ;;
 esac
 S
 	# git: HEAD is the first line of heads (the PR head the clone checks out) and the merge-base bbbb (or the SHA in
@@ -1441,11 +1443,15 @@ expect "record failed in round 3: round 4, a clean full review, approves" \
 
 # ── a local clone, with real git ──
 # The stub git goes: https://github.com/o/r.git is a local bare repo (insteadOf), and ~/repos/r its clone.
+# The PR's state folder stays from run to run, as on a real machine: a later round finds its worktree in pr.json.
 run_local() { # [extra args...]: a run without --fresh
-	fresh
+	: >"$stub/pi.calls"
+	rm -f "$stub/posted.json" "$stub/heads.n"
 	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 		bash "$root/gh-pr-review" https://github.com/o/r/pull/1 -y "$@" >"$stub/out.log" 2>&1) && rc=0 || rc=$?
 	collect
+	# The record of this run only: the earlier rounds' folders are still there.
+	record=$(cat "$(sed -n 's/^    Session: //p' "$stub/out.log" | tail -1)/round.json" 2>/dev/null || true)
 }
 setup $'**Approach:** Sound' "$r1"
 rm "$stub/bin/git"
@@ -1490,6 +1496,9 @@ seed rebase -q main
 seed push -q -f "$stub/remote.git" main h h:refs/pull/1/head
 LH2=$(seed rev-parse h)
 echo "$LH2" >"$stub/heads"
+# The author also renames the branch: the PR's default path changes, the saved one does not.
+seed push -q "$stub/remote.git" h:h-renamed
+echo h-renamed >"$stub/head-ref"
 printf '%s' "$r2" >"$stub/review.out"
 echo scratch >"$wt/a.js"
 run_local --clone "$clone/"
@@ -1499,6 +1508,9 @@ expect "local clone: a dirty worktree is reset, with a warning in the output and
 expect "local clone: round 2 after a force-push is rebased, in the same worktree" \
 	'grep -qF "clone: $clone (override)" "$stub/out.log" && [[ $rc == 0 && $(jq -r ".round, .mode" <<<"$record" | paste -sd, -) == "2,rebased" && $(cat "$stub/pi.pwd") == "$wt" ]] &&
 		grep -qF "git range-diff $LB1..$LH1" "$stub/code-prompt.txt"'
+expect "local clone: round 2 reuses the saved worktree after a branch rename; round 1's folder and pr.json stay" \
+	'[[ ! -e "$stub/home/repos/r.reviews/github.com/o/r/h-renamed" && -d "$(prdir)/round-1" &&
+		$(jq -r "[.worktree, .head_branch] | join(\",\")" "$(prdir)/pr.json") == "$wt,h-renamed" ]]'
 expect "local clone: round-1 keeps the old head, round-2 the new one" \
 	'[[ $(git -C "$clone" rev-parse refs/pr-review/github.com/o/r/1/round-1 refs/pr-review/github.com/o/r/1/round-2 | paste -sd, -) == "$LH1,$LH2" ]]'
 expect "local clone: still unchanged after two rounds" '[[ $(mine) == "$before" ]]'
