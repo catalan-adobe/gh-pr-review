@@ -34,6 +34,7 @@
 #   GH_PR_REVIEW_MODEL          Default model override (same as --model)
 #   GH_PR_REVIEW_PI_EXTENSION   Path to a pi extension to load during the review
 #   GH_PR_REVIEW_USER           Default gh account (same as --user)
+#   GH_PR_REVIEW_STATE          State folder (default: ${XDG_STATE_HOME:-~/.local/state}/gh-pr-review)
 #   GITHUB_TOKEN                For private repos (gh auth is usually sufficient)
 
 set -euo pipefail
@@ -50,6 +51,8 @@ for LIB_FILE in "$LIB_DIR"/*.sh; do
 	# shellcheck source=/dev/null
 	source "$LIB_FILE"
 done
+# A relative state folder is the launch folder's, for the whole run.
+state_root_pin
 
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
@@ -348,6 +351,8 @@ fi
 
 # ── resolve owner/repo/PR number ─────────────────────────────────────────────
 resolve_target "$TARGET"
+# The PR's state folder: its runs, its lock, pr.json and the last loop check (lib/state.sh).
+PR_STATE_DIR=$(pr_state_dir "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 
 # ── fetch PR metadata ────────────────────────────────────────────────────────
 echo "🔍  PR #${PR_NUM} — ${OWNER}/${REPO}"
@@ -406,6 +411,7 @@ ID_FLOOR=$(jq -c -L "$LIB_DIR" 'include "records"; id_floor' <<<"$RECORDS")
 
 if [[ "$CHECK_ONLY" == "true" ]]; then
 	if [[ "$CHECK_JSON" == "true" ]]; then echo "$LOOP" >&3; else loop_text "$LOOP"; fi
+	[[ "$LOOP_DECISION" != stop ]] || loop_check_save "$LOOP"
 	case "$LOOP_DECISION" in
 	stop) exit 3 ;;
 	nothing-new) exit 5 ;;
@@ -438,13 +444,16 @@ stop)
 	if [[ "$FORCE_ROUND" == "true" ]]; then
 		FORCED=true
 	elif [[ -t 0 && "$YES" == "false" ]]; then
-		read -r -p "Run round ${ROUND} anyway? [y/N] " LOOP_ANSWER
+		# End of input (Ctrl-D) is the default, No.
+		read -r -p "Run round ${ROUND} anyway? [y/N] " LOOP_ANSWER || LOOP_ANSWER=""
 		[[ "$LOOP_ANSWER" == [Yy]* ]] || {
+			loop_check_save "$LOOP"
 			echo "Stopped by the loop check."
 			exit 3
 		}
 		FORCED=true
 	else
+		loop_check_save "$LOOP"
 		echo "Stopped by the loop check (exit 3). --force-round runs anyway." >&2
 		exit 3
 	fi
@@ -462,9 +471,21 @@ echo "    round: ${ROUND}"
 echo ""
 
 # ── clone + checkout ─────────────────────────────────────────────────────────
-SESSIONS_DIR="$(pwd)/pr-review-sessions"
-mkdir -p "$SESSIONS_DIR"
-SESSION_DIR=$(mktemp -d "${SESSIONS_DIR}/pr-review-XXXXX")
+# One run per PR at a time on this machine; the run works in <PR_STATE_DIR>/run-<time>, renamed when it ends.
+pr_lock || exit 1
+SESSION_DIR=$(run_dir_new) || exit 1
+# From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure), and
+# releases the lock. The exit status stays.
+run_exit() {
+	local rc=$?
+	if [[ $rc == 0 ]]; then
+		echo "    Session: ${SESSION_DIR}" || true
+	else
+		echo "    Session: ${SESSION_DIR}" >&2 || true
+	fi
+	pr_unlock || true
+}
+trap run_exit EXIT
 REVIEW_DIR="${SESSION_DIR}/repo"
 PROMPT_FILE="${SESSION_DIR}/prompt.md"
 OWNER_PROMPT_FILE="${SESSION_DIR}/owner-prompt.md"
@@ -1162,7 +1183,7 @@ else
 	# It checks CODE_REVIEW, the value posted, not the file: bash drops a NUL byte the file may hold.
 	if ! grep -q '[^[:space:]]' <<<"$CODE_REVIEW"; then
 		echo "Error: the code review came back empty — pi may have failed or timed out." >&2
-		echo "    Nothing was posted. Session: ${SESSION_DIR}" >&2
+		echo "    Nothing was posted." >&2
 		echo "    Try another model: --model github-copilot/gpt-5.5" >&2
 		exit 1
 	fi
@@ -1386,6 +1407,7 @@ posted_record() {
 	fi
 }
 
+POSTED=false
 if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	if [[ -z "$DECISION" && "${APPROACH_VERDICT:-}" == rethink ]]; then
 		DECISION=request-changes
@@ -1442,7 +1464,6 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	# of it. Read the history again first; when that read fails twice, nothing is posted either.
 	if ! NOW_RECORDS=$(rounds_now); then
 		echo "Error: could not read the PR's rounds again, so the history could not be verified; nothing was posted." >&2
-		echo "    Session: ${SESSION_DIR}" >&2
 		exit 1
 	fi
 	# The same rounds, by GitHub review ID and in order: a new round, a round gone or one that is no longer a round (its
@@ -1458,7 +1479,7 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		else
 			echo "Not posted (exit 6): the PR's rounds changed while this review ran (a round was removed or is no longer one)." >&2
 		fi
-		echo "    Run the review again to review on top of them. Session: ${SESSION_DIR}" >&2
+		echo "    Run the review again to review on top of them." >&2
 		exit 6
 	fi
 
@@ -1506,7 +1527,8 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			echo "Warning: could not write the round marker; posting the review without it." >&2
 		elif [[ -z "$MARKER" ]]; then
 			echo "Warning: the review leaves no room for its round marker; posting it without one." >&2
-			echo "    round.json keeps the full record: ${RECORD_FILE}" >&2
+			# Not RECORD_FILE's path: the run folder is renamed once posted. The final one is printed at the end.
+			echo "    round.json keeps the full record, in the run folder printed at the end (Session: …)." >&2
 		fi
 		[[ -z "$MARKER" ]] || MARKER+=$'\n'
 	elif [[ -n "${FALLBACK_RECORD:-}" ]]; then
@@ -1531,7 +1553,6 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		else
 			echo "Error: could not confirm whether the review was posted; run" \
 				"\`gh pr-review rounds https://${GH_HOST_NAME}/${OWNER}/${REPO}/pull/${PR_NUM}\` before retrying." >&2
-			echo "    Session: ${SESSION_DIR}" >&2
 			exit 1
 		fi
 	fi
@@ -1540,4 +1561,16 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	fi
 	printf '%s\n' "$COMMENT" >"${SESSION_DIR}/posted.md"
 	echo "✓  Posted → https://${GH_HOST_NAME}/${OWNER}/${REPO}/pull/${PR_NUM}"
+	POSTED=true
+fi
+
+# ── run folder ───────────────────────────────────────────────────────────────
+# Its final name: round-<K> after a post, K the posted record's round; preview-<time> for --no-post. Any other run
+# keeps run-<time>. run_exit prints the path it ends with.
+cd "$PR_STATE_DIR"
+if [[ "$POSTED" == true ]]; then
+	K=$(jq -er '.round | numbers' "${RECORD_FILE:-}" 2>/dev/null) || K=$ROUND
+	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" "$K")
+elif [[ "$POST_TO_PR" == false ]]; then
+	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
 fi

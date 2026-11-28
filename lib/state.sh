@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# The state folder: one folder per PR for its runs, its lock, pr.json and the last loop check. Functions only.
+# PR_STATE_DIR is the PR's folder (pr_state_dir), set by the caller.
+
+# Prints the state folder: $GH_PR_REVIEW_STATE, else $XDG_STATE_HOME/gh-pr-review, else ~/.local/state/gh-pr-review.
+# A relative XDG_STATE_HOME is invalid (XDG Base Directory spec), so ignored: ~/.local/state then.
+state_root() {
+	local xdg="${XDG_STATE_HOME:-}"
+	[[ "$xdg" == /* ]] || xdg="$HOME/.local/state"
+	echo "${GH_PR_REVIEW_STATE:-$xdg/gh-pr-review}"
+}
+
+# Makes a relative $GH_PR_REVIEW_STATE absolute, against the current folder. Called once at launch, before any path
+# is derived from it: a run changes folder (into its checkout), and every path must keep meaning the same folder.
+state_root_pin() {
+	local p="${GH_PR_REVIEW_STATE:-}"
+	[[ -n "$p" && "$p" != /* ]] || return 0
+	while [[ "$p" == ./* ]]; do p=${p#./}; done
+	[[ "$p" != . ]] || p=
+	GH_PR_REVIEW_STATE="$PWD${p:+/$p}"
+}
+
+# Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. GitHub names are case-insensitive, so host, owner
+# and repo are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the
+# state folder.
+pr_state_dir() { # <host> <owner> <repo> <N>
+	local part
+	for part in "$1" "$2" "$3" "$4"; do
+		if [[ -z "$part" || "$part" == . || "$part" == .. || "$part" == */* ]]; then
+			echo "Error: not a usable PR folder name: '$part'" >&2
+			return 1
+		fi
+	done
+	echo "$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")/$4"
+}
+
+# Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
+# umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
+# when it was there.
+pr_state_mkdir() {
+	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
+}
+
+# Prints the PID in the lock folder <dir> (lock or lock.takeover). A folder without one may be one its run is still
+# writing: waits up to ~2 s for it while the folder is there. Prints nothing when there is none.
+lock_pid() { # <dir>
+	local pid n=0
+	pid=$(cat "$1/pid" 2>/dev/null || true)
+	while [[ -z "$pid" && -d "$1" && $n -lt 20 ]]; do
+		sleep 0.1
+		n=$((n + 1))
+		pid=$(cat "$1/pid" 2>/dev/null || true)
+	done
+	echo "$pid"
+}
+
+# Writes this process's PID in the lock folder <dir>: whole, then moved in, so a reader never sees a partial pid file.
+lock_pid_write() { # <dir>
+	echo "$$" >"$1/pid.$$" && mv "$1/pid.$$" "$1/pid"
+}
+
+# Refuses a lock folder <dir> whose owner can't be established: says why (<reason>, then <note>) and how to remove it:
+# a command to paste, its path shell-quoted as one operand.
+lock_refuse() { # <dir> <reason> [<note>]
+	echo "Error: $2: $1" >&2
+	printf '%s%s rm -rf -- %q\n' "${3:+$3. }" \
+		"It is never removed automatically: if no review of this PR is running, remove it, then run again:" "$1" >&2
+	return 1
+}
+
+# Takes the PR's lock: the folder <PR_STATE_DIR>/lock with this process's PID in lock/pid, released on exit. Only a
+# PID says who owns a lock, never its age. While the PID in the lock is alive, another run is refused. A lock whose
+# PID is gone (a killed run) is taken over. A lock that has no PID ~2 s after it is seen is refused, with the command
+# that removes it: its run may be alive, so it is never removed automatically.
+# One run at a time takes a lock over: the one that makes <PR_STATE_DIR>/lock.takeover and writes its PID in it. Under
+# it, the lock is checked again and replaced only when it still holds the same dead PID, so a run that saw that PID
+# never removes the lock another run just took. Nothing else removes a lock.takeover: while its PID is alive, another
+# run waits (~10 s at most, then is refused); one whose PID is gone, or that has none after ~2 s, was left by a run
+# killed while taking over: refused, with the command that removes it.
+pr_lock() {
+	local lock="${PR_STATE_DIR:?}/lock" take="${PR_STATE_DIR:?}/lock.takeover" pid tpid n tries=0 taking=false
+	pr_state_mkdir || return 1
+	while ! mkdir "$lock" 2>/dev/null; do
+		tries=$((tries + 1))
+		if [[ $tries -gt 100 ]]; then
+			echo "Error: could not take the lock: $lock" >&2
+			return 1
+		fi
+		pid=$(lock_pid "$lock")
+		# Released meanwhile: try again.
+		[[ -d "$lock" ]] || continue
+		if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+			lock_refuse "$lock" "the lock has no PID, so whether its run is still going can't be checked" \
+				"A run killed while taking it leaves it so" || return 1
+		fi
+		if kill -0 "$pid" 2>/dev/null; then
+			echo "Error: another review of this PR is running (pid $pid). Lock: $lock" >&2
+			return 1
+		fi
+		if ! mkdir "$take" 2>/dev/null; then
+			# Another run is taking over: wait while its PID lives, until it releases lock.takeover.
+			n=0
+			while tpid=$(lock_pid "$take") && [[ -d "$take" ]]; do
+				n=$((n + 1))
+				if [[ $n -gt 100 ]]; then
+					echo "Error: another run is taking over the lock (pid $tpid). Lock: $lock" >&2
+					return 1
+				fi
+				if [[ ! "$tpid" =~ ^[0-9]+$ ]]; then
+					lock_refuse "$take" "the takeover lock has no PID, so whether its run is still going can't be checked" \
+						"A run killed while taking it leaves it so" || return 1
+				fi
+				if ! kill -0 "$tpid" 2>/dev/null; then
+					# Gone, and lock.takeover still its: its run never released it.
+					[[ "$(cat "$take/pid" 2>/dev/null || true)" == "$tpid" ]] || continue
+					lock_refuse "$take" "a run (pid $tpid) was stopped while taking over the lock, and left its takeover lock" ||
+						return 1
+				fi
+				sleep 0.1
+			done
+			continue
+		fi
+		if ! lock_pid_write "$take"; then
+			rm -rf "$take"
+			echo "Error: could not write the takeover lock: $take" >&2
+			return 1
+		fi
+		# Still the lock seen gone: the same dead PID.
+		if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$pid" ]]; then
+			echo "Note: taking over the lock of a run that is gone (pid $pid): $lock" >&2
+			rm -rf "$lock"
+			if mkdir "$lock" 2>/dev/null; then
+				taking=true
+				break
+			fi
+		fi
+		rm -rf "$take"
+	done
+	# A takeover ends once the pid file is there.
+	if ! lock_pid_write "$lock"; then
+		rm -rf "$lock"
+		[[ $taking == false ]] || rm -rf "$take"
+		echo "Error: could not write the lock: $lock" >&2
+		return 1
+	fi
+	[[ $taking == false ]] || rm -rf "$take"
+	trap pr_unlock EXIT
+}
+
+# Releases the PR's lock when this process holds it.
+pr_unlock() {
+	local lock="${PR_STATE_DIR:?}/lock"
+	[[ "$(cat "$lock/pid" 2>/dev/null)" == "$$" ]] || return 0
+	rm -rf "$lock"
+}
+
+# Fails, with an error that names it, when <file> is not exactly one JSON object.
+pr_json_check() { # <file>
+	jq -se 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1 || {
+		echo "Error: invalid PR state file: $1" >&2
+		return 1
+	}
+}
+
+# Prints the value of <key> in <PR_STATE_DIR>/pr.json (a string raw, anything else as compact JSON), or nothing when
+# it is not there. A file that is not one JSON object is an error that names it.
+pr_json_get() { # <key>
+	local file="${PR_STATE_DIR:?}/pr.json"
+	[[ -e "$file" ]] || return 0
+	pr_json_check "$file" || return 1
+	jq -rc --arg k "$1" '.[$k] | select(. != null)' "$file" 2>/dev/null || {
+		echo "Error: could not read $1 from the PR state file: $file" >&2
+		return 1
+	}
+}
+
+# Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing. A file that is not one JSON object
+# is an error that names it, and is left as it is.
+pr_json_set() { # <key> <value>
+	local file="${PR_STATE_DIR:?}/pr.json" json='{}'
+	pr_state_mkdir || return 1
+	if [[ -e "$file" ]]; then
+		pr_json_check "$file" || return 1
+		json=$(jq -c . "$file") || return 1
+	fi
+	jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$file.$$" && mv "$file.$$" "$file"
+}
+
+# Makes the run folder <PR_STATE_DIR>/run-<UTC time>, 0700, and prints its path. The time is free among the run- and
+# preview- folders (else it gets a suffix: -2, -3…), so the preview name the folder may take is free too.
+run_dir_new() {
+	local stamp name n=1
+	stamp=$(date -u +%Y%m%dT%H%M%S)
+	name=$stamp
+	while [[ -e "$PR_STATE_DIR/run-$name" || -e "$PR_STATE_DIR/preview-$name" ]]; do
+		n=$((n + 1))
+		name="$stamp-$n"
+	done
+	pr_state_mkdir && mkdir -m 700 "$PR_STATE_DIR/run-$name" && echo "$PR_STATE_DIR/run-$name"
+}
+
+# Gives a finished run folder (run-<time>) its final name and prints its path: round-<K> after a post, or
+# preview-<time> for a --no-post run. When that name is taken, or the rename fails, the folder keeps its name.
+run_dir_finish() { # <run-dir> <K | preview>
+	local target
+	if [[ "$2" == preview ]]; then
+		target="${1%/*}/preview-${1##*/run-}"
+	else
+		target="${1%/*}/round-$2"
+	fi
+	if [[ -e "$target" ]]; then
+		echo "Warning: ${target} already exists; the run folder keeps its name." >&2
+	elif mv "$1" "$target"; then
+		echo "$target"
+		return 0
+	else
+		echo "Warning: could not rename the run folder to ${target}." >&2
+	fi
+	echo "$1"
+}
+
+# Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it, moved
+# in once complete, so a failed or interrupted check keeps the last diagnosis, and two checks never mix their output.
+# A loop-check.md that is there and not a file (a folder, which mv would move the temporary file into) is not
+# replaced. A failure is a warning only.
+loop_check_save() { # <decision-json>
+	local file="${PR_STATE_DIR:?}/loop-check.md" tmp=""
+	if ! pr_state_mkdir || ! tmp=$(mktemp "$file.XXXXXX") || ! loop_text "$1" >"$tmp" ||
+		[[ -e "$file" && ! -f "$file" ]] || ! mv "$tmp" "$file"; then
+		[[ -z "$tmp" ]] || rm -f "$tmp"
+		echo "Warning: could not write $file" >&2
+	fi
+	return 0
+}

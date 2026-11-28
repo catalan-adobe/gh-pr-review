@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+# Checks the config file (lib/config.sh) and the state folder (lib/state.sh): paths, the lock, pr.json and the
+# run folder's names. Everything lives in a temporary HOME.
+# shellcheck disable=SC2016 # lock_in runs its single-quoted commands in the locked process
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+LIB_DIR="$root/lib"
+# shellcheck source=lib/config.sh
+source "$root/lib/config.sh"
+# shellcheck source=lib/state.sh
+source "$root/lib/state.sh"
+# shellcheck source=lib/loop.sh
+source "$root/lib/loop.sh"
+# The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
+finished=false
+trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+fail=0
+
+eq() { # name got want
+	if [[ "$2" == "$3" ]]; then echo "ok   $1"; else
+		echo "FAIL $1: got '$2', want '$3'"
+		fail=1
+	fi
+}
+
+tmp=$(mktemp -d)
+export HOME="$tmp/home"
+unset XDG_CONFIG_HOME XDG_STATE_HOME GH_PR_REVIEW_STATE
+
+# ── config ──
+eq "config: no file, the default" "$(config_get '.roots[0]' repos)" repos
+mkdir -p "$HOME/.config/gh-pr-review"
+echo '{"roots": ["src"], "stale_days": 7, "loop": {"min_rounds": 3}, "off": false, "editor": ""}' \
+	>"$HOME/.config/gh-pr-review/config.json"
+eq "config: a string" "$(config_get '.roots[0]' repos)" src
+eq "config: a number" "$(config_get '.stale_days' 30)" "7"
+eq "config: an object, compact" "$(config_get '.loop' '{}')" '{"min_rounds":3}'
+eq "config: false is a value" "$(config_get '.off' true)" "false"
+eq "config: a missing key, the default" "$(config_get '.clones' '{}')" "{}"
+eq "config: an empty string, the default" "$(config_get '.editor' vi)" "vi"
+export XDG_CONFIG_HOME="$tmp/xdg-config"
+eq "config: XDG_CONFIG_HOME wins" "$(config_get '.stale_days' 30)" "30"
+mkdir -p "$XDG_CONFIG_HOME/gh-pr-review"
+echo '{"stale_days": ' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+got=$(config_get '.stale_days' 30 2>&1) && rc=0 || rc=$?
+eq "config: an invalid file is an error that names it" "$rc $got" \
+	"1 Error: invalid config file (not one JSON object): $XDG_CONFIG_HOME/gh-pr-review/config.json"
+: >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+config_get '.stale_days' 30 >/dev/null 2>&1 && rc=0 || rc=$?
+eq "config: an empty file is invalid" "$rc" 1
+for bad in '["src"]' '"src"'; do
+	echo "$bad" >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+	got=$(config_get '.stale_days' 30 2>&1) && rc=0 || rc=$?
+	eq "config: $bad is an error that names the file" "$rc $got" \
+		"1 Error: invalid config file (not one JSON object): $XDG_CONFIG_HOME/gh-pr-review/config.json"
+done
+unset XDG_CONFIG_HOME
+
+# ── paths ──
+eq "state_root: the default" "$(state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: XDG_STATE_HOME" "$(XDG_STATE_HOME=/x/state state_root)" "/x/state/gh-pr-review"
+# A relative XDG_STATE_HOME is invalid (XDG Base Directory spec): ignored, the default instead.
+eq "state_root: a relative XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=./state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: a bare-name XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: an empty XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME='' state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: GH_PR_REVIEW_STATE wins" "$(XDG_STATE_HOME=/x/state GH_PR_REVIEW_STATE=/y/prs state_root)" "/y/prs"
+eq "state_root_pin: a relative GH_PR_REVIEW_STATE, against the current folder" \
+	"$(cd "$tmp" && GH_PR_REVIEW_STATE=./st && state_root_pin && cd / && state_root)" "$tmp/st"
+eq "state_root_pin: a bare name" "$(cd "$tmp" && GH_PR_REVIEW_STATE=st/x && state_root_pin && state_root)" "$tmp/st/x"
+eq "state_root_pin: ." "$(cd "$tmp" && GH_PR_REVIEW_STATE=. && state_root_pin && state_root)" "$tmp"
+# shellcheck disable=SC2030,SC2031 # each case sets it in its own subshell
+eq "state_root_pin: an absolute one is left as it is" "$(GH_PR_REVIEW_STATE=/y/prs && state_root_pin && state_root)" /y/prs
+# shellcheck disable=SC2030,SC2031 # each case sets it in its own subshell
+eq "state_root_pin: unset, nothing set" "$(state_root_pin && echo "${GH_PR_REVIEW_STATE-unset}")" unset
+eq "pr_state_dir" "$(pr_state_dir github.com o r 42)" "$HOME/.local/state/gh-pr-review/github.com/o/r/42"
+eq "pr_state_dir: with GH_PR_REVIEW_STATE" "$(GH_PR_REVIEW_STATE=/y/prs pr_state_dir h o r 1)" "/y/prs/h/o/r/1"
+eq "pr_state_dir: host, owner and repo lowercased" "$(pr_state_dir GitHub.com Owner Repo 7)" \
+	"$(pr_state_dir github.com owner repo 7)"
+eq "pr_state_dir: lowercase" "$(GH_PR_REVIEW_STATE=/y pr_state_dir H.X MyOrg My-Repo 7)" "/y/h.x/myorg/my-repo/7"
+for bad in .. . '' a/b; do
+	pr_state_dir github.com "$bad" r 1 >/dev/null 2>&1 && rc=0 || rc=$?
+	eq "pr_state_dir: refuses the owner '$bad'" "$rc" 1
+done
+
+# ── the lock ──
+PR_STATE_DIR=$(pr_state_dir github.com o r 42)
+lock_in() { # runs pr_lock in a new process that then runs <command>; prints its output and status
+	PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; LIB_DIR="$1/lib"; source "$1/lib/state.sh"
+		pr_lock; eval "$2"' _ "$root" "$1" 2>&1 && echo "rc=0" || echo "rc=$?"
+}
+got=$(lock_in 'cat "$PR_STATE_DIR/lock/pid"; echo "$$"')
+eq "lock: taken, with its PID" "$(sed -n 1p <<<"$got")" "$(sed -n 2p <<<"$got")"
+eq "lock: released on exit" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+lock_in 'exit 3' >/dev/null
+eq "lock: released on a failing exit" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+sleep 30 &
+live=$!
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$live" >"$PR_STATE_DIR/lock/pid"
+eq "lock: refused while the PID lives" "$(lock_in 'echo ran')" \
+	"Error: another review of this PR is running (pid $live). Lock: $PR_STATE_DIR/lock
+rc=1"
+eq "lock: a refused run leaves the lock alone" "$(cat "$PR_STATE_DIR/lock/pid")" "$live"
+kill "$live"
+wait "$live" 2>/dev/null || true
+got=$(lock_in 'echo "held by $(cat "$PR_STATE_DIR/lock/pid") = $$"')
+eq "lock: taken over after the PID is gone" "$(sed -n 1p <<<"$got")" \
+	"Note: taking over the lock of a run that is gone (pid $live): $PR_STATE_DIR/lock"
+[[ "$(sed -n 2p <<<"$got")" =~ ^held\ by\ ([0-9]+)\ =\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] &&
+	ok=yes || ok=no
+eq "lock: the new run holds it" "$ok $(sed -n 3p <<<"$got")" "yes rc=0"
+got=$(lock_in 'ls "$PR_STATE_DIR/lock"')
+eq "lock: the pid file alone, no temp file left" "$got" "pid
+rc=0"
+# A lock folder whose pid file is still being written: the run waits for it, then is refused.
+mkdir -p "$PR_STATE_DIR/lock"
+lock_in 'echo ran' >"$tmp/bg" &
+bg=$!
+sleep 0.5
+echo "$$" >"$PR_STATE_DIR/lock/pid"
+wait "$bg"
+eq "lock: one whose pid file comes within the wait is not taken over" "$(tail -1 "$tmp/bg") $(cat "$PR_STATE_DIR/lock/pid")" \
+	"rc=1 $$"
+rm -rf "$PR_STATE_DIR/lock"
+# A lock folder that stays without a pid file past the wait: its owner can't be checked, so the run is refused, with
+# the command that removes it, and the lock is left as it is.
+mkdir -p "$PR_STATE_DIR/lock"
+got=$(lock_in 'echo ran')
+eq "lock: one that stays without a PID is refused, with how to remove it" "$got" \
+	"Error: the lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock
+rc=1"
+eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" " 1"
+rm -rf "$PR_STATE_DIR/lock"
+# The command to paste names the lock as one operand, whatever the characters in its path: split the way a shell
+# would split it (never run), it is exactly rm -rf -- <lock>.
+odd="$tmp/Projects Archive/it's \$HOME *"
+mkdir -p "$odd/lock"
+got=$(PR_STATE_DIR="$odd" lock_in 'echo ran')
+cmd=$(sed -n 's/.*run again: //p' <<<"$got")
+eq "lock: the command to remove it is rm" "${cmd%% *}" rm
+got=$( (eval "set -- ${cmd#rm }" && echo "$#" && printf '%s\n' "$@") 2>&1 || echo "eval failed")
+eq "lock: the command to remove it, with spaces, ' \$ and * in the path, has exactly its operands" "$got" "3
+-rf
+--
+$odd/lock"
+eq "lock: the odd lock is left as it is" "$([[ -d "$odd/lock" ]] && echo there || echo gone)" there
+rm -rf "$tmp/Projects Archive"
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$$" >"$PR_STATE_DIR/lock/pid"
+eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
+pr_unlock
+eq "pr_unlock: releases its own lock" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+# Two runs both see a lock whose PID is gone. The first takes it over; the second must not then remove the first's
+# live lock. Their liveness check takes 0.5 s, so the second reads the dead PID before the first replaces the lock,
+# and decides after it did.
+contend() { # <out-file>: pr_lock in a new process, then holds the lock 1.5 s
+	PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; LIB_DIR="$1/lib"; source "$1/lib/state.sh"
+		kill() { sleep 0.5; command kill "$@"; }
+		pr_lock 2>/dev/null; echo entered; sleep 1.5' _ "$root" >"$1" 2>&1 || true
+}
+(exit 0) &
+dead=$!
+wait "$dead" || true
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+contend "$tmp/c1" &
+c1=$!
+sleep 0.2
+contend "$tmp/c2" &
+c2=$!
+wait "$c1" "$c2"
+eq "lock: two runs taking over the same stale lock, exactly one enters" "$(cat "$tmp/c1" "$tmp/c2" | grep -c entered)" 1
+eq "lock: two runs taking over, then no lock and no takeover lock left" \
+	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
+# The same, with three runs started together and no delay.
+for trial in 1 2 3; do
+	mkdir -p "$PR_STATE_DIR/lock"
+	echo "$dead" >"$PR_STATE_DIR/lock/pid"
+	for c in 1 2 3; do
+		PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"
+			pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" >"$tmp/t$c" 2>&1 &
+	done
+	wait
+	eq "lock: three runs taking over together (trial $trial), exactly one enters" \
+		"$(cat "$tmp/t1" "$tmp/t2" "$tmp/t3" | grep -c entered || true)" 1
+done
+# A takeover lock holds its run's PID too. One whose run is gone (killed while taking over) is never removed: the run
+# is refused at once, with the command that removes it, and both locks are left as they are.
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+echo "$dead" >"$PR_STATE_DIR/lock.takeover/pid"
+got=$(lock_in 'echo ran')
+eq "lock: a takeover lock whose PID is gone is refused, with how to remove it" "$got" \
+	"Error: a run (pid $dead) was stopped while taking over the lock, and left its takeover lock: $PR_STATE_DIR/lock.takeover
+It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
+rc=1"
+eq "lock: a takeover lock whose PID is gone is left, and the lock too" \
+	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$dead $dead"
+# One that stays without a pid file past the wait: refused the same way.
+rm -f "$PR_STATE_DIR/lock.takeover/pid"
+got=$(lock_in 'echo ran')
+eq "lock: a takeover lock that stays without a PID is refused, with how to remove it" "$got" \
+	"Error: the takeover lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock.takeover
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
+rc=1"
+eq "lock: a takeover lock without a PID is left, and the lock too" \
+	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" " $dead"
+# Once removed as the message says, the next run takes the lock over.
+rm -rf "$PR_STATE_DIR/lock.takeover"
+eq "lock: after the takeover lock is removed by hand, the lock is taken over" "$(lock_in 'echo ran' | tail -2)" "ran
+rc=0"
+# A takeover lock whose run lives is waited for, then the lock is taken over.
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+echo "$$" >"$PR_STATE_DIR/lock.takeover/pid"
+lock_in 'echo ran' >"$tmp/bg" &
+bg=$!
+sleep 1
+eq "lock: a takeover lock whose run lives is waited for" "$(cat "$PR_STATE_DIR/lock/pid")" "$dead"
+rm -rf "$PR_STATE_DIR/lock.takeover"
+wait "$bg"
+eq "lock: then the lock is taken over" "$(tail -2 "$tmp/bg")" "ran
+rc=0"
+# For ~10 s at most: then the run is refused, and both locks are left as they are, however long the other run takes.
+sleep 30 &
+live=$!
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+echo "$live" >"$PR_STATE_DIR/lock.takeover/pid"
+eq "lock: a takeover lock whose run lives past the wait, refused" "$(lock_in 'echo ran')" \
+	"Error: another run is taking over the lock (pid $live). Lock: $PR_STATE_DIR/lock
+rc=1"
+eq "lock: a takeover lock whose run lives is left, and the lock too" \
+	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$live $dead"
+kill "$live"
+wait "$live" 2>/dev/null || true
+rm -rf "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+# A run that has checked the dead PID again under lock.takeover is held there, well past 5 s, before it replaces the
+# lock (its rm of the lock waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
+# goes on, exactly one of them has entered.
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+: >"$tmp/pause"
+PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"; pause=$2
+	rm() {
+		if [[ "${2:-}" == "$PR_STATE_DIR/lock" && "$(cat "$2/pid" 2>/dev/null)" != "$$" ]]; then
+			: >"$pause.reached"
+			while [[ -e "$pause" ]]; do sleep 0.1; done
+		fi
+		command rm "$@"
+	}
+	pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" "$tmp/pause" >"$tmp/s1" 2>&1 &
+s1=$!
+n=0
+while [[ ! -e "$tmp/pause.reached" && $n -lt 100 ]]; do
+	sleep 0.1
+	n=$((n + 1))
+done
+eq "lock: the first run is held after checking the dead PID again" "$([[ -e "$tmp/pause.reached" ]] && echo held)" held
+lock_in 'echo entered' >"$tmp/s2" &
+s2=$!
+sleep 6
+eq "lock: while the first run holds the takeover past 5 s, the second does not enter" \
+	"$(grep -c entered "$tmp/s2" || true) $(cat "$PR_STATE_DIR/lock/pid" 2>/dev/null)" "0 $dead"
+command rm -f "$tmp/pause"
+wait "$s1" "$s2" || true
+eq "lock: the first run held past 5 s, then released: exactly one enters" \
+	"$(cat "$tmp/s1" "$tmp/s2" | grep -c entered || true)" 1
+eq "lock: the first run held, then no lock and no takeover lock left" \
+	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
+
+mkdir -p "$PR_STATE_DIR/lock"
+echo 999999 >"$PR_STATE_DIR/lock/pid"
+pr_unlock
+eq "pr_unlock: leaves a lock it does not hold" "$(cat "$PR_STATE_DIR/lock/pid")" 999999
+rm -rf "$PR_STATE_DIR/lock"
+
+# ── pr.json ──
+eq "pr_json_get: no file, nothing" "$(pr_json_get clone)" ""
+pr_json_set clone "/repos/r"
+pr_json_set worktree "/repos/r.reviews/h/42"
+pr_json_set clone "/repos/r2"
+eq "pr_json_get: a value" "$(pr_json_get clone)" "/repos/r2"
+eq "pr_json_get: another value" "$(pr_json_get worktree)" "/repos/r.reviews/h/42"
+eq "pr_json_get: a missing key, nothing" "$(pr_json_get head_branch)" ""
+eq "pr_json_set: one object" "$(jq -c 'keys' "$PR_STATE_DIR/pr.json")" '["clone","worktree"]'
+jq '.loop = {"rounds": [1, 2]} | .draft = false' "$PR_STATE_DIR/pr.json" >"$tmp/pr.json"
+mv "$tmp/pr.json" "$PR_STATE_DIR/pr.json"
+eq "pr_json_get: an object, compact" "$(pr_json_get loop)" '{"rounds":[1,2]}'
+eq "pr_json_get: false is a value" "$(pr_json_get draft)" "false"
+echo 'not json' >"$PR_STATE_DIR/pr.json"
+got=$(pr_json_get clone 2>&1) && rc=0 || rc=$?
+eq "pr_json_get: an invalid file is an error" "$rc $got" "1 Error: invalid PR state file: $PR_STATE_DIR/pr.json"
+pr_json_set clone x 2>/dev/null && rc=0 || rc=$?
+eq "pr_json_set: an invalid file is an error, left as it is" "$rc $(cat "$PR_STATE_DIR/pr.json")" "1 not json"
+for bad in '{"clone":"a"} {"clone":"b"}' '' '["a"]'; do
+	printf '%s' "$bad" >"$PR_STATE_DIR/pr.json"
+	got=$(pr_json_get clone 2>&1) && rc=0 || rc=$?
+	eq "pr_json_get: '$bad' is not one JSON object, an error that names the file" "$rc $got" \
+		"1 Error: invalid PR state file: $PR_STATE_DIR/pr.json"
+	got=$(pr_json_set clone x 2>&1) && rc=0 || rc=$?
+	eq "pr_json_set: '$bad' is not one JSON object, an error, left as it is" "$rc $got $(cat "$PR_STATE_DIR/pr.json")" \
+		"1 Error: invalid PR state file: $PR_STATE_DIR/pr.json $bad"
+done
+
+# ── run folders ──
+run=$(run_dir_new)
+[[ "$run" =~ ^$PR_STATE_DIR/run-[0-9]{8}T[0-9]{6}$ && -d "$run" ]] && ok=yes || ok=no
+eq "run_dir_new: run-<UTC time>" "$ok" yes
+# The same second for the next ones: a fixed clock.
+date() { echo 20261126T091200; }
+run=$(run_dir_new)
+run2=$(run_dir_new)
+eq "run_dir_new: a second one in the same second gets a suffix" "${run2#"$run"}" "-2"
+eq "run_dir_finish: a post makes round-<K>" "$(run_dir_finish "$run2" 1)" "$PR_STATE_DIR/round-1"
+got=$(run_dir_finish "$run" 1 2>&1)
+eq "run_dir_finish: round-<K> taken, the run keeps its name" "$got" \
+	"Warning: $PR_STATE_DIR/round-1 already exists; the run folder keeps its name.
+$run"
+eq "run_dir_finish: preview-<time>" "$(run_dir_finish "$run" preview 2>/dev/null)" "$PR_STATE_DIR/preview-${run##*/run-}"
+run3=$(run_dir_new)
+[[ "${run3##*/run-}" != "${run##*/run-}" ]] && ok=yes || ok=no
+eq "run_dir_new: a time a preview has is not reused" "$ok" yes
+unset -f date
+
+# ── permissions ──
+# The PR's folder and its run folders are this user's only, whatever the umask, whichever call makes them first.
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
+old_umask=$(umask)
+umask 022
+for maker in lock json run check; do
+	PR_STATE_DIR="$tmp/perm-$maker/h/o/r/1"
+	case $maker in
+	lock) lock_in 'true' >/dev/null ;;
+	json) pr_json_set clone x ;;
+	run) run=$(run_dir_new) ;;
+	check) loop_check_save "$(loop_decide_json '[]' '{}' new false)" ;;
+	esac
+	eq "permissions: umask 022, the PR folder made by $maker is 0700" "$(mode "$PR_STATE_DIR")" drwx------
+	eq "permissions: umask 022, the folders above it made by $maker are 0700" "$(mode "$tmp/perm-$maker/h")" drwx------
+done
+eq "permissions: umask 022, a run folder is 0700" "$(mode "$run")" drwx------
+PR_STATE_DIR="$tmp/perm-old/h/o/r/1"
+mkdir -p "$PR_STATE_DIR"
+chmod 755 "$PR_STATE_DIR"
+run=$(run_dir_new)
+eq "permissions: a PR folder made before is made 0700" "$(mode "$PR_STATE_DIR") $(mode "$run")" "drwx------ drwx------"
+umask "$old_umask"
+PR_STATE_DIR=$(pr_state_dir github.com o r 42)
+
+# ── loop-check.md ──
+loop_check_save "$(loop_decide_json '[]' '{}' new false)"
+eq "loop_check_save: loop_text in loop-check.md" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" "Loop check for round 1: run"
+# A loop-check.md that is a folder is not written into: a warning, and no temporary file left, in it or next to it.
+mv "$PR_STATE_DIR/loop-check.md" "$tmp/loop-check.md"
+mkdir "$PR_STATE_DIR/loop-check.md"
+got=$(loop_check_save "$(loop_decide_json '[]' '{}' new false)" 2>&1)
+eq "loop_check_save: loop-check.md a folder, a warning" "$got" "Warning: could not write $PR_STATE_DIR/loop-check.md"
+eq "loop_check_save: loop-check.md a folder, nothing written in it or next to it" \
+	"$(ls -A "$PR_STATE_DIR/loop-check.md") $(cd "$PR_STATE_DIR" && echo loop-check*)" " loop-check.md"
+rmdir "$PR_STATE_DIR/loop-check.md"
+mv "$tmp/loop-check.md" "$PR_STATE_DIR/loop-check.md"
+# A diagnosis that fails half-way keeps the last complete one, and leaves no temporary file.
+loop_text() {
+	echo "Loop check for round 2: half"
+	return 1
+}
+got=$(loop_check_save '{}' 2>&1)
+eq "loop_check_save: a failed diagnosis is a warning" "$got" "Warning: could not write $PR_STATE_DIR/loop-check.md"
+eq "loop_check_save: a failed diagnosis keeps the last one" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" \
+	"Loop check for round 1: run"
+eq "loop_check_save: no temporary file left" "$(cd "$PR_STATE_DIR" && echo loop-check*)" loop-check.md
+
+rm -rf "$tmp"
+finished=true
+exit "$fail"
