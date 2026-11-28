@@ -37,7 +37,8 @@ pr_refs() { # <pr-key>
 }
 
 # Fetches the PR head and its base branch into <pr_refs>/head and …/base. It never touches the clone's branches,
-# remote-tracking refs, tags, FETCH_HEAD or submodules. A failure on a ref lock is retried once.
+# remote-tracking refs, tags, FETCH_HEAD or submodules, and runs no maintenance (rgit). A failure on a ref lock is
+# retried once.
 fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
 	local depth=() err try refs n=${3##*/}
 	refs=$(pr_refs "$3") || return 1
@@ -48,7 +49,7 @@ fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
 	[[ -n "${5:-}" ]] && depth=(--depth "$5")
 	for try in 1 2; do
 		if err=$(rgit_net -C "$1" fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
-			${depth[@]+"${depth[@]}"} --end-of-options "$2" \
+			--no-auto-maintenance ${depth[@]+"${depth[@]}"} --end-of-options "$2" \
 			"+refs/pull/$n/head:$refs/head" "+refs/heads/$4:$refs/base" 2>&1); then
 			return 0
 		fi
@@ -227,8 +228,8 @@ fresh_checkout() { # <dir> <url> <pr-key> <base-branch>
 fresh_deepen() { # <dir> <url> <pr-key> <base-branch>
 	local refs
 	refs=$(pr_refs "$3") || return 0
-	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/pull/${3##*/}/head:$refs/head" || true
-	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/heads/$4:$refs/base" || true
+	rgit_net -C "$1" fetch --quiet --no-tags --no-auto-maintenance --deepen 200 --end-of-options "$2" "+refs/pull/${3##*/}/head:$refs/head" || true
+	rgit_net -C "$1" fetch --quiet --no-tags --no-auto-maintenance --deepen 200 --end-of-options "$2" "+refs/heads/$4:$refs/base" || true
 }
 
 # The review's base: the merge-base of HEAD and <pr_refs>/base. Fails when there is none.

@@ -1633,6 +1633,28 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 expect "local clone: GIT_DIR and GIT_INDEX_FILE from the caller are cleared; that repo is untouched" \
 	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(other_state) == "$other_before" && $(mine) == "$before" ]]'
 
+# A whole round runs no automatic maintenance in my clone: above its auto-gc threshold (more packs than
+# gc.autoPackLimit=1, gc in the foreground), a worktree of mine on a volume that is not mounted, its index older than
+# gc.worktreePruneExpire, keeps its registration. A fetch's `gc --auto` would prune it.
+git -C "$clone" config gc.autoPackLimit 1
+git -C "$clone" config gc.autoDetach false
+git -C "$clone" config maintenance.autoDetach false
+offline="$(cd "$stub" && pwd -P)/offline"
+git -C "$clone" worktree add -q --detach "$offline" HEAD
+offline_admin=$(git -C "$offline" rev-parse --git-dir)
+rm -rf "$offline"
+for n in 1 2; do
+	echo "pack $n" | git -C "$clone" hash-object -w --stdin | git -C "$clone" pack-objects -q "$clone/.git/objects/pack/pack" >/dev/null
+done
+touch -t 200001010000 "$offline_admin/index"
+run_local --no-post --force-round
+expect "local clone: no automatic maintenance; an offline worktree of mine keeps its registration" \
+	'[[ $rc == 0 && -d "$offline_admin" ]] && git -C "$clone" worktree list --porcelain | grep -qxF "worktree $offline"'
+git -C "$clone" worktree prune --expire=now
+git -C "$clone" config --unset gc.autoPackLimit
+git -C "$clone" config --unset gc.autoDetach
+git -C "$clone" config --unset maintenance.autoDetach
+
 # ── the reviewer's sandbox in the shared review worktree ──
 # Both passes run pi in the review worktree, with the read-only git, between two snapshots of the worktree and of my
 # clone. Each run here is a round 1: no PR state, no reviews on GitHub, the head branch "h" again (its worktree, $wt,

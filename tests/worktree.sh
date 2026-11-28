@@ -312,6 +312,54 @@ check "fetch: the error names the PR" "$(grep -c 'could not fetch PR #99' "$t/er
 
 check "my clone is unchanged after every step" "$(snapshot)" "$before"
 
+# ── automatic maintenance never runs: an offline worktree keeps its registration ──
+# A clone above its auto-gc threshold (more packs than gc.autoPackLimit=1, gc in the foreground), with a worktree on a
+# volume that is not mounted whose index is older than gc.worktreePruneExpire (3 months): `gc --auto`, which a fetch
+# starts, would prune it.
+gcc="$t/gc/r"
+git clone -q "$url" "$gcc"
+git -C "$gcc" config gc.autoPackLimit 1
+git -C "$gcc" config gc.autoDetach false
+git -C "$gcc" config maintenance.autoDetach false
+git -C "$gcc" worktree add -q --detach "$t/gc/offline" HEAD
+offline_admin=$(git -C "$t/gc/offline" rev-parse --git-dir)
+rm -rf "$t/gc/offline"
+packs=0
+over_threshold() { # two more packs, and the offline worktree's index old again
+	local _
+	for _ in 1 2; do
+		packs=$((packs + 1))
+		echo "pack $packs" | git -C "$gcc" hash-object -w --stdin |
+			git -C "$gcc" pack-objects -q "$gcc/.git/objects/pack/pack" >/dev/null
+	done
+	touch -t 200001010000 "$offline_admin/index"
+}
+offline() { # registered or pruned
+	if [[ -d "$offline_admin" ]] && git -C "$gcc" worktree list --porcelain | grep -qxF "worktree $t/gc/offline"; then
+		echo registered
+	else
+		echo pruned
+	fi
+}
+over_threshold
+fetch_pr "$gcc" "$url" h/o/r/7 main
+check "auto-maintenance: fetch_pr leaves the offline worktree registered" "$(offline)" registered
+over_threshold
+PR_STATE_DIR="$t/state/gc/7"
+review_worktree "$gcc" h/o/r/7 feat/x "$(git -C "$gcc" rev-parse refs/pr-review/h/o/r/7/head)" 2>"$t/err"
+check "auto-maintenance: review_worktree leaves it registered" "$(offline)" registered
+# The fetch by SHA of a previous head the clone lacks.
+git -C "$seed" commit -q --allow-empty -m gone
+gone=$(git -C "$seed" rev-parse HEAD)
+git -C "$seed" push -q "$t/remote.git" HEAD:refs/pull/70/head
+git -C "$seed" reset -q --hard HEAD^
+over_threshold
+check "auto-maintenance: delta_find fetches the missing commit" "$(DELTA_REMOTE=$url delta_find "$WORKTREE_DIR" "$gone")" "$gone"
+check "auto-maintenance: delta_find leaves it registered" "$(offline)" registered
+over_threshold
+git -C "$gcc" fetch -q "$url" main
+check "auto-maintenance: control: a plain fetch prunes it" "$(offline)" pruned
+
 # ── --fresh ──
 fresh_checkout "$t/fresh" "$url" h/o/r/7 main
 check "fresh: detached at the PR head" "$(git -C "$t/fresh" rev-parse HEAD) $(git -C "$t/fresh" symbolic-ref -q HEAD || echo detached)" "$head2 detached"
