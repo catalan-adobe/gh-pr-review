@@ -26,6 +26,18 @@ while [[ $i -le $# ]]; do
 	esac
 done
 
+# describe --dirty and --broken refresh the index, and no setting turns that off (pi_env does for status and diff).
+if [[ "$sub" == describe ]]; then
+	for arg in "${@:i+1}"; do
+		case "$arg" in
+		--dirty | --dirty=* | --broken | --broken=*)
+			echo "git describe --dirty and --broken are not allowed in a read-only review: they write the index" >&2
+			exit 1
+			;;
+		esac
+	done
+fi
+
 case "$sub" in
 show | diff | log | blame | grep | ls-files | ls-tree | cat-file | rev-parse | rev-list | merge-base | range-diff | \
 	for-each-ref | describe | shortlog | status | help | version | --version | --help)

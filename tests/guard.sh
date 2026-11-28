@@ -122,6 +122,21 @@ sum=$(stale "$idx" 5)
 GIT_OPTIONAL_LOCKS=0 git -C "$idx" diff >/dev/null
 expect "pi_env: git diff rewrites the stale index outside it, even without optional locks (control)" \
 	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
+# `git describe --dirty` (and --broken) refreshes the index too, and no setting turns that off: git-ro refuses them.
+sum=$(stale "$idx" 6)
+pi_env "$t/bin" bash -c 'cd "$1" && git describe --always --dirty >/dev/null 2>&1' _ "$idx" || true
+expect "pi_env: git describe --dirty leaves a stale index unchanged" '[[ "$(cksum <"$idx/.git/index")" == "$sum" ]]'
+sum=$(stale "$idx" 7)
+GIT_OPTIONAL_LOCKS=0 git -c diff.autoRefreshIndex=false -C "$idx" describe --always --dirty >/dev/null
+expect "pi_env: git describe --dirty rewrites the stale index outside it, whatever the settings (control)" \
+	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
+for args in "describe --always" "describe --tags --always HEAD~1"; do
+	expect "git-ro passes: $args" "ro $args"
+done
+for args in "describe --dirty" "describe --always --dirty=-mod" "describe --broken" "-c x.y=z describe --tags --broken=-b"; do
+	expect "git-ro refuses: $args" \
+		"! ro $args && grep -q '^git describe --dirty and --broken are not allowed in a read-only review' \"\$t/ro.out\""
+done
 # A file system monitor is a hook core.hooksPath does not cover.
 printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\n' "$t" >"$t/fsmonitor"
 chmod +x "$t/fsmonitor"
