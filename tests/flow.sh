@@ -1499,5 +1499,28 @@ expect "local clone: round-1 keeps the old head, round-2 the new one" \
 	'[[ $(git -C "$clone" rev-parse refs/pr-review/1/round-1 refs/pr-review/1/round-2 | paste -sd, -) == "$LH1,$LH2" ]]'
 expect "local clone: still unchanged after two rounds" '[[ $(mine) == "$before" ]]'
 
+# GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE exported by the caller (a hook, an editor's task) name another repo: the
+# run clears them first, so it reviews in its worktree and that repo is untouched.
+other="$stub/other"
+git init -q -b main "$other"
+echo x >"$other/x"
+git -C "$other" add x
+git -C "$other" commit -q -m x
+echo y >"$other/y"
+other_state() {
+	git -C "$other" for-each-ref --format='%(refname) %(objectname)'
+	git -C "$other" status --porcelain
+	git -C "$other" config --local --list
+	git -C "$other" worktree list --porcelain
+	cksum <"$other/.git/index"
+	ls "$other/.git"
+}
+other_before=$(other_state)
+export GIT_DIR="$other/.git" GIT_WORK_TREE="$other" GIT_INDEX_FILE="$other/.git/index"
+run_local --no-post --force-round
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+expect "local clone: GIT_DIR and GIT_INDEX_FILE from the caller are cleared; that repo is untouched" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(other_state) == "$other_before" && $(mine) == "$before" ]]'
+
 finished=true
 exit "$fail"

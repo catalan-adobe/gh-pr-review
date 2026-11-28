@@ -11,6 +11,13 @@ rgit_net() {
 	git -c core.hooksPath=/dev/null ${GIT_AUTH[@]+"${GIT_AUTH[@]}"} "$@"
 }
 
+# Unsets the variables that send git to another repository, index or object store than the one -C names: a caller
+# (a hook, an editor's task) may export them. Credential and URL config (GIT_CONFIG_*, GIT_ASKPASS…) stay.
+git_env_clear() {
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
+		GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+}
+
 # "~" and "~/x" in config paths and --clone, relative to $HOME.
 expand_home() { # <path>
 	# shellcheck disable=SC2088 # matching a literal ~, not expanding it
