@@ -5,6 +5,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 stub=$(mktemp -d)
 sed -n '/^# ── pr context/,/^}/p' "$root/gh-pr-review" >"$stub/lib.sh"
 no_threads='{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}'
+# The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
+finished=false
+trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
 run() { # pr-json [threads-json] [graphql-exit-code] -> writes into $stub/ctx, sets out and rc
@@ -45,6 +48,7 @@ expect "body title" pr-body.md "# T"
 expect "body text" pr-body.md "B"
 expect "no discussion" pr-discussion.md "(no comments or review summaries)"
 expect "no threads" pr-discussion.md "(no inline review threads)"
+expect "raw discussion kept for the round records" discussion.json '{"comments":[],"reviews":[]}'
 
 run '{"comments":[{"author":{"login":"carol"},"body":"later comment","createdAt":"2026-01-03T00:00:00Z"}],
  "reviews":[{"author":{"login":"bob"},"state":"CHANGES_REQUESTED","body":"first review","submittedAt":"2026-01-01T00:00:00Z"},
@@ -92,4 +96,5 @@ if [[ $rc != 0 && "$out" == *"Error: could not fetch"* ]]; then echo "ok   gh fa
 	echo "FAIL gh failure is reported: rc=$rc out=$out"
 	fail=1
 fi
+finished=true
 exit "$fail"
