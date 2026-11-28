@@ -136,7 +136,8 @@ where its `.reviews` folder would land. The run fetches the PR into `refs/pr-rev
 and `…/base`, and keeps each posted round's commits as `…/<N>/round-<K>`, so a force-push leaves the next round
 incremental. A clone that serves a repo and its fork keeps their PRs apart. It changes nothing else in the clone: not
 its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a throwaway clone
-instead. The run prints the clone it picked.
+instead. The run prints the clone it picked. The `.reviews` folder and the cache folder are yours only (`0700`), and
+so are the folders and files the run makes in them: a clone kept in a private folder gets no readable copy next to it.
 
 A run folder holds:
 

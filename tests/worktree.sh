@@ -288,6 +288,25 @@ check "hooks never ran" "$([[ -e "$t/hook-ran" ]] && echo ran || echo no)" no
 git -C "$clone" worktree add -q --detach "$t/control" HEAD
 check "control: plain git runs the hook" "$([[ -e "$t/hook-ran" ]] && echo ran || echo no)" ran
 
+# ── the review copy is private: owner-only, whatever the umask ──
+# A clone kept in a 0700 folder must not get a readable copy next to it. A new .reviews folder, the folders the tool
+# makes in it and the checked-out files are the owner's only; an existing .reviews folder is made 0700.
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
+git clone -q "$url" "$t/private/r"
+PR_STATE_DIR="$t/state/private/7"
+fetch_pr "$t/private/r" "$url" h/o/r/7 main
+(umask 022 && review_worktree "$t/private/r" h/o/r/7 feat/x "$head1" 2>"$t/err")
+wtp="$t/private/r.reviews/h/o/r/feat-x/7"
+check "private: a new .reviews folder is 0700 under umask 022" "$(mode "$t/private/r.reviews")" drwx------
+check "private: the folders made in it are 0700" "$(mode "$t/private/r.reviews/h/o/r/feat-x")" drwx------
+check "private: the review worktree's folder is 0700" "$(mode "$wtp")" drwx------
+check "private: a checked-out file is not group or other readable" "$(mode "$wtp/f")" -rw-------
+chmod 755 "$t/repos/r.reviews"
+PR_STATE_DIR="$t/state/h/o/r/7"
+(umask 022 && review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err")
+check "private: an existing .reviews folder at 0755 is made 0700" "$(mode "$t/repos/r.reviews")" drwx------
+
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"

@@ -179,12 +179,22 @@ clone "$t/roots2/shallow" --depth 1
 jq -n --arg r "$t/roots2" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 rm "$XDG_STATE_HOME/gh-pr-review/clones.json"
 cache="$HOME/.cache/gh-pr-review/clones/h/o/r"
-check "no main clone in roots: the cache clone" "$(pick h o r)" "cache $cache"
+check "no main clone in roots: the cache clone" "$(umask 022 && pick h o r)" "cache $cache"
 check "cache clone is bare" "$(git -C "$cache" rev-parse --is-bare-repository)" true
 check "cache clone has the remote's branches" "$(git -C "$cache" rev-parse main)" "$(git -C "$t/seed" rev-parse main)"
 check "the shallow skip is noted before the fallback" "$(grep -c "skipping $t/roots2/shallow: shallow clone" "$t/notes")" 1
+# shellcheck disable=SC2012 # the mode column only
+mode() { ls -ld "$1" | cut -c1-10; }
+check "cache clone: the cache folder is 0700 under umask 022" "$(mode "$HOME/.cache/gh-pr-review")" drwx------
+check "cache clone: its folders are 0700" "$(mode "$HOME/.cache/gh-pr-review/clones/h/o") $(mode "$cache")" "drwx------ drwx------"
+check "cache clone: its files are not group or other readable" "$(mode "$cache/config")" -rw-------
 check "the cache clone is not remembered" "$(jq -r '."h/o/r" // "none"' "$XDG_STATE_HOME/gh-pr-review/clones.json" 2>/dev/null || echo none)" none
 check "cache clone reused" "$(GIT_CONFIG_VALUE_0=https://nowhere/x.git pick h o r)" "cache $cache"
+chmod 755 "$HOME/.cache/gh-pr-review"
+check "cache clone reused: an existing cache folder at 0755 is made 0700" "$(
+	umask 022 && pick h o r >/dev/null
+	mode "$HOME/.cache/gh-pr-review"
+)" drwx------
 jq -n '{roots: ["~/nope"]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "missing root: the cache clone" "$(pick h o r)" "cache $cache"
 jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"

@@ -18,6 +18,14 @@ git_env_clear() {
 		GIT_NAMESPACE GIT_CEILING_DIRECTORIES
 }
 
+# Makes <dir> and the folders above it that are missing readable by this user only (0700) whatever the umask, then
+# makes <top> 0700 even when it was there. <top> is the tool's own top folder (<clone>.reviews, the cache folder), <dir>
+# or a folder above it: what the tool puts there is a copy of a clone, which may be private (in a 0700 folder of its
+# own), so it must not be readable by others outside that protection.
+private_mkdir() { # <top> <dir>
+	(umask 077 && mkdir -p "$2") && chmod 700 "$1"
+}
+
 # "~" and "~/x" in config paths and --clone, relative to $HOME.
 expand_home() { # <path>
 	# shellcheck disable=SC2088 # matching a literal ~, not expanding it
@@ -156,7 +164,7 @@ remember_clone() { # <host/owner/repo> <dir>
 # Notes go to stderr. Globals, not output, because the run needs both values.
 # shellcheck disable=SC2034 # the globals are the result, read by the caller
 find_clone() { # <host> <owner> <repo>
-	local key clones roots path problem root gitdir dir time best="" best_time=-1
+	local key clones roots path problem root gitdir dir time cache best="" best_time=-1
 	key=$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")
 	CLONE_DIR=""
 	CLONE_KIND=""
@@ -226,11 +234,13 @@ find_clone() { # <host> <owner> <repo>
 		return 0
 	fi
 
-	path="${XDG_CACHE_HOME:-$HOME/.cache}/gh-pr-review/clones/$key"
+	# The cache folder and the clone in it are this user's only, as the review worktrees next to it (private_mkdir).
+	cache="${XDG_CACHE_HOME:-$HOME/.cache}/gh-pr-review"
+	path="$cache/clones/$key"
+	private_mkdir "$cache" "$(dirname "$path")" || return 1
 	if [[ ! -d "$path" ]]; then
 		echo "Note: no local clone of $key; making a cache clone: $path" >&2
-		mkdir -p "$(dirname "$path")"
-		rgit_net clone --bare --quiet --end-of-options "https://$1/$2/$3.git" "$path" || {
+		(umask 077 && rgit_net clone --bare --quiet --end-of-options "https://$1/$2/$3.git" "$path") || {
 			echo "Error: could not clone https://$1/$2/$3.git (check gh auth and network)." >&2
 			return 1
 		}
