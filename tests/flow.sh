@@ -1429,6 +1429,20 @@ run --doctor
 expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUNT (control)" \
 	'[[ $rc == 0 ]] && grep -q "^✓ git reads config from the environment" "$stub/out.log"'
 
+# A before-snapshot the run can't save: no baseline to compare with, so no model call.
+real_mkdir=$(command -v mkdir)
+cat >"$stub/bin/mkdir" <<S
+#!/usr/bin/env bash
+case "\${*: -1}" in */tripwire/*/before) echo "mkdir: \${*: -1}: Permission denied" >&2; exit 1 ;; esac
+exec "$real_mkdir" "\$@"
+S
+chmod +x "$stub/bin/mkdir"
+run
+expect "tripwire: a before-snapshot that can't be saved exits 4, with no model call, nothing posted, the session named" \
+	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
+		grep -q "could not be saved" "$stub/out.log" && grep -q "Session: $stub/work/pr-review-sessions/pr-review-" "$stub/out.log"'
+rm "$stub/bin/mkdir"
+
 # The reviewer's sandbox, on real git: the clone comes from a local bare repo (url.<path>.insteadOf through
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
 setup $'**Approach:** Sound' "$clean"

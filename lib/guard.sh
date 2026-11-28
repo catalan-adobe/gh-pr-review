@@ -47,27 +47,28 @@ pi_env() { # <bin-dir> <command> [args...]
 # every untracked file and every submodule whatever the config says (status.showUntrackedFiles, diff.ignoreSubmodules,
 # submodule.<name>.ignore). clone.txt: the clone's refs but refs/pr-review/, its HEAD and its stash. Errors go in the
 # files. 1 when the worktree's HEAD or status can't be read (a detached HEAD is fine): two such snapshots would compare
-# equal, so the worktree can't be checked.
+# equal, so the worktree can't be checked. 1 too when <out-dir> or a file in it can't be written: no snapshot. Each
+# step is checked: a caller's `|| ...` turns errexit off in here.
 tripwire_snapshot() { # <clone> <worktree> <out-dir>
-	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false) ok=0 head branch code=0
-	mkdir -p "$3"
+	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false) ok=0 head branch status clone code=0
 	head=$(git -C "$2" "${g[@]}" rev-parse --verify HEAD 2>&1) || ok=1
 	branch=$(git -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1) || code=$?
 	[[ $code -le 1 ]] || ok=1
-	{
-		echo "HEAD $head"
-		echo "branch $branch"
-		git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1 || {
-			echo "status failed: $?"
-			ok=1
-		}
-	} >"$3/worktree.txt"
-	{
+	status=$(git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
+		status+="${status:+$'\n'}status failed: $?"
+		ok=1
+	}
+	clone=$(
 		{ git -C "$1" "${g[@]}" for-each-ref --format='%(objectname) %(refname)' 2>&1 || echo "for-each-ref failed"; } |
 			{ grep -v ' refs/pr-review/' || true; }
 		echo "HEAD $(git -C "$1" "${g[@]}" rev-parse HEAD 2>&1) $(git -C "$1" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
 		git -C "$1" "${g[@]}" stash list 2>&1 || echo "stash list failed: $?"
-	} >"$3/clone.txt"
+	)
+	if ! mkdir -p "$3" || ! printf 'HEAD %s\nbranch %s\n%s' "$head" "$branch" "${status:+$status$'\n'}" >"$3/worktree.txt" ||
+		! printf '%s\n' "$clone" >"$3/clone.txt"; then
+		echo "Error: could not save the tripwire's snapshot in $3" >&2
+		return 1
+	fi
 	return "$ok"
 }
 

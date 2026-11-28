@@ -241,8 +241,8 @@ write_pr_context() {
 # ── passes ──────────────────────────────────────────────────────────────────────────
 # One headless pi call: prompt file in, model output file out. A failed call stops the run. pi runs in the git
 # sandbox (lib/guard.sh), between two snapshots of the review checkout: a reviewer that changed it stops the run with
-# exit 4, before anything is posted. So does a checkout a snapshot can't read: a change would go unseen. A change in
-# the clone only is a warning, kept in the session's warnings.txt.
+# exit 4, before anything is posted. So does a checkout a snapshot can't read, or a snapshot that can't be saved: a
+# change would go unseen. A change in the clone only is a warning, kept in the session's warnings.txt.
 run_pi() { # <prompt-file> <output-file>
 	local snap code=0 changed=0
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
@@ -265,12 +265,17 @@ run_pi() { # <prompt-file> <output-file>
 	fi
 }
 
-# Stops the run with exit 4: the review checkout could not be read (its snapshot says why), so a change by the
-# reviewer could not be seen.
+# Stops the run with exit 4: the review checkout could not be read (its snapshot says why), or its snapshot could
+# not be saved, so a change by the reviewer could not be seen.
 unreadable_checkout() { # <snapshot-dir>
 	echo "" >&2
-	echo "Not posted (exit 4): the review checkout could not be read, so a change by the reviewer could not be seen:" >&2
-	sed 's/^/    /' "$1/worktree.txt" >&2
+	if [[ -f "$1/worktree.txt" && -f "$1/clone.txt" ]]; then
+		echo "Not posted (exit 4): the review checkout could not be read, so a change by the reviewer could not be seen:" >&2
+		sed 's/^/    /' "$1/worktree.txt" >&2 || true
+	else
+		echo "Not posted (exit 4): the snapshot of the review checkout could not be saved, so a change by the reviewer" \
+			"could not be seen." >&2
+	fi
 	echo "    The checkout is left as it is. Session: ${SESSION_DIR}" >&2
 	exit 4
 }

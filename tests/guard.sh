@@ -280,6 +280,17 @@ expect "tripwire: a snapshot fails when HEAD can't be read" \
 	'! tripwire_snapshot "$t/unborn" "$t/unborn" "$t/snap-unborn" 2>/dev/null'
 expect "tripwire: a snapshot fails when the worktree is gone" \
 	'! tripwire_snapshot "$repo" "$t/nowhere" "$t/snap-gone" 2>/dev/null'
+# A snapshot that can't be saved is no snapshot either: run_pi calls it with errexit off, so it checks each step.
+touch "$t/snap-file"
+expect "tripwire: a snapshot fails when a file is where its folder goes" \
+	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-file" 2>/dev/null && [[ -f "$t/snap-file" && ! -s "$t/snap-file" ]]'
+expect "tripwire: a snapshot fails when a file is where a parent folder goes" \
+	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-file/before" 2>/dev/null'
+mkdir -p "$t/snap-wdir/worktree.txt" "$t/snap-cdir/clone.txt"
+expect "tripwire: a snapshot fails when worktree.txt can't be written" \
+	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-wdir" 2>/dev/null'
+expect "tripwire: a snapshot fails when clone.txt can't be written" \
+	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-cdir" 2>/dev/null'
 git init -q "$t/sub"
 git -C "$t/sub" commit -q --allow-empty -m s
 git init -q "$t/sup"
