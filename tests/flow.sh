@@ -515,6 +515,10 @@ expect "loop stop: the diagnosis" 'grep -q "Loop check for round 5: stop" "$stub
 expect "loop stop: the diagnosis in loop-check.md" '[[ $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]]'
 run_no_y
 expect "loop stop: no terminal, no prompt, exit 3" '[[ $rc == 3 && $calls == 0 ]] && ! grep -q "anyway? \[y/N\]" "$stub/out.log"'
+run_tty "anyway?" $'\004'
+expect "loop stop, in a terminal: end of input (Ctrl-D) is no, exit 3, the diagnosis saved" \
+	'[[ $rc == 3 && $calls == 0 && $(head -1 "$(prdir)/loop-check.md") == "Loop check for round 5: stop" ]] &&
+		grep -q "Stopped by the loop check." "$stub/out.log" && no_session'
 run --force-round
 expect "loop stop: --force-round runs the round" '[[ $rc == 0 && $calls == 2 && $(jq -r ".forced, .round, .loop.decision" <<<"$record" | paste -sd, -) == "true,5,stop" ]]'
 expect "loop stop: a forced round shows the progress line, not the loop line" '[[ $body == *"### Round 5 · since round 4"*"loop: ready"* && $body != *"**Loop:**"* && $body != *"**Next:**"* ]]'

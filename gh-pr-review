@@ -444,7 +444,8 @@ stop)
 	if [[ "$FORCE_ROUND" == "true" ]]; then
 		FORCED=true
 	elif [[ -t 0 && "$YES" == "false" ]]; then
-		read -r -p "Run round ${ROUND} anyway? [y/N] " LOOP_ANSWER
+		# End of input (Ctrl-D) is the default, No.
+		read -r -p "Run round ${ROUND} anyway? [y/N] " LOOP_ANSWER || LOOP_ANSWER=""
 		[[ "$LOOP_ANSWER" == [Yy]* ]] || {
 			loop_check_save "$LOOP"
 			echo "Stopped by the loop check."
