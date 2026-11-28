@@ -1433,6 +1433,11 @@ expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUN
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
 setup $'**Approach:** Sound' "$clean"
 rm "$stub/bin/git"
+# The fixture repos and the run use this stub's git config only: no signing, hooks or other settings of mine.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+	GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES
+export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
+	GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
 git init -q --bare "$stub/r.git"
 git -C "$stub/r.git" symbolic-ref HEAD refs/heads/main
