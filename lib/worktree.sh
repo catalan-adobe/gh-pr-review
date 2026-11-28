@@ -126,12 +126,12 @@ owned_worktree() { # <clone> <path>
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
 # (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
-# warning when it was dirty; the warning also goes to <warnings-file> when given (the run folder's warnings.txt), so
-# the run keeps a record of the reset. A folder in the way is never deleted. Saves clone, worktree, head_branch and
-# user (GH_USER) in pr.json.
+# warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
+# when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
+# deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved default force list outer
+	local clone path="" saved default force list outer dirty
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -182,7 +182,13 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach ${force[@]+"${force[@]}"} \
 			--end-of-options "$path" "$4" || return 1
 	else
-		if [[ -n "$(rgit -C "$path" status --porcelain)" ]]; then
+		# Every untracked file and submodule change, whatever the config says (status.showUntrackedFiles=no would hide
+		# what clean then deletes). A status git can't give: no reset, no clean.
+		if ! dirty=$(rgit -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none); then
+			echo "Error: could not read the status of the review worktree; it was left as is: $path" >&2
+			return 1
+		fi
+		if [[ -n "$dirty" ]]; then
 			echo "Warning: the review worktree was dirty; resetting it: $path" >&2
 			if [[ -n "${5:-}" ]] && ! echo "Warning: the review worktree was dirty; resetting it: $path" >>"$5"; then
 				echo "Warning: could not write $5" >&2

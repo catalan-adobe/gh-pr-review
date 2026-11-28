@@ -163,6 +163,22 @@ check "dirty: a warning that names the folder" "$(grep -c "review worktree was d
 check "renamed branch: the worktree from pr.json" "$WORKTREE_DIR" "$wt"
 check "renamed branch: pr.json head_branch" "$(PR_STATE_DIR="$PR_STATE_DIR" pr_json_get head_branch)" feat/renamed
 
+# status.showUntrackedFiles=no in my clone's config: an untracked file still makes the worktree dirty, with the warning.
+git -C "$clone" config status.showUntrackedFiles no
+echo x >"$wt/untracked-only"
+review_worktree "$clone" h/o/r/7 feat/renamed "$head2" "$t/run/warnings-untracked.txt" 2>"$t/err"
+check "showUntrackedFiles=no: an untracked file is warned about, here and in the run's file" \
+	"$(grep -c "review worktree was dirty; resetting it: $wt" "$t/err" "$t/run/warnings-untracked.txt" 2>&1 | sed 's/.*://' | paste -sd, -)" 1,1
+check "showUntrackedFiles=no: then removed" "$([[ -e "$wt/untracked-only" ]] && echo there || echo gone)" gone
+# A status git can't give (a setting it rejects): no reset and no clean, an error.
+git -C "$clone" config status.showUntrackedFiles bogus
+echo x >"$wt/untracked-only"
+review_worktree "$clone" h/o/r/7 feat/renamed "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "an unreadable status: refused, nothing removed" \
+	"$rc $(cat "$wt/untracked-only" 2>&1) $(grep -c "could not read the status of the review worktree" "$t/err")" "1 x 1"
+git -C "$clone" config --unset status.showUntrackedFiles
+rm "$wt/untracked-only"
+
 # ── a repo and its fork in one clone: two PRs #7, both from a branch feat/x ──
 # Both match the clone (its origin and its fork remote). They hold different locks (their state folders), so their
 # refs, worktrees and pins must be apart too.
