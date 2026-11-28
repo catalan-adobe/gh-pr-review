@@ -38,7 +38,7 @@ gh pr-review https://github.com/owner/repo/pull/42
 | What | Why | Get it |
 | --- | --- | --- |
 | `gh` (authenticated) | PR metadata, posting comments, this extension | `gh auth login` |
-| `git`, `jq` | clone + JSON plumbing | `brew install jq` |
+| `git` 2.31+, `jq` | clone + JSON plumbing (the reviewer's read-only git needs `GIT_CONFIG_COUNT`, git 2.31) | `brew install jq` |
 | Node 22+ | runtime for pi | https://nodejs.org |
 | `pi` | headless review agent | `npm install -g @earendil-works/pi-coding-agent` |
 | GitHub Copilot subscription | model access | run `pi`, then `/login` → GitHub Copilot |
@@ -112,14 +112,18 @@ point; this PR branches inside the JSON exporter instead ...
 ## Artifacts
 
 Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE` (a
-relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`.
-The PR's folder and its run folders are readable by you only (0700), whatever the umask:
+relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review` (a
+relative `XDG_STATE_HOME` is ignored, as the XDG spec says). The PR's folder and its run folders are readable by you
+only (0700), whatever the umask:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
-- `lock/`: held while a review of the PR runs, so a second one on this machine is refused; a lock left by a killed
-  run is taken over, by one run at a time (`lock.takeover/`, held for that moment only)
+- `lock/`: held while a review of the PR runs, so a second one on this machine is refused. Its `pid` file says who
+  holds it, never its age: a lock whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`,
+  with its own `pid`, held for that moment only). A lock or `lock.takeover/` whose holder can't be established (no
+  `pid`, or a takeover whose run is gone) is never removed automatically: the run is refused, with the `rm -rf`
+  command that removes it once you know no review of the PR is running
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
 
 The review runs in a worktree of a local clone of the repository, at
@@ -142,7 +146,9 @@ A run folder holds:
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
 - `repo/`: the checkout, with `--fresh` only
-- `warnings.txt`: the run's warnings about its checkout, such as a dirty review worktree it reset
+- `tripwire/`: the snapshots of the checkout around each model call
+- `warnings.txt`, when there is one: the run's warnings about its checkout, such as a dirty review worktree it reset,
+  or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
 
 Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone. The optional config file is
 `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
@@ -346,6 +352,18 @@ record a preview, and exits with code 1. Another run's review on the same
 commit, by the same account, does not count. Run
 `gh pr-review rounds <PR>` before retrying, so the round is not posted twice.
 
+The reviewer (pi) works read-only. Its `git` is a wrapper that runs only the
+commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
+refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
+keeps its authenticated `gh` access (with `--user`, that account's token), so
+the wrapper is a guard rail against mistakes, not credential isolation. A
+snapshot of the review checkout (its HEAD and `git status`) is taken before
+and after each model call: if the reviewer changed it anyway, the run stops
+before posting, says what changed, keeps the session folder, and exits with
+code 4. A checkout the snapshot can't read (its HEAD or `git status` fails),
+or a snapshot that can't be saved in the session folder, stops the run the
+same way: a change would go unseen.
+
 `gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
 or 5 (no new commits); `--check --json` prints the decision as JSON for
 scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
@@ -355,6 +373,7 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 0 | Done |
 | 1 | Error |
 | 3 | Stopped by the loop check |
+| 4 | The reviewer changed the review checkout (its HEAD or its files), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
 

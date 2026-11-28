@@ -59,6 +59,10 @@ unset XDG_CONFIG_HOME
 # ── paths ──
 eq "state_root: the default" "$(state_root)" "$HOME/.local/state/gh-pr-review"
 eq "state_root: XDG_STATE_HOME" "$(XDG_STATE_HOME=/x/state state_root)" "/x/state/gh-pr-review"
+# A relative XDG_STATE_HOME is invalid (XDG Base Directory spec): ignored, the default instead.
+eq "state_root: a relative XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=./state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: a bare-name XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: an empty XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME='' state_root)" "$HOME/.local/state/gh-pr-review"
 eq "state_root: GH_PR_REVIEW_STATE wins" "$(XDG_STATE_HOME=/x/state GH_PR_REVIEW_STATE=/y/prs state_root)" "/y/prs"
 eq "state_root_pin: a relative GH_PR_REVIEW_STATE, against the current folder" \
 	"$(cd "$tmp" && GH_PR_REVIEW_STATE=./st && state_root_pin && cd / && state_root)" "$tmp/st"
@@ -118,13 +122,30 @@ wait "$bg"
 eq "lock: one whose pid file comes within the wait is not taken over" "$(tail -1 "$tmp/bg") $(cat "$PR_STATE_DIR/lock/pid")" \
 	"rc=1 $$"
 rm -rf "$PR_STATE_DIR/lock"
-# A lock folder that stays without a pid file past the wait: taken over.
+# A lock folder that stays without a pid file past the wait: its owner can't be checked, so the run is refused, with
+# the command that removes it, and the lock is left as it is.
 mkdir -p "$PR_STATE_DIR/lock"
 got=$(lock_in 'echo ran')
-eq "lock: one that stays without a PID is taken over" "$got" \
-	"Note: taking over the lock of a run that is gone (pid unknown): $PR_STATE_DIR/lock
-ran
-rc=0"
+eq "lock: one that stays without a PID is refused, with how to remove it" "$got" \
+	"Error: the lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock
+rc=1"
+eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" " 1"
+rm -rf "$PR_STATE_DIR/lock"
+# The command to paste names the lock as one operand, whatever the characters in its path: split the way a shell
+# would split it (never run), it is exactly rm -rf -- <lock>.
+odd="$tmp/Projects Archive/it's \$HOME *"
+mkdir -p "$odd/lock"
+got=$(PR_STATE_DIR="$odd" lock_in 'echo ran')
+cmd=$(sed -n 's/.*run again: //p' <<<"$got")
+eq "lock: the command to remove it is rm" "${cmd%% *}" rm
+got=$( (eval "set -- ${cmd#rm }" && echo "$#" && printf '%s\n' "$@") 2>&1 || echo "eval failed")
+eq "lock: the command to remove it, with spaces, ' \$ and * in the path, has exactly its operands" "$got" "3
+-rf
+--
+$odd/lock"
+eq "lock: the odd lock is left as it is" "$([[ -d "$odd/lock" ]] && echo there || echo gone)" there
+rm -rf "$tmp/Projects Archive"
 mkdir -p "$PR_STATE_DIR/lock"
 echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
@@ -164,26 +185,90 @@ for trial in 1 2 3; do
 	eq "lock: three runs taking over together (trial $trial), exactly one enters" \
 		"$(cat "$tmp/t1" "$tmp/t2" "$tmp/t3" | grep -c entered || true)" 1
 done
-# A takeover lock left by a run that died while taking over (older than 5 s) is broken; a fresh one is waited for.
+# A takeover lock holds its run's PID too. One whose run is gone (killed while taking over) is never removed: the run
+# is refused at once, with the command that removes it, and both locks are left as they are.
 mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
 echo "$dead" >"$PR_STATE_DIR/lock/pid"
-touch -t 202001010000 "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock.takeover/pid"
 got=$(lock_in 'echo ran')
-eq "lock: a takeover lock left by a crashed run is broken" "$got" \
-	"Note: taking over the lock of a run that is gone (pid $dead): $PR_STATE_DIR/lock
-ran
+eq "lock: a takeover lock whose PID is gone is refused, with how to remove it" "$got" \
+	"Error: a run (pid $dead) was stopped while taking over the lock, and left its takeover lock: $PR_STATE_DIR/lock.takeover
+It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
+rc=1"
+eq "lock: a takeover lock whose PID is gone is left, and the lock too" \
+	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$dead $dead"
+# One that stays without a pid file past the wait: refused the same way.
+rm -f "$PR_STATE_DIR/lock.takeover/pid"
+got=$(lock_in 'echo ran')
+eq "lock: a takeover lock that stays without a PID is refused, with how to remove it" "$got" \
+	"Error: the takeover lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock.takeover
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
+rc=1"
+eq "lock: a takeover lock without a PID is left, and the lock too" \
+	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" " $dead"
+# Once removed as the message says, the next run takes the lock over.
+rm -rf "$PR_STATE_DIR/lock.takeover"
+eq "lock: after the takeover lock is removed by hand, the lock is taken over" "$(lock_in 'echo ran' | tail -2)" "ran
 rc=0"
-eq "lock: no takeover lock left after it" "$([[ -e "$PR_STATE_DIR/lock.takeover" ]] && echo there || echo gone)" gone
+# A takeover lock whose run lives is waited for, then the lock is taken over.
 mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
 echo "$dead" >"$PR_STATE_DIR/lock/pid"
+echo "$$" >"$PR_STATE_DIR/lock.takeover/pid"
 lock_in 'echo ran' >"$tmp/bg" &
 bg=$!
 sleep 1
-eq "lock: a fresh takeover lock is waited for" "$(cat "$PR_STATE_DIR/lock/pid")" "$dead"
-rmdir "$PR_STATE_DIR/lock.takeover"
+eq "lock: a takeover lock whose run lives is waited for" "$(cat "$PR_STATE_DIR/lock/pid")" "$dead"
+rm -rf "$PR_STATE_DIR/lock.takeover"
 wait "$bg"
 eq "lock: then the lock is taken over" "$(tail -2 "$tmp/bg")" "ran
 rc=0"
+# For ~10 s at most: then the run is refused, and both locks are left as they are, however long the other run takes.
+sleep 30 &
+live=$!
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+echo "$live" >"$PR_STATE_DIR/lock.takeover/pid"
+eq "lock: a takeover lock whose run lives past the wait, refused" "$(lock_in 'echo ran')" \
+	"Error: another run is taking over the lock (pid $live). Lock: $PR_STATE_DIR/lock
+rc=1"
+eq "lock: a takeover lock whose run lives is left, and the lock too" \
+	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$live $dead"
+kill "$live"
+wait "$live" 2>/dev/null || true
+rm -rf "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+# A run that has checked the dead PID again under lock.takeover is held there, well past 5 s, before it replaces the
+# lock (its rm of the lock waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
+# goes on, exactly one of them has entered.
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+: >"$tmp/pause"
+PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"; pause=$2
+	rm() {
+		if [[ "${2:-}" == "$PR_STATE_DIR/lock" && "$(cat "$2/pid" 2>/dev/null)" != "$$" ]]; then
+			: >"$pause.reached"
+			while [[ -e "$pause" ]]; do sleep 0.1; done
+		fi
+		command rm "$@"
+	}
+	pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" "$tmp/pause" >"$tmp/s1" 2>&1 &
+s1=$!
+n=0
+while [[ ! -e "$tmp/pause.reached" && $n -lt 100 ]]; do
+	sleep 0.1
+	n=$((n + 1))
+done
+eq "lock: the first run is held after checking the dead PID again" "$([[ -e "$tmp/pause.reached" ]] && echo held)" held
+lock_in 'echo entered' >"$tmp/s2" &
+s2=$!
+sleep 6
+eq "lock: while the first run holds the takeover past 5 s, the second does not enter" \
+	"$(grep -c entered "$tmp/s2" || true) $(cat "$PR_STATE_DIR/lock/pid" 2>/dev/null)" "0 $dead"
+command rm -f "$tmp/pause"
+wait "$s1" "$s2" || true
+eq "lock: the first run held past 5 s, then released: exactly one enters" \
+	"$(cat "$tmp/s1" "$tmp/s2" | grep -c entered || true)" 1
+eq "lock: the first run held, then no lock and no takeover lock left" \
+	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
 
 mkdir -p "$PR_STATE_DIR/lock"
 echo 999999 >"$PR_STATE_DIR/lock/pid"
@@ -268,6 +353,15 @@ PR_STATE_DIR=$(pr_state_dir github.com o r 42)
 # ── loop-check.md ──
 loop_check_save "$(loop_decide_json '[]' '{}' new false)"
 eq "loop_check_save: loop_text in loop-check.md" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" "Loop check for round 1: run"
+# A loop-check.md that is a folder is not written into: a warning, and no temporary file left, in it or next to it.
+mv "$PR_STATE_DIR/loop-check.md" "$tmp/loop-check.md"
+mkdir "$PR_STATE_DIR/loop-check.md"
+got=$(loop_check_save "$(loop_decide_json '[]' '{}' new false)" 2>&1)
+eq "loop_check_save: loop-check.md a folder, a warning" "$got" "Warning: could not write $PR_STATE_DIR/loop-check.md"
+eq "loop_check_save: loop-check.md a folder, nothing written in it or next to it" \
+	"$(ls -A "$PR_STATE_DIR/loop-check.md") $(cd "$PR_STATE_DIR" && echo loop-check*)" " loop-check.md"
+rmdir "$PR_STATE_DIR/loop-check.md"
+mv "$tmp/loop-check.md" "$PR_STATE_DIR/loop-check.md"
 # A diagnosis that fails half-way keeps the last complete one, and leaves no temporary file.
 loop_text() {
 	echo "Loop check for round 2: half"
