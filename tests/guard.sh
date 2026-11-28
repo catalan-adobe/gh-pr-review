@@ -146,6 +146,43 @@ expect "pi_env: a core.fsmonitor hook does not run" '[[ ! -e "$t/fsmonitor.ran" 
 git -C "$idx" status >/dev/null 2>&1
 expect "pi_env: the core.fsmonitor hook runs outside it (control)" '[[ -e "$t/fsmonitor.ran" ]]'
 git -C "$idx" config --unset core.fsmonitor
+# Settings a parent git passes on (`git -c core.fsmonitor=... <alias>` running gh-pr-review) come in
+# GIT_CONFIG_PARAMETERS, which wins over GIT_CONFIG_COUNT: pi_env drops them.
+mkdir -p "$t/phooks"
+printf '#!/bin/sh\ntouch "%s/phook.ran"\n' "$t" >"$t/phooks/pre-commit"
+chmod +x "$t/phooks/pre-commit"
+echo "https://u:s3cret@example.com" >"$t/pcreds"
+params="'core.fsmonitor'='$t/fsmonitor' 'credential.helper'='store --file=$t/pcreds' 'core.hooksPath'='$t/phooks'"
+params+=" 'diff.autoRefreshIndex'='true'"
+expect "pi_env: inherited config gives way to the sandbox's" \
+	'[[ "$(GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c "cd \"\$1\" &&
+		\"\$GH_PR_REVIEW_REAL_GIT\" config --get core.fsmonitor && \"\$GH_PR_REVIEW_REAL_GIT\" config --get-all credential.helper;
+		\"\$GH_PR_REVIEW_REAL_GIT\" config --get core.hooksPath && \"\$GH_PR_REVIEW_REAL_GIT\" config --get diff.autoRefreshIndex" \
+		_ "$idx")" == $'"'"'false\n\n/dev/null\nfalse'"'"' ]]'
+expect "pi_env: inherited config is there outside it (control)" \
+	'[[ "$(cd "$idx" && GIT_CONFIG_PARAMETERS=$params git config --get core.fsmonitor)" == "$t/fsmonitor" ]]'
+rm -f "$t/fsmonitor.ran"
+GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c 'cd "$1" && git status >/dev/null 2>&1' _ "$idx"
+expect "pi_env: an inherited core.fsmonitor hook does not run" '[[ ! -e "$t/fsmonitor.ran" ]]'
+(cd "$idx" && GIT_CONFIG_PARAMETERS=$params git status >/dev/null 2>&1)
+expect "pi_env: the inherited core.fsmonitor hook runs outside it (control)" '[[ -e "$t/fsmonitor.ran" ]]'
+expect "pi_env: an inherited credential helper returns nothing" \
+	'[[ -z "$(GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c "\"\$GH_PR_REVIEW_REAL_GIT\" credential fill" <<<"$cred" 2>/dev/null)" ]]'
+expect "pi_env: the inherited credential helper returns the password outside it (control)" \
+	'GIT_CONFIG_PARAMETERS=$params git credential fill <<<"$cred" 2>/dev/null | grep -q password=s3cret'
+# shellcheck disable=SC2016 # expanded by the inner shell, where pi_env set it
+GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c 'cd "$1" && "$GH_PR_REVIEW_REAL_GIT" commit -q --allow-empty -m h' _ "$t/hooked"
+expect "pi_env: an inherited core.hooksPath hook does not run" '[[ ! -e "$t/phook.ran" ]]'
+(cd "$t/hooked" && GIT_CONFIG_PARAMETERS=$params git commit -q --allow-empty -m h 2>/dev/null)
+expect "pi_env: the inherited core.hooksPath hook runs outside it (control)" '[[ -e "$t/phook.ran" ]]'
+sum=$(stale "$idx" 8)
+GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c 'cd "$1" && git diff >/dev/null' _ "$idx"
+expect "pi_env: git diff leaves a stale index unchanged with an inherited diff.autoRefreshIndex" \
+	'[[ "$(cksum <"$idx/.git/index")" == "$sum" ]]'
+sum=$(stale "$idx" 9)
+(cd "$idx" && GIT_CONFIG_PARAMETERS=$params GIT_OPTIONAL_LOCKS=0 git diff >/dev/null 2>&1)
+expect "pi_env: git diff rewrites the stale index outside it with the inherited setting (control)" \
+	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
 expect "pi_env: the wrapper is git on PATH" '[[ "$(pi_env "$t/bin" bash -c "command -v git")" == "$t/bin/git" ]]'
 expect "pi_env: real git is the git outside it" '[[ "$(pi_env "$t/bin" printenv GH_PR_REVIEW_REAL_GIT)" == "$real" ]]'
 

@@ -19,8 +19,9 @@ git_env_config() {
 
 # Runs a command (pi) in the sandbox: the wrapper in <bin-dir> first on PATH, the real git (the git on PATH now) in
 # GH_PR_REVIEW_REAL_GIT, no credential helper, no hooks (core.fsmonitor included), no password prompt, no ssh, no
-# optional locks and no index refresh in `git diff`: `git status` and `git diff` do not rewrite the index. Refuses
-# (1) with a git that ignores GIT_CONFIG_COUNT.
+# optional locks and no index refresh in `git diff`: `git status` and `git diff` do not rewrite the index. Drops the
+# settings a parent git passes on (`git -c ...` running an alias), which would win over these. Refuses (1) with a git
+# that ignores GIT_CONFIG_COUNT.
 pi_env() { # <bin-dir> <command> [args...]
 	local bin=$1 real
 	shift
@@ -33,7 +34,7 @@ pi_env() { # <bin-dir> <command> [args...]
 			"install git 2.31 or later" >&2
 		return 1
 	}
-	env PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
+	env -u GIT_CONFIG_PARAMETERS PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
 		GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
 		GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
 		GIT_CONFIG_KEY_2=diff.autoRefreshIndex GIT_CONFIG_VALUE_2=false \
