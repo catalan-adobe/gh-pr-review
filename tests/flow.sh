@@ -1541,7 +1541,7 @@ chmod +x "$stub/bin/mkdir"
 run
 expect "tripwire: a before-snapshot that can't be saved exits 4, with no model call, nothing posted, the session named" \
 	'[[ $rc == 4 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
-		grep -q "could not be saved" "$stub/out.log" && grep -q "Session: $stub/work/pr-review-sessions/pr-review-" "$stub/out.log"'
+		grep -q "could not be saved" "$stub/out.log" && grep -q "Session: $(prdir)/run-" "$stub/out.log"'
 rm "$stub/bin/mkdir"
 run --help
 expect "--help: exit 4 names both causes, a changed checkout and one that could not be read or saved" \
@@ -1577,7 +1577,7 @@ expect "read-only reviewer: both passes get the read-only git" \
 		grep -q "^git checkout is not allowed in a read-only review$" "$stub/pi.git"'
 expect "read-only reviewer: a commit past the wrapper exits 4, says what changed, posts nothing, keeps the session" \
 	'[[ $rc == 4 && ! -e "$stub/posted.json" ]] && grep -q "Not posted (exit 4)" "$stub/out.log" &&
-		grep -q "^+HEAD" "$stub/out.log" && [[ -s $(echo "$stub"/work/pr-review-sessions/pr-review-*/tripwire/review/after/worktree.txt) ]]'
+		grep -q "^+HEAD" "$stub/out.log" && [[ -s $(echo "$(prdir)"/run-*/tripwire/review/after/worktree.txt) ]]'
 rm "$stub/pi.git"
 echo "branch side" >"$stub/pi.evil"
 run
@@ -1585,8 +1585,8 @@ expect "read-only reviewer: a new branch in the clone only warns, and the review
 	'[[ $rc == 0 && -e "$stub/posted.json" ]] && grep -q "^Warning: the clone.s refs" "$stub/out.log" &&
 		grep -q "refs/heads/side" "$stub/out.log"'
 expect "read-only reviewer: the clone's warning is saved in the session" \
-	'grep -q "^Warning: the clone.s refs" "$stub"/work/pr-review-sessions/pr-review-*/warnings.txt &&
-		grep -q "refs/heads/side" "$stub"/work/pr-review-sessions/pr-review-*/warnings.txt'
+	'grep -q "^Warning: the clone.s refs" "$(prdir)"/round-*/warnings.txt &&
+		grep -q "refs/heads/side" "$(prdir)"/round-*/warnings.txt'
 rm "$stub/pi.git"
 echo "config status.showUntrackedFiles bogus" >"$stub/pi.evil"
 run

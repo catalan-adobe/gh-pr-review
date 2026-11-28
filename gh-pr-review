@@ -257,7 +257,7 @@ run_pi() { # <prompt-file> <output-file>
 	if [[ $changed -ne 0 ]]; then
 		echo "" >&2
 		echo "Not posted (exit 4): the reviewer changed the review checkout, which must stay read-only." >&2
-		echo "    The checkout is left as it is. Session: ${SESSION_DIR}" >&2
+		echo "    The checkout is left as it is." >&2
 		exit 4
 	fi
 	if [[ $code -ne 0 ]]; then
@@ -279,7 +279,7 @@ unreadable_checkout() { # <snapshot-dir> <cause>
 		echo "Not posted (exit 4): the snapshot of the review checkout could not be saved, so a change by the reviewer" \
 			"could not be seen." >&2
 	fi
-	echo "    The checkout is left as it is. Session: ${SESSION_DIR}" >&2
+	echo "    The checkout is left as it is." >&2
 	exit 4
 }
 
