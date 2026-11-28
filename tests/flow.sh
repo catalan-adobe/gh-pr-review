@@ -2,9 +2,15 @@
 # Runs the whole gh-pr-review script with stub git, gh and pi, and checks the orchestration:
 # how many model calls run, what the code review gets, and what is posted.
 # Conditions are single-quoted on purpose: expect() evals them after each run sets rc, calls, body and flag.
+# GH_PR_REVIEW_TEST_BASH: the bash that runs the extension (default: bash from PATH): a command name, or a path,
+# relative to the folder the tests start in, e.g. GH_PR_REVIEW_TEST_BASH=/bin/bash bash tests/flow.sh runs it under
+# macOS bash 3.2.
 # shellcheck disable=SC2016,SC2034,SC2329 # SC2329: helpers such as no_session run inside expect's eval
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+ext_bash=${GH_PR_REVIEW_TEST_BASH:-bash}
+# A relative path is the launch folder's: each run changes folder before it starts the extension.
+[[ "$ext_bash" != */* || "$ext_bash" == /* ]] || ext_bash="$PWD/$ext_bash"
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
 trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
@@ -116,14 +122,14 @@ S
 run() { # extra args... (always -y; run_no_y for the interactive path, with no terminal on stdin)
 	fresh
 	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-		bash "$root/gh-pr-review" https://github.com/o/r/pull/1 -y "$@" >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+		"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 -y "$@" >"$stub/out.log" 2>&1) && rc=0 || rc=$?
 	collect
 }
 
 run_no_y() { # no extra args: the interactive path, with no terminal on stdin
 	fresh
 	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-		bash "$root/gh-pr-review" https://github.com/o/r/pull/1 </dev/null >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+		"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 </dev/null >"$stub/out.log" 2>&1) && rc=0 || rc=$?
 	collect
 }
 
@@ -161,7 +167,7 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 		cd "$stub/work" || exit 1
 		code=0
 		HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-			in_tty bash "$root/gh-pr-review" https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1 || code=$?
+			in_tty "$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1 || code=$?
 		touch "$stub/tty.done"
 		exit "$code"
 	) && rc=0 || rc=$?
@@ -218,11 +224,20 @@ run
 expect "missing verdict: code review still runs" '[[ $calls == 2 ]]'
 expect "qualified yes: comment, not approve" '[[ $flag == --comment ]]'
 
-setup $'**Approach:** Sound' $' \n'
+# A code review of only whitespace is a failed run: nothing posted.
+setup $'**Approach:** Sound' $'  \n\t\n   '
 run
-expect "empty code review: fails" '[[ $rc != 0 ]]'
-expect "empty code review: nothing posted" '[[ -z $flag ]]'
+expect "empty code review: exit 1, nothing posted" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 expect "empty code review: names the session" 'grep -q "pr-review-sessions/pr-review-" "$stub/out.log"'
+
+# A NUL byte is not whitespace to grep, but bash drops it when it loads the review: what is posted is empty.
+# Written to review.out directly, since a bash argument cannot carry a NUL.
+setup $'**Approach:** Sound' ''
+printf '\0\n' >"$stub/review.out"
+run
+expect "a code review of a NUL byte: exit 1, nothing posted" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "the code review came back empty" "$stub/out.log"'
 
 setup 'unused' $'**Ready to merge?** No' 5
 run --skip-approach
@@ -316,7 +331,7 @@ expect "records: no room for the counts posts the minimal marker" \
 jq -n --arg body "$body" '[{id: 1, user: {login: "me", type: "User"}, state: "CHANGES_REQUESTED", commit_id: "head1",
 	submitted_at: "2026-05-01T10:00:00Z", body: $body}]' >"$stub/rest-reviews.json"
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "records: a minimal marker reads back with the Markdown's counts and findings_dropped" \
 	'[[ $rc == 0 && $(jq -c ".records[0] | [.round, .findings_dropped, .counts.critical, .counts.open_blocking, .last_ids.F, has(\"findings\")]" "$stub/rounds.json") == "[1,true,1,1,1,false]" ]]'
 
@@ -492,7 +507,7 @@ echo '[]' >"$stub/rest-comments.json"
 run --check
 expect "--check: stop exits 3 without clone or pi" '[[ $rc == 3 && $calls == 0 ]] && no_session && grep -q "Loop check for round 5: stop" "$stub/out.log"'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>/dev/null) && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>/dev/null) && rc=0 || rc=$?
 expect "--check --json: stdout is the decision JSON only" '[[ $rc == 3 && $(jq -r ".decision, .label, .next_round" "$stub/check.json" | paste -sd, -) == "stop,churning,5" ]]'
 
 setup $'**Approach:** Sound' "$clean"
@@ -602,7 +617,7 @@ expect "trust: the login read fails twice: the review exits 1, with no clone and
 	'[[ $rc == 1 && $calls == 0 && -z $flag ]] && no_session && grep -qF "$login_error" "$stub/out.log"'
 echo 2 >"$stub/user.fail"
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1) && rc=0 || rc=$?
 expect "trust: the login read fails twice: rounds exits 1 and says why" \
 	'[[ $rc == 1 ]] && grep -qF "$login_error" "$stub/out.log" && ! grep -q "^next round" "$stub/out.log"'
 rm -f "$stub/user.fail"
@@ -885,7 +900,7 @@ landed() { # id state time -> appends the last posted review to the stub's histo
 }
 landed 11 COMMENTED 2026-05-01T10:00:00Z
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: rounds --json reads the posted record back" \
 	'[[ $rc == 0 && $(jq -c ".records | length" "$stub/rounds.json") == 1 && $(jq -r ".records[0] | .round, .source,
 		.counts.open_blocking, .counts.important, .findings[0].id, .head_sha, .posted_at, .decision, .ready" "$stub/rounds.json" |
@@ -893,7 +908,7 @@ expect "round trip: rounds --json reads the posted record back" \
 expect "round trip: the decision sees round 1 on this head" \
 	'[[ $(jq -r ".decision | .decision, .next_round" "$stub/rounds.json" | paste -sd, -) == "nothing-new,2" ]]'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: --check exits 5 on the same head" \
 	'[[ $rc == 5 && $(jq -r ".decision, .next_round, .series[0]" "$stub/check.json" | paste -sd, -) == "nothing-new,2,1" ]]'
 
@@ -901,7 +916,7 @@ expect "round trip: --check exits 5 on the same head" \
 check_json() {
 	fresh
 	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-		bash "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>"$stub/out.log") && rc=0 || rc=$?
+		"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --check --json >"$stub/check.json" 2>"$stub/out.log") && rc=0 || rc=$?
 	check=$(jq -r '.decision + "," + (.next_round | tostring)' "$stub/check.json" 2>/dev/null || true)
 }
 echo head2 >"$stub/heads"
@@ -933,7 +948,7 @@ rm -f "$stub/reviews.after"
 check_json
 expect "round trip: ann's round covers head3: nothing new" '[[ $rc == 5 && $check == nothing-new,4 ]]'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: the history has each round on the commit it read" \
 	'[[ $(jq -c "[.records[] | [.round, .head_sha, .reviewer]]" "$stub/rounds.json") == \
 		"[[1,\"head1\",\"me\"],[2,\"head2\",\"me\"],[3,\"head3\",\"ann\"]]" ]]'
@@ -993,7 +1008,7 @@ check_json
 expect "round trip: the excluded entries do not come back as blockers" \
 	'[[ $rc == 0 && $(jq -c "[.decision, .label, .series]" "$stub/check.json") == "[\"run\",\"ready\",[0]]" ]]'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: the round read back keeps no findings and no blockers" \
 	'[[ $rc == 0 && $(jq -c ".records[0] | [.source, .findings, .counts.open_blocking, .counts.critical]" "$stub/rounds.json") == "[\"parsed\",[],0,0]" ]]'
 
@@ -1021,7 +1036,7 @@ check_json
 expect "compaction: the minimal marker reads back as unknown, not ready" \
 	'[[ $rc == 0 && $(jq -c "[.decision, .label, .series]" "$stub/check.json") == "[\"run\",\"unknown\",[null]]" ]]'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "compaction: the record read back has no findings and no counts" \
 	'[[ $rc == 0 && $(jq -c ".records[0] | [has(\"findings\"), .findings_dropped, .counts.open_blocking, .counts.critical]" "$stub/rounds.json") == "[false,true,null,null]" ]]'
 # The same review under other markers without counts: read from the Markdown, which shows no severity section, so
@@ -1308,7 +1323,7 @@ expect "three rounds: both blockers still count" '[[ $(jq -r ".counts.open_block
 # boundary line, read back by rounds with its full marker and with the minimal ones
 read_rounds() { # [--json]: rounds over the stub's REST reviews -> $stub/rounds.out
 	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-		bash "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 "$@" >"$stub/rounds.out" 2>"$stub/out.log") &&
+		"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 "$@" >"$stub/rounds.out" 2>"$stub/out.log") &&
 		rc=0 || rc=$?
 }
 p1=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n- **`a.js:1` — one.**\n#### ⚠️ Important (Should Fix)\n'
