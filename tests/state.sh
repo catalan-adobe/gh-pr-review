@@ -59,6 +59,10 @@ unset XDG_CONFIG_HOME
 # ── paths ──
 eq "state_root: the default" "$(state_root)" "$HOME/.local/state/gh-pr-review"
 eq "state_root: XDG_STATE_HOME" "$(XDG_STATE_HOME=/x/state state_root)" "/x/state/gh-pr-review"
+# A relative XDG_STATE_HOME is invalid (XDG Base Directory spec): ignored, the default instead.
+eq "state_root: a relative XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=./state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: a bare-name XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME=state state_root)" "$HOME/.local/state/gh-pr-review"
+eq "state_root: an empty XDG_STATE_HOME is ignored" "$(XDG_STATE_HOME='' state_root)" "$HOME/.local/state/gh-pr-review"
 eq "state_root: GH_PR_REVIEW_STATE wins" "$(XDG_STATE_HOME=/x/state GH_PR_REVIEW_STATE=/y/prs state_root)" "/y/prs"
 eq "state_root_pin: a relative GH_PR_REVIEW_STATE, against the current folder" \
 	"$(cd "$tmp" && GH_PR_REVIEW_STATE=./st && state_root_pin && cd / && state_root)" "$tmp/st"

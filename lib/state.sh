@@ -3,8 +3,11 @@
 # PR_STATE_DIR is the PR's folder (pr_state_dir), set by the caller.
 
 # Prints the state folder: $GH_PR_REVIEW_STATE, else $XDG_STATE_HOME/gh-pr-review, else ~/.local/state/gh-pr-review.
+# A relative XDG_STATE_HOME is invalid (XDG Base Directory spec), so ignored: ~/.local/state then.
 state_root() {
-	echo "${GH_PR_REVIEW_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/gh-pr-review}"
+	local xdg="${XDG_STATE_HOME:-}"
+	[[ "$xdg" == /* ]] || xdg="$HOME/.local/state"
+	echo "${GH_PR_REVIEW_STATE:-$xdg/gh-pr-review}"
 }
 
 # Makes a relative $GH_PR_REVIEW_STATE absolute, against the current folder. Called once at launch, before any path

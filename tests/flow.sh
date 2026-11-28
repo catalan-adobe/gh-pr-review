@@ -353,6 +353,15 @@ expect "state: a relative GH_PR_REVIEW_STATE is the launch folder's, for the who
 		grep -qF "Session: $rel/round-1" "$stub/out.log"'
 expect "state: a relative GH_PR_REVIEW_STATE, the lock released and nothing in the checkout" \
 	'[[ ! -e $rel/lock && ! -e $rel/round-1/repo/state && -z $(runs) ]]'
+# XDG_STATE_HOME=./state, GH_PR_REVIEW_STATE unset: a relative XDG_STATE_HOME is invalid (XDG spec), so ignored: the
+# default folder under HOME, nothing in the launch folder or the checkout.
+rm -rf "$stub/work/state"
+XDG_STATE_HOME=./state run
+expect "state: a relative XDG_STATE_HOME is ignored, the default folder instead" \
+	'[[ $rc == 0 && -n $flag && $(runs) == round-1 && -f $(prdir)/round-1/context/pr-body.md && -f $(prdir)/round-1/round.json ]] &&
+		grep -qF "Session: $(prdir)/round-1" "$stub/out.log"'
+expect "state: a relative XDG_STATE_HOME, the lock released and nothing in the launch folder or the checkout" \
+	'[[ ! -e $(prdir)/lock && ! -e $stub/work/state && ! -e $(prdir)/round-1/repo/state ]]'
 
 # The bullet has no location: a located one must match a block entry's location (block_covers_markdown).
 block=$'```json findings\n[{"severity":"important","file":"secret/plan.md","line":3,"title":"SECRET note from the instructions"}]\n```'

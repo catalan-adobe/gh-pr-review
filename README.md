@@ -110,8 +110,9 @@ point; this PR branches inside the JSON exporter instead ...
 ## Artifacts
 
 Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE` (a
-relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`.
-The PR's folder and its run folders are readable by you only (0700), whatever the umask:
+relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review` (a
+relative `XDG_STATE_HOME` is ignored, as the XDG spec says). The PR's folder and its run folders are readable by you
+only (0700), whatever the umask:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
