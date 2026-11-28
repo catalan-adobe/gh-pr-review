@@ -108,25 +108,34 @@ pr_unlock() {
 	rm -rf "$lock"
 }
 
-# Prints the value of <key> in <PR_STATE_DIR>/pr.json (a string raw, anything else as compact JSON), or nothing when it is not there. An invalid
-# file is an error that names it.
-pr_json_get() { # <key>
-	local file="${PR_STATE_DIR:?}/pr.json"
-	[[ -e "$file" ]] || return 0
-	jq -erc --arg k "$1" 'if type == "object" then .[$k] | select(. != null) else error end' "$file" 2>/dev/null ||
-		jq -e 'type == "object"' "$file" >/dev/null 2>&1 || {
-		echo "Error: invalid PR state file: $file" >&2
+# Fails, with an error that names it, when <file> is not exactly one JSON object.
+pr_json_check() { # <file>
+	jq -se 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1 || {
+		echo "Error: invalid PR state file: $1" >&2
 		return 1
 	}
 }
 
-# Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing.
+# Prints the value of <key> in <PR_STATE_DIR>/pr.json (a string raw, anything else as compact JSON), or nothing when
+# it is not there. A file that is not one JSON object is an error that names it.
+pr_json_get() { # <key>
+	local file="${PR_STATE_DIR:?}/pr.json"
+	[[ -e "$file" ]] || return 0
+	pr_json_check "$file" || return 1
+	jq -rc --arg k "$1" '.[$k] | select(. != null)' "$file" 2>/dev/null || {
+		echo "Error: could not read $1 from the PR state file: $file" >&2
+		return 1
+	}
+}
+
+# Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing. A file that is not one JSON object
+# is an error that names it, and is left as it is.
 pr_json_set() { # <key> <value>
 	local file="${PR_STATE_DIR:?}/pr.json" json='{}'
 	pr_state_mkdir || return 1
-	if [[ -e "$file" ]] && ! json=$(jq -ce 'if type == "object" then . else error end' "$file" 2>/dev/null); then
-		echo "Error: invalid PR state file: $file" >&2
-		return 1
+	if [[ -e "$file" ]]; then
+		pr_json_check "$file" || return 1
+		json=$(jq -c . "$file") || return 1
 	fi
 	jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$file.$$" && mv "$file.$$" "$file"
 }

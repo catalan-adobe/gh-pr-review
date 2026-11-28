@@ -209,6 +209,15 @@ got=$(pr_json_get clone 2>&1) && rc=0 || rc=$?
 eq "pr_json_get: an invalid file is an error" "$rc $got" "1 Error: invalid PR state file: $PR_STATE_DIR/pr.json"
 pr_json_set clone x 2>/dev/null && rc=0 || rc=$?
 eq "pr_json_set: an invalid file is an error, left as it is" "$rc $(cat "$PR_STATE_DIR/pr.json")" "1 not json"
+for bad in '{"clone":"a"} {"clone":"b"}' '' '["a"]'; do
+	printf '%s' "$bad" >"$PR_STATE_DIR/pr.json"
+	got=$(pr_json_get clone 2>&1) && rc=0 || rc=$?
+	eq "pr_json_get: '$bad' is not one JSON object, an error that names the file" "$rc $got" \
+		"1 Error: invalid PR state file: $PR_STATE_DIR/pr.json"
+	got=$(pr_json_set clone x 2>&1) && rc=0 || rc=$?
+	eq "pr_json_set: '$bad' is not one JSON object, an error, left as it is" "$rc $got $(cat "$PR_STATE_DIR/pr.json")" \
+		"1 Error: invalid PR state file: $PR_STATE_DIR/pr.json $bad"
+done
 
 # ── run folders ──
 run=$(run_dir_new)
