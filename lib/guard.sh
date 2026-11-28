@@ -10,8 +10,8 @@ pi_bin() { # <dir>
 }
 
 # Runs a command (pi) in the sandbox: the wrapper in <bin-dir> first on PATH, the real git (the git on PATH now) in
-# GH_PR_REVIEW_REAL_GIT, no credential helper, no hooks, no password prompt, no ssh, no optional locks and no index
-# refresh in `git diff`: `git status` and `git diff` do not rewrite the index.
+# GH_PR_REVIEW_REAL_GIT, no credential helper, no hooks (core.fsmonitor included), no password prompt, no ssh, no
+# optional locks and no index refresh in `git diff`: `git status` and `git diff` do not rewrite the index.
 pi_env() { # <bin-dir> <command> [args...]
 	local bin=$1 real
 	shift
@@ -20,9 +20,10 @@ pi_env() { # <bin-dir> <command> [args...]
 		return 1
 	}
 	env PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
-		GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+		GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
 		GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
 		GIT_CONFIG_KEY_2=diff.autoRefreshIndex GIT_CONFIG_VALUE_2=false \
+		GIT_CONFIG_KEY_3=core.fsmonitor GIT_CONFIG_VALUE_3=false \
 		GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false GIT_SSH_COMMAND=false \
 		GIT_OPTIONAL_LOCKS=0 "$@"
 }

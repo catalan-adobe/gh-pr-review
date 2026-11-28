@@ -122,6 +122,15 @@ sum=$(stale "$idx" 5)
 GIT_OPTIONAL_LOCKS=0 git -C "$idx" diff >/dev/null
 expect "pi_env: git diff rewrites the stale index outside it, even without optional locks (control)" \
 	'[[ "$(cksum <"$idx/.git/index")" != "$sum" ]]'
+# A file system monitor is a hook core.hooksPath does not cover.
+printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\n' "$t" >"$t/fsmonitor"
+chmod +x "$t/fsmonitor"
+git -C "$idx" config core.fsmonitor "$t/fsmonitor"
+pi_env "$t/bin" bash -c 'cd "$1" && git status >/dev/null 2>&1' _ "$idx"
+expect "pi_env: a core.fsmonitor hook does not run" '[[ ! -e "$t/fsmonitor.ran" ]]'
+git -C "$idx" status >/dev/null 2>&1
+expect "pi_env: the core.fsmonitor hook runs outside it (control)" '[[ -e "$t/fsmonitor.ran" ]]'
+git -C "$idx" config --unset core.fsmonitor
 expect "pi_env: the wrapper is git on PATH" '[[ "$(pi_env "$t/bin" bash -c "command -v git")" == "$t/bin/git" ]]'
 expect "pi_env: real git is the git outside it" '[[ "$(pi_env "$t/bin" printenv GH_PR_REVIEW_REAL_GIT)" == "$real" ]]'
 
