@@ -140,7 +140,8 @@ instead. The run prints the clone it picked. The `.reviews` folder and the cache
 so are the folders and files the run makes in them: a clone kept in a private folder gets no readable copy next to it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
 (with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
-in one clone at the same time.
+in one clone at the same time. A cache clone is made by one run at a time (others wait for it) and moved into place
+once complete; one there that is not a usable bare clone of the repo is reported and left as it is.
 
 A run folder holds:
 
