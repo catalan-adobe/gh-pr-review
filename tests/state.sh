@@ -124,10 +124,24 @@ mkdir -p "$PR_STATE_DIR/lock"
 got=$(lock_in 'echo ran')
 eq "lock: one that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock
-A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf $PR_STATE_DIR/lock
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock
 rc=1"
 eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" " 1"
 rm -rf "$PR_STATE_DIR/lock"
+# The command to paste names the lock as one operand, whatever the characters in its path: split the way a shell
+# would split it (never run), it is exactly rm -rf -- <lock>.
+odd="$tmp/Projects Archive/it's \$HOME *"
+mkdir -p "$odd/lock"
+got=$(PR_STATE_DIR="$odd" lock_in 'echo ran')
+cmd=$(sed -n 's/.*run again: //p' <<<"$got")
+eq "lock: the command to remove it is rm" "${cmd%% *}" rm
+got=$( (eval "set -- ${cmd#rm }" && echo "$#" && printf '%s\n' "$@") 2>&1 || echo "eval failed")
+eq "lock: the command to remove it, with spaces, ' \$ and * in the path, has exactly its operands" "$got" "3
+-rf
+--
+$odd/lock"
+eq "lock: the odd lock is left as it is" "$([[ -d "$odd/lock" ]] && echo there || echo gone)" there
+rm -rf "$tmp/Projects Archive"
 mkdir -p "$PR_STATE_DIR/lock"
 echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
@@ -175,7 +189,7 @@ echo "$dead" >"$PR_STATE_DIR/lock.takeover/pid"
 got=$(lock_in 'echo ran')
 eq "lock: a takeover lock whose PID is gone is refused, with how to remove it" "$got" \
 	"Error: a run (pid $dead) was stopped while taking over the lock, and left its takeover lock: $PR_STATE_DIR/lock.takeover
-It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf $PR_STATE_DIR/lock.takeover
+It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
 rc=1"
 eq "lock: a takeover lock whose PID is gone is left, and the lock too" \
 	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$dead $dead"
@@ -184,7 +198,7 @@ rm -f "$PR_STATE_DIR/lock.takeover/pid"
 got=$(lock_in 'echo ran')
 eq "lock: a takeover lock that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the takeover lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock.takeover
-A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf $PR_STATE_DIR/lock.takeover
+A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
 rc=1"
 eq "lock: a takeover lock without a PID is left, and the lock too" \
 	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" " $dead"

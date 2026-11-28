@@ -56,11 +56,12 @@ lock_pid_write() { # <dir>
 	echo "$$" >"$1/pid.$$" && mv "$1/pid.$$" "$1/pid"
 }
 
-# Refuses a lock folder <dir> whose owner can't be established: says why (<reason>, then <note>) and how to remove it.
+# Refuses a lock folder <dir> whose owner can't be established: says why (<reason>, then <note>) and how to remove it:
+# a command to paste, its path shell-quoted as one operand.
 lock_refuse() { # <dir> <reason> [<note>]
 	echo "Error: $2: $1" >&2
-	echo "${3:+$3. }It is never removed automatically: if no review of this PR is running, remove it, then run again:" \
-		"rm -rf $1" >&2
+	printf '%s%s rm -rf -- %q\n' "${3:+$3. }" \
+		"It is never removed automatically: if no review of this PR is running, remove it, then run again:" "$1" >&2
 	return 1
 }
 
