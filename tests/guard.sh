@@ -279,28 +279,40 @@ check 10 11
 expect "tripwire: a new file in an untracked folder gives 4" '[[ $rc == 4 ]] && grep -q "untracked/b" "$t/check.out"'
 rm -r "$t/review/untracked"
 git -C "$repo" config --unset status.showUntrackedFiles
-# A worktree the snapshot can't read: no snapshot. Two failed snapshots would compare equal.
+# A worktree the snapshot can't read: no snapshot (1). Two failed snapshots would compare equal.
+snap_rc() { # <clone> <worktree> <out-dir>: tripwire_snapshot's exit code
+	local rc=0
+	tripwire_snapshot "$@" 2>/dev/null || rc=$?
+	echo "$rc"
+}
 expect "tripwire: a snapshot of a detached HEAD succeeds" 'tripwire_snapshot "$repo" "$t/review" "$t/snap-ok"'
 git -C "$repo" config status.showUntrackedFiles bogus
 expect "tripwire: a snapshot fails when status fails" \
-	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-bad" 2>/dev/null && grep -q "^status failed" "$t/snap-bad/worktree.txt"'
+	'[[ $(snap_rc "$repo" "$t/review" "$t/snap-bad") == 1 ]] && grep -q "^status failed" "$t/snap-bad/worktree.txt"'
 git -C "$repo" config --unset status.showUntrackedFiles
 git init -q "$t/unborn"
 expect "tripwire: a snapshot fails when HEAD can't be read" \
-	'! tripwire_snapshot "$t/unborn" "$t/unborn" "$t/snap-unborn" 2>/dev/null'
+	'[[ $(snap_rc "$t/unborn" "$t/unborn" "$t/snap-unborn") == 1 ]]'
 expect "tripwire: a snapshot fails when the worktree is gone" \
-	'! tripwire_snapshot "$repo" "$t/nowhere" "$t/snap-gone" 2>/dev/null'
-# A snapshot that can't be saved is no snapshot either: run_pi calls it with errexit off, so it checks each step.
+	'[[ $(snap_rc "$repo" "$t/nowhere" "$t/snap-gone") == 1 ]]'
+# A snapshot that can't be saved is no snapshot either (2): run_pi calls it with errexit off, so it checks each step.
 touch "$t/snap-file"
 expect "tripwire: a snapshot fails when a file is where its folder goes" \
-	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-file" 2>/dev/null && [[ -f "$t/snap-file" && ! -s "$t/snap-file" ]]'
+	'[[ $(snap_rc "$repo" "$t/review" "$t/snap-file") == 2 && -f "$t/snap-file" && ! -s "$t/snap-file" ]]'
 expect "tripwire: a snapshot fails when a file is where a parent folder goes" \
-	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-file/before" 2>/dev/null'
+	'[[ $(snap_rc "$repo" "$t/review" "$t/snap-file/before") == 2 ]]'
 mkdir -p "$t/snap-wdir/worktree.txt" "$t/snap-cdir/clone.txt"
 expect "tripwire: a snapshot fails when worktree.txt can't be written" \
-	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-wdir" 2>/dev/null'
+	'[[ $(snap_rc "$repo" "$t/review" "$t/snap-wdir") == 2 ]]'
 expect "tripwire: a snapshot fails when clone.txt can't be written" \
-	'! tripwire_snapshot "$repo" "$t/review" "$t/snap-cdir" 2>/dev/null'
+	'[[ $(snap_rc "$repo" "$t/review" "$t/snap-cdir") == 2 ]]'
+# A partial write: worktree.txt is saved, clone.txt (a thousand refs) stops at the file-size limit, half written.
+git init -q "$t/big"
+git -C "$t/big" commit -q --allow-empty -m b
+for i in $(seq 1000); do echo "create refs/heads/branch-with-a-long-name-$i HEAD"; done | git -C "$t/big" update-ref --stdin
+expect "tripwire: a snapshot fails with 2 when clone.txt is cut short" \
+	'[[ $( (trap "" XFSZ; ulimit -f 8; snap_rc "$t/big" "$t/big" "$t/snap-part") ) == 2 && -s "$t/snap-part/clone.txt" &&
+		$(wc -l <"$t/snap-part/clone.txt") -lt 1000 ]] && grep -q "^HEAD" "$t/snap-part/worktree.txt"'
 git init -q "$t/sub"
 git -C "$t/sub" commit -q --allow-empty -m s
 git init -q "$t/sup"

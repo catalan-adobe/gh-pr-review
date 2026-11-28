@@ -48,8 +48,8 @@ pi_env() { # <bin-dir> <command> [args...]
 # every untracked file and every submodule whatever the config says (status.showUntrackedFiles, diff.ignoreSubmodules,
 # submodule.<name>.ignore). clone.txt: the clone's refs but refs/pr-review/, its HEAD and its stash. Errors go in the
 # files. 1 when the worktree's HEAD or status can't be read (a detached HEAD is fine): two such snapshots would compare
-# equal, so the worktree can't be checked. 1 too when <out-dir> or a file in it can't be written: no snapshot. Each
-# step is checked: a caller's `|| ...` turns errexit off in here.
+# equal, so the worktree can't be checked. 2 when <out-dir> or a file in it can't be written, even in part: no
+# snapshot. Each step is checked: a caller's `|| ...` turns errexit off in here.
 tripwire_snapshot() { # <clone> <worktree> <out-dir>
 	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false) ok=0 head branch status clone code=0
 	head=$(git -C "$2" "${g[@]}" rev-parse --verify HEAD 2>&1) || ok=1
@@ -68,7 +68,7 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir>
 	if ! mkdir -p "$3" || ! printf 'HEAD %s\nbranch %s\n%s' "$head" "$branch" "${status:+$status$'\n'}" >"$3/worktree.txt" ||
 		! printf '%s\n' "$clone" >"$3/clone.txt"; then
 		echo "Error: could not save the tripwire's snapshot in $3" >&2
-		return 1
+		return 2
 	fi
 	return "$ok"
 }

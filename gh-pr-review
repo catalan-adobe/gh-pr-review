@@ -247,9 +247,9 @@ run_pi() { # <prompt-file> <output-file>
 	local snap code=0 changed=0
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before" || unreadable_checkout "$snap/before"
+	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before" || unreadable_checkout "$snap/before" $?
 	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
-	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after" || unreadable_checkout "$snap/after"
+	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after" || unreadable_checkout "$snap/after" $?
 	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
 		echo "" >&2
@@ -265,11 +265,11 @@ run_pi() { # <prompt-file> <output-file>
 	fi
 }
 
-# Stops the run with exit 4: the review checkout could not be read (its snapshot says why), or its snapshot could
-# not be saved, so a change by the reviewer could not be seen.
-unreadable_checkout() { # <snapshot-dir>
+# Stops the run with exit 4, so a change by the reviewer could not be seen. <cause> is tripwire_snapshot's exit code:
+# 1, the review checkout could not be read (its snapshot says why); 2, the snapshot could not be saved.
+unreadable_checkout() { # <snapshot-dir> <cause>
 	echo "" >&2
-	if [[ -f "$1/worktree.txt" && -f "$1/clone.txt" ]]; then
+	if [[ "$2" == 1 ]]; then
 		echo "Not posted (exit 4): the review checkout could not be read, so a change by the reviewer could not be seen:" >&2
 		sed 's/^/    /' "$1/worktree.txt" >&2 || true
 	else

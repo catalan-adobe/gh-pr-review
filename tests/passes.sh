@@ -53,6 +53,23 @@ eq "run_pi: the reviewer's git is read-only" "$([[ "$out" == *"git stash is not 
 eq "run_pi: a changed checkout exits 4 and says what changed" \
 	"$([[ "$out" == *"(exit 4)"* && "$out" == *"+?? x"* && "$out" != *SHOULD-NOT-REACH* ]] && echo y)" y
 
+# A snapshot cut short (clone.txt stops at the file-size limit: a thousand refs) was not saved; a checkout status can't
+# read could not be read. Both exit 4 before pi runs, with the session named.
+git init -q "$stub/big"
+git -C "$stub/big" commit -q --allow-empty -m b
+for i in $(seq 1000); do echo "create refs/heads/branch-with-a-long-name-$i HEAD"; done | git -C "$stub/big" update-ref --stdin
+printf '#!/usr/bin/env bash\necho PI-RAN\n' >"$stub/pi"
+out=$(in_lib "REVIEW_DIR='$stub/big'; trap '' XFSZ; ulimit -f 8; PI_ARGS=(); run_pi '$stub/p.md' '$stub/o2.md'")
+eq "run_pi: a snapshot cut short says it could not be saved, exits 4, names the session" \
+	"$([[ "$out" == *"(exit 4)"* && "$out" == *"could not be saved"* && "$out" != *"could not be read"* &&
+		"$out" == *"Session: $stub"* && -s "$stub/tripwire/o2/before/clone.txt" && ! -e "$stub/o2.md" ]] && echo y)" y
+git -C "$stub/repo" config status.showUntrackedFiles bogus
+out=$(in_lib "PI_ARGS=(); run_pi '$stub/p.md' '$stub/o3.md'")
+eq "run_pi: an unreadable checkout says it could not be read, exits 4, names the session" \
+	"$([[ "$out" == *"(exit 4)"* && "$out" == *"could not be read"* && "$out" == *"status failed"* &&
+		"$out" != *"could not be saved"* && "$out" == *"Session: $stub"* && ! -e "$stub/o3.md" ]] && echo y)" y
+git -C "$stub/repo" config --unset status.showUntrackedFiles
+
 boundary='<!-- gh-pr-review:code-review -->'
 eq "approach, boundary, review, footer" "$(in_lib "assemble_review '' 'APPROACH' 'REVIEW'")" \
 	$'APPROACH\n\n'"$boundary"$'\nREVIEW\n\n---\n'"$footer"
