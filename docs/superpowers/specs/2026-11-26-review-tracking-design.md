@@ -265,10 +265,19 @@ objects, stash and config with my working clone. Three guards:
    `range-diff`, `for-each-ref`, `describe`, `shortlog`, `status`) and refuses everything else with a clear message:
    commit, checkout, switch, reset, branch, tag, stash, merge, rebase, fetch, pull, push, worktree, update-ref. It
    guards against a model's mistake, not an attacker: `/usr/bin/git` with a full path gets past it.
-3. **A tripwire on the review worktree.** Before and after each pi pass, the script records the worktree's `HEAD` and
-   `git status --porcelain`. Nobody else works there, so any change is the reviewer's. The run stops before posting,
-   prints what changed and saves it. With `-y` it exits with code 4. The clone's own branches and stash are compared
-   too, but a change there is only a warning: I may be working in the clone while a review runs.
+3. **A tripwire on the review worktree.** Before and after each pi pass (the approach pass and the code review, both
+   run in the review worktree with the sandbox and the read-only `git`), the script records the worktree's `HEAD`,
+   `git status --porcelain` (every untracked file and submodule), the worktree's own refs (`refs/worktree/`,
+   `refs/bisect/`) and the PR's own `refs/pr-review/<key>/*`. Nobody else works there, and nothing else writes those
+   refs while pi runs (the run writes them before and after the passes; another PR's run, in its own folder), so any
+   change is the reviewer's. The run stops before posting, prints what changed and saves it: exit code 4. The same
+   goes for a new stash entry made in the review worktree, on its detached `HEAD` (the entry's commit says
+   `On (no branch)` and has that `HEAD` as its parent): the stash is shared with my clone, and nothing else stashes
+   there. The clone's own refs (but `refs/pr-review/`), its `HEAD` and its stash are compared too, from the clone
+   (`CLONE_DIR`, distinct from the review worktree `REVIEW_DIR`), but a change there is only a warning, printed and
+   kept in the run folder's `warnings.txt`: I may be working in the clone while a review runs, and a branch or a stash
+   entry made in it can't be told from mine. A stash entry I make in my clone detached at the PR head itself counts
+   as the reviewer's. With `--fresh`, the clone and the review worktree are the same throwaway clone.
 
 A dirty review worktree at the start of a run is reset (`git checkout --force`, `git clean -fd`), with a warning in
 the record.
@@ -418,7 +427,7 @@ Stopping at the first bad round would have cut short #460 and #466, which recove
 | 0 | Done (posted, or printed with `--no-post`) |
 | 1 | Error |
 | 3 | The loop check stopped the run |
-| 4 | The tripwire found a change in the review worktree; nothing posted |
+| 4 | The tripwire found a change in the review worktree, its refs or the PR's refs, or a stash entry made in it; nothing posted |
 | 5 | No new commits since the last round |
 
 ## Phase 4: `gh pr-review status`
@@ -636,8 +645,9 @@ Stub tests in `tests/`, as today:
 - Loop rules: the series in the calibration table give the labels, warn rounds and stop rounds in it.
 - Checkout: the clone lookup (config, scan, two clones, cache fallback), the worktree path and slug, reuse across
   rounds, a detached HEAD, and hooks off.
-- Guards: the git wrapper passes read commands and refuses writes; the tripwire stops a post when the worktree
-  changes, and only warns when a branch of the clone changes.
+- Guards: the git wrapper passes read commands and refuses writes, in both passes, in the review worktree; the
+  tripwire stops a post when the worktree, its refs or the PR's refs change or it stashes, and only warns when a
+  branch, the `HEAD` or the stash of the clone changes.
 - Loop check: the prompt, exit code 3 with `-y`, `--force-round`, and exit code 5 on an unchanged head.
 - `status`: filters, whose-turn rules and superseded detection, on stub GraphQL output.
 - Shepherd: draft and auto, own and all, the hard limits, the executor for each action with a stub `gh`, and the

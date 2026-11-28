@@ -146,7 +146,7 @@ A run folder holds:
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
 - `repo/`: the checkout, with `--fresh` only
-- `tripwire/`: the snapshots of the checkout around each model call
+- `tripwire/`: the snapshots of the review worktree and its clone around each model call
 - `warnings.txt`, when there is one: the run's warnings about its checkout, such as a dirty review worktree it reset,
   or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
 
@@ -352,17 +352,31 @@ record a preview, and exits with code 1. Another run's review on the same
 commit, by the same account, does not count. Run
 `gh pr-review rounds <PR>` before retrying, so the round is not posted twice.
 
-The reviewer (pi) works read-only. Its `git` is a wrapper that runs only the
+The reviewer (pi) works read-only, in both passes (the approach and the code
+review), in the review worktree. Its `git` is a wrapper that runs only the
 commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
 refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
 keeps its authenticated `gh` access (with `--user`, that account's token), so
 the wrapper is a guard rail against mistakes, not credential isolation. A
-snapshot of the review checkout (its HEAD and `git status`) is taken before
-and after each model call: if the reviewer changed it anyway, the run stops
-before posting, says what changed, keeps the session folder, and exits with
-code 4. A checkout the snapshot can't read (its HEAD or `git status` fails),
-or a snapshot that can't be saved in the session folder, stops the run the
-same way: a change would go unseen.
+snapshot of the review worktree (its HEAD, `git status`, its own refs and the
+PR's `refs/pr-review/…` refs) and of the clone it belongs to (its refs, HEAD
+and stash) is taken before and after each model call:
+
+- A change in the review worktree, its refs or the PR's refs, or a new stash
+  entry made in the review worktree (on its detached HEAD: the stash is shared
+  with your clone), is the reviewer's: the run stops before posting, says what
+  changed, keeps the session folder, and exits with code 4. The checkout is
+  left as it is; a stash entry stays in your stash list.
+- A change in your clone only (a commit, a branch, its HEAD, a stash entry on
+  your branch) may be your own work while the review runs: the run warns,
+  keeps the warning in the run folder's `warnings.txt`, and posts. A stash
+  entry made in your clone while it is detached at the PR head itself can't
+  be told from the reviewer's, and counts as the reviewer's.
+
+With `--fresh`, the clone and the review worktree are the same throwaway
+clone. A checkout the snapshot can't read (its HEAD, `git status` or stash
+fails), or a snapshot that can't be saved in the session folder, stops the run
+with code 4 too: a change would go unseen.
 
 `gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
 or 5 (no new commits); `--check --json` prints the decision as JSON for
@@ -373,7 +387,7 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 0 | Done |
 | 1 | Error |
 | 3 | Stopped by the loop check |
-| 4 | The reviewer changed the review checkout (its HEAD or its files), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
+| 4 | The reviewer changed the review checkout (its HEAD, its files, its refs or the PR's refs, or it stashed there), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
 
