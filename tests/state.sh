@@ -116,6 +116,11 @@ rc=0"
 mkdir -p "$PR_STATE_DIR/lock"
 eq "lock: a folder without a pid file is claimed" "$(lock_in 'echo "ran $(cat "$PR_STATE_DIR/lock/pid") $$"' |
 	sed -n 's/^ran \([0-9]*\) \1$/ran own/p;/^rc=/p' | paste -sd' ' -)" "ran own rc=0"
+# lock_pid on such a folder fails at once, printing nothing, so the run claims it instead of refusing it as one whose
+# pid file never came.
+mkdir -p "$tmp/nopid"
+lock_pid "$tmp/nopid" >"$tmp/out" && rc=0 || rc=$?
+eq "lock_pid: a folder without a pid file fails, printing nothing" "rc=$rc out=[$(cat "$tmp/out")]" "rc=1 out=[]"
 # A lock whose pid file is made but still empty (its run is writing it): the run waits for it, then is refused.
 mkdir -p "$PR_STATE_DIR/lock"
 : >"$PR_STATE_DIR/lock/pid"

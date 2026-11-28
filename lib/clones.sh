@@ -271,6 +271,8 @@ cache_clone_make() { # <cache> <host/owner/repo> <url>
 	lock_take "$lock" "run making the cache clone of $2" 3600 || return 1
 	if [[ ! -e "$path" && ! -L "$path" ]]; then
 		echo "Note: no local clone of $2; making a cache clone: $path" >&2
+		# A lock folder claimed without a pid file (its run was killed before it made one) may hold that run's clone.
+		rm -rf "$lock/clone"
 		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$lock/clone"); then
 			lock_release "$lock"
 			echo "Error: could not clone $3 (check gh auth and network)." >&2

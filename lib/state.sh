@@ -41,21 +41,22 @@ pr_state_mkdir() {
 	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
 }
 
-# Prints the PID in the lock folder <dir> (lock or lock.takeover). A folder without one may be one its run is still
-# writing: waits up to ~2 s for it. Prints nothing when the folder stayed there that long without one. Fails (1),
-# printing nothing, when the folder went away meanwhile (its run released it): the caller tries again, rather than take
-# the folder of a lock made since for this one.
+# Prints the PID in the lock folder <dir> (lock or lock.takeover). Fails (1), printing nothing, when <dir> has no pid
+# file: its run released it, or it is no one's (lock_claim takes it), so the caller claims it again rather than read
+# the folder of a lock made since for this one. A pid file that is there but empty is one its run is still writing:
+# waits up to ~2 s for it, then prints nothing.
 lock_pid() { # <dir>
 	local pid n=0
-	pid=$(cat "$1/pid" 2>/dev/null || true)
-	while [[ -z "$pid" ]]; do
-		[[ -d "$1" ]] || return 1
-		[[ $n -lt 20 ]] || break
+	while [[ -e "$1/pid" ]]; do
+		pid=$(cat "$1/pid" 2>/dev/null || true)
+		if [[ -n "$pid" || $n -ge 20 ]]; then
+			echo "$pid"
+			return 0
+		fi
 		sleep 0.1
 		n=$((n + 1))
-		pid=$(cat "$1/pid" 2>/dev/null || true)
 	done
-	echo "$pid"
+	return 1
 }
 
 # Makes the lock folder <dir> and claims it with this process's PID in <dir>/pid, or fails when another process has
