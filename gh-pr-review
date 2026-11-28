@@ -54,7 +54,8 @@ for LIB_FILE in "$LIB_DIR"/*.sh; do
 	# shellcheck source=/dev/null
 	source "$LIB_FILE"
 done
-# Git works on the clone and worktree the run names, never on a repository the caller's environment points at.
+# Git works on the clone and worktree the run names, never on a repository the caller's environment points at, and
+# sees each commit as it is (no replacement objects).
 git_env_clear
 # A relative state folder is the launch folder's, for the whole run.
 state_root_pin

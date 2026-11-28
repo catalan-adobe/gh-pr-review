@@ -1750,6 +1750,22 @@ run_sandboxed
 expect "local sandbox: my clone is unchanged after all these runs (control)" \
 	'[[ $rc == 0 && $(everything) == "$all_before" ]]'
 
+# A replacement for the PR head in my clone (refs/replace) swaps in other files under the same SHA (a.js changed, z.js
+# added). The run turns replacements off for itself and for pi: the review worktree and pi's git see the real commit.
+real_a=$(git -C "$clone" show "$LH2:a.js")
+blob=$(echo replaced | git -C "$clone" hash-object -w --stdin)
+fake=$(printf '100644 blob %s\ta.js\n100644 blob %s\tz.js\n' "$blob" "$blob" | git -C "$clone" mktree)
+fake=$(git -C "$clone" commit-tree "$fake" -p "$LH2^" -m fake)
+git -C "$clone" replace "$LH2" "$fake"
+printf 'git diff --name-only HEAD^ HEAD >"%s/pi.diff"\ncat a.js >"%s/pi.file"\n' "$stub" "$stub" >"$stub/pi.script"
+run_sandboxed
+expect "local sandbox: a replaced PR head: the review worktree has the real commit's files" \
+	'[[ $rc == 0 && $(cat "$wt/a.js") == "$real_a" && ! -e "$wt/z.js" ]]'
+expect "local sandbox: a replaced PR head: pi's git shows the real commit" \
+	'[[ $(cat "$stub/pi.diff") == a.js && $(cat "$stub/pi.file") == "$real_a" ]]'
+git -C "$clone" replace -d "$LH2" >/dev/null
+rm "$stub/pi.script"
+
 # A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
 setup $'**Approach:** Sound' "$clean"
 touch "$stub/git.old"

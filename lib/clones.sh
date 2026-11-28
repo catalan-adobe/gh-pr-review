@@ -17,9 +17,13 @@ rgit_net() {
 # (a hook, an editor's task) may export them. GIT_CONFIG too: `git config` would read that file only, so a query of
 # the clone's settings (core.sparseCheckout) would miss what checkout still uses. Credential and URL config
 # (GIT_CONFIG_COUNT and its pairs, GIT_ASKPASS…) stay.
+# And turns replacement objects off for the whole run, pi included (pi_env passes the environment on): a refs/replace/
+# ref in the clone would swap in other files under the commit ID the review reports, in the checkout, the comparisons
+# and the reviewer's git.
 git_env_clear() {
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 		GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG
+	export GIT_NO_REPLACE_OBJECTS=1
 }
 
 # "~" and "~/x" in config paths and --clone, relative to $HOME.

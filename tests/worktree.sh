@@ -310,6 +310,34 @@ fetch_pr "$clone" "$url" h/o/r/99 main 2>"$t/err" && rc=0 || rc=$?
 check "fetch: a missing PR fails" "$rc" 1
 check "fetch: the error names the PR" "$(grep -c 'could not fetch PR #99' "$t/err")" 1
 
+# ── a replacement object for the PR head: the review sees the commit it reports ──
+# refs/replace/<head2> in my clone swaps in another commit's files (f changed, z added) under the same SHA. The run
+# turns replacements off (git_env_clear exports GIT_NO_REPLACE_OBJECTS): checkout and the comparisons see the real one.
+blob=$(echo replaced | git -C "$clone" hash-object -w --stdin)
+fake=$(printf '100644 blob %s\tf\n100644 blob %s\tz\n' "$blob" "$blob" | git -C "$clone" mktree)
+fake=$(git -C "$clone" commit-tree "$fake" -p "$base2" -m fake)
+real_f=$(git -C "$clone" show "$head2:f")
+git -C "$clone" replace "$head2" "$fake"
+replaced() { # <dir>: the files the review sees there, its changes since base2, and the rebased delta's files
+	echo "files: $(cat "$1/f") $([[ -e "$1/z" ]] && echo z)"
+	echo "names: $(delta_names "$1" "$base2" "$head2" | paste -sd, -)"
+	echo "touched: $(changed_files "$1" "$(pick_delta "$1" "$head1" "$base1" "$head2" "$base2")" | paste -sd, -)"
+}
+want="files: $real_f "$'\n'"names: f"$'\n'"touched: "
+check "replace: a new worktree has the real commit's files and changes" "$(
+	git_env_clear
+	PR_STATE_DIR="$t/state/h/o/r/13"
+	review_worktree "$clone" h/o/r/13 repl "$head2" 2>/dev/null && replaced "$WORKTREE_DIR"
+)" "$want"
+check "replace: a reused worktree is reset to the real commit's files" "$(
+	git_env_clear
+	PR_STATE_DIR="$t/state/h/o/r/7"
+	review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>/dev/null && replaced "$WORKTREE_DIR"
+)" "$want"
+check "replace: control: plain git sees the replacement" "$(git -C "$clone" show "$head2:f")" replaced
+git -C "$clone" replace -d "$head2" >/dev/null
+git -C "$clone" worktree remove --force "$t/repos/r.reviews/h/o/r/repl/13"
+
 check "my clone is unchanged after every step" "$(snapshot)" "$before"
 
 # ── automatic maintenance never runs: an offline worktree keeps its registration ──
