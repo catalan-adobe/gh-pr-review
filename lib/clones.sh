@@ -94,7 +94,8 @@ clone_root() { # <dir>
 
 # Why a folder cannot serve as the review clone, or nothing. It must be a main clone's top folder (clone_root), and
 # its <dir>.reviews folder must not land in a working tree: not in a clone the folder sits in. Shallow and partial
-# clones fetch on demand from inside `git show`, which needs the credentials that the reviewer's sandbox removes.
+# clones fetch on demand from inside `git show`, which needs the credentials that the reviewer's sandbox removes. A
+# new worktree takes a sparse clone's patterns, so it would lack files the review reads; the clone is left sparse.
 clone_problem() { # <dir>
 	local root outer
 	if [[ ! -d "$1" ]] || ! root=$(clone_root "$1"); then
@@ -107,6 +108,8 @@ clone_problem() { # <dir>
 		echo "shallow clone"
 	elif is_partial_clone "$1"; then
 		echo "partial clone"
+	elif [[ "$(rgit -C "$1" config --bool core.sparseCheckout 2>/dev/null)" == true ]]; then
+		echo "sparse checkout"
 	fi
 }
 

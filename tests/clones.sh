@@ -62,6 +62,17 @@ fetched "$HOME/repos/partial" 203001010000
 git init -q "$HOME/repos/other"
 git -C "$HOME/repos/other" remote add origin https://h/o/other.git
 mkdir -p "$HOME/repos/other/.git" && touch -t 203001010000 "$HOME/repos/other/.git/FETCH_HEAD"
+clone "$HOME/repos/sparse"
+git -C "$HOME/repos/sparse" sparse-checkout set a
+fetched "$HOME/repos/sparse" 203001010000
+sparse_state() {
+	git -C "$HOME/repos/sparse" config --list --local
+	git -C "$HOME/repos/sparse" config --list --worktree
+	cat "$HOME/repos/sparse/.git/info/sparse-checkout"
+	git -C "$HOME/repos/sparse" status --porcelain
+	ls -a "$HOME/repos/sparse"
+}
+sparse_before=$(sparse_state)
 clone "$HOME/repos/deep/node_modules/r"
 fetched "$HOME/repos/deep/node_modules/r" 203001010000
 clone "$HOME/repos/x.reviews/r"
@@ -70,6 +81,8 @@ fetched "$HOME/repos/x.reviews/r" 203001010000
 check "scan: newest FETCH_HEAD wins" "$(pick h o r)" "scan $HOME/repos/b/c/r2"
 check "scan: shallow clone skipped, with the reason" "$(grep -c "skipping $HOME/repos/shallow: shallow clone" "$t/notes")" 1
 check "scan: partial clone skipped, with the reason" "$(grep -c "skipping $HOME/repos/partial: partial clone" "$t/notes")" 1
+check "scan: sparse clone skipped, with the reason" "$(grep -c "skipping $HOME/repos/sparse: sparse checkout" "$t/notes")" 1
+check "scan: the sparse clone stays sparse and unchanged" "$(sparse_state)" "$sparse_before"
 check "scan: the pick goes to clones.json" "$(jq -r '."h/o/r"' "$XDG_STATE_HOME/gh-pr-review/clones.json")" "$HOME/repos/b/c/r2"
 check "scan: host, owner and repo are case-insensitive" "$(pick H O R)" "scan $HOME/repos/b/c/r2"
 
@@ -140,6 +153,9 @@ check "override, a folder of a bare repo: the bare repo" "$(pick h o r)" "overri
 mkdir -p "$t/plain"
 CLONE_OVERRIDE="$t/plain"
 check "override, not in a repo: an error" "$(pick h o r) $(grep -c "not a git repository" "$t/notes")" "error 1"
+CLONE_OVERRIDE="$HOME/repos/sparse"
+check "override: a sparse clone is an error, with the reason" "$(pick h o r) $(grep -c "sparse checkout" "$t/notes")" "error 1"
+check "override: the sparse clone stays sparse and unchanged" "$(sparse_state)" "$sparse_before"
 unset CLONE_OVERRIDE
 # shellcheck disable=SC2088 # a literal ~ in the config file
 jq -n '{clones: {"h/o/r": "~/repos/a/r/src"}}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"

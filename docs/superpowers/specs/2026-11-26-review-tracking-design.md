@@ -211,7 +211,8 @@ For `<host>/<owner>/<repo>`, in this order:
 
 A shallow or partial (blobless) clone is skipped, with a note, and the cache clone is used instead. In such a clone,
 `git show` and `git diff` fetch missing history or file contents on demand, which needs the network and the
-credentials that the reviewer's git sandbox removes. The script never deepens or changes my clone to fix that.
+credentials that the reviewer's git sandbox removes. A sparse clone is skipped too: a new worktree takes its patterns
+and would lack files the review reads. The script never deepens or changes my clone to fix that.
 
 `--clone <path>` overrides this for one run. `--fresh` keeps today's throwaway clone, in the state folder.
 
