@@ -38,7 +38,8 @@ pr_refs() { # <pr-key>
 
 # Fetches the PR head and its base branch into <pr_refs>/head and …/base. It never touches the clone's branches,
 # remote-tracking refs, tags, FETCH_HEAD or submodules, and runs no maintenance (rgit). A failure on a ref lock is
-# retried once.
+# retried once: git says "cannot lock ref", or, from git 2.53 (its fetch updates the refs in one batch), "reference
+# already exists".
 fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
 	local depth=() err try refs n=${3##*/}
 	refs=$(pr_refs "$3") || return 1
@@ -53,7 +54,7 @@ fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
 			"+refs/pull/$n/head:$refs/head" "+refs/heads/$4:$refs/base" 2>&1); then
 			return 0
 		fi
-		[[ "$try" == 1 && "$err" == *lock* ]] || break
+		[[ "$try" == 1 && ("$err" == *lock* || "$err" == *"reference already exists"*) ]] || break
 		sleep 1
 	done
 	printf '%s\n' "$err" >&2

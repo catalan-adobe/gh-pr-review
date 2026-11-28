@@ -379,7 +379,9 @@ git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"
 touch "$clone/.git/refs/pr-review/h/o/r/7/head.lock"
 fetch_pr "$clone" "$url" h/o/r/7 main 2>"$t/err" && rc=0 || rc=$?
-check "fetch: a ref lock that stays fails" "$rc:$(grep -q lock "$t/err" && echo lock)" 1:lock
+# git names the ref: "cannot lock ref '<ref>'", or from git 2.53 "fetching ref <ref> failed: reference already exists".
+check "fetch: a ref lock that stays fails, naming the ref" \
+	"$rc:$(grep -q "refs/pr-review/h/o/r/7/head" "$t/err" && echo ref)" 1:ref
 (
 	sleep 0.3
 	rm -f "$clone/.git/refs/pr-review/h/o/r/7/head.lock"
