@@ -150,12 +150,21 @@ ro_idx() { # git args... (through the wrapper on pi's PATH, from the stale-index
 }
 for args in "describe --dirty" "describe --always --dirty=-mod" "describe --broken" "-c x.y=z describe --tags --broken=-b" \
 	"describe --always --dir" "describe --always --dirt" "describe --always --di=-m" "describe --always --d" \
-	"describe --always --br" "describe --always --brok=x" "describe --always --b" "describe --always --dirt=-m HEAD"; do
+	"describe --always --br" "describe --always --brok=x" "describe --always --b" "describe --always --dirt=-m HEAD" \
+	"describe --always --match x --dirty" "describe --always --match=--br --broken"; do
 	n=$((n + 1))
 	sum=$(stale "$idx" "$n")
 	expect "git-ro refuses: $args, and the stale index is unchanged" \
 		"! ro_idx $args && grep -q '^git describe --dirty and --broken are not allowed in a read-only review' \"\$t/ro.out\" &&
 			[[ \"\$(cksum <\"\$idx/.git/index\")\" == \"\$sum\" ]]"
+done
+# The pattern --match and --exclude take (or a unique prefix of theirs) is no option: these only read.
+for args in "describe --always --match --br HEAD" "describe --always --exclude --dirty" "describe --always --mat --dir" \
+	"describe --always --exc --broken=x --match --d"; do
+	n=$((n + 1))
+	sum=$(stale "$idx" "$n")
+	expect "git-ro passes: $args, and the stale index is unchanged" \
+		"ro_idx $args && [[ \"\$(cksum <\"\$idx/.git/index\")\" == \"\$sum\" ]]"
 done
 # A file system monitor is a hook core.hooksPath does not cover.
 printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\n' "$t" >"$t/fsmonitor"

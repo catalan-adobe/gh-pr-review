@@ -27,11 +27,19 @@ while [[ $i -le $# ]]; do
 done
 
 # describe --dirty and --broken refresh the index, and no setting turns that off (pi_env does for status and diff).
-# Git takes any unique prefix of an option name (--dir, --brok=x): refused too, and so is an ambiguous --d.
+# Git takes any unique prefix of an option name (--dir, --brok=x): refused too, and so is an ambiguous --d. The
+# pattern after --match or --exclude (or their prefixes --m, --exc) is no option: `--match --br` only reads.
 if [[ "$sub" == describe ]]; then
+	value=false
 	for arg in "${@:i+1}"; do
+		if [[ $value == true ]]; then
+			value=false
+			continue
+		fi
 		name=${arg%%=*}
-		if [[ ${#name} -gt 2 && (--dirty == "$name"* || --broken == "$name"*) ]]; then
+		if [[ $arg != *=* && ((${#name} -gt 2 && --match == "$name"*) || (${#name} -gt 4 && --exclude == "$name"*)) ]]; then
+			value=true
+		elif [[ ${#name} -gt 2 && (--dirty == "$name"* || --broken == "$name"*) ]]; then
 			echo "git describe --dirty and --broken are not allowed in a read-only review: they write the index" >&2
 			exit 1
 		fi
