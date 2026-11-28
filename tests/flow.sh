@@ -1459,6 +1459,9 @@ run
 expect "read-only reviewer: a new branch in the clone only warns, and the review is posted" \
 	'[[ $rc == 0 && -e "$stub/posted.json" ]] && grep -q "^Warning: the clone.s refs" "$stub/out.log" &&
 		grep -q "refs/heads/side" "$stub/out.log"'
+expect "read-only reviewer: the clone's warning is saved in the session" \
+	'grep -q "^Warning: the clone.s refs" "$stub"/work/pr-review-sessions/pr-review-*/warnings.txt &&
+		grep -q "refs/heads/side" "$stub"/work/pr-review-sessions/pr-review-*/warnings.txt'
 rm "$stub/pi.git"
 echo "config status.showUntrackedFiles bogus" >"$stub/pi.evil"
 run

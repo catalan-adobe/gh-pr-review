@@ -241,7 +241,8 @@ write_pr_context() {
 # ── passes ──────────────────────────────────────────────────────────────────────────
 # One headless pi call: prompt file in, model output file out. A failed call stops the run. pi runs in the git
 # sandbox (lib/guard.sh), between two snapshots of the review checkout: a reviewer that changed it stops the run with
-# exit 4, before anything is posted. So does a checkout a snapshot can't read: a change would go unseen.
+# exit 4, before anything is posted. So does a checkout a snapshot can't read: a change would go unseen. A change in
+# the clone only is a warning, kept in the session's warnings.txt.
 run_pi() { # <prompt-file> <output-file>
 	local snap code=0 changed=0
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
@@ -249,7 +250,7 @@ run_pi() { # <prompt-file> <output-file>
 	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/before" || unreadable_checkout "$snap/before"
 	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
 	tripwire_snapshot "$REVIEW_DIR" "$REVIEW_DIR" "$snap/after" || unreadable_checkout "$snap/after"
-	tripwire_check "$snap/before" "$snap/after" || changed=$?
+	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
 		echo "" >&2
 		echo "Not posted (exit 4): the reviewer changed the review checkout, which must stay read-only." >&2

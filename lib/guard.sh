@@ -71,8 +71,8 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir>
 }
 
 # 0 when nothing changed. 4 when the worktree changed: prints what did. A change in the clone only (a commit or a
-# branch I make while pi runs) is no stop: 0, with a warning.
-tripwire_check() { # <before-dir> <after-dir>
+# branch I make while pi runs) is no stop: 0, with a warning, also added to <warnings-file> when given.
+tripwire_check() { # <before-dir> <after-dir> [warnings-file]
 	local clone=same
 	cmp -s "$1/clone.txt" "$2/clone.txt" || clone=changed
 	if ! cmp -s "$1/worktree.txt" "$2/worktree.txt"; then
@@ -85,8 +85,12 @@ tripwire_check() { # <before-dir> <after-dir>
 		return 4
 	fi
 	if [[ $clone == changed ]]; then
-		echo "Warning: the clone's refs, HEAD or stash changed while the reviewer ran (the review worktree did not):" >&2
-		{ diff -u "$1/clone.txt" "$2/clone.txt" || true; } | tail -n +3 >&2
+		{
+			echo "Warning: the clone's refs, HEAD or stash changed while the reviewer ran (the review worktree did not):"
+			{ diff -u "$1/clone.txt" "$2/clone.txt" || true; } | tail -n +3
+		} >"$2/warning.txt"
+		cat "$2/warning.txt" >&2
+		[[ -z "${3:-}" ]] || cat "$2/warning.txt" >>"$3"
 	fi
 	return 0
 }

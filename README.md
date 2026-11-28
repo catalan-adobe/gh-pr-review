@@ -118,6 +118,8 @@ your current directory, so you can inspect or re-post later:
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
 - `repo/`: the checkout
+- `tripwire/`: the snapshots of the checkout around each model call; `warnings.txt`, when there is one: a change in
+  the clone only (its refs, HEAD or stash) while the reviewer ran
 
 Add `pr-review-sessions/` to `.gitignore` if you run it inside a repo.
 

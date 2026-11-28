@@ -150,12 +150,12 @@ git -C "$repo" worktree add -q --detach "$t/review" main
 snap() { tripwire_snapshot "$repo" "$t/review" "$t/snap$1"; }
 check() { # before after
 	rc=0
-	tripwire_check "$t/snap$1" "$t/snap$2" >"$t/check.out" 2>&1 || rc=$?
+	tripwire_check "$t/snap$1" "$t/snap$2" "$t/warnings.txt" >"$t/check.out" 2>&1 || rc=$?
 }
 snap 1
 snap 2
 check 1 2
-expect "tripwire: no change gives 0, quietly" '[[ $rc == 0 && ! -s "$t/check.out" ]]'
+expect "tripwire: no change gives 0, quietly" '[[ $rc == 0 && ! -s "$t/check.out" && ! -e "$t/warnings.txt" ]]'
 git -C "$repo" update-ref refs/pr-review/1/round-1 HEAD
 snap 3
 check 2 3
@@ -170,6 +170,9 @@ snap 5
 check 4 5
 expect "tripwire: a new branch in the clone gives 0, with a warning" \
 	'[[ $rc == 0 ]] && grep -q "^Warning" "$t/check.out" && grep -q "refs/heads/newb" "$t/check.out"'
+expect "tripwire: the clone's warning is saved too" \
+	'grep -q "^Warning" "$t/warnings.txt" && grep -q "refs/heads/newb" "$t/warnings.txt"'
+rm -f "$t/warnings.txt"
 touch "$t/review/new-file"
 snap 6
 check 5 6
