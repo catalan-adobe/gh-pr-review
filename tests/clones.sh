@@ -250,7 +250,7 @@ lookup() { # <cache-home> <out>: find_clone h o r in a new process, with the slo
 		rm() { command rm "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ rm $* rc=$rc" >>"$ops"; return $rc; }
 		mv() { command mv "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ mv $* rc=$rc" >>"$ops"; return $rc; }
 		kill() { builtin kill "$@"; local rc=$?; echo "${EPOCHREALTIME:-} $$ kill $* rc=$rc" >>"$ops"; return $rc; }
-		find_clone h o r && echo "$CLONE_KIND $CLONE_DIR"' _ "$root" >"$2" 2>&1 && echo rc=0 >>"$2" || echo "rc=$?" >>"$2"
+		find_clone h o r && echo "$CLONE_KIND $CLONE_DIR"' _ "$root" "$2" >"$2" 2>&1 && echo rc=0 >>"$2" || echo "rc=$?" >>"$2"
 }
 lookup "$t/cache2" "$t/l1" &
 lookup "$t/cache2" "$t/l2" &
