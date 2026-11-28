@@ -122,6 +122,61 @@ echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
 pr_unlock
 eq "pr_unlock: releases its own lock" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+# Two runs both see a lock whose PID is gone. The first takes it over; the second must not then remove the first's
+# live lock. Their liveness check takes 0.5 s, so the second reads the dead PID before the first replaces the lock,
+# and decides after it did.
+contend() { # <out-file>: pr_lock in a new process, then holds the lock 1.5 s
+	PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; LIB_DIR="$1/lib"; source "$1/lib/state.sh"
+		kill() { sleep 0.5; command kill "$@"; }
+		pr_lock 2>/dev/null; echo entered; sleep 1.5' _ "$root" >"$1" 2>&1 || true
+}
+(exit 0) &
+dead=$!
+wait "$dead" || true
+mkdir -p "$PR_STATE_DIR/lock"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+contend "$tmp/c1" &
+c1=$!
+sleep 0.2
+contend "$tmp/c2" &
+c2=$!
+wait "$c1" "$c2"
+eq "lock: two runs taking over the same stale lock, exactly one enters" "$(cat "$tmp/c1" "$tmp/c2" | grep -c entered)" 1
+eq "lock: two runs taking over, then no lock and no takeover lock left" \
+	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
+# The same, with three runs started together and no delay.
+for trial in 1 2 3; do
+	mkdir -p "$PR_STATE_DIR/lock"
+	echo "$dead" >"$PR_STATE_DIR/lock/pid"
+	for c in 1 2 3; do
+		PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"
+			pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" >"$tmp/t$c" 2>&1 &
+	done
+	wait
+	eq "lock: three runs taking over together (trial $trial), exactly one enters" \
+		"$(cat "$tmp/t1" "$tmp/t2" "$tmp/t3" | grep -c entered || true)" 1
+done
+# A takeover lock left by a run that died while taking over (older than 5 s) is broken; a fresh one is waited for.
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+touch -t 202001010000 "$PR_STATE_DIR/lock.takeover"
+got=$(lock_in 'echo ran')
+eq "lock: a takeover lock left by a crashed run is broken" "$got" \
+	"Note: taking over the lock of a run that is gone (pid $dead): $PR_STATE_DIR/lock
+ran
+rc=0"
+eq "lock: no takeover lock left after it" "$([[ -e "$PR_STATE_DIR/lock.takeover" ]] && echo there || echo gone)" gone
+mkdir -p "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
+echo "$dead" >"$PR_STATE_DIR/lock/pid"
+lock_in 'echo ran' >"$tmp/bg" &
+bg=$!
+sleep 1
+eq "lock: a fresh takeover lock is waited for" "$(cat "$PR_STATE_DIR/lock/pid")" "$dead"
+rmdir "$PR_STATE_DIR/lock.takeover"
+wait "$bg"
+eq "lock: then the lock is taken over" "$(tail -2 "$tmp/bg")" "ran
+rc=0"
+
 mkdir -p "$PR_STATE_DIR/lock"
 echo 999999 >"$PR_STATE_DIR/lock/pid"
 pr_unlock

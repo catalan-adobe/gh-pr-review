@@ -116,7 +116,7 @@ else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`:
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs, so a second one on this machine is refused; a lock left by a killed
-  run is taken over
+  run is taken over, by one run at a time (`lock.takeover/`, held for that moment only)
 - `pr.json`: facts about the PR kept between runs
 
 A run folder holds:
