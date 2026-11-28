@@ -340,6 +340,37 @@ git -C "$clone" worktree remove --force "$t/repos/r.reviews/h/o/r/repl/13"
 
 check "my clone is unchanged after every step" "$(snapshot)" "$before"
 
+# ── worktree.useRelativePaths in my clone's config ──
+# git 2.48 and later would write relative links, which upgrade the clone's repositoryformatversion and set
+# extensions.relativeWorktrees in its config. The review's worktree gets absolute links; the config stays as it was.
+relc="$t/rel/r"
+git clone -q "$url" "$relc"
+git -C "$relc" config worktree.useRelativePaths true
+rel_config=$(cksum <"$relc/.git/config")
+PR_STATE_DIR="$t/state/rel/7"
+fetch_pr "$relc" "$url" h/o/r/7 main
+review_worktree "$relc" h/o/r/7 feat/x "$head2" 2>"$t/err"
+check "relative paths: round 1, my clone's config is unchanged" "$(cksum <"$relc/.git/config")" "$rel_config"
+review_worktree "$relc" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "relative paths: round 2 reuses the worktree" "$rc $WORKTREE_DIR $(cat "$t/err")" "0 $t/rel/r.reviews/h/o/r/feat-x/7 "
+check "relative paths: round 2, my clone's config is unchanged" "$(cksum <"$relc/.git/config")" "$rel_config"
+# A worktree made with relative links (registered, its gitdir backlink relative to the clone's worktrees/<id>) is the
+# PR's when it is the saved one. git 2.48 and later only.
+if [[ $(git worktree add -h 2>&1 || true) == *relative-paths* ]]; then
+	relw="$t/rel/r.reviews/h/o/r/mine/8"
+	mkdir -p "$(dirname "$relw")"
+	git -C "$relc" worktree add -q --relative-paths --detach "$relw" "$head1"
+	check "relative paths: the user's worktree has a relative backlink" \
+		"$(cut -c1-3 "$(git -C "$relw" rev-parse --git-dir)/gitdir")" "../"
+	PR_STATE_DIR="$t/state/rel/8"
+	pr_json_set worktree "$relw"
+	review_worktree "$relc" h/o/r/8 mine "$head2" 2>"$t/err" && rc=0 || rc=$?
+	check "relative paths: a relative worktree that is the saved one is reused" \
+		"$rc $WORKTREE_DIR $(git -C "$relw" rev-parse HEAD) $(cat "$t/err")" "0 $relw $head2 "
+else
+	echo "skip relative paths: a worktree with relative links needs git 2.48 or later"
+fi
+
 # ── automatic maintenance never runs: an offline worktree keeps its registration ──
 # A clone above its auto-gc threshold (more packs than gc.autoPackLimit=1, gc in the foreground), with a worktree on a
 # volume that is not mounted whose index is older than gc.worktreePruneExpire (3 months): `gc --auto`, which a fetch

@@ -101,9 +101,10 @@ missing_path() { # <path>
 # True when <path> is a linked worktree of <clone> that the run may reset. A path in the clone's worktree list is not
 # enough: the folder there now may be another repository (the worktree deleted outside git, a clone put in its
 # place). Git, run in <path>, must agree: <path> is its top folder, its common git dir is the clone's, and its own git
-# dir is the clone's worktrees/<id>, whose gitdir file points back at <path>.
+# dir is the clone's worktrees/<id>, whose gitdir file points back at <path>. That backlink is relative to the
+# worktrees/<id> folder when the worktree was made with relative paths (worktree.useRelativePaths, git 2.48).
 owned_worktree() { # <clone> <path>
-	local want common gitdir
+	local want common gitdir back
 	[[ -d "$2" && ! -L "$2" ]] || return 1
 	want=$(cd "$2" && pwd -P) || return 1
 	is_worktree_of "$1" "$want" || return 1
@@ -111,7 +112,8 @@ owned_worktree() { # <clone> <path>
 	[[ "$(toplevel_of "$want")" == "$want" && "$(git_dir_of "$want" --git-common-dir)" == "$common" ]] || return 1
 	gitdir=$(git_dir_of "$want" --git-dir) || return 1
 	[[ "${gitdir%/*}" == "$common/worktrees" && -f "$gitdir/gitdir" ]] || return 1
-	[[ "$(cd "$(dirname "$(cat "$gitdir/gitdir")")" 2>/dev/null && pwd -P)" == "$want" ]]
+	back=$(cat "$gitdir/gitdir") || return 1
+	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
@@ -161,8 +163,10 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 			force=(--force)
 		fi
 		mkdir -p "$(dirname "$path")" || return 1
-		rgit -C "$clone" worktree add --quiet --detach ${force[@]+"${force[@]}"} --end-of-options "$path" "$4" ||
-			return 1
+		# Absolute links: relative ones (worktree.useRelativePaths) would upgrade the clone's repositoryformatversion
+		# and set extensions.relativeWorktrees in its config.
+		rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach ${force[@]+"${force[@]}"} \
+			--end-of-options "$path" "$4" || return 1
 	else
 		if [[ -n "$(rgit -C "$path" status --porcelain)" ]]; then
 			echo "Warning: the review worktree was dirty; resetting it: $path" >&2
