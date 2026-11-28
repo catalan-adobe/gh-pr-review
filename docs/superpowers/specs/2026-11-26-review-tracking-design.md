@@ -223,24 +223,27 @@ with the same per-command credential helper as today, into its own refs:
 
 ```bash
 git -C "$CLONE" -c core.hooksPath=/dev/null "${GIT_AUTH[@]}" fetch --no-tags "$CLONE_URL" \
-  "+refs/pull/${PR_NUM}/head:refs/pr-review/${PR_NUM}/head" \
-  "+refs/heads/${BASE_BRANCH}:refs/pr-review/${PR_NUM}/base"
+  "+refs/pull/${PR_NUM}/head:refs/pr-review/${HOST}/${OWNER}/${REPO}/${PR_NUM}/head" \
+  "+refs/heads/${BASE_BRANCH}:refs/pr-review/${HOST}/${OWNER}/${REPO}/${PR_NUM}/base"
 ```
 
-After it posts round K, it sets `refs/pr-review/<N>/round-<K>` to the reviewed head. These refs keep old commits
+The refs carry the whole PR key, host/owner/repo/N (lowercase), not the number alone: one clone can serve a repo and
+its fork, whose PR numbers overlap. A name part git refuses in a ref (`.github`) has its leading `.` written `%2E`.
+After it posts round K, it sets `refs/pr-review/<key>/round-<K>` to the reviewed head. These refs keep old commits
 alive after a force-push, so the delta between rounds is always there. The full history also ends the "no
 merge-base within depth 50" failure.
 
 ### The review worktree
 
-Path: `<clone-dir>.reviews/<head-branch-slug>/<N>`, next to the clone. For example
-`~/repos/ai/adobe/skills.reviews/feat-extend-pages/823`.
+Path: `<clone-dir>.reviews/<host>/<owner>/<repo>/<head-branch-slug>/<N>`, next to the clone. For example
+`~/repos/ai/adobe/skills.reviews/github.com/adobe/skills/feat-extend-pages/823`.
 
 - `<clone-dir>` is the clone's folder name: `~/repos/adobe-skills` gives `adobe-skills.reviews`.
 - The slug is the PR's head branch, with `/` and other unsafe characters replaced by `-`, cut at 60 characters.
-  The PR number keeps fork PRs with the same branch name apart.
+  The PR number keeps fork PRs with the same branch name apart; host, owner and repo keep apart the PRs of a repo
+  and its fork that share a number.
 - The run finds an existing worktree by PR number (saved in `pr.json`), so a renamed branch does not get a second one.
-- Round 1: `git worktree add --detach <path> refs/pr-review/<N>/head`. Later rounds reuse it:
+- Round 1: `git worktree add --detach <path> refs/pr-review/<key>/head`. Later rounds reuse it:
   `git checkout --detach --force <sha>`.
 - A detached HEAD also works for my own PRs, while their branch is checked out in another worktree.
 - Every git command of the script runs with `-c core.hooksPath=/dev/null`, so the clone's hooks (husky, lefthook) do
@@ -583,7 +586,7 @@ gh pr-review gc [--dry-run] [--purge]
 ```
 
 For each PR in the state folder that is merged or closed: remove its review worktree (`git worktree remove --force`),
-delete `refs/pr-review/<N>/*`, remove empty `<branch>` and `.reviews` folders, and run `git worktree prune`. Records
+delete `refs/pr-review/<key>/*`, remove empty `<branch>` and `.reviews` folders, and run `git worktree prune`. Records
 stay, since they are small and feed the stats, unless `--purge` is passed.
 
 ## Config

@@ -503,37 +503,41 @@ APPROACH_FILE="${SESSION_DIR}/approach.md"
 # shellcheck disable=SC2034
 GIT_AUTH=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
 CLONE_URL="https://${GH_HOST_NAME}/${OWNER}/${REPO}.git"
+# The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
+PR_KEY=$(pr_key "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || exit 1
+PR_REFS=$(pr_refs "$PR_KEY") || exit 1
 # A previous head that is missing is fetched by SHA from the PR's repository (lib/delta.sh), not from a remote name.
 # shellcheck disable=SC2034
 DELTA_REMOTE="$CLONE_URL"
 
 # The review runs in REVIEW_DIR. CLONE_DIR is the repository it belongs to: a local clone (lib/clones.sh), whose PR
-# refs are refs/pr-review/<N>/* and whose review worktree is <clone>.reviews/<branch>/<N> (lib/worktree.sh); or, with
+# refs are refs/pr-review/<host>/<owner>/<repo>/<N>/* and whose review worktree is
+# <clone>.reviews/<host>/<owner>/<repo>/<branch>/<N> (lib/worktree.sh); or, with
 # --fresh, a throwaway depth-50 clone in the run folder, which is also REVIEW_DIR. Nothing else in a local clone
 # changes: its branches, remote-tracking refs, HEAD, index, stash, config and working tree stay as they are.
 if [[ "$FRESH" == "true" ]]; then
 	echo "⏳  Cloning ${OWNER}/${REPO}..."
 	CLONE_DIR="${SESSION_DIR}/repo"
-	fresh_checkout "$CLONE_DIR" "$CLONE_URL" "$PR_NUM" "$BASE_BRANCH" || exit 1
+	fresh_checkout "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
 	REVIEW_DIR="$CLONE_DIR"
 	echo "    clone: ${CLONE_DIR} (fresh)"
 else
 	find_clone "$GH_HOST_NAME" "$OWNER" "$REPO" || exit 1
 	echo "    clone: ${CLONE_DIR} (${CLONE_KIND})"
 	echo "⏳  Fetching PR #${PR_NUM} and ${BASE_BRANCH}..."
-	fetch_pr "$CLONE_DIR" "$CLONE_URL" "$PR_NUM" "$BASE_BRANCH" || exit 1
-	HEAD_SHA=$(rgit -C "$CLONE_DIR" rev-parse --verify --quiet "refs/pr-review/${PR_NUM}/head^{commit}") || exit 1
-	review_worktree "$CLONE_DIR" "$PR_NUM" "$HEAD_BRANCH" "$HEAD_SHA" || exit 1
+	fetch_pr "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
+	HEAD_SHA=$(rgit -C "$CLONE_DIR" rev-parse --verify --quiet "${PR_REFS}/head^{commit}") || exit 1
+	review_worktree "$CLONE_DIR" "$PR_KEY" "$HEAD_BRANCH" "$HEAD_SHA" || exit 1
 	REVIEW_DIR="$WORKTREE_DIR"
 	echo "    worktree: ${REVIEW_DIR}"
 fi
 
 cd "$REVIEW_DIR"
 HEAD_SHA=$(rgit rev-parse HEAD)
-if ! BASE_SHA=$(review_base "$REVIEW_DIR" "$PR_NUM" 2>/dev/null); then
+if ! BASE_SHA=$(review_base "$REVIEW_DIR" "$PR_KEY" 2>/dev/null); then
 	# A local clone has its full history: no merge-base is final. The shallow --fresh clone deepens once first.
-	[[ "$FRESH" == "true" ]] && fresh_deepen "$REVIEW_DIR" "$CLONE_URL" "$PR_NUM" "$BASE_BRANCH"
-	BASE_SHA=$(review_base "$REVIEW_DIR" "$PR_NUM") || {
+	[[ "$FRESH" == "true" ]] && fresh_deepen "$REVIEW_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH"
+	BASE_SHA=$(review_base "$REVIEW_DIR" "$PR_KEY") || {
 		echo "Error: no merge-base between the PR head and ${BASE_BRANCH}." >&2
 		if [[ "$FRESH" == "true" ]]; then
 			echo "Within the shallow clone (depth 50, deepened by 200). Refusing to review a partial diff." >&2
@@ -573,11 +577,11 @@ elif [[ "$FINDINGS_KNOWN" != true ]]; then
 elif [[ "$FULL_ROUND" == "true" ]]; then
 	DELTA='{"mode":"full","reason":"--full","commands":[]}'
 else
-	# The previous head and base: refs/pr-review/<N>/round-<K> and …-base first (they survive a force-push), then the
+	# The previous head and base: <PR_REFS>/round-<K> and …-base first (they survive a force-push), then the
 	# record. A --fresh clone has no round refs. pick_delta fetches a missing one by SHA (a round posted before
 	# review worktrees, or from another machine).
 	PREV_SHAS=$(jq -r '.head_sha // "", .base_sha // ""' <<<"$FINDINGS_BASE")
-	[[ "$FRESH" == "true" ]] || PREV_SHAS=$(round_shas "$REVIEW_DIR" "$PR_NUM" "$BASE_ROUND" \
+	[[ "$FRESH" == "true" ]] || PREV_SHAS=$(round_shas "$REVIEW_DIR" "$PR_KEY" "$BASE_ROUND" \
 		"$(sed -n 1p <<<"$PREV_SHAS")" "$(sed -n 2p <<<"$PREV_SHAS")")
 	DELTA=$(pick_delta "$REVIEW_DIR" "$(sed -n 1p <<<"$PREV_SHAS")" "$(sed -n 2p <<<"$PREV_SHAS")" "$HEAD_SHA" "$BASE_SHA") ||
 		DELTA='{"mode":"full","reason":"could not compare with the last round","commands":[]}'
@@ -1599,8 +1603,8 @@ cd "$PR_STATE_DIR"
 if [[ "$POSTED" == true ]]; then
 	K=$(jq -er '.round | numbers' "${RECORD_FILE:-}" 2>/dev/null) || K=$ROUND
 	# The reviewed commits, kept in the clone as round K: the next round compares with them after a force-push too.
-	if [[ "$FRESH" == false ]] && ! mark_round "$CLONE_DIR" "$PR_NUM" "$K" "$HEAD_SHA" "$BASE_SHA"; then
-		echo "Warning: could not set refs/pr-review/${PR_NUM}/round-${K} in ${CLONE_DIR}" >&2
+	if [[ "$FRESH" == false ]] && ! mark_round "$CLONE_DIR" "$PR_KEY" "$K" "$HEAD_SHA" "$BASE_SHA"; then
+		echo "Warning: could not set ${PR_REFS}/round-${K} in ${CLONE_DIR}" >&2
 	fi
 	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" "$K")
 elif [[ "$POST_TO_PR" == false ]]; then

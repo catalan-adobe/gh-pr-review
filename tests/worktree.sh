@@ -12,7 +12,8 @@ trap 'rm -rf "$t"' EXIT
 t=$(cd "$t" && pwd -P)
 export HOME="$t/home" XDG_STATE_HOME="$t/state" XDG_CONFIG_HOME="$t/config"
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
+export GIT_CONFIG_KEY_1="url.file://$t/fork.git.insteadOf" GIT_CONFIG_VALUE_1=https://h/me/r.git
 unset GH_PR_REVIEW_STATE GIT_DIR GIT_WORK_TREE GH_USER DELTA_REMOTE
 mkdir -p "$HOME"
 url=https://h/o/r.git
@@ -35,6 +36,18 @@ check "slug spaces and unicode" "$(branch_slug 'my branch ünïcode/π')" my-bra
 check "slug runs and edges" "$(branch_slug '--feat//x--y-')" feat-x-y
 check "slug no hidden folder" "$(branch_slug ../.x)" x
 check "slug empty" "$(branch_slug '///')" pr
+
+# ── PR keys and their ref folders ──
+check "pr_key: lowercase host/owner/repo/N" "$(pr_key GitHub.COM Owner Repo 7)" github.com/owner/repo/7
+for bad in "h o '' 7" "h o .. 7" "h o r x" "h o/x r 7" "h o 'r r' 7" "'' o r 7"; do
+	eval "set -- $bad"
+	check "pr_key: refuses $bad" "$(pr_key "$@" 2>/dev/null || echo refused)" refused
+done
+check "pr_refs: a .github repo" "$(pr_refs github.com/o/.github/7)" refs/pr-review/github.com/o/%2Egithub/7
+check "pr_refs: .lock, .. and a port" "$(pr_refs ghe.local:8443/o/a..b.lock/7)" "refs/pr-review/ghe.local%3A8443/o/a.%2Eb%2Elock/7"
+check "pr_refs: a trailing dot" "$(pr_refs h/o./r/7)" "refs/pr-review/h/o%2E/r/7"
+check "pr_refs: refuses a number only" "$(pr_refs 7 2>/dev/null || echo refused)" refused
+set --
 
 # ── a remote with refs/pull/7/head, and my clone ──
 seed="$t/seed"
@@ -70,15 +83,15 @@ before=$(snapshot)
 
 # ── round 1 ──
 PR_STATE_DIR="$t/state/h/o/r/7"
-fetch_pr "$clone" "$url" 7 main
-check "fetch: refs/pr-review/7/head" "$(git -C "$clone" rev-parse refs/pr-review/7/head)" "$head1"
-check "fetch: refs/pr-review/7/base" "$(git -C "$clone" rev-parse refs/pr-review/7/base)" "$base1"
+fetch_pr "$clone" "$url" h/o/r/7 main
+check "fetch: refs/pr-review/h/o/r/7/head" "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/head)" "$head1"
+check "fetch: refs/pr-review/h/o/r/7/base" "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/base)" "$base1"
 check "fetch: no tags, no FETCH_HEAD" "$(
 	git -C "$clone" tag
 	ls "$clone/.git/FETCH_HEAD" 2>/dev/null || true
 )" ""
-review_worktree "$clone" 7 feat/x "$head1" 2>"$t/err"
-wt="$t/repos/r.reviews/feat-x/7"
+review_worktree "$clone" h/o/r/7 feat/x "$head1" 2>"$t/err"
+wt="$t/repos/r.reviews/h/o/r/feat-x/7"
 check "round 1: the worktree path" "$WORKTREE_DIR" "$wt"
 check "round 1: detached at the PR head" "$(git -C "$wt" rev-parse HEAD) $(git -C "$wt" symbolic-ref -q HEAD || echo detached)" "$head1 detached"
 check "round 1: the files are there" "$(cat "$wt/f")" $'one\ntwo'
@@ -86,12 +99,12 @@ check "round 1: no warning" "$(cat "$t/err")" ""
 check "round 1: my clone is unchanged" "$(snapshot)" "$before"
 check "round 1: pr.json" "$(jq -c '[.clone, .worktree, .head_branch, .user]' "$PR_STATE_DIR/pr.json")" \
 	"$(jq -nc --arg c "$clone" --arg w "$wt" '[$c, $w, "feat/x", ""]')"
-check "review_base" "$(review_base "$wt" 7)" "$base1"
-mark_round "$clone" 7 1 "$head1"
-check "mark_round: refuses a name for a commit" "$(mark_round "$clone" 7 2 HEAD 2>&1 >/dev/null | grep -c 'not a PR number')" 1
-check "mark_round: refuses a round that is not a number" "$(mark_round "$clone" 7 '../x' "$head1" 2>/dev/null || echo refused)" refused
-check "mark_round: round-1" "$(git -C "$clone" rev-parse refs/pr-review/7/round-1)" "$head1"
-check "mark_round: round-1-base" "$(git -C "$clone" rev-parse refs/pr-review/7/round-1-base)" "$base1"
+check "review_base" "$(review_base "$wt" h/o/r/7)" "$base1"
+mark_round "$clone" h/o/r/7 1 "$head1"
+check "mark_round: refuses a name for a commit" "$(mark_round "$clone" h/o/r/7 2 HEAD 2>&1 >/dev/null | grep -c 'not a PR key')" 1
+check "mark_round: refuses a round that is not a number" "$(mark_round "$clone" h/o/r/7 '../x' "$head1" 2>/dev/null || echo refused)" refused
+check "mark_round: round-1" "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/round-1)" "$head1"
+check "mark_round: round-1-base" "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/round-1-base)" "$base1"
 
 # ── force-push, round 2 ──
 git -C "$seed" commit -q --allow-empty -m main2
@@ -102,79 +115,110 @@ git -C "$seed" checkout -q main
 git -C "$seed" push -q -f "$t/remote.git" main feat/x:refs/pull/7/head
 head2=$(git -C "$seed" rev-parse feat/x)
 base2=$(git -C "$seed" rev-parse main)
-fetch_pr "$clone" "$url" 7 main
+fetch_pr "$clone" "$url" h/o/r/7 main
 git -C "$clone" -c gc.reflogExpire=now -c gc.reflogExpireUnreachable=now gc -q --prune=now
-check "force-push: head moved" "$(git -C "$clone" rev-parse refs/pr-review/7/head)" "$head2"
-check "force-push: round-1 keeps the old head" "$(git -C "$clone" rev-parse 'refs/pr-review/7/round-1^{commit}')" "$head1"
-check "force-push: round-1-base keeps the old base" "$(git -C "$clone" rev-parse 'refs/pr-review/7/round-1-base^{commit}')" "$base1"
-review_worktree "$clone" 7 feat/x "$head2" 2>"$t/err"
+check "force-push: head moved" "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/head)" "$head2"
+check "force-push: round-1 keeps the old head" "$(git -C "$clone" rev-parse 'refs/pr-review/h/o/r/7/round-1^{commit}')" "$head1"
+check "force-push: round-1-base keeps the old base" "$(git -C "$clone" rev-parse 'refs/pr-review/h/o/r/7/round-1-base^{commit}')" "$base1"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err"
 check "round 2: the same folder" "$WORKTREE_DIR" "$wt"
 check "round 2: moved to the new head" "$(git -C "$wt" rev-parse HEAD)" "$head2"
 check "round 2: no warning" "$(cat "$t/err")" ""
 # A record without a base (read back from its Markdown) is full under #9's rule; the round refs make it rebased.
 check "force-push: without the refs, no base is full" "$(pick_delta "$wt" "$head1" "" "$head2" "$base2" | jq -r .mode)" full
-prev=$(round_shas "$wt" 7 1 "$head1" "")
+prev=$(round_shas "$wt" h/o/r/7 1 "$head1" "")
 check "round_shas: the refs, the base from round-1-base" "$prev" "$head1"$'\n'"$base1"
-check "round_shas: no ref, the record" "$(round_shas "$wt" 7 5 "$head2" x)" "$head2"$'\nx'
-check "round_shas: a ref that disagrees with the record, the record" "$(round_shas "$wt" 7 1 "$head2" x)" "$head2"$'\nx'
-check "round_shas: a round that is not a number, the record" "$(round_shas "$wt" 7 '1/../1' "" y)" $'\ny'
-delta=$(DELTA_REMOTE=$url pick_delta "$wt" "$(sed -n 1p <<<"$prev")" "$(sed -n 2p <<<"$prev")" "$head2" "$(review_base "$wt" 7)")
+check "round_shas: no ref, the record" "$(round_shas "$wt" h/o/r/7 5 "$head2" x)" "$head2"$'\nx'
+check "round_shas: a ref that disagrees with the record, the record" "$(round_shas "$wt" h/o/r/7 1 "$head2" x)" "$head2"$'\nx'
+check "round_shas: a round that is not a number, the record" "$(round_shas "$wt" h/o/r/7 '1/../1' "" y)" $'\ny'
+delta=$(DELTA_REMOTE=$url pick_delta "$wt" "$(sed -n 1p <<<"$prev")" "$(sed -n 2p <<<"$prev")" "$head2" "$(review_base "$wt" h/o/r/7)")
 check "force-push: pick_delta is rebased, not full" "$(jq -r .mode <<<"$delta")" rebased
 
 # ── a dirty worktree, and a renamed branch ──
 echo junk >>"$wt/f"
 mkdir -p "$wt/new"
 echo x >"$wt/new/untracked"
-review_worktree "$clone" 7 feat/renamed "$head2" 2>"$t/err"
+review_worktree "$clone" h/o/r/7 feat/renamed "$head2" 2>"$t/err"
 check "dirty: reset" "$(git -C "$wt" status --porcelain)" ""
 check "dirty: untracked files removed" "$([[ -e "$wt/new" ]] && echo there || echo gone)" gone
 check "dirty: a warning that names the folder" "$(grep -c "review worktree was dirty; resetting it: $wt" "$t/err")" 1
 check "renamed branch: the worktree from pr.json" "$WORKTREE_DIR" "$wt"
 check "renamed branch: pr.json head_branch" "$(PR_STATE_DIR="$PR_STATE_DIR" pr_json_get head_branch)" feat/renamed
 
+# ── a repo and its fork in one clone: two PRs #7, both from a branch feat/x ──
+# Both match the clone (its origin and its fork remote). They hold different locks (their state folders), so their
+# refs, worktrees and pins must be apart too.
+git -C "$seed" checkout -q -b fork-x main
+echo fork >"$seed/g"
+git -C "$seed" add g
+git -C "$seed" commit -q -m fork
+git -C "$seed" checkout -q main
+git init -q --bare -b main "$t/fork.git"
+git -C "$seed" push -q "$t/fork.git" main fork-x:feat/x fork-x:refs/pull/7/head
+headf=$(git -C "$seed" rev-parse fork-x)
+git -C "$clone" remote add fork https://h/me/r.git
+PR_STATE_DIR="$t/state/h/me/r/7"
+fetch_pr "$clone" https://h/me/r.git h/me/r/7 main
+review_worktree "$clone" h/me/r/7 feat/x "$headf" 2>"$t/err"
+wtf=$WORKTREE_DIR
+check "fork #7: its own refs, upstream #7's unchanged" \
+	"$(git -C "$clone" rev-parse refs/pr-review/h/me/r/7/head refs/pr-review/h/o/r/7/head | paste -sd, -)" "$headf,$head2"
+check "fork #7: its own worktree" "$wtf" "$t/repos/r.reviews/h/me/r/feat-x/7"
+check "fork #7: at its head; upstream #7's worktree unchanged" "$(git -C "$wtf" rev-parse HEAD) $(git -C "$wt" rev-parse HEAD)" "$headf $head2"
+check "fork #7: the fork's file only in its worktree" "$(cat "$wtf/g") $([[ -e "$wt/g" ]] && echo there || echo none)" "fork none"
+mark_round "$clone" h/me/r/7 1 "$headf"
+check "fork #7: its pin; upstream #7's round-1 pins unchanged" \
+	"$(git -C "$clone" rev-parse refs/pr-review/h/me/r/7/round-1 refs/pr-review/h/o/r/7/round-1 refs/pr-review/h/o/r/7/round-1-base | paste -sd, -)" \
+	"$headf,$head1,$base1"
+check "fork #7: round_shas of each" "$(round_shas "$wt" h/me/r/7 1 "" "") $(round_shas "$wt" h/o/r/7 1 "" "")" \
+	"$headf"$'\n'"$base2 $head1"$'\n'"$base1"
+PR_STATE_DIR="$t/state/h/o/r/7"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err"
+check "upstream #7 again: its worktree, the fork's untouched" "$WORKTREE_DIR $(git -C "$wtf" rev-parse HEAD)" "$wt $headf"
+
 # ── my own PR: its branch is checked out in my clone ──
 git -C "$clone" -c core.hooksPath=/dev/null checkout -q -b feat/x origin/feat/x
 before=$(snapshot)
 PR_STATE_DIR="$t/state/h/o/r/8"
-fetch_pr "$clone" "$url" 8 main
-review_worktree "$clone" 8 feat/x "$(git -C "$clone" rev-parse refs/pr-review/8/head)" 2>"$t/err"
-check "own PR: worktree made" "$WORKTREE_DIR" "$t/repos/r.reviews/feat-x/8"
+fetch_pr "$clone" "$url" h/o/r/8 main
+review_worktree "$clone" h/o/r/8 feat/x "$(git -C "$clone" rev-parse refs/pr-review/h/o/r/8/head)" 2>"$t/err"
+check "own PR: worktree made" "$WORKTREE_DIR" "$t/repos/r.reviews/h/o/r/feat-x/8"
 check "own PR: detached at the branch head" "$(git -C "$WORKTREE_DIR" rev-parse HEAD)" "$head1"
 check "own PR: my clone is unchanged" "$(snapshot)" "$before"
 
 # ── head branch main on a fork ──
 PR_STATE_DIR="$t/state/h/o/r/10"
-review_worktree "$clone" 10 main "$head1" 2>"$t/err"
-check "fork main: path" "$WORKTREE_DIR" "$t/repos/r.reviews/main/10"
+review_worktree "$clone" h/o/r/10 main "$head1" 2>"$t/err"
+check "fork main: path" "$WORKTREE_DIR" "$t/repos/r.reviews/h/o/r/main/10"
 
 # ── a 200-character head branch with spaces and unicode ──
 PR_STATE_DIR="$t/state/h/o/r/11"
-review_worktree "$clone" 11 "$long/ünï cödé" "$head1" 2>"$t/err"
-check "long unicode branch: path" "$WORKTREE_DIR" "$t/repos/r.reviews/${long:0:60}/11"
+review_worktree "$clone" h/o/r/11 "$long/ünï cödé" "$head1" 2>"$t/err"
+check "long unicode branch: path" "$WORKTREE_DIR" "$t/repos/r.reviews/h/o/r/${long:0:60}/11"
 check "long unicode branch: pr.json keeps the name" "$(pr_json_get head_branch)" "$long/ünï cödé"
-check "a name is not a commit ID" "$(review_worktree "$clone" 11 x HEAD 2>&1 | grep -c 'not a commit ID')" 1
+check "a name is not a commit ID" "$(review_worktree "$clone" h/o/r/11 x HEAD 2>&1 | grep -c 'not a commit ID')" 1
 
 # ── a folder in the way ──
 PR_STATE_DIR="$t/state/h/o/r/9"
-mkdir -p "$t/repos/r.reviews/stray/9"
-echo keep >"$t/repos/r.reviews/stray/9/mine.txt"
-review_worktree "$clone" 9 stray "$head1" 2>"$t/err" && rc=0 || rc=$?
+mkdir -p "$t/repos/r.reviews/h/o/r/stray/9"
+echo keep >"$t/repos/r.reviews/h/o/r/stray/9/mine.txt"
+review_worktree "$clone" h/o/r/9 stray "$head1" 2>"$t/err" && rc=0 || rc=$?
 check "in the way: fails" "$rc" 1
-check "in the way: names the path" "$(grep -c "$t/repos/r.reviews/stray/9 is in the way" "$t/err")" 1
-check "in the way: left in place" "$(cat "$t/repos/r.reviews/stray/9/mine.txt")" keep
+check "in the way: names the path" "$(grep -c "$t/repos/r.reviews/h/o/r/stray/9 is in the way" "$t/err")" 1
+check "in the way: left in place" "$(cat "$t/repos/r.reviews/h/o/r/stray/9/mine.txt")" keep
 
 # ── a folder in my clone, or a linked worktree, is not a clone: no .reviews folder inside a working tree ──
 mkdir -p "$clone/src"
-check "a subfolder of the clone: refused" "$(review_worktree "$clone/src" 9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
+check "a subfolder of the clone: refused" "$(review_worktree "$clone/src" h/o/r/9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
 check "a subfolder of the clone: no .reviews in it" "$(ls -a "$clone/src")" $'.\n..'
-check "a review worktree as the clone: refused" "$(review_worktree "$t/repos/r.reviews/main/10" 9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
-check "a review worktree as the clone: no .reviews next to it" "$(ls "$t/repos/r.reviews/main")" 10
+check "a review worktree as the clone: refused" "$(review_worktree "$t/repos/r.reviews/h/o/r/main/10" h/o/r/9 x "$head1" 2>&1 | grep -c "is not the top folder of a clone")" 1
+check "a review worktree as the clone: no .reviews next to it" "$(ls "$t/repos/r.reviews/h/o/r/main")" 10
 rmdir "$clone/src"
 
 # ── a deleted worktree folder is made again ──
 PR_STATE_DIR="$t/state/h/o/r/10"
-rm -rf "$t/repos/r.reviews/main/10"
-review_worktree "$clone" 10 main "$head2" 2>"$t/err"
+rm -rf "$t/repos/r.reviews/h/o/r/main/10"
+review_worktree "$clone" h/o/r/10 main "$head2" 2>"$t/err"
 check "deleted worktree: made again" "$(git -C "$WORKTREE_DIR" rev-parse HEAD)" "$head2"
 
 check "hooks never ran" "$([[ -e "$t/hook-ran" ]] && echo ran || echo no)" no
@@ -182,28 +226,28 @@ git -C "$clone" worktree add -q --detach "$t/control" HEAD
 check "control: plain git runs the hook" "$([[ -e "$t/hook-ran" ]] && echo ran || echo no)" ran
 
 # ── fetch errors ──
-git -C "$clone" update-ref refs/pr-review/7/head "$head1"
-mkdir -p "$clone/.git/refs/pr-review/7"
-touch "$clone/.git/refs/pr-review/7/head.lock"
-fetch_pr "$clone" "$url" 7 main 2>"$t/err" && rc=0 || rc=$?
+git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
+mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"
+touch "$clone/.git/refs/pr-review/h/o/r/7/head.lock"
+fetch_pr "$clone" "$url" h/o/r/7 main 2>"$t/err" && rc=0 || rc=$?
 check "fetch: a ref lock that stays fails" "$rc:$(grep -q lock "$t/err" && echo lock)" 1:lock
 (
 	sleep 0.3
-	rm -f "$clone/.git/refs/pr-review/7/head.lock"
+	rm -f "$clone/.git/refs/pr-review/h/o/r/7/head.lock"
 ) &
-fetch_pr "$clone" "$url" 7 main 2>"$t/err" && rc=0 || rc=$?
+fetch_pr "$clone" "$url" h/o/r/7 main 2>"$t/err" && rc=0 || rc=$?
 wait
-check "fetch: a ref lock is retried" "$rc:$(git -C "$clone" rev-parse refs/pr-review/7/head)" "0:$head2"
-fetch_pr "$clone" "$url" 99 main 2>"$t/err" && rc=0 || rc=$?
+check "fetch: a ref lock is retried" "$rc:$(git -C "$clone" rev-parse refs/pr-review/h/o/r/7/head)" "0:$head2"
+fetch_pr "$clone" "$url" h/o/r/99 main 2>"$t/err" && rc=0 || rc=$?
 check "fetch: a missing PR fails" "$rc" 1
 check "fetch: the error names the PR" "$(grep -c 'could not fetch PR #99' "$t/err")" 1
 
 check "my clone is unchanged after every step" "$(snapshot)" "$before"
 
 # ── --fresh ──
-fresh_checkout "$t/fresh" "$url" 7 main
+fresh_checkout "$t/fresh" "$url" h/o/r/7 main
 check "fresh: detached at the PR head" "$(git -C "$t/fresh" rev-parse HEAD) $(git -C "$t/fresh" symbolic-ref -q HEAD || echo detached)" "$head2 detached"
-check "fresh: refs/pr-review/7/base" "$(git -C "$t/fresh" rev-parse refs/pr-review/7/base)" "$base2"
-check "fresh: review_base" "$(review_base "$t/fresh" 7)" "$base2"
+check "fresh: refs/pr-review/h/o/r/7/base" "$(git -C "$t/fresh" rev-parse refs/pr-review/h/o/r/7/base)" "$base2"
+check "fresh: review_base" "$(review_base "$t/fresh" h/o/r/7)" "$base2"
 check "fresh: no .reviews folder" "$([[ -e "$t/fresh.reviews" ]] && echo there || echo none)" none
 exit "$fail"

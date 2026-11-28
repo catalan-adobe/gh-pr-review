@@ -121,15 +121,17 @@ else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review`:
   run is taken over
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
 
-The review runs in a worktree of a local clone of the repository, at `<clone>.reviews/<head-branch>/<N>`, reused
-from round to round. The clone is `--clone <path>`, else the config's `clones` map (`{"clones": {"<host>/<owner>/<repo>":
-"<path>"}}`), else the newest-fetched clone with a matching remote under the config's `roots` (default
-`["~/repos"]`), else a cache clone in `~/.cache/gh-pr-review/clones/`. A path inside a clone (a subfolder, a linked
-worktree) stands for that clone. Shallow, partial and sparse clones are skipped, with a note, and so is a clone inside another
-one's working tree, where its `.reviews` folder would land. The run fetches the PR into `refs/pr-review/<N>/head` and `…/base`, and keeps each posted round's commits as
-`refs/pr-review/<N>/round-<K>`, so a force-push leaves the next round incremental. It changes nothing else in the
-clone: not its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a
-throwaway clone instead. The run prints the clone it picked.
+The review runs in a worktree of a local clone of the repository, at
+`<clone>.reviews/<host>/<owner>/<repo>/<head-branch>/<N>`, reused from round to round. The clone is `--clone <path>`,
+else the config's `clones` map (`{"clones": {"<host>/<owner>/<repo>": "<path>"}}`), else the newest-fetched clone
+with a matching remote under the config's `roots` (default `["~/repos"]`), else a cache clone in
+`~/.cache/gh-pr-review/clones/`. A path inside a clone (a subfolder, a linked worktree) stands for that clone.
+Shallow, partial and sparse clones are skipped, with a note, and so is a clone inside another one's working tree,
+where its `.reviews` folder would land. The run fetches the PR into `refs/pr-review/<host>/<owner>/<repo>/<N>/head`
+and `…/base`, and keeps each posted round's commits as `…/<N>/round-<K>`, so a force-push leaves the next round
+incremental. A clone that serves a repo and its fork keeps their PRs apart. It changes nothing else in the clone: not
+its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a throwaway clone
+instead. The run prints the clone it picked.
 
 A run folder holds:
 

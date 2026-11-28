@@ -287,7 +287,7 @@ expect "blank instructions: fails before any model call" '[[ $rc != 0 && $calls 
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 touch "$stub/git.far-base"
 run
-expect "merge-base past the depth: deepens the PR and the base once, then reviews" '[[ $rc == 0 && $calls == 2 && $(grep -c -- "--deepen 200" "$stub/git.deepened") == 2 ]] && grep -q "+refs/pull/1/head:refs/pr-review/1/head" "$stub/git.deepened" && grep -q "+refs/heads/main:refs/pr-review/1/base" "$stub/git.deepened"'
+expect "merge-base past the depth: deepens the PR and the base once, then reviews" '[[ $rc == 0 && $calls == 2 && $(grep -c -- "--deepen 200" "$stub/git.deepened") == 2 ]] && grep -q "+refs/pull/1/head:refs/pr-review/github.com/o/r/1/head" "$stub/git.deepened" && grep -q "+refs/heads/main:refs/pr-review/github.com/o/r/1/base" "$stub/git.deepened"'
 expect "merge-base past the depth: the deepen uses the credential helper" '[[ $(grep -c "credential.helper=!gh auth git-credential" "$stub/git.deepened") == 2 ]]'
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 echo never >"$stub/git.far-base"
@@ -1471,13 +1471,13 @@ mine() { # my clone's branches, HEAD, remote-tracking refs and status
 before=$(mine)
 LH1=$(seed rev-parse h) LB1=$(seed rev-parse main)
 echo "$LH1" >"$stub/heads"
-wt="$stub/home/repos/r.reviews/h/1"
+wt="$stub/home/repos/r.reviews/github.com/o/r/h/1"
 run_local
 expect "local clone: found by the scan" '[[ $rc == 0 ]] && grep -qF "clone: $clone (scan)" "$stub/out.log"'
 expect "local clone: pi runs in the review worktree, at the PR head" \
 	'[[ $(cat "$stub/pi.pwd") == "$wt" && $(git -C "$wt" rev-parse HEAD) == "$LH1" && $commit == "$LH1" ]]'
-expect "local clone: a posted round sets refs/pr-review/1/round-1 and its base" \
-	'[[ $(git -C "$clone" rev-parse refs/pr-review/1/round-1 refs/pr-review/1/round-1-base | paste -sd, -) == "$LH1,$LB1" ]]'
+expect "local clone: a posted round sets refs/pr-review/github.com/o/r/1/round-1 and its base" \
+	'[[ $(git -C "$clone" rev-parse refs/pr-review/github.com/o/r/1/round-1 refs/pr-review/github.com/o/r/1/round-1-base | paste -sd, -) == "$LH1,$LB1" ]]'
 expect "local clone: my branches, HEAD, origin refs and status are unchanged" '[[ $(mine) == "$before" ]]'
 post_back "$LH1" 2026-06-01T10:00:00Z
 # The author rebases onto a new main commit and force-pushes.
@@ -1496,7 +1496,7 @@ expect "local clone: round 2 after a force-push is rebased, in the same worktree
 	'grep -qF "clone: $clone (override)" "$stub/out.log" && [[ $rc == 0 && $(jq -r ".round, .mode" <<<"$record" | paste -sd, -) == "2,rebased" && $(cat "$stub/pi.pwd") == "$wt" ]] &&
 		grep -qF "git range-diff $LB1..$LH1" "$stub/code-prompt.txt"'
 expect "local clone: round-1 keeps the old head, round-2 the new one" \
-	'[[ $(git -C "$clone" rev-parse refs/pr-review/1/round-1 refs/pr-review/1/round-2 | paste -sd, -) == "$LH1,$LH2" ]]'
+	'[[ $(git -C "$clone" rev-parse refs/pr-review/github.com/o/r/1/round-1 refs/pr-review/github.com/o/r/1/round-2 | paste -sd, -) == "$LH1,$LH2" ]]'
 expect "local clone: still unchanged after two rounds" '[[ $(mine) == "$before" ]]'
 
 # GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE exported by the caller (a hook, an editor's task) name another repo: the

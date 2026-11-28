@@ -1,27 +1,62 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
-# Uses rgit and rgit_net (lib/clones.sh), pr_json_get and pr_json_set (lib/state.sh) and delta_object_id (lib/delta.sh).
+# Uses rgit, rgit_net and clone_root (lib/clones.sh), pr_json_get and pr_json_set (lib/state.sh) and delta_object_id
+# (lib/delta.sh).
+#
+# A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
+# numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
 
-# Fetches the PR head and its base branch into refs/pr-review/<N>/head and …/base. It never touches the clone's
-# branches, remote-tracking refs, tags, FETCH_HEAD or submodules. A failure on a ref lock is retried once.
-fetch_pr() { # <clone> <url> <N> <base-branch> [<depth>]
-	local depth=() err try
-	if [[ ! "$3" =~ ^[0-9]+$ ]] || ! git check-ref-format "refs/heads/$4"; then
-		echo "Error: not a PR number and base branch: '$3' '$4'" >&2
+# Prints the PR's key: <host>/<owner>/<repo>/<N>, lowercase (GitHub names are case-insensitive). A part that is
+# empty, "." or "..", or holds a character a GitHub name cannot (other than ":" for a host's port), is an error.
+pr_key() { # <host> <owner> <repo> <N>
+	local key
+	key=$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3/$4")
+	if [[ ! "$key" =~ ^[a-z0-9.:-]+/[a-z0-9._-]+/[a-z0-9._-]+/[0-9]+$ || "/$key/" == */./* || "/$key/" == */../* ]]; then
+		echo "Error: not a usable PR: '$1' '$2' '$3' '$4'" >&2
+		return 1
+	fi
+	printf '%s\n' "$key"
+}
+
+# Prints the PR's private ref folder, refs/pr-review/<key>. Where git refuses a name part in a ref (a leading ".",
+# "..", a ".lock" or "." ending, a ":"), the "." is written %2E and the ":" %3A: GitHub names have no "%", so two PRs
+# never share a folder (".github" gives "%2Egithub").
+pr_refs() { # <pr-key>
+	local enc
+	if [[ ! "$1" =~ ^[a-z0-9.:-]+/[a-z0-9._-]+/[a-z0-9._-]+/[0-9]+$ ]]; then
+		echo "Error: not a PR key: '$1'" >&2
+		return 1
+	fi
+	enc=$(printf '%s\n' "$1" | sed -e 's/:/%3A/g' -e 's/\.\./.%2E/g' -e 's|^\.|%2E|' -e 's|/\.|/%2E|g' \
+		-e 's|\.lock/|%2Elock/|g' -e 's|\./|%2E/|g')
+	git check-ref-format "refs/pr-review/$enc/head" || {
+		echo "Error: no ref folder for the PR: '$1'" >&2
+		return 1
+	}
+	printf '%s\n' "refs/pr-review/$enc"
+}
+
+# Fetches the PR head and its base branch into <pr_refs>/head and …/base. It never touches the clone's branches,
+# remote-tracking refs, tags, FETCH_HEAD or submodules. A failure on a ref lock is retried once.
+fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
+	local depth=() err try refs n=${3##*/}
+	refs=$(pr_refs "$3") || return 1
+	if ! git check-ref-format "refs/heads/$4"; then
+		echo "Error: not a base branch: '$4'" >&2
 		return 1
 	fi
 	[[ -n "${5:-}" ]] && depth=(--depth "$5")
 	for try in 1 2; do
 		if err=$(rgit_net -C "$1" fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
 			${depth[@]+"${depth[@]}"} --end-of-options "$2" \
-			"+refs/pull/$3/head:refs/pr-review/$3/head" "+refs/heads/$4:refs/pr-review/$3/base" 2>&1); then
+			"+refs/pull/$n/head:$refs/head" "+refs/heads/$4:$refs/base" 2>&1); then
 			return 0
 		fi
 		[[ "$try" == 1 && "$err" == *lock* ]] || break
 		sleep 1
 	done
 	printf '%s\n' "$err" >&2
-	echo "Error: could not fetch PR #$3 and $4 from $2" >&2
+	echo "Error: could not fetch PR #$n and $4 from $2" >&2
 	return 1
 }
 
@@ -53,12 +88,13 @@ is_worktree_of() { # <clone> <path>
 }
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree that is still
-# registered, else made at <clone>.reviews/<slug>/<N>. A reused worktree is reset, with a warning when it was dirty.
+# registered, else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a warning when it was dirty.
 # A folder in the way is never deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
-review_worktree() { # <clone> <N> <head-branch> <sha>
+review_worktree() { # <clone> <pr-key> <head-branch> <sha>
 	local clone path="" saved default
 	WORKTREE_DIR=""
+	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
 		echo "Error: not a commit ID: '$4'" >&2
 		return 1
@@ -69,7 +105,7 @@ review_worktree() { # <clone> <N> <head-branch> <sha>
 		echo "Error: $clone is not the top folder of a clone." >&2
 		return 1
 	fi
-	default="$(dirname "$clone")/$(basename "$clone").reviews/$(branch_slug "$3")/$2"
+	default="$(dirname "$clone")/$(basename "$clone").reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
 	if [[ -n "$saved" ]] && is_worktree_of "$clone" "$saved"; then
 		path="$saved"
@@ -101,32 +137,32 @@ review_worktree() { # <clone> <N> <head-branch> <sha>
 	WORKTREE_DIR="$path"
 }
 
-# After a post: refs/pr-review/<N>/round-<K> keeps the reviewed head, and …/round-<K>-base the round's base
-# (default: the merge-base of <sha> and refs/pr-review/<N>/base), so force-pushes cannot lose them.
-mark_round() { # <clone> <N> <K> <sha> [<base-sha>]
-	local base="${5:-}"
-	if [[ ! "$2" =~ ^[0-9]+$ || ! "$3" =~ ^[0-9]+$ ]] || ! delta_object_id "$4"; then
-		echo "Error: mark_round: not a PR number, round and commit ID: '$2' '$3' '$4'" >&2
+# After a post: <pr_refs>/round-<K> keeps the reviewed head, and …/round-<K>-base the round's base (default: the
+# merge-base of <sha> and <pr_refs>/base), so force-pushes cannot lose them.
+mark_round() { # <clone> <pr-key> <K> <sha> [<base-sha>]
+	local base="${5:-}" refs
+	if ! refs=$(pr_refs "$2" 2>/dev/null) || [[ ! "$3" =~ ^[0-9]+$ ]] || ! delta_object_id "$4"; then
+		echo "Error: mark_round: not a PR key, round and commit ID: '$2' '$3' '$4'" >&2
 		return 1
 	fi
-	[[ -n "$base" ]] || base=$(rgit -C "$1" merge-base "$4" "refs/pr-review/$2/base") || return 1
+	[[ -n "$base" ]] || base=$(rgit -C "$1" merge-base "$4" "$refs/base") || return 1
 	delta_object_id "$base" || {
 		echo "Error: mark_round: not a commit ID: '$base'" >&2
 		return 1
 	}
-	rgit -C "$1" update-ref --end-of-options "refs/pr-review/$2/round-$3" "$4" &&
-		rgit -C "$1" update-ref --end-of-options "refs/pr-review/$2/round-$3-base" "$base"
+	rgit -C "$1" update-ref --end-of-options "$refs/round-$3" "$4" &&
+		rgit -C "$1" update-ref --end-of-options "$refs/round-$3-base" "$base"
 }
 
-# The previous round's head and base, one per line: from refs/pr-review/<N>/round-<K> and …-base when the ref is
-# there and agrees with the record's head (or the record has none), else the record's. The refs survive a force-push;
-# a ref that disagrees is from an older history of the PR's rounds (a review deleted and posted again).
-round_shas() { # <dir> <N> <K> <record-head> <record-base>
-	local head base
-	if [[ "$2" =~ ^[0-9]+$ && "$3" =~ ^[0-9]+$ ]] &&
-		head=$(rgit -C "$1" rev-parse --verify --quiet "refs/pr-review/$2/round-$3^{commit}") &&
+# The previous round's head and base, one per line: from <pr_refs>/round-<K> and …-base when the ref is there and
+# agrees with the record's head (or the record has none), else the record's. The refs survive a force-push; a ref
+# that disagrees is from an older history of the PR's rounds (a review deleted and posted again).
+round_shas() { # <dir> <pr-key> <K> <record-head> <record-base>
+	local head base refs
+	if refs=$(pr_refs "$2" 2>/dev/null) && [[ "$3" =~ ^[0-9]+$ ]] &&
+		head=$(rgit -C "$1" rev-parse --verify --quiet "$refs/round-$3^{commit}") &&
 		[[ -z "$4" || "$4" == "$head" ]]; then
-		base=$(rgit -C "$1" rev-parse --verify --quiet "refs/pr-review/$2/round-$3-base^{commit}") || base=$5
+		base=$(rgit -C "$1" rev-parse --verify --quiet "$refs/round-$3-base^{commit}") || base=$5
 		printf '%s\n%s\n' "$head" "$base"
 	else
 		printf '%s\n%s\n' "$4" "$5"
@@ -134,20 +170,26 @@ round_shas() { # <dir> <N> <K> <record-head> <record-base>
 }
 
 # --fresh: a throwaway depth-50 clone at <dir>, detached at the PR head. No .reviews worktree.
-fresh_checkout() { # <dir> <url> <N> <base-branch>
+fresh_checkout() { # <dir> <url> <pr-key> <base-branch>
+	local refs
+	refs=$(pr_refs "$3") || return 1
 	rgit_net clone --quiet --depth 50 --end-of-options "$2" "$1" || return 1
 	fetch_pr "$1" "$2" "$3" "$4" 50 || return 1
-	rgit -C "$1" checkout --quiet --detach "refs/pr-review/$3/head"
+	rgit -C "$1" checkout --quiet --detach "$refs/head"
 }
 
 # --fresh only: a PR branched off more than 50 commits back has no merge-base in the shallow clone. Deepens both
 # histories once, one fetch per ref: in a single fetch, git can leave one of them as shallow as it was.
-fresh_deepen() { # <dir> <url> <N> <base-branch>
-	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/pull/$3/head:refs/pr-review/$3/head" || true
-	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/heads/$4:refs/pr-review/$3/base" || true
+fresh_deepen() { # <dir> <url> <pr-key> <base-branch>
+	local refs
+	refs=$(pr_refs "$3") || return 0
+	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/pull/${3##*/}/head:$refs/head" || true
+	rgit_net -C "$1" fetch --quiet --no-tags --deepen 200 --end-of-options "$2" "+refs/heads/$4:$refs/base" || true
 }
 
-# The review's base: the merge-base of HEAD and refs/pr-review/<N>/base. Fails when there is none.
-review_base() { # <dir> <N>
-	rgit -C "$1" merge-base HEAD "refs/pr-review/$2/base"
+# The review's base: the merge-base of HEAD and <pr_refs>/base. Fails when there is none.
+review_base() { # <dir> <pr-key>
+	local refs
+	refs=$(pr_refs "$2") || return 1
+	rgit -C "$1" merge-base HEAD "$refs/base"
 }
