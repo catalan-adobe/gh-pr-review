@@ -112,8 +112,13 @@ eq "lock: the new run holds it" "$ok $(sed -n 3p <<<"$got")" "yes rc=0"
 got=$(lock_in 'ls "$PR_STATE_DIR/lock"')
 eq "lock: the pid file alone, no temp file left" "$got" "pid
 rc=0"
-# A lock folder whose pid file is still being written: the run waits for it, then is refused.
+# A lock folder without a pid file is no one's: the run that makes the pid file holds the lock.
 mkdir -p "$PR_STATE_DIR/lock"
+eq "lock: a folder without a pid file is claimed" "$(lock_in 'echo "ran $(cat "$PR_STATE_DIR/lock/pid") $$"' |
+	sed -n 's/^ran \([0-9]*\) \1$/ran own/p;/^rc=/p' | paste -sd' ' -)" "ran own rc=0"
+# A lock whose pid file is made but still empty (its run is writing it): the run waits for it, then is refused.
+mkdir -p "$PR_STATE_DIR/lock"
+: >"$PR_STATE_DIR/lock/pid"
 lock_in 'echo ran' >"$tmp/bg" &
 bg=$!
 sleep 0.5
@@ -122,20 +127,22 @@ wait "$bg"
 eq "lock: one whose pid file comes within the wait is not taken over" "$(tail -1 "$tmp/bg") $(cat "$PR_STATE_DIR/lock/pid")" \
 	"rc=1 $$"
 rm -rf "$PR_STATE_DIR/lock"
-# A lock folder that stays without a pid file past the wait: its owner can't be checked, so the run is refused, with
-# the command that removes it, and the lock is left as it is.
+# A lock whose pid file stays empty past the wait: its owner can't be checked, so the run is refused, with the command
+# that removes it, and the lock is left as it is.
 mkdir -p "$PR_STATE_DIR/lock"
+: >"$PR_STATE_DIR/lock/pid"
 got=$(lock_in 'echo ran')
 eq "lock: one that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock
 A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock
 rc=1"
-eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" " 1"
+eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" "pid 1"
 rm -rf "$PR_STATE_DIR/lock"
 # The command to paste names the lock as one operand, whatever the characters in its path: split the way a shell
 # would split it (never run), it is exactly rm -rf -- <lock>.
 odd="$tmp/Projects Archive/it's \$HOME *"
 mkdir -p "$odd/lock"
+: >"$odd/lock/pid"
 got=$(PR_STATE_DIR="$odd" lock_in 'echo ran')
 cmd=$(sed -n 's/.*run again: //p' <<<"$got")
 eq "lock: the command to remove it is rm" "${cmd%% *}" rm
@@ -197,15 +204,15 @@ It is never removed automatically: if no review of this PR is running, remove it
 rc=1"
 eq "lock: a takeover lock whose PID is gone is left, and the lock too" \
 	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$dead $dead"
-# One that stays without a pid file past the wait: refused the same way.
-rm -f "$PR_STATE_DIR/lock.takeover/pid"
+# One whose pid file stays empty past the wait: refused the same way.
+: >"$PR_STATE_DIR/lock.takeover/pid"
 got=$(lock_in 'echo ran')
 eq "lock: a takeover lock that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the takeover lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock.takeover
 A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
 rc=1"
 eq "lock: a takeover lock without a PID is left, and the lock too" \
-	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" " $dead"
+	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" "pid $dead"
 # Once removed as the message says, the next run takes the lock over.
 rm -rf "$PR_STATE_DIR/lock.takeover"
 eq "lock: after the takeover lock is removed by hand, the lock is taken over" "$(lock_in 'echo ran' | tail -2)" "ran
@@ -237,18 +244,18 @@ kill "$live"
 wait "$live" 2>/dev/null || true
 rm -rf "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
 # A run that has checked the dead PID again under lock.takeover is held there, well past 5 s, before it replaces the
-# lock (its rm of the lock waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
+# lock (its removal of the lock, which starts by moving it away, waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
 # goes on, exactly one of them has entered.
 mkdir -p "$PR_STATE_DIR/lock"
 echo "$dead" >"$PR_STATE_DIR/lock/pid"
 : >"$tmp/pause"
 PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"; pause=$2
-	rm() {
-		if [[ "${2:-}" == "$PR_STATE_DIR/lock" && "$(cat "$2/pid" 2>/dev/null)" != "$$" ]]; then
+	mv() {
+		if [[ "${1:-}" == "$PR_STATE_DIR/lock" && "$(cat "$1/pid" 2>/dev/null)" != "$$" ]]; then
 			: >"$pause.reached"
 			while [[ -e "$pause" ]]; do sleep 0.1; done
 		fi
-		command rm "$@"
+		command mv "$@"
 	}
 	pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" "$tmp/pause" >"$tmp/s1" 2>&1 &
 s1=$!
@@ -269,6 +276,21 @@ eq "lock: the first run held past 5 s, then released: exactly one enters" \
 	"$(cat "$tmp/s1" "$tmp/s2" | grep -c entered || true)" 1
 eq "lock: the first run held, then no lock and no takeover lock left" \
 	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
+# A mkdir that reports success for a folder that is already there, as uutils coreutils 0.10 (the default mkdir on
+# Ubuntu 26.04) does when two processes make the same folder at once: the pid file, made with O_EXCL, still lets
+# exactly one run in.
+mkdir -p "$tmp/uubin"
+cat >"$tmp/uubin/mkdir" <<'S'
+#!/usr/bin/env bash
+command -p mkdir "$@" 2>/dev/null || [[ -d "${!#}" ]]
+S
+chmod +x "$tmp/uubin/mkdir"
+PATH="$tmp/uubin:$PATH" lock_in 'echo entered; sleep 1' >"$tmp/u1" &
+u1=$!
+PATH="$tmp/uubin:$PATH" lock_in 'echo entered; sleep 1' >"$tmp/u2" &
+wait "$u1" "$!" || true
+eq "lock: with a mkdir that succeeds on a folder that is there, exactly one of two runs enters" \
+	"$(cat "$tmp/u1" "$tmp/u2" | grep -c entered || true) $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" "1 "
 
 mkdir -p "$PR_STATE_DIR/lock"
 echo 999999 >"$PR_STATE_DIR/lock/pid"

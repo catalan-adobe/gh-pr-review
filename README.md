@@ -120,10 +120,12 @@ only (0700), whatever the umask:
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs, so a second one on this machine is refused. Its `pid` file says who
-  holds it, never its age: a lock whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`,
-  with its own `pid`, held for that moment only). A lock or `lock.takeover/` whose holder can't be established (no
-  `pid`, or a takeover whose run is gone) is never removed automatically: the run is refused, with the `rm -rf`
-  command that removes it once you know no review of the PR is running
+  holds it, never its age: the run that creates the `pid` file holds the lock (bash's noclobber, so one run even where
+  `mkdir` is not exclusive, as with uutils coreutils on Ubuntu 26.04), and a `lock/` without one is no one's. A lock
+  whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`, with its own `pid`, held for that
+  moment only). A lock or `lock.takeover/` whose holder can't be established (a `pid` file that stays empty, or a
+  takeover whose run is gone) is never removed automatically: the run is refused, with the `rm -rf` command that
+  removes it once you know no review of the PR is running
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
 
 The review runs in a worktree of a local clone of the repository, at
