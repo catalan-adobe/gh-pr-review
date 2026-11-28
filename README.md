@@ -141,6 +141,7 @@ A run folder holds:
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
 - `repo/`: the checkout, with `--fresh` only
+- `warnings.txt`: the run's warnings about its checkout, such as a dirty review worktree it reset
 
 Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone. The optional config file is
 `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.

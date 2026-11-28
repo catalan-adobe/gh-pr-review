@@ -114,10 +114,12 @@ owned_worktree() { # <clone> <path>
 }
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
-# (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a warning when it was dirty.
-# A folder in the way is never deleted. Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
+# warning when it was dirty; the warning also goes to <warnings-file> when given (the run folder's warnings.txt), so
+# the run keeps a record of the reset. A folder in the way is never deleted. Saves clone, worktree, head_branch and
+# user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
-review_worktree() { # <clone> <pr-key> <head-branch> <sha>
+review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	local clone path="" saved default force list
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
@@ -163,6 +165,9 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha>
 	else
 		if [[ -n "$(rgit -C "$path" status --porcelain)" ]]; then
 			echo "Warning: the review worktree was dirty; resetting it: $path" >&2
+			if [[ -n "${5:-}" ]] && ! echo "Warning: the review worktree was dirty; resetting it: $path" >>"$5"; then
+				echo "Warning: could not write $5" >&2
+			fi
 		fi
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
 		rgit -C "$path" checkout --quiet --detach --force "$4" || return 1

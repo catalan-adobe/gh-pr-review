@@ -1491,7 +1491,11 @@ seed push -q -f "$stub/remote.git" main h h:refs/pull/1/head
 LH2=$(seed rev-parse h)
 echo "$LH2" >"$stub/heads"
 printf '%s' "$r2" >"$stub/review.out"
+echo scratch >"$wt/a.js"
 run_local --clone "$clone/"
+expect "local clone: a dirty worktree is reset, with a warning in the output and in the run folder" \
+	'[[ $(git -C "$wt" status --porcelain) == "" ]] && grep -qF "review worktree was dirty; resetting it: $wt" "$stub/out.log" &&
+		grep -qF "review worktree was dirty; resetting it: $wt" "$(prdir)/round-2/warnings.txt"'
 expect "local clone: round 2 after a force-push is rebased, in the same worktree" \
 	'grep -qF "clone: $clone (override)" "$stub/out.log" && [[ $rc == 0 && $(jq -r ".round, .mode" <<<"$record" | paste -sd, -) == "2,rebased" && $(cat "$stub/pi.pwd") == "$wt" ]] &&
 		grep -qF "git range-diff $LB1..$LH1" "$stub/code-prompt.txt"'

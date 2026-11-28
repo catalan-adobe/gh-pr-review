@@ -124,6 +124,7 @@ review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err"
 check "round 2: the same folder" "$WORKTREE_DIR" "$wt"
 check "round 2: moved to the new head" "$(git -C "$wt" rev-parse HEAD)" "$head2"
 check "round 2: no warning" "$(cat "$t/err")" ""
+mkdir -p "$t/run"
 # A record without a base (read back from its Markdown) is full under #9's rule; the round refs make it rebased.
 check "force-push: without the refs, no base is full" "$(pick_delta "$wt" "$head1" "" "$head2" "$base2" | jq -r .mode)" full
 prev=$(round_shas "$wt" h/o/r/7 1 "$head1" "")
@@ -149,8 +150,9 @@ check "mark_round: a failed write leaves the old pair" \
 echo junk >>"$wt/f"
 mkdir -p "$wt/new"
 echo x >"$wt/new/untracked"
-review_worktree "$clone" h/o/r/7 feat/renamed "$head2" 2>"$t/err"
+review_worktree "$clone" h/o/r/7 feat/renamed "$head2" "$t/run/warnings.txt" 2>"$t/err"
 check "dirty: reset" "$(git -C "$wt" status --porcelain)" ""
+check "dirty: the warning is kept in the run's file too" "$(cat "$t/run/warnings.txt" 2>/dev/null)" "$(cat "$t/err")"
 check "dirty: untracked files removed" "$([[ -e "$wt/new" ]] && echo there || echo gone)" gone
 check "dirty: a warning that names the folder" "$(grep -c "review worktree was dirty; resetting it: $wt" "$t/err")" 1
 check "renamed branch: the worktree from pr.json" "$WORKTREE_DIR" "$wt"

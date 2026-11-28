@@ -527,7 +527,7 @@ else
 	echo "⏳  Fetching PR #${PR_NUM} and ${BASE_BRANCH}..."
 	fetch_pr "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
 	HEAD_SHA=$(rgit -C "$CLONE_DIR" rev-parse --verify --quiet "${PR_REFS}/head^{commit}") || exit 1
-	review_worktree "$CLONE_DIR" "$PR_KEY" "$HEAD_BRANCH" "$HEAD_SHA" || exit 1
+	review_worktree "$CLONE_DIR" "$PR_KEY" "$HEAD_BRANCH" "$HEAD_SHA" "${SESSION_DIR}/warnings.txt" || exit 1
 	REVIEW_DIR="$WORKTREE_DIR"
 	echo "    worktree: ${REVIEW_DIR}"
 fi
