@@ -134,6 +134,16 @@ git -C "$idx" config --unset core.fsmonitor
 expect "pi_env: the wrapper is git on PATH" '[[ "$(pi_env "$t/bin" bash -c "command -v git")" == "$t/bin/git" ]]'
 expect "pi_env: real git is the git outside it" '[[ "$(pi_env "$t/bin" printenv GH_PR_REVIEW_REAL_GIT)" == "$real" ]]'
 
+# A git older than 2.31 ignores GIT_CONFIG_COUNT: no credential helper or hook would be turned off.
+mkdir -p "$t/oldgit"
+printf '#!/bin/sh\nunset GIT_CONFIG_COUNT\nexec "%s" "$@"\n' "$real" >"$t/oldgit/git"
+chmod +x "$t/oldgit/git"
+expect "git_env_config: a git that reads GIT_CONFIG_COUNT passes" 'git_env_config'
+expect "git_env_config: a git that ignores GIT_CONFIG_COUNT fails" '! PATH="$t/oldgit:$PATH" git_env_config'
+PATH="$t/oldgit:$PATH" pi_env "$t/bin" touch "$t/old.ran" 2>"$t/old.err" || true
+expect "pi_env: with a git that ignores GIT_CONFIG_COUNT, it refuses to run the command" \
+	'[[ ! -e "$t/old.ran" ]] && grep -q "2.31" "$t/old.err"'
+
 # ── tripwire ──
 git -C "$repo" checkout -q -- f
 git -C "$repo" worktree add -q --detach "$t/review" main

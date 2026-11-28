@@ -344,6 +344,16 @@ run_preflight() {
 			"run: npm install -g @earendil-works/pi-coding-agent  (requires Node 22+)"
 	fi
 
+	# The reviewer's read-only git turns credential helpers and hooks off through GIT_CONFIG_COUNT (lib/guard.sh).
+	if command -v git &>/dev/null; then
+		if git_env_config; then
+			pf_ok "git reads config from the environment (2.31 or later)"
+		else
+			pf_fail "this git ignores GIT_CONFIG_COUNT, so the reviewer's git can't be made read-only" \
+				"install git 2.31 or later"
+		fi
+	fi
+
 	if [[ "$MODEL" == github-copilot/* ]]; then
 		if command -v jq &>/dev/null && [[ -f "$PI_AUTH_FILE" ]] &&
 			jq -e 'has("github-copilot")' "$PI_AUTH_FILE" &>/dev/null; then

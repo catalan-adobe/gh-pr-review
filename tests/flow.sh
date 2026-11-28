@@ -20,7 +20,7 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
 	echo '[]' >"$stub/rest-reviews.json"
 	echo '[]' >"$stub/rest-comments.json"
-	rm -f "$stub/git.base" "$stub/git.missing" "$stub/git.rebased" "$stub/git.retargeted" "$stub/git.diff-fails" "$stub/git.far-base" "$stub/git.deepened"
+	rm -f "$stub/git.base" "$stub/git.missing" "$stub/git.rebased" "$stub/git.retargeted" "$stub/git.diff-fails" "$stub/git.far-base" "$stub/git.deepened" "$stub/git.old"
 	# The PR head the Nth "pr view" returns: line N of heads, or its last line. The clone checks out line 1.
 	echo head1 >"$stub/heads"
 	cat >"$stub/bin/gh" <<S
@@ -67,12 +67,14 @@ S
 	# git.base). Any other SHA resolves to itself, unless listed in git.missing. The previous head is an ancestor of the head unless git.rebased exists, and the previous base one of the base unless
 	# git.retargeted exists. git.diff-fails makes `git diff` fail.
 	# git.far-base: no merge-base until a `fetch --deepen` (logged in git.deepened); "never": not even then.
+	# git.old: a git older than 2.31, which ignores the config in GIT_CONFIG_COUNT.
 	cat >"$stub/bin/git" <<'S'
 #!/usr/bin/env bash
 s=$(cd "$(dirname "$0")/.." && pwd)
 H=$(head -1 "$s/heads" 2>/dev/null || echo aaaa) B=$(cat "$s/git.base" 2>/dev/null || echo bbbb)
 for a in "$@"; do [[ "$a" == clone ]] && mkdir -p "${@: -1}"; done
 case "$*" in
+*"config --get gh-pr-review.probe") [[ -f "$s/git.old" || ${GIT_CONFIG_KEY_0:-} != gh-pr-review.probe ]] || echo "${GIT_CONFIG_VALUE_0:-}" ;;
 *"rev-parse --is-shallow-repository"*) echo false ;;
 *"rev-parse --verify"*)
 	sha=${*: -1}
@@ -1412,6 +1414,20 @@ expect "record failed in round 3: round 4 has no previous-round rules and no pre
 		[[ -z $(session_file previous-findings.md) ]]'
 expect "record failed in round 3: round 4, a clean full review, approves" \
 	'[[ $flag == --approve && $(jq -c "[.counts.open_blocking, .decision]" <<<"$record") == "[0,\"approve\"]" ]]'
+
+# A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
+setup $'**Approach:** Sound' "$clean"
+touch "$stub/git.old"
+run --doctor
+expect "old git: --doctor reports a git that ignores GIT_CONFIG_COUNT" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep -q "git ignores GIT_CONFIG_COUNT" "$stub/out.log" && grep -q "2.31" "$stub/out.log"'
+run
+expect "old git: a run stops before any model call and posts nothing" \
+	'[[ $rc == 1 && $calls == 0 && ! -e "$stub/posted.json" ]] && grep -q "git ignores GIT_CONFIG_COUNT" "$stub/out.log"'
+rm "$stub/git.old"
+run --doctor
+expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUNT (control)" \
+	'[[ $rc == 0 ]] && grep -q "^✓ git reads config from the environment" "$stub/out.log"'
 
 # The reviewer's sandbox, on real git: the clone comes from a local bare repo (url.<path>.insteadOf through
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.

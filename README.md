@@ -38,7 +38,7 @@ gh pr-review https://github.com/owner/repo/pull/42
 | What | Why | Get it |
 | --- | --- | --- |
 | `gh` (authenticated) | PR metadata, posting comments, this extension | `gh auth login` |
-| `git`, `jq` | clone + JSON plumbing | `brew install jq` |
+| `git` 2.31+, `jq` | clone + JSON plumbing (the reviewer's read-only git needs `GIT_CONFIG_COUNT`, git 2.31) | `brew install jq` |
 | Node 22+ | runtime for pi | https://nodejs.org |
 | `pi` | headless review agent | `npm install -g @earendil-works/pi-coding-agent` |
 | GitHub Copilot subscription | model access | run `pi`, then `/login` → GitHub Copilot |

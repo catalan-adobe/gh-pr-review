@@ -9,14 +9,27 @@ pi_bin() { # <dir>
 	chmod +x "$1/git"
 }
 
+# 0 when git reads config from the environment (GIT_CONFIG_COUNT: git 2.31 and later). pi_env turns credentials and
+# hooks off that way; an older git ignores it.
+git_env_config() {
+	[[ $(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gh-pr-review.probe GIT_CONFIG_VALUE_0=ok \
+		git config --get gh-pr-review.probe 2>/dev/null) == ok ]]
+}
+
 # Runs a command (pi) in the sandbox: the wrapper in <bin-dir> first on PATH, the real git (the git on PATH now) in
 # GH_PR_REVIEW_REAL_GIT, no credential helper, no hooks (core.fsmonitor included), no password prompt, no ssh, no
-# optional locks and no index refresh in `git diff`: `git status` and `git diff` do not rewrite the index.
+# optional locks and no index refresh in `git diff`: `git status` and `git diff` do not rewrite the index. Refuses
+# (1) with a git that ignores GIT_CONFIG_COUNT.
 pi_env() { # <bin-dir> <command> [args...]
 	local bin=$1 real
 	shift
 	real=$(command -v git) || {
 		echo "Error: git not found" >&2
+		return 1
+	}
+	git_env_config || {
+		echo "Error: this git ignores GIT_CONFIG_COUNT, so the reviewer's git can't be made read-only:" \
+			"install git 2.31 or later" >&2
 		return 1
 	}
 	env PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
