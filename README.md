@@ -162,7 +162,8 @@ time. A state folder that is the clone's lock or review worktree, holds it or is
 (`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: the lock would be in the PR's
 folder, and cleaning the worktree would delete the PR's history. Existing folders are compared as folders, not by
 their paths, so another spelling of one (`…/H/1` for `…/h/1` on a case-insensitive file system, macOS's default) is the
-same folder. A cache clone is made by one run at a time (others wait for it), in a folder beside its place
+same folder, and a path is followed as the file system follows it (`<symlink>/..` is the folder above the one the
+symlink leads to). A cache clone is made by one run at a time (others wait for it), in a folder beside its place
 (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a usable bare clone of the repo
 is reported and left as it is.
 
