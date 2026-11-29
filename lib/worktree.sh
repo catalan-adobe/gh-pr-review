@@ -76,7 +76,7 @@ branch_slug() { # <name>
 is_worktree_of() { # <clone> <path>
 	local want line first=true
 	[[ -d "$2" ]] || return 1
-	want=$(cd "$2" && pwd -P)
+	want=$(cd -P "$2" && pwd -P) || return 1
 	while IFS= read -r line; do
 		[[ "$line" == "worktree "* ]] || continue
 		if [[ "$first" == true ]]; then
@@ -84,19 +84,43 @@ is_worktree_of() { # <clone> <path>
 			continue
 		fi
 		line=${line#worktree }
-		[[ -d "$line" && "$(cd "$line" && pwd -P)" == "$want" ]] && return 0
+		[[ -d "$line" && "$(cd -P "$line" && pwd -P)" == "$want" ]] && return 0
 	done < <(rgit -C "$1" worktree list --porcelain 2>/dev/null)
 	return 1
 }
 
-# <path> made absolute with its symlinks resolved, as git records a worktree's path, when its last parts do not exist.
+# <path> made absolute with its symlinks resolved, as git records a worktree's path, also when its last parts do not
+# exist (they stay names). Taken part by part, from /, as the file system takes it: a symlink is entered with cd -P,
+# and a ".." is the parent of the physical folder reached (a logical cd, or cutting the path's last part, takes
+# "<symlink>/.." as the folder the symlink is in). Fails, printing nothing, when a symlink cannot be entered or a ".."
+# follows a part that is not a folder there: where such a path leads is not known, and callers take it as a refusal.
 missing_path() { # <path>
-	local dir=$1 rest=""
-	while [[ -n "$dir" && ! -d "$dir" ]]; do
-		rest="/${dir##*/}$rest"
-		dir=${dir%/*}
+	local path=$1 cur="" rest="" part
+	[[ "$path" == /* ]] || path="$PWD/$path"
+	while [[ -n "$path" ]]; do
+		path=${path#/}
+		part=${path%%/*}
+		[[ "$path" == */* ]] && path=/${path#*/} || path=""
+		case "$part" in
+		"" | .) ;;
+		..)
+			[[ -z "$rest" ]] || return 1
+			cur=${cur%/*}
+			;;
+		*)
+			if [[ -n "$rest" || ! -d "$cur/$part" ]]; then
+				rest="$rest/$part"
+			elif [[ -L "$cur/$part" ]]; then
+				cur=$(cd -P "$cur/$part" && pwd -P) || return 1
+				[[ "$cur" != / ]] || cur=""
+			else
+				cur="$cur/$part"
+			fi
+			;;
+		esac
 	done
-	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
+	cur="$cur$rest"
+	printf '%s\n' "${cur:-/}"
 }
 
 # True when the existing folder <dir> is <top> or inside it, by the file system's identity of the folders (-ef), not
@@ -131,7 +155,8 @@ path_within() { # <a> <b>
 }
 
 # True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path) and
-# compared by identity where they are there (path_within); a relative path is the current folder's.
+# compared by identity where they are there (path_within); a relative path is the current folder's. A path that
+# missing_path cannot place overlaps: the callers then refuse, and nothing is made or reset.
 paths_overlap() { # <a> <b>
 	local a=$1 b=$2
 	[[ "$a" == /* ]] || a="$PWD/$a"
@@ -156,14 +181,14 @@ working_tree_at() { # <path>
 owned_worktree() { # <clone> <path>
 	local want common gitdir back
 	[[ -d "$2" && ! -L "$2" ]] || return 1
-	want=$(cd "$2" && pwd -P) || return 1
+	want=$(cd -P "$2" && pwd -P) || return 1
 	is_worktree_of "$1" "$want" || return 1
 	common=$(git_dir_of "$1" --git-common-dir) || return 1
 	[[ "$(toplevel_of "$want")" == "$want" && "$(git_dir_of "$want" --git-common-dir)" == "$common" ]] || return 1
 	gitdir=$(git_dir_of "$want" --git-dir) || return 1
 	[[ "${gitdir%/*}" == "$common/worktrees" && -f "$gitdir/gitdir" ]] || return 1
 	back=$(cat "$gitdir/gitdir") || return 1
-	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
+	[[ "$(cd -P "$gitdir" && cd -P "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
 # True when <dir> has a .git of any kind: a file, a folder or a symlink, broken or not. A linked worktree whose admin
@@ -173,15 +198,30 @@ has_dotgit() { # <dir>
 	[[ -e "$1/.git" || -L "$1/.git" ]]
 }
 
+# Prints the nearest folder above the physical path <path> (the folder it is in, up to /) that has a .git of any kind
+# (has_dotgit), and fails when none has. Git, run below a checkout whose .git it cannot read (a linked worktree whose
+# clone is gone or not mounted, a broken symlink), does not see that checkout: it stops there, or looks past it. So
+# neither working_tree_at nor clone_problem says that <path> is in it, however deep.
+dotgit_above() { # <path>
+	local d=$1
+	while [[ "$d" == /?* ]]; do
+		d=${d%/*}
+		if has_dotgit "${d:-/}"; then
+			printf '%s\n' "${d:-/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
 # before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
 # repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
 # made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
 # outside <reviews> (a symlink in it to elsewhere). Git finds working trees and repositories, but says nothing of one it
-# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in the folder it is in (the clone's),
-# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Not higher up: a .git there
-# would put the clone in that checkout too, which git finds (clone_problem) when it can read it. Says why, naming the
-# folder, and fails otherwise.
+# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in every folder it is in (dotgit_above),
+# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Says why, naming the folder,
+# and fails otherwise.
 reviews_check() { # <reviews> [<path>]
 	local why="" outer real dir rest
 	if [[ -L "$1" ]]; then
@@ -197,8 +237,8 @@ reviews_check() { # <reviews> [<path>]
 		why="it is in a git repository"
 	elif [[ -d "$1" ]] && has_dotgit "$1"; then
 		why="it has a .git, a checkout's even when git cannot read it"
-	elif has_dotgit "$(dirname "$1")"; then
-		why="the folder it is in, $(dirname "$1"), has a .git, a checkout's even when git cannot read it"
+	elif dir=$(dotgit_above "$1"); then
+		why="a folder it is in, $dir, has a .git, a checkout's even when git cannot read it"
 	fi
 	if [[ -n "$why" ]]; then
 		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
@@ -210,7 +250,10 @@ reviews_check() { # <reviews> [<path>]
 		echo "Error: $2 would be inside the working tree of $outer; nothing was made." >&2
 		return 1
 	fi
-	real=$(missing_path "$2") || return 1
+	if ! real=$(missing_path "$2"); then
+		echo "Error: can't tell where $2 leads; nothing was made." >&2
+		return 1
+	fi
 	if [[ "$real" != "$1" && "$real" != "$1/"* ]]; then
 		echo "Error: $2 leads out of $1 (to $real); nothing was made." >&2
 		return 1
@@ -240,7 +283,7 @@ clone_lock() { # <clone> <pr-key>
 	local reviews
 	CLONE_LOCK=""
 	pr_refs "$2" >/dev/null || return 1
-	reviews="$(cd "$1" && pwd -P).reviews" || return 1
+	reviews="$(cd -P "$1" && pwd -P).reviews" || return 1
 	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
 	# The PR's state folder (GH_PR_REVIEW_STATE=<clone>.reviews/.locks) must not be the lock or hold it, nor be in it:
 	# the lock and the PR's history would share one folder, which no run can take as a lock (lock_claim, lock_remove).
@@ -274,7 +317,7 @@ run_warning() { # <file> <text>
 # this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved reviews default force list dirty msg
+	local clone path="" saved reviews default force list real dirty msg
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -283,7 +326,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	}
 	# The clone's real folder, symlinks resolved: <clone>.reviews goes next to it, never next to a symlink to it (which
 	# may sit in another working tree), and never inside a working tree.
-	clone=$(cd "$1" && pwd -P) || return 1
+	clone=$(cd -P "$1" && pwd -P) || return 1
 	if [[ "$(clone_root "$clone" || true)" != "$clone" ]]; then
 		echo "Error: $clone is not the top folder of a clone." >&2
 		return 1
@@ -295,7 +338,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	# A worktree is reused only in .reviews, whose 0700 keeps it private: one elsewhere (made next to a symlink to the
 	# clone by an earlier version) keeps the modes it was made with, which a checkout does not change.
 	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
-		if [[ "$(cd "$saved" && pwd -P)/" == "$reviews/"* ]]; then
+		if [[ "$(cd -P "$saved" && pwd -P)/" == "$reviews/"* ]]; then
 			path="$saved"
 		else
 			msg='Warning: the saved review worktree %s is outside %s, so it may be readable by others; it was left as'
@@ -307,7 +350,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	elif [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
 		echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
 	fi
-	if [[ -z "$path" ]] && owned_worktree "$clone" "$default" && [[ "$(cd "$default" && pwd -P)/" == "$reviews/"* ]]; then
+	if [[ -z "$path" ]] && owned_worktree "$clone" "$default" && [[ "$(cd -P "$default" && pwd -P)/" == "$reviews/"* ]]; then
 		path="$default"
 	fi
 	# The PR's state folder must not be in the worktree (the reset's clean would delete it), nor hold it.
@@ -333,7 +376,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		reviews_check "$reviews" "$path" || return 1
 		force=()
 		list=$(rgit -C "$clone" worktree list --porcelain) || return 1
-		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then
+		real=$(missing_path "$path") || return 1
+		if grep -qxF "worktree $real" <<<"$list"; then
 			force=(--force)
 		fi
 		# Owner-only, the folders and the checked-out files: <clone>.reviews is a copy outside the clone's own folder.

@@ -502,8 +502,47 @@ git clone -q "$url" "$t/f4p/r"
 dotgit "$t/f4p" file
 got=$( (clone_lock "$t/f4p/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
 check "clone lock: the clone's folder has a .git git cannot read: refused, naming it, no .reviews made" \
-	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: the folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
+	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: a folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
 	"1 refused none"
+# Higher up: the clone at <outer>/vendor/r (or <outer>/x/vendor/r), <outer>/.git a file that points at a missing admin
+# folder (or a broken symlink). Git, run below <outer>, finds no checkout there (clone_problem accepts the clone), yet
+# .reviews would be in <outer>'s. Refused by the clone lock and by review_worktree, naming <outer>; no .reviews is made,
+# and <outer> keeps its files and modes.
+outer_state() { # <dir>: its folders and files, with their modes, the clone left out
+	local f
+	(cd "$1" && find . -path ./vendor/r -prune -o -path ./x/vendor/r -prune -o -print | LC_ALL=C sort) |
+		while IFS= read -r f; do printf '%s %s\n' "$(mode "$1/$f")" "$f"; done
+}
+for case in "file vendor" "symlink x/vendor"; do
+	kind=${case% *} o="$t/f4o-${case% *}" sub=${case#* }
+	git clone -q "$url" "$o/$sub/r"
+	echo mine >"$o/notes"
+	dotgit "$o" "$kind"
+	chmod 755 "$o"
+	outer_before=$(outer_state "$o")
+	check "control: git sees no checkout above $sub/r (.git $kind in its outer folder): the clone is accepted" \
+		"$(toplevel_of "$o/$sub" || echo none) $(clone_problem "$o/$sub/r")" "none "
+	got=$( (clone_lock "$o/$sub/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
+	check "clone lock: a .git git cannot read ($kind) above $sub/r: refused, naming it, no .reviews made" \
+		"$(grep -c "^Error: $o/$sub/r.reviews is not this tool's folder: a folder it is in, $o, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$o/$sub/r.reviews" ]] && echo made || echo none)" \
+		"1 refused none"
+	PR_STATE_DIR="$t/state/f4o-$kind/7"
+	review_worktree "$o/$sub/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+	check "review_worktree: a .git git cannot read ($kind) above $sub/r: refused, naming it, no .reviews made" \
+		"$rc $(grep -c "^Error: $o/$sub/r.reviews is not this tool's folder: a folder it is in, $o, has a .git" "$t/err") $([[ -e "$o/$sub/r.reviews" ]] && echo made || echo none)" \
+		"1 1 none"
+	check "a .git git cannot read ($kind) above $sub/r: the outer folder keeps its files and modes" \
+		"$(outer_state "$o")" "$outer_before"
+done
+# Control: a deep layout with no .git above the clone: the lock is taken and the worktree made.
+git clone -q "$url" "$t/f4deep/a/b/vendor/r"
+got=$( (clone_lock "$t/f4deep/a/b/vendor/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 ||
+	echo refused)
+PR_STATE_DIR="$t/state/f4deep/7"
+review_worktree "$t/f4deep/a/b/vendor/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "control: a deep clone with no .git above it: lock taken, worktree made" \
+	"$got $rc $(git -C "$t/f4deep/a/b/vendor/r.reviews/h/o/r/x/7" rev-parse HEAD 2>&1)" \
+	"taken $t/f4deep/a/b/vendor/r.reviews/.locks/h/o/r/7 0 $head1"
 # Control: names close to .git (.github, .gitignore) in a plain .reviews folder are not a .git.
 mkdir -p "$t/f4/r.reviews/.github"
 touch "$t/f4/r.reviews/.gitignore"
@@ -613,6 +652,64 @@ else
 	rm -rf "$t/repos/r.reviews/h/o/r/FEAT-X" "$t/repos/r.reviews/.LOCKS" "$alias_st" "$t/repos/r.reviews/h/o/r/st"
 fi
 rm -f "$wt/untracked"
+# The same through a symlink followed by "..": current/../state is the state folder in the folder current leads to,
+# not the one beside current. With both there, a logical cd (which takes ".." by name) finds the wrong one. Here
+# current leads into the worktree (then the lock): refused, the saved round still at its path, and no reset.
+mkdir -p "$t/f22/state/h/o/r/7" "$wt/sub"
+ln -s "$wt/sub" "$t/f22/current"
+dotdot_state="$t/f22/current/../state/h/o/r/7"
+state_folder "$wt/state/h/o/r/7"
+check "control: current/../state is the state folder in the worktree" \
+	"$([[ "$dotdot_state" -ef "$wt/state/h/o/r/7" && ! "$dotdot_state" -ef "$t/f22/state/h/o/r/7" ]] && echo inner)" inner
+check "paths_overlap: a symlink then ..: the worktree and the state folder in it overlap" \
+	"$(paths_overlap "$wt" "$dotdot_state" && echo overlap)" overlap
+PR_STATE_DIR=$dotdot_state
+pr_json_set worktree "$wt"
+state_before=$(state_files "$wt/state/h/o/r/7")
+echo junk >"$wt/untracked"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "state folder inside the review worktree through a symlink then ..: refused, naming both, no reset" \
+	"$rc $(grep -c "^Error: the review worktree, $wt, and the PR's state folder, $dotdot_state, overlap" "$t/err") $(cat "$wt/untracked" 2>&1)" \
+	"1 1 junk"
+check "state folder inside the review worktree through a symlink then ..: the saved round still at its path" \
+	"$(state_files "$wt/state/h/o/r/7" 2>&1)" "$state_before"
+rm -rf "$wt/state" "$wt/untracked"
+mkdir -p "$locks/h/o/r/7/sub"
+rm "$t/f22/current"
+ln -s "$locks/h/o/r/7/sub" "$t/f22/current"
+state_folder "$locks/h/o/r/7/state/h/o/r/7"
+state_before=$(state_files "$locks/h/o/r/7/state/h/o/r/7")
+got=$(clone_lock_with_state "$dotdot_state" h/o/r/7)
+check "state folder inside the clone lock through a symlink then ..: refused, naming both, the saved round kept" \
+	"$(grep -c "^Error: the clone's lock for the PR, $locks/h/o/r/7, and the PR's state folder, $dotdot_state, overlap" <<<"$got") $(tail -1 <<<"$got") $(state_files "$locks/h/o/r/7/state/h/o/r/7" 2>&1)" \
+	"1 refused $state_before"
+rm -rf "${locks:?}/h"
+# A ".." after a folder that is not there: mkdir -p would make it, then come back; the path is not its name.
+mkdir -p "$t/f22/none"
+check "paths_overlap: a missing folder then ..: not compared by its name" \
+	"$(paths_overlap "$t/f22/none/m/../x" "$t/f22/none/x" && echo overlap)" overlap
+# A symlink to a folder that cannot be entered: missing_path cannot say where a path through it leads, and fails.
+if [[ $(id -u) == 0 ]]; then
+	echo "skip missing_path through a symlink to a folder that cannot be entered: running as root"
+else
+	mkdir "$t/f22/shut"
+	ln -s "$t/f22/shut" "$t/f22/to-shut"
+	chmod 000 "$t/f22/shut"
+	check "missing_path: through a symlink to a folder that cannot be entered: fails" \
+		"$(missing_path "$t/f22/to-shut/x" 2>/dev/null || echo failed)" failed
+	check "paths_overlap: through a symlink to a folder that cannot be entered: taken as an overlap" \
+		"$(paths_overlap "$t/f22/to-shut/x" "$t/f22/other" 2>/dev/null && echo overlap)" overlap
+	chmod 700 "$t/f22/shut"
+fi
+# Control: a ".." with no symlink before it leads where its name says, out of the worktree: the worktree is reused.
+rm "$t/f22/current"
+PR_STATE_DIR="$wt/../st-ctl/h/o/r/7"
+state_folder "$t/repos/r.reviews/h/o/r/feat-x/st-ctl/h/o/r/7"
+pr_json_set worktree "$wt"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "control: a .. out of the worktree with no symlink: not an overlap, the worktree reused, the round kept" \
+	"$rc $WORKTREE_DIR $(cat "$PR_STATE_DIR/round-1/review.md" 2>&1)" "0 $wt round"
+rm -rf "$t/repos/r.reviews/h/o/r/feat-x/st-ctl"
 # Controls: paths that are not there yet are compared by their names, below the same folder.
 check "paths_overlap: control: two missing paths, one inside the other" "$(paths_overlap "$t/none/a" "$t/none/a/b" && echo overlap)" overlap
 check "paths_overlap: control: two missing paths side by side" "$(paths_overlap "$t/none/a" "$t/none/ab" || echo apart)" apart

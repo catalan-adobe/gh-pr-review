@@ -156,7 +156,8 @@ to a symlink to the clone, readable by others) is left as it is, with a warning 
 A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
 one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it. A `.git`
 of any kind, even one git cannot read (a linked worktree whose clone is gone or not mounted, a broken symlink), counts
-as a checkout: in `.reviews`, in the folder it is in, and in the folders on the way to a lock or worktree in it.
+as a checkout: in `.reviews`, in every folder above it (up to `/`: a clone anywhere under a `~` with a `.git` is
+refused, `--fresh` still works), and in the folders on the way to a lock or worktree in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
 (with the same rules as `lock/`: a release or takeover never deletes anything but its `pid` file and the emptied
 folder), so two runs with different state folders never use the PR's refs and review worktree in one clone at the same
@@ -164,7 +165,8 @@ time. A state folder that is the clone's lock or review worktree, holds it or is
 (`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: the lock would be in the PR's
 folder, and cleaning the worktree would delete the PR's history. Existing folders are compared as folders, not by
 their paths, so another spelling of one (`…/H/1` for `…/h/1` on a case-insensitive file system, macOS's default) is the
-same folder. A cache clone is made by one run at a time (others wait for it), in a folder beside its place
+same folder, and a path is followed as the file system follows it (`<symlink>/..` is the folder above the one the
+symlink leads to). A cache clone is made by one run at a time (others wait for it), in a folder beside its place
 (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a usable bare clone of the repo
 is reported and left as it is.
 
