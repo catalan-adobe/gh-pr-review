@@ -143,11 +143,17 @@ incremental. A clone that serves a repo and its fork keeps their PRs apart. It c
 its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a throwaway clone
 instead. The run prints the clone it picked. The `.reviews` folder and the cache folder are yours only (`0700`), and
 so are the folders and files the run makes in them: a clone kept in a private folder gets no readable copy next to it.
+A worktree is reused only inside that private `.reviews` folder: a saved one elsewhere (an earlier version made it next
+to a symlink to the clone, readable by others) is left as it is, with a warning that says how to remove it.
+A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
+one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
 (with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
-in one clone at the same time. A cache clone is made by one run at a time (others wait for it), in a folder beside
-its place (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a usable bare clone of
-the repo is reported and left as it is.
+in one clone at the same time. A state folder that is the clone's lock or review worktree, holds it or is inside it
+(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: releasing the lock, or
+cleaning the worktree, would delete the PR's history. A cache clone is made by one run at a time (others wait for it),
+in a folder beside its place (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a
+usable bare clone of the repo is reported and left as it is.
 
 A run folder holds:
 

@@ -1543,7 +1543,7 @@ real_git_env() { # the fixture repos and the run use this stub's git config only
 	# of mine, from files or the environment
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 		GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR GIT_CONFIG_COUNT \
-		"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+		"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}" GIT_NO_REPLACE_OBJECTS
 	export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
 		GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
 	export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
@@ -1769,8 +1769,10 @@ blob=$(echo replaced | git -C "$clone" hash-object -w --stdin)
 fake=$(printf '100644 blob %s\ta.js\n100644 blob %s\tz.js\n' "$blob" "$blob" | git -C "$clone" mktree)
 fake=$(git -C "$clone" commit-tree "$fake" -p "$LH2^" -m fake)
 git -C "$clone" replace "$LH2" "$fake"
+plain_a=$(git -C "$clone" show "$LH2:a.js")
 printf 'git diff --name-only HEAD^ HEAD >"%s/pi.diff"\ncat a.js >"%s/pi.file"\n' "$stub" "$stub" >"$stub/pi.script"
 run_sandboxed
+expect "local sandbox: a replaced PR head: control: plain git sees the replacement" '[[ $plain_a == replaced ]]'
 expect "local sandbox: a replaced PR head: the review worktree has the real commit's files" \
 	'[[ $rc == 0 && $(cat "$wt/a.js") == "$real_a" && ! -e "$wt/z.js" ]]'
 expect "local sandbox: a replaced PR head: pi's git shows the real commit" \
@@ -1787,6 +1789,81 @@ run_local --clone "$other/dep" --no-post
 expect "local clone: --clone through a symlink in another checkout: the worktree next to the real clone, nothing in that checkout" \
 	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(git -C "$other" status --porcelain --untracked-files=all) == "$other_status" ]]'
 rm "$other/dep"
+
+# GH_PR_REVIEW_STATE=<clone>.reviews/.locks: the PR's state folder is the clone's lock folder for the PR. The run is
+# refused before it takes that lock, which it would release by deleting the folder; the folder keeps its rounds, pr.json
+# and run folder.
+lstate="$stub/home/repos/r.reviews/.locks/github.com/o/r/1"
+mkdir -p "$lstate/round-1"
+echo kept >"$lstate/round-1/review.md"
+echo '{"head_branch":"h"}' >"$lstate/pr.json"
+GH_PR_REVIEW_STATE="$stub/home/repos/r.reviews/.locks" run_local --no-post
+expect "state folder = the clone lock: refused before the fetch, no model call; its rounds, pr.json and run folder kept" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$lstate/round-1/review.md") == kept && -f "$lstate/pr.json" ]] &&
+		ls -d "$lstate"/run-* >/dev/null && grep -q "and the PR.s state folder, .*, overlap" "$stub/out.log" &&
+		! grep -q "Fetching" "$stub/out.log"'
+rm -rf "$stub/home/repos/r.reviews/.locks/github.com"
+
+# ── a filesystem layout an earlier version left ──
+# The PR's saved worktree is outside .reviews (an earlier version made it next to a symlink to my clone, under the
+# umask: folders 0755, files 0644), and .reviews is 0755. The run leaves that worktree as it is, contents and modes,
+# warns about it, and reviews in a worktree under .reviews, made 0700.
+rm -rf "$stub/home/.local/state"
+echo '[]' >"$stub/rest-reviews.json"
+echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
+mkdir -p "$stub/old"
+ln -s "$clone" "$stub/old/r"
+old_wt="$(cd "$stub" && pwd -P)/old/r.reviews/github.com/o/r/h/1"
+(umask 022 && mkdir -p "$(dirname "$old_wt")" &&
+	git -C "$clone" -c core.hooksPath=/dev/null worktree add -q --detach "$old_wt" "$LH1" && echo mine >"$old_wt/notes")
+chmod 755 "$stub/home/repos/r.reviews"
+mkdir -p "$(prdir)"
+jq -n --arg w "$old_wt" '{worktree: $w, head_branch: "h"}' >"$(prdir)/pr.json"
+old_state() { # the old worktree: HEAD, status, contents and modes
+	git -C "$old_wt" rev-parse HEAD
+	git -C "$old_wt" status --porcelain --untracked-files=all
+	cat "$old_wt/a.js" "$old_wt/notes"
+	mode "$stub/old/r.reviews"
+	mode "$old_wt"
+	mode "$old_wt/a.js"
+	mode "$old_wt/notes"
+}
+old_before=$(old_state)
+run_local --no-post
+expect "an earlier layout: pi works in the worktree under .reviews, not in the saved one outside it" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(jq -r .worktree "$(prdir)/pr.json") == "$wt" ]]'
+expect "an earlier layout: the saved worktree outside .reviews keeps its contents and modes, with a warning (also kept)" \
+	'[[ $(old_state) == "$old_before" ]] && grep -qF "saved review worktree $old_wt is outside" "$stub/out.log" &&
+		grep -qF "saved review worktree $old_wt is outside" "$(prdir)"/preview-*/warnings.txt'
+expect "an earlier layout: the folder pi works in is under .reviews, made 0700" \
+	'[[ $(mode "$stub/home/repos/r.reviews") == drwx------ && $(cat "$stub/pi.pwd") == "$(cd "$stub/home/repos/r.reviews" && pwd -P)/"* ]]'
+git -C "$clone" worktree remove --force "$old_wt"
+rm -rf "$stub/old"
+
+# <clone>.reviews another checkout of mine (0755): the run is refused before it makes or changes anything in it, and
+# before the fetch.
+mv "$stub/home/repos/r.reviews" "$stub/home/repos/r.reviews.away"
+mine_co="$stub/home/repos/r.reviews"
+git init -q -b main "$mine_co"
+echo mine >"$mine_co/file"
+git -C "$mine_co" add file
+git -C "$mine_co" commit -q -m mine
+echo draft >"$mine_co/draft"
+chmod 755 "$mine_co"
+co_state() { # that checkout: mode, files, status and contents
+	mode "$mine_co"
+	(cd "$mine_co" && find . -path ./.git -prune -o -print | LC_ALL=C sort)
+	git -C "$mine_co" status --porcelain --untracked-files=all
+	cat "$mine_co/file" "$mine_co/draft"
+}
+co_before=$(co_state)
+run_local --no-post
+expect "a .reviews that is another checkout: refused before the fetch, naming it, no model call" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep "is not this tool.s folder" "$stub/out.log" | grep -qF "$(cd "$mine_co" && pwd -P)" &&
+		! grep -q "Fetching" "$stub/out.log"'
+expect "a .reviews that is another checkout: its mode, files and status unchanged" '[[ $(co_state) == "$co_before" ]]'
+rm -rf "$mine_co"
+mv "$stub/home/repos/r.reviews.away" "$stub/home/repos/r.reviews"
 
 # ── two state folders, one clone ──
 # Runs with different state folders (GH_PR_REVIEW_STATE=./state from two folders) take different PR locks, but the

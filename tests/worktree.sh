@@ -11,10 +11,11 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 t=$(cd "$t" && pwd -P)
 # Before any git command: none of the caller's repository, index or object-store routing (a hook or a task may export
-# them), and git settings from this test only, as tests/flow.sh's real_git_env does.
+# them), and git settings from this test only, as tests/flow.sh's real_git_env does. GIT_NO_REPLACE_OBJECTS too: the
+# run exports it (git_env_clear), and the replacement cases' control, plain git, must see replacements.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 	GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR GIT_CONFIG_COUNT \
-	"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+	"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}" GIT_NO_REPLACE_OBJECTS
 export HOME="$t/home" XDG_STATE_HOME="$t/state" XDG_CONFIG_HOME="$t/config" GIT_CONFIG_GLOBAL="$t/home/.gitconfig"
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
@@ -373,6 +374,164 @@ check "clone lock: another PR of the clone is not" "$(bash -c 'for lib in clones
 	clone_lock "$2" h/o/r/8 && lock_release "$CLONE_LOCK" && [[ ! -e "$CLONE_LOCK" ]] && echo ok' _ "$root" "$clone" 2>&1)" ok
 check "clone lock: nothing in the clone or its .git" "$(find "$clone" -name '.locks' | wc -l | tr -d ' ')" 0
 rm "$t/clone-link"
+
+# ── a .reviews folder that is not the tool's: the clone lock refuses it before it makes or changes anything ──
+# <clone>.reviews another checkout, or a symlink to one: the lock would make .locks/ in that checkout and make its top
+# folder 0700. Refused, naming it; the checkout's files, mode and status stay as they were.
+git clone -q "$url" "$t/f4/r"
+other_checkout() { # <dir>: a checkout of mine, 0755, with a committed file
+	git init -q -b main "$1"
+	echo mine >"$1/file"
+	git -C "$1" add file
+	git -C "$1" commit -q -m mine
+	chmod 755 "$1"
+}
+checkout_state() { # <dir>: a checkout's mode, files and status
+	mode "$1"
+	(cd "$1" && find . -path ./.git -prune -o -print | LC_ALL=C sort)
+	git -C "$1" status --porcelain --untracked-files=all
+	cat "$1/file"
+}
+take_f4() { # the clone lock of $t/f4/r for h/o/r/7, released at once: "taken <lock>", or its error and "refused"
+	(clone_lock "$t/f4/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused
+}
+other_checkout "$t/f4/r.reviews"
+other_before=$(checkout_state "$t/f4/r.reviews")
+got=$(take_f4)
+check "clone lock: a .reviews folder that is another checkout: refused, naming it" \
+	"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+check "clone lock: a .reviews folder that is another checkout: its mode, files and status unchanged, no .locks" \
+	"$(checkout_state "$t/f4/r.reviews")" "$other_before"
+rm -rf "$t/f4/r.reviews"
+other_checkout "$t/f4/other"
+ln -s "$t/f4/other" "$t/f4/r.reviews"
+other_before=$(checkout_state "$t/f4/other")
+got=$(take_f4)
+check "clone lock: a .reviews symlink to another checkout: refused, naming it" \
+	"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+check "clone lock: a .reviews symlink to another checkout: its mode, files and status unchanged, no .locks" \
+	"$(checkout_state "$t/f4/other")" "$other_before"
+# A .locks folder in .reviews that leads elsewhere: nothing made there.
+rm "$t/f4/r.reviews"
+mkdir -p "$t/f4/r.reviews" "$t/f4/away"
+ln -s "$t/f4/away" "$t/f4/r.reviews/.locks"
+got=$(take_f4)
+check "clone lock: a .locks symlink out of .reviews: refused, nothing made where it leads" \
+	"$(grep -c "leads out of $t/f4/r.reviews" <<<"$got") $(tail -1 <<<"$got") $(ls -A "$t/f4/away")" "1 refused "
+# A plain .reviews folder made before the folders were private: used, and made 0700.
+rm -rf "$t/f4/r.reviews"
+mkdir "$t/f4/r.reviews"
+chmod 755 "$t/f4/r.reviews"
+check "clone lock: a plain .reviews folder at 0755: taken, and the folder made 0700" \
+	"$(take_f4) $(mode "$t/f4/r.reviews")" "taken $t/f4/r.reviews/.locks/h/o/r/7 drwx------"
+# review_worktree, reusing a saved worktree, checks the folder too before it makes it 0700: here a symlink to a folder
+# elsewhere, holding a worktree of the clone.
+rm -rf "$t/f4/r.reviews"
+mkdir "$t/f4/away/reviews"
+chmod 755 "$t/f4/away/reviews"
+ln -s "$t/f4/away/reviews" "$t/f4/r.reviews"
+git -C "$t/f4/r" worktree add -q --detach "$t/f4/r.reviews/h/o/r/x/7" "$head1"
+PR_STATE_DIR="$t/state/f4/7"
+pr_json_set worktree "$t/f4/r.reviews/h/o/r/x/7"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .reviews symlink: refused, naming it; the folder it leads to keeps its mode" \
+	"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(mode "$t/f4/away/reviews")" \
+	"1 1 drwxr-xr-x"
+
+# ── the PR's state folder and the clone's lock or review worktree in one place ──
+# GH_PR_REVIEW_STATE=<clone>.reviews/.locks makes the PR's state folder the clone's lock folder for the PR: taking the
+# lock would claim the state folder, and releasing it would delete the PR's history. A state folder inside the lock is
+# deleted with it too. Refused, naming both; the state folder keeps its runs, pr.json and lock.
+locks="$t/repos/r.reviews/.locks"
+state_folder() { # <dir>: a PR's state folder, with a round, pr.json and its held lock
+	mkdir -p "$1/round-1" "$1/lock"
+	echo '{"worktree":"x"}' >"$1/pr.json"
+	echo 1 >"$1/lock/pid"
+	echo round >"$1/round-1/review.md"
+}
+state_files() { # <dir>
+	(cd "$1" && find . | LC_ALL=C sort && cat pr.json lock/pid round-1/review.md)
+}
+clone_lock_with_state() { # <state> <pr-key>: the clone lock of my clone, then released, with <state> the PR's folder
+	(PR_STATE_DIR=$1 && clone_lock "$clone" "$2" && echo taken && lock_release "$CLONE_LOCK") 2>&1 || echo refused
+}
+state_folder "$locks/h/o/r/7"
+state_before=$(state_files "$locks/h/o/r/7")
+got=$(clone_lock_with_state "$locks/h/o/r/7" h/o/r/7)
+check "state folder = the clone lock: refused, naming both" \
+	"$(grep -c "^Error: the clone's lock for the PR, $locks/h/o/r/7, and the PR's state folder, $locks/h/o/r/7, overlap" <<<"$got") $(tail -1 <<<"$got")" \
+	"1 refused"
+check "state folder = the clone lock: its runs, pr.json and lock kept" "$(state_files "$locks/h/o/r/7" 2>&1)" "$state_before"
+state_folder "$locks/h/o/r/8/state"
+state_before=$(state_files "$locks/h/o/r/8/state")
+got=$(clone_lock_with_state "$locks/h/o/r/8/state" h/o/r/8)
+check "state folder inside the clone lock: refused, its runs, pr.json and lock kept" \
+	"$(tail -1 <<<"$got") $(state_files "$locks/h/o/r/8/state" 2>&1)" "refused $state_before"
+got=$(clone_lock_with_state "$locks/h/o" h/o/r/9)
+check "clone lock inside the state folder: refused, nothing made" \
+	"$(tail -1 <<<"$got") $([[ -e "$locks/h/o/r/9" ]] && echo made || echo none)" "refused none"
+rm -rf "${locks:?}/h"
+# The review worktree: reset and cleaned, it would delete a state folder inside it; one inside the state folder would be
+# in the PR's history. Refused, naming both.
+PR_STATE_DIR="$wt/.state/h/o/r/7"
+state_folder "$PR_STATE_DIR"
+pr_json_set worktree "$wt"
+state_before=$(state_files "$PR_STATE_DIR")
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "state folder inside the review worktree: refused, naming both" \
+	"$rc $(grep -c "^Error: the review worktree, $wt, and the PR's state folder, $PR_STATE_DIR, overlap" "$t/err")" "1 1"
+check "state folder inside the review worktree: its runs, pr.json and lock kept" \
+	"$(state_files "$PR_STATE_DIR" 2>&1)" "$state_before"
+rm -rf "$wt/.state"
+PR_STATE_DIR="$t/repos/r.reviews/h/o/r/st"
+review_worktree "$clone" h/o/r/7 st "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "review worktree inside the state folder: refused, nothing made" \
+	"$rc $(grep -c "^Error: the review worktree, $PR_STATE_DIR/7, and the PR's state folder" "$t/err") $([[ -e "$PR_STATE_DIR/7" ]] && echo made || echo none)" \
+	"1 1 none"
+rm -rf "$PR_STATE_DIR"
+
+# ── a saved worktree outside the clone's .reviews folder: left as it is, never reused ──
+# An earlier version made the worktree next to a symlink to the clone, under the umask: its folders 0755, its files
+# 0644. A checkout does not change the mode of files it leaves as they are, so reusing it would keep the review readable
+# by others. It is left as it is, with a warning (in the run's file too), and the review gets a worktree in .reviews.
+ln -s "$clone" "$t/link-old"
+old_wt="$t/link-old.reviews/h/o/r/old/17"
+(umask 022 && mkdir -p "$(dirname "$old_wt")" &&
+	git -C "$clone" -c core.hooksPath=/dev/null worktree add -q --detach "$old_wt" "$head1")
+echo mine >"$old_wt/untracked"
+old_state() { # the old worktree: its HEAD, files, contents and modes
+	git -C "$old_wt" rev-parse HEAD
+	git -C "$old_wt" status --porcelain --untracked-files=all
+	cat "$old_wt/f" "$old_wt/untracked"
+	mode "$t/link-old.reviews"
+	mode "$old_wt"
+	mode "$old_wt/f"
+}
+old_before=$(old_state)
+PR_STATE_DIR="$t/state/h/o/r/17"
+pr_json_set worktree "$old_wt"
+rm -f "$t/run/warnings-17.txt"
+review_worktree "$clone" h/o/r/17 old "$head2" "$t/run/warnings-17.txt" 2>"$t/err" && rc=0 || rc=$?
+check "a saved worktree outside .reviews: a new one in .reviews, saved in pr.json" \
+	"$rc $WORKTREE_DIR $(pr_json_get worktree) $(git -C "$t/repos/r.reviews/h/o/r/old/17" rev-parse HEAD 2>&1)" \
+	"0 $t/repos/r.reviews/h/o/r/old/17 $t/repos/r.reviews/h/o/r/old/17 $head2"
+check "a saved worktree outside .reviews: a warning that names it, here and in the run's file" \
+	"$(grep -c "^Warning: the saved review worktree $old_wt is outside $t/repos/r.reviews" "$t/err" \
+		"$t/run/warnings-17.txt" 2>&1 | sed 's/.*://' | paste -sd, -)" 1,1
+check "a saved worktree outside .reviews: left as it is, contents and modes" "$(old_state)" "$old_before"
+private_ancestor() { # <dir>: "private" when <dir> or a folder above it, below $t (itself 0700), is 0700
+	local d=$1
+	while [[ "$d" == "$t/"* ]]; do
+		[[ "$(mode "$d")" != drwx------ ]] || {
+			echo private
+			return
+		}
+		d=${d%/*}
+	done
+	echo none
+}
+check "a saved worktree outside .reviews: the review's folder has a 0700 ancestor" "$(private_ancestor "$WORKTREE_DIR")" \
+	private
 
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"

@@ -99,6 +99,16 @@ missing_path() { # <path>
 	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
 }
 
+# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path); a
+# relative path is the current folder's.
+paths_overlap() { # <a> <b>
+	local a=$1 b=$2
+	[[ "$a" == /* ]] || a="$PWD/$a"
+	[[ "$b" == /* ]] || b="$PWD/$b"
+	a=$(missing_path "$a") && b=$(missing_path "$b") || return 0
+	[[ "$a" == "$b" || "$a" == "$b/"* || "$b" == "$a/"* ]]
+}
+
 # Prints the top folder of the working tree that <path>'s nearest existing folder is in, symlinks resolved; fails
 # when it is in none (or <path> leads nowhere: mkdir says why).
 working_tree_at() { # <path>
@@ -125,31 +135,88 @@ owned_worktree() { # <clone> <path>
 	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
+# Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
+# before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
+# repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
+# made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
+# outside <reviews> (a symlink in it to elsewhere). Says why, naming the folder, and fails otherwise.
+reviews_check() { # <reviews> [<path>]
+	local why="" outer real
+	if [[ -L "$1" ]]; then
+		why="it is a symlink"
+	elif [[ -e "$1" && ! -d "$1" ]]; then
+		why="it is not a folder"
+	elif [[ -d "$1" && ! -O "$1" ]]; then
+		why="it is not yours"
+	elif outer=$(working_tree_at "$1"); then
+		why="it is in the working tree of $outer"
+		[[ "$outer" != "$1" ]] || why="it is a checkout"
+	elif [[ -d "$1" ]] && git_dir_of "$1" --git-dir >/dev/null; then
+		why="it is in a git repository"
+	fi
+	if [[ -n "$why" ]]; then
+		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
+		echo "    Move it away (the review worktrees and locks go there), or pass --fresh." >&2
+		return 1
+	fi
+	[[ -n "${2:-}" ]] || return 0
+	if outer=$(working_tree_at "$2"); then
+		echo "Error: $2 would be inside the working tree of $outer; nothing was made." >&2
+		return 1
+	fi
+	real=$(missing_path "$2") || return 1
+	if [[ "$real" != "$1" && "$real" != "$1/"* ]]; then
+		echo "Error: $2 leads out of $1 (to $real); nothing was made." >&2
+		return 1
+	fi
+}
+
 # Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
 # caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
 # folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
 # fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
-# the clone's or its .git.
+# the clone's or its .git. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check),
+# or when the lock and the PR's state folder (PR_STATE_DIR, when set) overlap.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 clone_lock() { # <clone> <pr-key>
 	local reviews
 	CLONE_LOCK=""
 	pr_refs "$2" >/dev/null || return 1
 	reviews="$(cd "$1" && pwd -P).reviews" || return 1
+	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
+	# The PR's state folder (GH_PR_REVIEW_STATE=<clone>.reviews/.locks) must not be the lock or hold it, nor be in it:
+	# the lock would claim it, and its release would delete the PR's history.
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
+		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
+			"overlap; nothing was made." >&2
+		echo "    Use a state folder (GH_PR_REVIEW_STATE) outside $reviews." >&2
+		return 1
+	fi
 	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
 	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
 	CLONE_LOCK="$reviews/.locks/$2"
 }
 
+# Prints the warning <text> on stderr, and adds it to <file> when given (the run folder's warnings.txt), so the run
+# keeps a record of it.
+run_warning() { # <file> <text>
+	echo "$2" >&2
+	if [[ -n "$1" ]] && ! echo "$2" >>"$1"; then
+		echo "Warning: could not write $1" >&2
+	fi
+}
+
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
-# (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
-# warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
-# when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
-# deleted. <clone>.reviews is made 0700, and the folders and files the run makes in it are this user's only
-# (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# (owned_worktree) in <clone>.reviews, else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A saved worktree
+# elsewhere is left as it is, with a warning. A reused worktree is reset, with a warning when it was dirty (an error,
+# and no reset, when git can't tell). The warnings also go to <warnings-file> when given (the run folder's
+# warnings.txt), so the run keeps a record of them. A folder in the way is never deleted. Nothing is made or changed
+# when <clone>.reviews is not the tool's folder (reviews_check), or when the worktree and the PR's state folder
+# (PR_STATE_DIR, when set) overlap. <clone>.reviews is made 0700, and the folders and files the run makes in it are
+# this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved reviews default force list outer dirty
+	local clone path="" saved reviews default force list dirty msg
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -164,15 +231,33 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		return 1
 	fi
 	reviews="$(dirname "$clone")/$(basename "$clone").reviews"
+	reviews_check "$reviews" || return 1
 	default="$reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
+	# A worktree is reused only in .reviews, whose 0700 keeps it private: one elsewhere (made next to a symlink to the
+	# clone by an earlier version) keeps the modes it was made with, which a checkout does not change.
 	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
-		path="$saved"
-	else
-		if [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
-			echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
+		if [[ "$(cd "$saved" && pwd -P)/" == "$reviews/"* ]]; then
+			path="$saved"
+		else
+			msg='Warning: the saved review worktree %s is outside %s, so it may be readable by others; it was left as'
+			msg+=' is, and not used. Remove it once you no longer need it: git -C %q worktree remove %q'
+			# shellcheck disable=SC2059 # the format is msg
+			printf -v msg "$msg" "$saved" "$reviews" "$clone" "$saved"
+			run_warning "${5:-}" "$msg"
 		fi
-		owned_worktree "$clone" "$default" && path="$default"
+	elif [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
+		echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
+	fi
+	if [[ -z "$path" ]] && owned_worktree "$clone" "$default" && [[ "$(cd "$default" && pwd -P)/" == "$reviews/"* ]]; then
+		path="$default"
+	fi
+	# The PR's state folder must not be in the worktree (the reset's clean would delete it), nor hold it.
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "${path:-$default}" "$PR_STATE_DIR"; then
+		echo "Error: the review worktree, ${path:-$default}, and the PR's state folder, $PR_STATE_DIR, overlap;" \
+			"nothing was made or reset." >&2
+		echo "    Use a state folder (GH_PR_REVIEW_STATE) outside it." >&2
+		return 1
 	fi
 
 	if [[ -z "$path" ]]; then
@@ -185,11 +270,9 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# The folder is gone. When the clone still lists a worktree at this very path (deleted outside git), --force
 		# replaces that one entry (not a locked one). No `git worktree prune`: the clone's other worktrees, missing
 		# or not (on a volume that is not mounted), keep their registrations.
-		# A folder on the way (a symlink in .reviews, a repository made there) may lead into a working tree.
-		if outer=$(working_tree_at "$path"); then
-			echo "Error: $path would be inside the working tree of $outer; nothing was made." >&2
-			return 1
-		fi
+		# A folder on the way (a symlink in .reviews, a repository made there) may lead into a working tree, or out of
+		# .reviews.
+		reviews_check "$reviews" "$path" || return 1
 		force=()
 		list=$(rgit -C "$clone" worktree list --porcelain) || return 1
 		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then
@@ -208,12 +291,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 			echo "Error: could not read the status of the review worktree; it was left as is: $path" >&2
 			return 1
 		fi
-		if [[ -n "$dirty" ]]; then
-			echo "Warning: the review worktree was dirty; resetting it: $path" >&2
-			if [[ -n "${5:-}" ]] && ! echo "Warning: the review worktree was dirty; resetting it: $path" >>"$5"; then
-				echo "Warning: could not write $5" >&2
-			fi
-		fi
+		[[ -z "$dirty" ]] || run_warning "${5:-}" "Warning: the review worktree was dirty; resetting it: $path"
 		# The tool's folder is made owner-only again (it may predate that rule, or have been changed).
 		[[ ! -d "$reviews" ]] || chmod 700 "$reviews" || return 1
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
