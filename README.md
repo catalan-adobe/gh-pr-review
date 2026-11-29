@@ -124,9 +124,12 @@ only (0700), whatever the umask:
   `mkdir` is not exclusive, as with uutils coreutils on Ubuntu 26.04). An empty `lock/` without one is no one's, and
   is taken; one without a `pid` file that holds other files is not a lock: the run is refused, and it is left as it
   is, never removed. A lock whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`, with its
-  own `pid`, held for that moment only). A lock or `lock.takeover/` whose holder can't be established (a `pid` file
-  that stays empty, or a takeover whose run is gone) is never removed automatically: the run is refused, with the
-  `rm -rf` command that removes it once you know no review of the PR is running
+  own `pid`, held for that moment only). Removing a lock (a release, a takeover) deletes its `pid` file, then the
+  folder only if it is then empty: nothing else in a lock folder is ever deleted. A release that finds other files
+  there leaves them, with a warning; a lock of a run that is gone that holds other files is not taken over: the run is
+  refused, naming it, and the other files are left. A lock or `lock.takeover/` whose holder can't be established (a
+  `pid` file that stays empty, or a takeover whose run is gone) is never removed automatically: the run is refused,
+  with the `rm -rf` command that removes it once you know no review of the PR is running
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
 
 The review runs in a worktree of a local clone of the repository, at
@@ -148,12 +151,13 @@ to a symlink to the clone, readable by others) is left as it is, with a warning 
 A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
 one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
-(with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
-in one clone at the same time. A state folder that is the clone's lock or review worktree, holds it or is inside it
-(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: releasing the lock, or
-cleaning the worktree, would delete the PR's history. A cache clone is made by one run at a time (others wait for it),
-in a folder beside its place (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a
-usable bare clone of the repo is reported and left as it is.
+(with the same rules as `lock/`: a release or takeover never deletes anything but its `pid` file and the emptied
+folder), so two runs with different state folders never use the PR's refs and review worktree in one clone at the same
+time. A state folder that is the clone's lock or review worktree, holds it or is inside it
+(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: the lock would be in the PR's
+folder, and cleaning the worktree would delete the PR's history. A cache clone is made by one run at a time (others
+wait for it), in a folder beside its place (`<repo>~clone.<random>`), and renamed into place once complete; one there
+that is not a usable bare clone of the repo is reported and left as it is.
 
 A run folder holds:
 

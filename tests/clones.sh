@@ -288,14 +288,23 @@ half "$t/cache5" "not bare"
 git clone -q --bare https://h/o/r.git "$t/cache6/gh-pr-review/clones/h/o/r"
 git -C "$t/cache6/gh-pr-review/clones/h/o/r" config remote.origin.url https://h/x/y.git
 half "$t/cache6" "of another repo"
-# A temporary clone in the lock of a run that was killed while cloning (as an earlier version made it): the lock is
-# taken over, the leftover removed with it, and the cache clone made.
+# A temporary clone in the lock of a run that was killed while cloning (as an earlier version made it): a lock holds
+# its pid file alone, so this folder is not taken over. The run is refused, with an error that names it; the dead
+# run's pid file is removed, and the temporary clone left as it is. Once it is removed by hand, the cache clone is made.
 dead=$(bash -c 'echo $$')
-mkdir -p "$t/cache7/gh-pr-review/locks/h/o/r/clone"
-echo "$dead" >"$t/cache7/gh-pr-review/locks/h/o/r/pid"
-check "a killed run's lock and temporary clone: taken over, the cache clone made" "$(XDG_CACHE_HOME="$t/cache7" pick h o r)" \
-	"cache $t/cache7/gh-pr-review/clones/h/o/r"
-check "a killed run's lock and temporary clone: nothing left of them" "$([[ -e "$t/cache7/gh-pr-review/locks/h/o/r" ]] && echo there || echo gone)" gone
+lock7="$t/cache7/gh-pr-review/locks/h/o/r"
+mkdir -p "$lock7/clone"
+echo partial >"$lock7/clone/HEAD"
+echo "$dead" >"$lock7/pid"
+check "a killed run's lock and temporary clone: not taken over, refused" \
+	"$(XDG_CACHE_HOME="$t/cache7" pick h o r)" error
+check "a killed run's lock and temporary clone: the error names it" "$(grep -cF \
+	"the other files were left as they are: $lock7" "$t/notes")" 1
+check "a killed run's lock and temporary clone: its pid file removed, the clone left, no cache clone made" \
+	"$(ls -A "$lock7") $(cat "$lock7/clone/HEAD") $(ls -A "$t/cache7/gh-pr-review/clones/h/o")" "clone partial "
+rm -rf "$lock7"
+check "a killed run's lock and temporary clone: once removed by hand, the cache clone made" \
+	"$(XDG_CACHE_HOME="$t/cache7" pick h o r)" "cache $t/cache7/gh-pr-review/clones/h/o/r"
 # A lock folder without a pid file that holds a clone is not a lock (a lock is only its pid file): refused, with an
 # error that names it, and left as it is.
 lock8="$t/cache8/gh-pr-review/locks/h/o/r"

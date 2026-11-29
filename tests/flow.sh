@@ -1804,6 +1804,30 @@ expect "state folder = the clone lock: refused before the fetch, no model call; 
 		! grep -q "Fetching" "$stub/out.log"'
 rm -rf "$stub/home/repos/r.reviews/.locks/github.com"
 
+# The clone lock of a run that was killed (its PID is gone), in a folder that a --fresh run with
+# GH_PR_REVIEW_STATE=<clone>.reviews/.locks then used as the PR's state folder (a --fresh run takes no clone lock):
+# it saved its run there. A normal run finds the dead PID: it does not take the lock over, since the folder holds
+# other files than the pid file; it is refused before the fetch, and the saved run stays readable at its path.
+lstate="$stub/home/repos/r.reviews/.locks/github.com/o/r/1"
+mkdir -p "$lstate"
+dead=$(bash -c 'echo $$')
+echo "$dead" >"$lstate/pid"
+GH_PR_REVIEW_STATE="$stub/home/repos/r.reviews/.locks" run_local --fresh --no-post
+saved() { # the saved run's files (the pid file aside) and its review
+	(cd "$lstate" && find . ! -name pid -print | LC_ALL=C sort && cat preview-*/review.md) 2>&1 || echo missing
+}
+saved_before=$(saved)
+expect "a dead clone lock that holds a saved run: control: the --fresh run saved its review there" \
+	'[[ $rc == 0 && -n $(cat "$lstate"/preview-*/review.md) && $(cat "$lstate/pid") == "$dead" ]]'
+rm -rf "$stub/home/.local/state"
+run_local --no-post
+expect "a dead clone lock that holds a saved run: refused before the fetch, no model call, the folder named" \
+	'[[ $rc == 1 && $calls == 0 ]] && ! grep -q "Fetching" "$stub/out.log" &&
+		grep -qF "the other files were left as they are: $(cd "$lstate" && pwd -P)" "$stub/out.log"'
+expect "a dead clone lock that holds a saved run: the saved run is still readable at its path" \
+	'[[ $(saved) == "$saved_before" ]]'
+rm -rf "$stub/home/repos/r.reviews/.locks/github.com"
+
 # ── a filesystem layout an earlier version left ──
 # The PR's saved worktree is outside .reviews (an earlier version made it next to a symlink to my clone, under the
 # umask: folders 0755, files 0644), and .reviews is 0755. The run leaves that worktree as it is, contents and modes,

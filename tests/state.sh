@@ -133,6 +133,57 @@ rc=1"
 eq "lock: that folder is refused at once" "$([[ $((SECONDS - start)) -lt 2 ]] && echo fast || echo slow)" fast
 eq "lock: that folder is left exactly as it is, even after the run's release" \
 	"$(cd "$notlock" && find . | LC_ALL=C sort && cat pr.json round-1/review.md lock/pid)" "$before"
+# A lock folder is the tool's only while it holds its pid file alone: removing a lock deletes its pid file, then the
+# folder once empty, never anything else. The lock of a run that is gone, in a folder that also holds a PR's rounds
+# (GH_PR_REVIEW_STATE pointed a --fresh run there): not taken over; the error names it, the dead run's pid file is
+# removed, and every other file is left, readable at its path. The next run is refused as for a folder without a pid
+# file that holds other files.
+entries() { (cd "$1" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | LC_ALL=C sort | paste -sd, -); }
+dl="$tmp/deadlock"
+mkdir -p "$dl/lock/round-1"
+echo '{"head_branch":"h"}' >"$dl/lock/pr.json"
+echo kept >"$dl/lock/round-1/review.md"
+(exit 0) &
+gone=$!
+wait "$gone" || true
+echo "$gone" >"$dl/lock/pid"
+got=$(PR_STATE_DIR="$dl" lock_in 'echo ran')
+eq "lock: a dead run's lock that holds other files is not taken over, named" "$got" \
+	"Note: taking over the lock of a run that is gone (pid $gone): $dl/lock
+Error: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was removed, and the other files were left as they are: $dl/lock
+rc=1"
+eq "lock: that folder's other files are left, readable at their paths; no takeover lock left" \
+	"$(cat "$dl/lock/round-1/review.md" "$dl/lock/pr.json" | paste -sd' ' -) $(entries "$dl/lock") $(entries "$dl")" \
+	'kept {"head_branch":"h"} pr.json,round-1 lock'
+eq "lock: then that folder is refused as one without a pid file that holds other files" \
+	"$(PR_STATE_DIR="$dl" lock_in 'echo ran')" \
+	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $dl/lock
+rc=1"
+eq "lock: and still left, its files readable" "$(cat "$dl/lock/round-1/review.md") $(entries "$dl/lock")" \
+	"kept pr.json,round-1"
+# A run that releases its lock while something else is in it: its pid file is removed, the other files are left, with
+# a warning that names the folder. The release succeeds.
+mkdir -p "$tmp/rel"
+lock_take "$tmp/rel/lock" "test"
+echo data >"$tmp/rel/lock/extra"
+lock_release "$tmp/rel/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: a lock that holds another file: a warning that names it" "rc=$rc $(cat "$tmp/out")" \
+	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel/lock"
+eq "lock_release: its pid file is gone, the other file kept" "$(ls -A "$tmp/rel/lock") $(cat "$tmp/rel/lock/extra")" \
+	"extra data"
+# Control (passes before and after): a lock that holds its pid file alone is removed, folder and all, by a release and
+# by a takeover.
+mkdir -p "$tmp/plain"
+lock_take "$tmp/plain/own" "test"
+lock_release "$tmp/plain/own"
+eq "lock_release: control: a lock with its pid file alone is removed" "$(ls -A "$tmp/plain")" ""
+mkdir "$tmp/plain/dead"
+echo "$gone" >"$tmp/plain/dead/pid"
+got=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" test 2>/dev/null && lock_release "$2" && echo released' \
+	_ "$root" "$tmp/plain/dead" 2>&1)
+eq "lock: control: a dead run's lock with its pid file alone is taken over, then removed" \
+	"$got $(ls -A "$tmp/plain")" "released "
+rm -rf "$dl" "$tmp/rel" "$tmp/plain"
 # lock_pid on such a folder fails at once, printing nothing, so the run claims it instead of refusing it as one whose
 # pid file never came.
 mkdir -p "$tmp/nopid"
@@ -180,7 +231,7 @@ echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
 pr_unlock
 eq "pr_unlock: releases its own lock" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
-# Removing a lock: one that is already gone is fine. One that can't be moved away (its parent folder is read-only) is
+# Removing a lock: one that is already gone is fine. One that can't be removed (its parent folder is read-only) is
 # an error that names it, and the lock stays; a run that held it still ends with its own status, and a takeover that
 # can't remove the dead run's lock is refused at once, never retried.
 lock_remove "$tmp/never-made" >"$tmp/out" 2>&1 && rc=0 || rc=$?
@@ -210,7 +261,7 @@ gone=$!
 wait "$gone" || true
 echo "$gone" >"$PR_STATE_DIR/lock/pid"
 got=$(PR_STATE_DIR="$PR_STATE_DIR" bash -c 'source "$1/lib/state.sh"
-	mv() { [[ "$1" != "$PR_STATE_DIR/lock" ]] || return 1; command mv "$@"; }
+	rm() { [[ "${!#}" != "$PR_STATE_DIR/lock/pid" ]] || return 1; command rm "$@"; }
 	pr_lock && echo entered' _ "$root" 2>&1 && echo rc=0 || echo "rc=$?")
 eq "lock: a takeover that can't remove the dead run's lock is refused once" "$got" \
 	"Note: taking over the lock of a run that is gone (pid $gone): $PR_STATE_DIR/lock
@@ -305,18 +356,18 @@ kill "$live"
 wait "$live" 2>/dev/null || true
 rm -rf "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
 # A run that has checked the dead PID again under lock.takeover is held there, well past 5 s, before it replaces the
-# lock (its removal of the lock, which starts by moving it away, waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
-# goes on, exactly one of them has entered.
+# lock (its removal of the lock, which starts by deleting the dead run's pid file, waits for $tmp/pause to go). A second
+# run started meanwhile must not enter; once the first goes on, exactly one of them has entered.
 mkdir -p "$PR_STATE_DIR/lock"
 echo "$dead" >"$PR_STATE_DIR/lock/pid"
 : >"$tmp/pause"
 PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"; pause=$2
-	mv() {
-		if [[ "${1:-}" == "$PR_STATE_DIR/lock" && "$(cat "$1/pid" 2>/dev/null)" != "$$" ]]; then
+	rm() {
+		if [[ "${!#}" == "$PR_STATE_DIR/lock/pid" && "$(cat "${!#}" 2>/dev/null)" != "$$" ]]; then
 			: >"$pause.reached"
 			while [[ -e "$pause" ]]; do sleep 0.1; done
 		fi
-		command mv "$@"
+		command rm "$@"
 	}
 	pr_lock 2>/dev/null; echo entered; sleep 1' _ "$root" "$tmp/pause" >"$tmp/s1" 2>&1 &
 s1=$!

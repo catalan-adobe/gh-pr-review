@@ -280,8 +280,8 @@ find_clone() { # <host> <owner> <repo>
 # folder, so a lookup never sees it half done, even when clones/ is another file system than locks/. A ~ is in no
 # repo name, so that folder is never a cache clone, nor found by a scan (a bare clone has no .git folder). A clone
 # that fails removes it; one left by a run killed while cloning is removed by the next run that makes the cache clone,
-# under the lock. The lock folder holds its pid file only: one without a pid file that holds other files is not taken
-# (lock_claim). Fine when another run made the cache clone meanwhile.
+# under the lock. The lock folder holds its pid file only: one that holds other files is not taken, nor taken over when
+# its run is gone, and they are left (lock_take). Fine when another run made the cache clone meanwhile.
 cache_clone_make() { # <cache> <host/owner/repo> <url>
 	local lock="$1/locks/$2" path="$1/clones/$2" stage
 	private_mkdir "$1" "$(dirname "$lock")" || return 1
