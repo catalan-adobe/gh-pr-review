@@ -153,9 +153,11 @@ While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews
 (with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
 in one clone at the same time. A state folder that is the clone's lock or review worktree, holds it or is inside it
 (`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: releasing the lock, or
-cleaning the worktree, would delete the PR's history. A cache clone is made by one run at a time (others wait for it),
-in a folder beside its place (`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a
-usable bare clone of the repo is reported and left as it is.
+cleaning the worktree, would delete the PR's history. Existing folders are compared as folders, not by their paths, so
+another spelling of one (`…/H/1` for `…/h/1` on a case-insensitive file system, macOS's default) is the same folder.
+A cache clone is made by one run at a time (others wait for it), in a folder beside its place
+(`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a usable bare clone of the repo
+is reported and left as it is.
 
 A run folder holds:
 

@@ -1884,6 +1884,34 @@ expect "a .reviews with a .git git cannot read: its mode and files unchanged, no
 rm -rf "$mine_co"
 mv "$stub/home/repos/r.reviews.away" "$stub/home/repos/r.reviews"
 
+# The PR's state folder in the review worktree through another spelling of its path (…/H/1/.state for …/h/1): on a
+# case-insensitive file system (macOS's default) it is the same folder, so the worktree's reset would delete the saved
+# round with the rest of .state. The run is refused; the round stays where it was saved. On a case-sensitive one the
+# folders are two: the run reviews in the worktree, and the state folder keeps its round (a control).
+touch "$stub/CaseProbe"
+if [[ -e "$stub/caseprobe" ]]; then caseless=true; else caseless=false; fi
+rm "$stub/CaseProbe"
+astate_root="$stub/home/repos/r.reviews/github.com/o/r/H/1/.state"
+astate="$astate_root/github.com/o/r/1"
+mkdir -p "$astate/round-1"
+echo kept >"$astate/round-1/review.md"
+jq -n --arg w "$wt" '{worktree: $w, head_branch: "h"}' >"$astate/pr.json"
+echo junk >"$wt/a.js"
+GH_PR_REVIEW_STATE="$astate_root" run_local --no-post
+if [[ "$caseless" == true ]]; then
+	expect "state folder in the review worktree through another spelling: refused, no model call, the saved round kept" \
+		'[[ $rc == 1 && $calls == 0 && $(cat "$astate/round-1/review.md") == kept && -f "$astate/pr.json" ]] &&
+			grep -q "and the PR.s state folder, .*, overlap" "$stub/out.log" && [[ $(cat "$wt/a.js") == junk ]]'
+	echo "skip state folder in a folder whose name differs in case only, apart: a case-sensitive file system's"
+	rm -rf "$wt/.state"
+	git -C "$wt" checkout -q -- a.js
+else
+	echo "skip state folder in the review worktree through another spelling: a case-insensitive file system's"
+	expect "control: case-sensitive: a state folder in a folder whose name differs in case only is apart: reviewed, round kept" \
+		'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(cat "$astate/round-1/review.md") == kept ]]'
+	rm -rf "$stub/home/repos/r.reviews/github.com/o/r/H"
+fi
+
 # ── two state folders, one clone ──
 # Runs with different state folders (GH_PR_REVIEW_STATE=./state from two folders) take different PR locks, but the
 # same clone, refs and review worktree. The clone's lock for the PR, in <clone>.reviews/.locks, lets one at a time

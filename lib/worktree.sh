@@ -99,14 +99,45 @@ missing_path() { # <path>
 	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
 }
 
-# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path); a
-# relative path is the current folder's.
+# True when the existing folder <dir> is <top> or inside it, by the file system's identity of the folders (-ef), not
+# by their paths: on a case-insensitive file system (macOS's default) …/BugFix and …/bugfix are one folder, and pwd -P
+# keeps the spelling it was given. <dir> is a physical path (pwd -P): each folder above it is its real parent.
+dir_within() { # <dir> <top>
+	local d=$1
+	while :; do
+		[[ ! "$d" -ef "$2" ]] || return 0
+		[[ -n "$d" && "$d" != / ]] || return 1
+		d=${d%/*}
+		[[ -n "$d" ]] || d=/
+	done
+}
+
+# True when the path <a> is <b> or inside it, both made physical by missing_path. Their strings say so when they can:
+# then it is so. Otherwise by identity, of the folders that are there (dir_within). A path's last parts that are not
+# there cannot hide existing data: nothing is inside a folder that is not there. So when <b> is there, <a> is in it
+# when the nearest existing folder of <a> is; when <b> is not, <a> can be in it only by going through <b>'s first
+# missing part, so both have the same nearest existing folder, and <a>'s missing parts start with <b>'s (as names:
+# folders not made yet).
+path_within() { # <a> <b>
+	local ea=$1 eb=$2
+	[[ "$1" != "$2" && "$1" != "$2/"* ]] || return 0
+	while [[ -n "$ea" && ! -d "$ea" ]]; do ea=${ea%/*}; done
+	while [[ -n "$eb" && ! -d "$eb" ]]; do eb=${eb%/*}; done
+	if [[ "$eb" == "$2" ]]; then
+		dir_within "${ea:-/}" "$2"
+	else
+		[[ "${ea:-/}" -ef "${eb:-/}" && ("${1#"$ea"}" == "${2#"$eb"}" || "${1#"$ea"}" == "${2#"$eb"}/"*) ]]
+	fi
+}
+
+# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path) and
+# compared by identity where they are there (path_within); a relative path is the current folder's.
 paths_overlap() { # <a> <b>
 	local a=$1 b=$2
 	[[ "$a" == /* ]] || a="$PWD/$a"
 	[[ "$b" == /* ]] || b="$PWD/$b"
 	a=$(missing_path "$a") && b=$(missing_path "$b") || return 0
-	[[ "$a" == "$b" || "$a" == "$b/"* || "$b" == "$a/"* ]]
+	path_within "$a" "$b" || path_within "$b" "$a"
 }
 
 # Prints the top folder of the working tree that <path>'s nearest existing folder is in, symlinks resolved; fails
