@@ -347,6 +347,61 @@ jq -n --arg r "$t/roots4" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config
 check "a host with a port: a clone with that https remote is found by the scan" \
 	"$(XDG_CACHE_HOME="$t/cache11" pick ghe.local:8443 o r)" "scan $t/roots4/ghe/r"
 jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+# A host with the https default port spelled out (GH_HOST_NAME=ghe.local:443) is the same web host as without it: the
+# key drops it, as normalize_remote does for a remote, wherever a key is compared or names a folder. Distinct other
+# ports stay distinct.
+# The controls pass before and after.
+for case in "https://ghe.local/o/r.git ghe.local:443/o/r yes" "https://ghe.local:443/o/r.git ghe.local:443/o/r yes" \
+	"control:https://ghe.local:443/o/r.git ghe.local/o/r yes" "control:git@ghe.local:o/r.git ghe.local:443/o/r yes" \
+	"control:https://ghe.local:8443/o/r.git ghe.local:443/o/r no" \
+	"control:https://ghe.local:9443/o/r.git ghe.local:8443/o/r no" \
+	"control:https://ghe.local:8443/o/r.git ghe.local:9443/o/r no"; do
+	read -r url key want <<<"$case"
+	label=
+	[[ "$url" != control:* ]] || label="control: "
+	url=${url#control:}
+	rm -rf "$t/match"
+	remote_dir "$t/match" "$url"
+	check "clone_matches: $label$url for $key" "$(clone_matches "$t/match" "$key" && echo yes || echo no)" "$want"
+done
+git -C "$t/port-bare" config remote.origin.url https://ghe.local:443/o/r.git
+check "cache_clone_problem: a bare clone of https://ghe.local:443/o/r.git, for ghe.local:443/o/r, is fine" \
+	"$(cache_clone_problem "$t/port-bare" ghe.local:443/o/r)" ""
+export GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_2="url.file://$t/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_2=https://ghe.local:443/o/r.git GIT_CONFIG_KEY_3="url.file://$t/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_3=https://ghe.local:9443/o/r.git GIT_CONFIG_KEY_4="url.file://$t/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_4=https://ghe.local/o/r.git
+check "a host with :443: the cache clone is made (named without the port) and used" \
+	"$(XDG_CACHE_HOME="$t/cache15" pick ghe.local:443 o r)" "cache $t/cache15/gh-pr-review/clones/ghe.local/o/r"
+check "a host with :443: the cache clone's remote keeps the URL it was cloned from" \
+	"$(git -C "$t/cache15/gh-pr-review/clones/ghe.local/o/r" config remote.origin.url)" https://ghe.local:443/o/r.git
+check "a host with :443: the cache clone is used again, no error" \
+	"$(XDG_CACHE_HOME="$t/cache15" pick ghe.local:443 o r) [$(cat "$t/notes")]" \
+	"cache $t/cache15/gh-pr-review/clones/ghe.local/o/r []"
+check "a host with :443: it is the cache clone of the host without the port too, not made again" \
+	"$(XDG_CACHE_HOME="$t/cache15" pick ghe.local o r) $(grep -c "making a cache clone" "$t/notes")" \
+	"cache $t/cache15/gh-pr-review/clones/ghe.local/o/r 0"
+# Controls (pass before and after): :9443 and :8443 have a cache clone each.
+check "a host with :9443: control: another cache clone than :8443's" \
+	"$(XDG_CACHE_HOME="$t/cache10" pick ghe.local:9443 o r)" "cache $t/cache10/gh-pr-review/clones/ghe.local:9443/o/r"
+check "a host with :9443: control: both cache clones there" \
+	"$(cd "$t/cache10/gh-pr-review/clones" && find . -mindepth 3 -maxdepth 3 | LC_ALL=C sort | paste -sd' ' -)" \
+	"./ghe.local:8443/o/r ./ghe.local:9443/o/r"
+# The scan, clones.json and the config's clones map compare the key without :443 too.
+git clone -q https://ghe.local/o/r.git "$t/roots5/ghe/r"
+jq -n --arg r "$t/roots5" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a host with :443: a clone with a remote without the port is found by the scan" \
+	"$(XDG_CACHE_HOME="$t/cache16" pick ghe.local:443 o r)" "scan $t/roots5/ghe/r"
+check "a host with :443: the scan's pick is remembered under the key without the port" \
+	"$(jq -r '."ghe.local/o/r" // "none"' "$XDG_STATE_HOME/gh-pr-review/clones.json")" "$t/roots5/ghe/r"
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a host with :443: the remembered clone is used" "$(XDG_CACHE_HOME="$t/cache16" pick ghe.local:443 o r)" \
+	"scan $t/roots5/ghe/r"
+jq -n --arg p "$t/roots5/ghe/r" '{roots: [], clones: {"GHE.local:443/o/r": $p}}' \
+	>"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a host with :443: a clones map key with :443 is the host's without it" \
+	"$(XDG_CACHE_HOME="$t/cache16" pick ghe.local o r)" "config $t/roots5/ghe/r"
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 
 # ── where the cache clone is made ──
 # Beside its final place, in a folder whose name (with a ~) is never a key or a repo name, so that moving it into place

@@ -138,7 +138,9 @@ else the config's `clones` map (`{"clones": {"<host>/<owner>/<repo>": "<path>"}}
 with a matching remote under the config's `roots` (default `["~/repos"]`), else a cache clone in
 `~/.cache/gh-pr-review/clones/`. A remote matches when it names the host, owner and repo; for a host with a port
 (GitHub Enterprise at `ghe.local:8443`), an `https` remote must have that port, an `ssh` one any port (its own is
-the SSH server's). A path inside a clone (a subfolder, a linked worktree) stands for that clone.
+the SSH server's). `:443`, the `https` default, is the same as no port, in the host and in a remote: `ghe.local:443` is
+`ghe.local`, in the clones map and the cache folder too. A path inside a clone (a subfolder, a linked worktree) stands
+for that clone.
 Shallow, partial and sparse clones are skipped, with a note, and so is a clone inside another one's working tree,
 where its `.reviews` folder would land. The run fetches the PR into `refs/pr-review/<host>/<owner>/<repo>/<N>/head`
 and `…/base`, and keeps each posted round's commits as `…/<N>/round-<K>`, so a force-push leaves the next round

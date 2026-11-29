@@ -68,16 +68,27 @@ normalize_remote() { # <url>
 	tr '[:upper:]' '[:lower:]' <<<"$host/${path%.git}"
 }
 
-# True when some remote of the clone points at host/owner/repo (any remote name). The host may have a port
-# (ghe.local:8443): an http(s) remote must have the same one (normalize_remote). An ssh or scp-style remote names no
-# web port (its own, if any, is the SSH server's): it matches the host without the port.
-clone_matches() { # <dir> <host/owner/repo, lowercase>
-	local _name url remote host="${2%%/*}"
-	local unported="${host%%:*}/${2#*/}"
+# The lookup key of host/owner/repo: lowercase, the host with its port but not https's default one (the run reaches
+# the host over https: GH_HOST_NAME=ghe.local:443 is ghe.local), as normalize_remote gives it for the remote
+# https://<host>/<owner>/<repo>. Every comparison of a key with a remote, and every name made from a key (the cache
+# clone's folder, clones.json, the config's clones map), uses it, so a key and its own remote never differ by :443.
+# A key that is not host/owner/repo prints nothing and fails.
+repo_key() { # <host/owner/repo>
+	normalize_remote "https://$1"
+}
+
+# True when some remote of the clone points at host/owner/repo (any remote name), compared as repo_key gives it. The
+# host may have a port (ghe.local:8443): an http(s) remote must have the same one (normalize_remote). An ssh or
+# scp-style remote names no web port (its own, if any, is the SSH server's): it matches the host without the port.
+clone_matches() { # <dir> <host/owner/repo>
+	local _name url remote key host unported
+	key=$(repo_key "$2") || return 1
+	host="${key%%/*}"
+	unported="${host%%:*}/${key#*/}"
 	while read -r _name url; do
 		remote=$(normalize_remote "$url") || continue
 		case "$url" in
-		http://* | https://*) [[ "$remote" == "$2" ]] && return 0 ;;
+		http://* | https://*) [[ "$remote" == "$key" ]] && return 0 ;;
 		*) [[ "$remote" == "$unported" ]] && return 0 ;;
 		esac
 	done < <(rgit -C "$1" config --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
@@ -183,12 +194,16 @@ remember_clone() { # <host/owner/repo> <dir>
 }
 
 # Sets CLONE_DIR and CLONE_KIND (override, config, scan or cache) for a repo. The order: CLONE_OVERRIDE
-# (--clone), the config `clones` map, clones.json, a scan of the config `roots`, then the cache clone.
+# (--clone), the config `clones` map, clones.json, a scan of the config `roots`, then the cache clone. The repo's key,
+# and the keys of the clones map, are compared as repo_key gives them.
 # Notes go to stderr. Globals, not output, because the run needs both values.
 # shellcheck disable=SC2034 # the globals are the result, read by the caller
 find_clone() { # <host> <owner> <repo>
-	local key clones roots path problem root gitdir dir time cache best="" best_time=-1
-	key=$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")
+	local key clones roots path problem root gitdir dir time cache name best="" best_time=-1
+	if ! key=$(repo_key "$1/$2/$3"); then
+		echo "Error: not a repository: $1/$2/$3" >&2
+		return 1
+	fi
 	CLONE_DIR=""
 	CLONE_KIND=""
 
@@ -209,8 +224,12 @@ find_clone() { # <host> <owner> <repo>
 	clones=$(config_get '.clones | objects' '{}') || return 1
 	roots=$(config_get '.roots | if . == null or . == "" then null elif type == "string" then [.] elif type == "array"
 		then . else [] end' '["~/repos"]') || return 1
-	path=$(jq -r --arg k "$key" 'to_entries[] | select((.key | ascii_downcase) == $k) | .value | strings' \
-		<<<"${clones:-"{}"}" | head -n1)
+	path=""
+	while IFS= read -r name; do
+		[[ "$(repo_key "$name" || true)" == "$key" ]] || continue
+		path=$(jq -r --arg k "$name" '.[$k] | strings' <<<"$clones")
+		[[ -z "$path" ]] || break
+	done < <(jq -r 'keys_unsorted[]' <<<"${clones:-"{}"}")
 	if [[ -n "$path" ]]; then
 		path=$(clone_path "$(expand_home "$path")" "the configured clone")
 		problem=$(clone_problem "$path")
