@@ -283,7 +283,8 @@ cache_clone_make() { # <cache> <host/owner/repo> <url>
 			return 1
 		fi
 	fi
-	lock_release "$lock"
+	# The clone is in place: a lock that can't be removed is reported (lock_remove) and taken over by the next run.
+	lock_release "$lock" || true
 }
 
 # Why <dir> cannot serve as the cache clone of <host/owner/repo>, or nothing. It must be what cache_clone_make makes:

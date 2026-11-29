@@ -79,9 +79,15 @@ lock_claim() { # <dir>
 
 # Removes the lock folder <dir>: renamed first (atomic), then deleted, so no run can claim it while it goes. A plain
 # rm -rf could delete the pid file a run claims in it at that moment, and that run would hold a lock no one sees.
+# A lock that is not there is removed. One that can't be renamed (its parent folder is read-only…) is still there: an
+# error that names it, and a failure.
 lock_remove() { # <dir>
 	local gone="$1.gone.$$"
-	mv "$1" "$gone" 2>/dev/null || return 0
+	if ! mv "$1" "$gone" 2>/dev/null; then
+		[[ -e "$1" || -L "$1" ]] || return 0
+		echo "Error: could not remove the lock: $1" >&2
+		return 1
+	fi
 	rm -rf "$gone"
 }
 
@@ -167,7 +173,10 @@ lock_take() { # <lock> <what> [<wait>]
 		# Still the lock seen gone: the same dead PID.
 		if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$pid" ]]; then
 			echo "Note: taking over the lock of a run that is gone (pid $pid): $lock" >&2
-			lock_remove "$lock"
+			if ! lock_remove "$lock"; then
+				lock_remove "$take" || true
+				return 1
+			fi
 			rc=0
 			lock_claim "$lock" || rc=$?
 			if [[ $rc == 0 ]]; then
@@ -175,17 +184,19 @@ lock_take() { # <lock> <what> [<wait>]
 				break
 			fi
 			if [[ $rc == 2 ]]; then
-				lock_remove "$take"
+				lock_remove "$take" || true
 				return 1
 			fi
 		fi
-		lock_remove "$take"
+		lock_remove "$take" || return 1
 	done
-	# A takeover ends once the lock is claimed.
-	[[ $taking == false ]] || lock_remove "$take"
+	# A takeover ends once the lock is claimed. A takeover lock that can't be removed is reported (lock_remove), and the
+	# lock is still this run's: once this run is gone, the next one is refused, with the command that removes it.
+	[[ $taking == false ]] || lock_remove "$take" || true
 }
 
-# Releases the lock folder <lock> when this process holds it.
+# Releases the lock folder <lock> when this process holds it. Fails, with an error that names it, when the lock can't
+# be removed (lock_remove).
 lock_release() { # <lock>
 	[[ "$(cat "$1/pid" 2>/dev/null)" == "$$" ]] || return 0
 	lock_remove "$1"
@@ -199,9 +210,10 @@ pr_lock() {
 	trap pr_unlock EXIT
 }
 
-# Releases the PR's lock when this process holds it.
+# Releases the PR's lock when this process holds it. It runs on exit: a lock that can't be removed is reported
+# (lock_remove), and never changes the run's exit status.
 pr_unlock() {
-	lock_release "${PR_STATE_DIR:?}/lock"
+	lock_release "${PR_STATE_DIR:?}/lock" || true
 }
 
 # Fails, with an error that names it, when <file> is not exactly one JSON object.

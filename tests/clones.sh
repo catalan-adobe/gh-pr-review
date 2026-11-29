@@ -297,4 +297,22 @@ check "a lock without a pid file that holds a clone: the error names it" "$(grep
 	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $lock8" "$t/notes")" 1
 check "a lock without a pid file that holds a clone: left as it is, no cache clone made" \
 	"$(ls -A "$lock8") $(cat "$lock8/clone/HEAD") $(ls -A "$t/cache8/gh-pr-review/clones/h/o")" "clone partial "
+# A cache clone made, whose lock can't be removed (its folder became read-only meanwhile): the clone is used, and the
+# lock is reported.
+if [[ $(id -u) == 0 ]]; then
+	echo "skip a cache lock that can't be removed: running as root"
+else
+	mkdir -p "$t/robin"
+	cat >"$t/robin/git" <<S
+#!/usr/bin/env bash
+case " \$* " in *" clone "*) chmod 500 "$t/cache9/gh-pr-review/locks/h/o" ;; esac
+exec "$real_git" "\$@"
+S
+	chmod +x "$t/robin/git"
+	check "a cache lock that can't be removed: the cache clone is used" \
+		"$(PATH="$t/robin:$PATH" XDG_CACHE_HOME="$t/cache9" pick h o r)" "cache $t/cache9/gh-pr-review/clones/h/o/r"
+	check "a cache lock that can't be removed: reported" \
+		"$(grep -cxF "Error: could not remove the lock: $t/cache9/gh-pr-review/locks/h/o/r" "$t/notes")" 1
+	chmod 700 "$t/cache9/gh-pr-review/locks/h/o"
+fi
 exit "$fail"

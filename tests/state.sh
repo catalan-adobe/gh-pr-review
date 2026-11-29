@@ -180,6 +180,45 @@ echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
 pr_unlock
 eq "pr_unlock: releases its own lock" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+# Removing a lock: one that is already gone is fine. One that can't be moved away (its parent folder is read-only) is
+# an error that names it, and the lock stays; a run that held it still ends with its own status, and a takeover that
+# can't remove the dead run's lock is refused at once, never retried.
+lock_remove "$tmp/never-made" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_remove: a lock that is not there is removed" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+if [[ $(id -u) == 0 ]]; then
+	echo "skip lock_remove with a read-only parent: running as root"
+else
+	mkdir -p "$tmp/ro"
+	lock_take "$tmp/ro/lock" "test"
+	chmod 500 "$tmp/ro"
+	lock_release "$tmp/ro/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+	chmod 700 "$tmp/ro"
+	eq "lock_release: a lock in a read-only folder is an error that names it" "rc=$rc $(cat "$tmp/out")" \
+		"rc=1 Error: could not remove the lock: $tmp/ro/lock"
+	eq "lock_release: that lock is still there" "$(cat "$tmp/ro/lock/pid" 2>&1)" "$$"
+	rm -rf "$tmp/ro"
+	eq "lock: a run whose lock can't be removed on exit says so, and keeps its status" \
+		"$(lock_in 'chmod 500 "$PR_STATE_DIR"; echo ran')" "ran
+Error: could not remove the lock: $PR_STATE_DIR/lock
+rc=0"
+	chmod 700 "$PR_STATE_DIR"
+	rm -rf "$PR_STATE_DIR/lock"
+fi
+mkdir -p "$PR_STATE_DIR/lock"
+(exit 0) &
+gone=$!
+wait "$gone" || true
+echo "$gone" >"$PR_STATE_DIR/lock/pid"
+got=$(PR_STATE_DIR="$PR_STATE_DIR" bash -c 'source "$1/lib/state.sh"
+	mv() { [[ "$1" != "$PR_STATE_DIR/lock" ]] || return 1; command mv "$@"; }
+	pr_lock && echo entered' _ "$root" 2>&1 && echo rc=0 || echo "rc=$?")
+eq "lock: a takeover that can't remove the dead run's lock is refused once" "$got" \
+	"Note: taking over the lock of a run that is gone (pid $gone): $PR_STATE_DIR/lock
+Error: could not remove the lock: $PR_STATE_DIR/lock
+rc=1"
+eq "lock: that takeover leaves the dead run's lock, and no takeover lock" \
+	"$(cat "$PR_STATE_DIR/lock/pid") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock.*')" "$gone "
+rm -rf "$PR_STATE_DIR/lock"
 # Two runs both see a lock whose PID is gone. The first takes it over; the second must not then remove the first's
 # live lock. Their liveness check takes 0.5 s, so the second reads the dead PID before the first replaces the lock,
 # and decides after it did.
