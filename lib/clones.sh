@@ -275,22 +275,35 @@ find_clone() { # <host> <owner> <repo>
 }
 
 # Makes the cache clone of <host/owner/repo> at <cache>/clones/<host/owner/repo>, one run at a time: under the lock
-# <cache>/locks/<host/owner/repo> (lock_take; a run that finds it held waits for it, up to an hour), it clones into
-# the lock folder, then moves the clone into place once complete. A run killed while cloning leaves its clone in its
-# lock, beside its pid file: removed when the next run takes the lock over. A lock folder without a pid file that
-# holds a clone is not taken (lock_claim): it is reported and left as it is. Fine when another run made it meanwhile.
+# <cache>/locks/<host/owner/repo> (lock_take; a run that finds it held waits for it, up to an hour), it clones into a
+# new folder beside its place, <repo>~clone.<random>, then moves the clone into place once complete: a rename in one
+# folder, so a lookup never sees it half done, even when clones/ is another file system than locks/. A ~ is in no
+# repo name, so that folder is never a cache clone, nor found by a scan (a bare clone has no .git folder). A clone
+# that fails removes it; one left by a run killed while cloning is removed by the next run that makes the cache clone,
+# under the lock. The lock folder holds its pid file only: one without a pid file that holds other files is not taken
+# (lock_claim). Fine when another run made the cache clone meanwhile.
 cache_clone_make() { # <cache> <host/owner/repo> <url>
-	local lock="$1/locks/$2" path="$1/clones/$2"
+	local lock="$1/locks/$2" path="$1/clones/$2" stage
 	private_mkdir "$1" "$(dirname "$lock")" || return 1
+	private_mkdir "$1" "$(dirname "$path")" || return 1
 	lock_take "$lock" "run making the cache clone of $2" 3600 || return 1
 	if [[ ! -e "$path" && ! -L "$path" ]]; then
 		echo "Note: no local clone of $2; making a cache clone: $path" >&2
-		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$lock/clone"); then
+		# Left by a run killed while cloning: no other run clones while this one holds the lock.
+		rm -rf -- "$path~clone."*
+		if ! stage=$(umask 077 && mktemp -d "$path~clone.XXXXXX"); then
+			lock_release "$lock"
+			echo "Error: could not make a folder for the cache clone beside $path" >&2
+			return 1
+		fi
+		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$stage"); then
+			rm -rf -- "$stage"
 			lock_release "$lock"
 			echo "Error: could not clone $3 (check gh auth and network)." >&2
 			return 1
 		fi
-		if ! mv "$lock/clone" "$path"; then
+		if ! mv "$stage" "$path"; then
+			rm -rf -- "$stage"
 			lock_release "$lock"
 			echo "Error: could not move the cache clone into place: $path" >&2
 			return 1

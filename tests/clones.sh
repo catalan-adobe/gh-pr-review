@@ -288,8 +288,8 @@ half "$t/cache5" "not bare"
 git clone -q --bare https://h/o/r.git "$t/cache6/gh-pr-review/clones/h/o/r"
 git -C "$t/cache6/gh-pr-review/clones/h/o/r" config remote.origin.url https://h/x/y.git
 half "$t/cache6" "of another repo"
-# The tool's own temporary clone, in the lock of a run that was killed while cloning: the lock is taken over, the
-# leftover removed with it, and the cache clone made.
+# A temporary clone in the lock of a run that was killed while cloning (as an earlier version made it): the lock is
+# taken over, the leftover removed with it, and the cache clone made.
 dead=$(bash -c 'echo $$')
 mkdir -p "$t/cache7/gh-pr-review/locks/h/o/r/clone"
 echo "$dead" >"$t/cache7/gh-pr-review/locks/h/o/r/pid"
@@ -338,6 +338,41 @@ jq -n --arg r "$t/roots4" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config
 check "a host with a port: a clone with that https remote is found by the scan" \
 	"$(XDG_CACHE_HOME="$t/cache11" pick ghe.local:8443 o r)" "scan $t/roots4/ghe/r"
 jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+
+# ── where the cache clone is made ──
+# Beside its final place, in a folder whose name (with a ~) is never a key or a repo name, so that moving it into place
+# is a rename, never a copy across file systems that a lookup could see half done; not in the lock folder.
+mkdir -p "$t/stagebin"
+cat >"$t/stagebin/git" <<'S'
+#!/usr/bin/env bash
+case " $* " in *" clone "*)
+	echo "dest ${!#}" >>"$STAGE_LOG"
+	[[ -z "${STAGE_FAIL:-}" ]] || { mkdir -p "${!#}/objects"; exit 1; }
+	;;
+esac
+exec "$REAL_GIT" "$@"
+S
+chmod +x "$t/stagebin/git"
+staged() { # <cache-home> [fail]: pick h o r with the recording git
+	: >"$t/stage.log"
+	PATH="$t/stagebin:$PATH" STAGE_LOG="$t/stage.log" REAL_GIT="$real_git" STAGE_FAIL="${2:-}" XDG_CACHE_HOME="$1" \
+		pick h o r
+}
+c12="$t/cache12/gh-pr-review/clones/h/o"
+check "the cache clone: made and used" "$(staged "$t/cache12")" "cache $c12/r"
+dest=$(sed -n 's/^dest //p' "$t/stage.log")
+check "the cache clone: cloned beside its place, under a name with a ~" \
+	"$([[ "$(dirname "$dest")" == "$c12" && "$(basename "$dest")" == "r~"* ]] && echo beside || echo "$dest")" beside
+check "the cache clone: nothing else left beside it" "$(ls -A "$c12")" r
+# A temporary clone left by a run killed while cloning: removed by the next run that makes the cache clone.
+c13="$t/cache13/gh-pr-review/clones/h/o"
+mkdir -p "$c13/r~clone.left1/objects" "$c13/r~clone.left2"
+check "a killed run's temporary clone: the cache clone made" "$(staged "$t/cache13")" "cache $c13/r"
+check "a killed run's temporary clone: removed" "$(ls -A "$c13")" r
+# A clone that fails: its temporary clone is removed.
+c14="$t/cache14/gh-pr-review/clones/h/o"
+check "a failed clone: refused" "$(staged "$t/cache14" fail)" error
+check "a failed clone: nothing left of it" "$(ls -A "$c14") $(ls -A "$t/cache14/gh-pr-review/locks/h/o")" " "
 
 # A cache clone made, whose lock can't be removed (its folder became read-only meanwhile): the clone is used, and the
 # lock is reported.
