@@ -4,6 +4,7 @@
 # Usage:
 #   gh pr-review <PR-URL | PR-number> [options]
 #   gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
+#   gh pr-review gc [--dry-run] [--purge] [-u <login>]
 #   gh pr-review --doctor
 #
 # Options:
