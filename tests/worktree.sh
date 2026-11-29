@@ -437,6 +437,79 @@ review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
 check "review_worktree: a .reviews symlink: refused, naming it; the folder it leads to keeps its mode" \
 	"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(mode "$t/f4/away/reviews")" \
 	"1 1 drwxr-xr-x"
+git -C "$t/f4/r" worktree remove --force "$t/f4/r.reviews/h/o/r/x/7"
+rm "$t/f4/r.reviews"
+# A .reviews folder with a .git that git cannot read: a linked worktree's .git file whose admin folder is gone (its
+# clone deleted, or on a volume that is not mounted), an empty or broken .git folder, a broken .git symlink. Git sees no
+# repository there, yet it is (or was) a checkout. Refused, naming it, by the clone lock and by review_worktree; the
+# folder keeps its mode and files, and no .locks is made.
+dotgit() { # <dir> <kind>: a .git of that kind in <dir>
+	case "$2" in
+	file) echo "gitdir: $t/f4/gone/.git/worktrees/x" >"$1/.git" ;;
+	empty) mkdir "$1/.git" ;;
+	broken) mkdir "$1/.git" && echo junk >"$1/.git/HEAD" ;;
+	symlink) ln -s "$t/f4/gone/.git" "$1/.git" ;;
+	esac
+}
+folder_state() { # <dir>: its mode, its files and a note's contents
+	mode "$1"
+	(cd "$1" && find . | LC_ALL=C sort)
+	cat "$1/notes"
+}
+PR_STATE_DIR="$t/state/f4git/7"
+for kind in file empty broken symlink; do
+	mkdir "$t/f4/r.reviews"
+	echo mine >"$t/f4/r.reviews/notes"
+	dotgit "$t/f4/r.reviews" "$kind"
+	chmod 755 "$t/f4/r.reviews"
+	dotgit_before=$(folder_state "$t/f4/r.reviews")
+	got=$(take_f4)
+	check "clone lock: a .reviews with a .git git cannot read ($kind): refused, naming it" \
+		"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+	check "clone lock: a .reviews with a .git git cannot read ($kind): its mode and files unchanged, no .locks" \
+		"$(folder_state "$t/f4/r.reviews")" "$dotgit_before"
+	review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+	check "review_worktree: a .reviews with a .git git cannot read ($kind): refused, naming it, unchanged" \
+		"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(folder_state "$t/f4/r.reviews")" \
+		"1 1 $dotgit_before"
+	rm -rf "$t/f4/r.reviews"
+done
+# A .git that git cannot read in a folder on the way from .reviews to the lock or the worktree: nothing made below it.
+mkdir -p "$t/f4/r.reviews/.locks" "$t/f4/r.reviews/h/o"
+dotgit "$t/f4/r.reviews/.locks" file
+dotgit "$t/f4/r.reviews/h/o" symlink
+got=$(take_f4)
+check "clone lock: a .git git cannot read in .reviews/.locks: refused, naming it, nothing made in it" \
+	"$(grep -c "^Error: $t/f4/r.reviews/.locks/h/o/r/7 is inside $t/f4/r.reviews/.locks, which has a .git" <<<"$got") $(tail -1 <<<"$got") $(ls -A "$t/f4/r.reviews/.locks")" \
+	"1 refused .git"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .git git cannot read on the way to a new worktree: refused, naming it, nothing made" \
+	"$rc $(grep -c "is inside $t/f4/r.reviews/h/o, which has a .git" "$t/err") $(ls -A "$t/f4/r.reviews/h/o")" \
+	"1 1 .git"
+# On the way to a saved worktree that review_worktree would reset: no reset, its untracked file kept.
+rm -rf "$t/f4/r.reviews"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err"
+echo mine >"$WORKTREE_DIR/untracked"
+dotgit "$t/f4/r.reviews/h/o" file
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .git git cannot read on the way to the saved worktree: refused, not reset" \
+	"$rc $(grep -c "is inside $t/f4/r.reviews/h/o, which has a .git" "$t/err") $(cat "$t/f4/r.reviews/h/o/r/x/7/untracked")" \
+	"1 1 mine"
+git -C "$t/f4/r" worktree remove --force "$t/f4/r.reviews/h/o/r/x/7"
+rm -rf "$t/f4/r.reviews"
+# The folder the clone and .reviews are in has a .git that git cannot read: .reviews would be in that checkout.
+git clone -q "$url" "$t/f4p/r"
+dotgit "$t/f4p" file
+got=$( (clone_lock "$t/f4p/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
+check "clone lock: the clone's folder has a .git git cannot read: refused, naming it, no .reviews made" \
+	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: the folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
+	"1 refused none"
+# Control: names close to .git (.github, .gitignore) in a plain .reviews folder are not a .git.
+mkdir -p "$t/f4/r.reviews/.github"
+touch "$t/f4/r.reviews/.gitignore"
+check "clone lock: control: a .reviews with .github and .gitignore in it is taken" "$(take_f4)" \
+	"taken $t/f4/r.reviews/.locks/h/o/r/7"
+rm -rf "$t/f4/r.reviews"
 
 # ── the PR's state folder and the clone's lock or review worktree in one place ──
 # GH_PR_REVIEW_STATE=<clone>.reviews/.locks makes the PR's state folder the clone's lock folder for the PR: taking the
@@ -489,6 +562,62 @@ check "review worktree inside the state folder: refused, nothing made" \
 	"$rc $(grep -c "^Error: the review worktree, $PR_STATE_DIR/7, and the PR's state folder" "$t/err") $([[ -e "$PR_STATE_DIR/7" ]] && echo made || echo none)" \
 	"1 1 none"
 rm -rf "$PR_STATE_DIR"
+# The same through another spelling of a path: on a case-insensitive file system (macOS's default), …/FEAT-X/7 is the
+# folder …/feat-x/7, though the strings differ. The state folder is in the worktree, the lock, or holds the worktree:
+# refused, and the saved round is still there, at the path it was saved at. On a case-sensitive one the two spellings
+# are two folders: nothing overlaps (a control).
+touch "$t/CaseProbe"
+if [[ -e "$t/caseprobe" ]]; then caseless=true; else caseless=false; fi
+rm "$t/CaseProbe"
+alias_state="$t/repos/r.reviews/h/o/r/FEAT-X/7/.state/h/o/r/7"
+PR_STATE_DIR=$alias_state
+state_folder "$alias_state"
+pr_json_set worktree "$wt"
+state_before=$(state_files "$alias_state")
+echo junk >"$wt/untracked"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+alias_lock="$t/repos/r.reviews/.LOCKS/h/o/r/7"
+state_folder "$alias_lock"
+lock_before=$(state_files "$alias_lock")
+got=$(clone_lock_with_state "$alias_lock" h/o/r/7)
+alias_st="$t/repos/r.reviews/h/o/r/ST"
+mkdir -p "$alias_st"
+echo round >"$alias_st/review.md"
+PR_STATE_DIR=$alias_st
+review_worktree "$clone" h/o/r/7 st "$head2" 2>"$t/err-st" && rc_st=0 || rc_st=$?
+if [[ "$caseless" == true ]]; then
+	check "state folder inside the review worktree through another spelling: refused, naming both, no reset" \
+		"$rc $(grep -c "^Error: the review worktree, $wt, and the PR's state folder, $alias_state, overlap" "$t/err") $(cat "$wt/untracked")" \
+		"1 1 junk"
+	check "state folder inside the review worktree through another spelling: the saved round still at its path" \
+		"$(state_files "$alias_state" 2>&1)" "$state_before"
+	check "state folder = the clone lock through another spelling: refused, naming both, the saved round still at its path" \
+		"$(grep -c "^Error: the clone's lock for the PR, $locks/h/o/r/7, and the PR's state folder, $alias_lock, overlap" <<<"$got") $(tail -1 <<<"$got") $(state_files "$alias_lock" 2>&1)" \
+		"1 refused $lock_before"
+	check "review worktree inside the state folder through another spelling: refused, nothing made" \
+		"$rc_st $(grep -c "^Error: the review worktree, $t/repos/r.reviews/h/o/r/st/7, and the PR's state folder" "$t/err-st") $(ls "$alias_st")" \
+		"1 1 review.md"
+	echo "skip state folder in a folder whose name differs in case only, apart: a case-sensitive file system's"
+	rm -rf "$wt/.state" "$alias_lock" "$alias_st"
+else
+	echo "skip state folder in the review worktree, the lock or holding the worktree through another spelling: a" \
+		"case-insensitive file system's"
+	check "control: case-sensitive: a state folder in a folder whose name differs in case only: no overlap, kept" \
+		"$rc $(cat "$alias_state/round-1/review.md") $([[ -e "$wt/untracked" ]] && echo there || echo cleaned)" \
+		"0 round cleaned"
+	check "control: case-sensitive: a lock folder whose name differs in case only: taken, the other kept" \
+		"$(tail -1 <<<"$got") $(state_files "$alias_lock" 2>&1)" "taken $lock_before"
+	check "control: case-sensitive: a worktree in a folder whose name differs in case only: made, the other kept" \
+		"$rc_st $(cat "$alias_st/review.md") $([[ -e "$alias_st/7" ]] && echo made || echo none)" "0 round none"
+	git -C "$clone" worktree remove --force "$t/repos/r.reviews/h/o/r/st/7"
+	rm -rf "$t/repos/r.reviews/h/o/r/FEAT-X" "$t/repos/r.reviews/.LOCKS" "$alias_st" "$t/repos/r.reviews/h/o/r/st"
+fi
+rm -f "$wt/untracked"
+# Controls: paths that are not there yet are compared by their names, below the same folder.
+check "paths_overlap: control: two missing paths, one inside the other" "$(paths_overlap "$t/none/a" "$t/none/a/b" && echo overlap)" overlap
+check "paths_overlap: control: two missing paths side by side" "$(paths_overlap "$t/none/a" "$t/none/ab" || echo apart)" apart
+check "paths_overlap: control: a missing path in an existing one" "$(paths_overlap "$t/repos/none" "$t/repos" && echo overlap)" overlap
+check "paths_overlap: control: an existing path beside a missing one" "$(paths_overlap "$t/repos/none" "$t/repos/r" || echo apart)" apart
 
 # ── a saved worktree outside the clone's .reviews folder: left as it is, never reused ──
 # An earlier version made the worktree next to a symlink to the clone, under the umask: its folders 0755, its files

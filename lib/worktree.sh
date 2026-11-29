@@ -99,14 +99,45 @@ missing_path() { # <path>
 	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
 }
 
-# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path); a
-# relative path is the current folder's.
+# True when the existing folder <dir> is <top> or inside it, by the file system's identity of the folders (-ef), not
+# by their paths: on a case-insensitive file system (macOS's default) …/BugFix and …/bugfix are one folder, and pwd -P
+# keeps the spelling it was given. <dir> is a physical path (pwd -P): each folder above it is its real parent.
+dir_within() { # <dir> <top>
+	local d=$1
+	while :; do
+		[[ ! "$d" -ef "$2" ]] || return 0
+		[[ -n "$d" && "$d" != / ]] || return 1
+		d=${d%/*}
+		[[ -n "$d" ]] || d=/
+	done
+}
+
+# True when the path <a> is <b> or inside it, both made physical by missing_path. Their strings say so when they can:
+# then it is so. Otherwise by identity, of the folders that are there (dir_within). A path's last parts that are not
+# there cannot hide existing data: nothing is inside a folder that is not there. So when <b> is there, <a> is in it
+# when the nearest existing folder of <a> is; when <b> is not, <a> can be in it only by going through <b>'s first
+# missing part, so both have the same nearest existing folder, and <a>'s missing parts start with <b>'s (as names:
+# folders not made yet).
+path_within() { # <a> <b>
+	local ea=$1 eb=$2
+	[[ "$1" != "$2" && "$1" != "$2/"* ]] || return 0
+	while [[ -n "$ea" && ! -d "$ea" ]]; do ea=${ea%/*}; done
+	while [[ -n "$eb" && ! -d "$eb" ]]; do eb=${eb%/*}; done
+	if [[ "$eb" == "$2" ]]; then
+		dir_within "${ea:-/}" "$2"
+	else
+		[[ "${ea:-/}" -ef "${eb:-/}" && ("${1#"$ea"}" == "${2#"$eb"}" || "${1#"$ea"}" == "${2#"$eb"}/"*) ]]
+	fi
+}
+
+# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path) and
+# compared by identity where they are there (path_within); a relative path is the current folder's.
 paths_overlap() { # <a> <b>
 	local a=$1 b=$2
 	[[ "$a" == /* ]] || a="$PWD/$a"
 	[[ "$b" == /* ]] || b="$PWD/$b"
 	a=$(missing_path "$a") && b=$(missing_path "$b") || return 0
-	[[ "$a" == "$b" || "$a" == "$b/"* || "$b" == "$a/"* ]]
+	path_within "$a" "$b" || path_within "$b" "$a"
 }
 
 # Prints the top folder of the working tree that <path>'s nearest existing folder is in, symlinks resolved; fails
@@ -135,13 +166,24 @@ owned_worktree() { # <clone> <path>
 	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
+# True when <dir> has a .git of any kind: a file, a folder or a symlink, broken or not. A linked worktree whose admin
+# folder is gone (its clone deleted, or on a volume that is not mounted) is still a checkout, though git, run there,
+# sees no repository; so is one with an empty or broken .git folder.
+has_dotgit() { # <dir>
+	[[ -e "$1/.git" || -L "$1/.git" ]]
+}
+
 # Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
 # before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
 # repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
 # made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
-# outside <reviews> (a symlink in it to elsewhere). Says why, naming the folder, and fails otherwise.
+# outside <reviews> (a symlink in it to elsewhere). Git finds working trees and repositories, but says nothing of one it
+# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in the folder it is in (the clone's),
+# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Not higher up: a .git there
+# would put the clone in that checkout too, which git finds (clone_problem) when it can read it. Says why, naming the
+# folder, and fails otherwise.
 reviews_check() { # <reviews> [<path>]
-	local why="" outer real
+	local why="" outer real dir rest
 	if [[ -L "$1" ]]; then
 		why="it is a symlink"
 	elif [[ -e "$1" && ! -d "$1" ]]; then
@@ -153,6 +195,10 @@ reviews_check() { # <reviews> [<path>]
 		[[ "$outer" != "$1" ]] || why="it is a checkout"
 	elif [[ -d "$1" ]] && git_dir_of "$1" --git-dir >/dev/null; then
 		why="it is in a git repository"
+	elif [[ -d "$1" ]] && has_dotgit "$1"; then
+		why="it has a .git, a checkout's even when git cannot read it"
+	elif has_dotgit "$(dirname "$1")"; then
+		why="the folder it is in, $(dirname "$1"), has a .git, a checkout's even when git cannot read it"
 	fi
 	if [[ -n "$why" ]]; then
 		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
@@ -169,6 +215,18 @@ reviews_check() { # <reviews> [<path>]
 		echo "Error: $2 leads out of $1 (to $real); nothing was made." >&2
 		return 1
 	fi
+	dir=$1 rest=${real#"$1"}
+	while [[ -n "$rest" ]]; do
+		rest=${rest#/}
+		dir="$dir/${rest%%/*}"
+		[[ "$rest" == */* ]] && rest=/${rest#*/} || rest=""
+		[[ -d "$dir" ]] || break
+		if has_dotgit "$dir"; then
+			echo "Error: $2 is inside $dir, which has a .git, a checkout's even when git cannot read it." \
+				"Nothing was made or changed there." >&2
+			return 1
+		fi
+	done
 }
 
 # Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
@@ -185,7 +243,7 @@ clone_lock() { # <clone> <pr-key>
 	reviews="$(cd "$1" && pwd -P).reviews" || return 1
 	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
 	# The PR's state folder (GH_PR_REVIEW_STATE=<clone>.reviews/.locks) must not be the lock or hold it, nor be in it:
-	# the lock would claim it, and its release would delete the PR's history.
+	# the lock and the PR's history would share one folder, which no run can take as a lock (lock_claim, lock_remove).
 	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
 		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
 			"overlap; nothing was made." >&2
@@ -285,6 +343,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		(umask 077 && rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
 			${force[@]+"${force[@]}"} --end-of-options "$path" "$4") || return 1
 	else
+		# The folders on the way to it, as for a new one: one with a .git is a checkout's, even when git cannot read it.
+		reviews_check "$reviews" "$(dirname "$path")" || return 1
 		# Every untracked file and submodule change, whatever the config says (status.showUntrackedFiles=no would hide
 		# what clean then deletes). A status git can't give: no reset, no clean.
 		if ! dirty=$(rgit -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none); then
