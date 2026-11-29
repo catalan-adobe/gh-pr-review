@@ -253,6 +253,15 @@ clone "$t/roots3/outer/vendor/r"
 jq -n --arg r "$t/roots3" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
 check "a clone inside a working tree: skipped, the cache clone" "$(pick h o r)" "cache $cache"
 check "a clone inside a working tree: the note names both" "$(grep -c "skipping $t/roots3/outer/vendor/r: inside the working tree of $t/roots3/outer" "$t/notes")" 1
+# One below a .git that git cannot read (a linked worktree whose clone is gone): git sees no working tree there, so
+# only the .git says it; skipped the same way, for the cache clone, rather than refused later by the review worktree.
+mkdir -p "$t/roots4/outer"
+echo "gitdir: $t/gone/.git/worktrees/outer" >"$t/roots4/outer/.git"
+clone "$t/roots4/outer/vendor/r"
+jq -n --arg r "$t/roots4" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a clone below a .git git cannot read: skipped, the cache clone" "$(pick h o r)" "cache $cache"
+check "a clone below a .git git cannot read: the note names it" \
+	"$(grep -c "skipping $t/roots4/outer/vendor/r: below $t/roots4/outer, which has a .git" "$t/notes")" 1
 
 # ── making the cache clone: one run at a time, moved into place once complete ──
 # Two first-time reviews of the repo at once (two PRs: their PR locks differ). A git whose clone takes a second makes

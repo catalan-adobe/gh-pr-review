@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
-# Uses rgit, rgit_net, clone_root, git_dir_of, toplevel_of and private_mkdir (lib/clones.sh), pr_json_get, pr_json_set
-# and lock_take (lib/state.sh) and delta_object_id (lib/delta.sh).
+# Uses rgit, rgit_net, clone_root, git_dir_of, toplevel_of, private_mkdir, has_dotgit and dotgit_above (lib/clones.sh),
+# pr_json_get, pr_json_set and lock_take (lib/state.sh) and delta_object_id (lib/delta.sh).
 #
 # A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
 # numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
@@ -189,29 +189,6 @@ owned_worktree() { # <clone> <path>
 	[[ "${gitdir%/*}" == "$common/worktrees" && -f "$gitdir/gitdir" ]] || return 1
 	back=$(cat "$gitdir/gitdir") || return 1
 	[[ "$(cd -P "$gitdir" && cd -P "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
-}
-
-# True when <dir> has a .git of any kind: a file, a folder or a symlink, broken or not. A linked worktree whose admin
-# folder is gone (its clone deleted, or on a volume that is not mounted) is still a checkout, though git, run there,
-# sees no repository; so is one with an empty or broken .git folder.
-has_dotgit() { # <dir>
-	[[ -e "$1/.git" || -L "$1/.git" ]]
-}
-
-# Prints the nearest folder above the physical path <path> (the folder it is in, up to /) that has a .git of any kind
-# (has_dotgit), and fails when none has. Git, run below a checkout whose .git it cannot read (a linked worktree whose
-# clone is gone or not mounted, a broken symlink), does not see that checkout: it stops there, or looks past it. So
-# neither working_tree_at nor clone_problem says that <path> is in it, however deep.
-dotgit_above() { # <path>
-	local d=$1
-	while [[ "$d" == /?* ]]; do
-		d=${d%/*}
-		if has_dotgit "${d:-/}"; then
-			printf '%s\n' "${d:-/}"
-			return 0
-		fi
-	done
-	return 1
 }
 
 # Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,

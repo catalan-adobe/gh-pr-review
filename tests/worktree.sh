@@ -520,8 +520,11 @@ for case in "file vendor" "symlink x/vendor"; do
 	dotgit "$o" "$kind"
 	chmod 755 "$o"
 	outer_before=$(outer_state "$o")
-	check "control: git sees no checkout above $sub/r (.git $kind in its outer folder): the clone is accepted" \
-		"$(toplevel_of "$o/$sub" || echo none) $(clone_problem "$o/$sub/r")" "none "
+	# Git sees no checkout there: only the .git says it, which clone_problem (lib/clones.sh) also asks.
+	check "control: git sees no checkout above $sub/r (.git $kind in its outer folder)" \
+		"$(toplevel_of "$o/$sub" || echo none)" none
+	check "a .git git cannot read ($kind) above $sub/r: clone_problem names it" \
+		"$(clone_problem "$o/$sub/r")" "below $o, which has a .git (a checkout's, even when git cannot read it), where its .reviews folder would go"
 	got=$( (clone_lock "$o/$sub/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
 	check "clone lock: a .git git cannot read ($kind) above $sub/r: refused, naming it, no .reviews made" \
 		"$(grep -c "^Error: $o/$sub/r.reviews is not this tool's folder: a folder it is in, $o, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$o/$sub/r.reviews" ]] && echo made || echo none)" \

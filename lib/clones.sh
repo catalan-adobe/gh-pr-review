@@ -145,10 +145,34 @@ clone_root() { # <dir>
 	printf '%s\n' "$main"
 }
 
+# True when <dir> has a .git of any kind: a file, a folder or a symlink, broken or not. A linked worktree whose admin
+# folder is gone (its clone deleted, or on a volume that is not mounted) is still a checkout, though git, run there,
+# sees no repository; so is one with an empty or broken .git folder.
+has_dotgit() { # <dir>
+	[[ -e "$1/.git" || -L "$1/.git" ]]
+}
+
+# Prints the nearest folder above the physical path <path> (the folder it is in, up to /) that has a .git of any kind
+# (has_dotgit), and fails when none has. Git, run below a checkout whose .git it cannot read (a linked worktree whose
+# clone is gone or not mounted, a broken symlink), does not see that checkout: it stops there, or looks past it. So
+# toplevel_of says nothing of it, however deep: clone_problem and reviews_check (lib/worktree.sh) ask this as well.
+dotgit_above() { # <path>
+	local d=$1
+	while [[ "$d" == /?* ]]; do
+		d=${d%/*}
+		if has_dotgit "${d:-/}"; then
+			printf '%s\n' "${d:-/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Why a folder cannot serve as the review clone, or nothing. It must be a main clone's top folder (clone_root), and
-# its <dir>.reviews folder must not land in a working tree: not in a clone the folder sits in. Shallow and partial
-# clones fetch on demand from inside `git show`, which needs the credentials that the reviewer's sandbox removes. A
-# new worktree takes a sparse clone's patterns, so it would lack files the review reads; the clone is left sparse.
+# its <dir>.reviews folder must not land in a working tree: not in a clone the folder sits in, nor below a .git that
+# git cannot read (dotgit_above). Shallow and partial clones fetch on demand from inside `git show`, which needs the
+# credentials that the reviewer's sandbox removes. A new worktree takes a sparse clone's patterns, so it would lack
+# files the review reads; the clone is left sparse.
 clone_problem() { # <dir>
 	local root outer
 	if [[ ! -d "$1" ]] || ! root=$(clone_root "$1"); then
@@ -157,6 +181,9 @@ clone_problem() { # <dir>
 		echo "not the top folder of a clone (that is $root)"
 	elif outer=$(toplevel_of "$(dirname "$root")"); then
 		echo "inside the working tree of $outer, where its .reviews folder would go"
+	elif outer=$(dotgit_above "$root"); then
+		echo "below $outer, which has a .git (a checkout's, even when git cannot read it), where its .reviews folder" \
+			"would go"
 	elif [[ "$(rgit -C "$1" rev-parse --is-shallow-repository)" == true ]]; then
 		echo "shallow clone"
 	elif is_partial_clone "$1"; then
