@@ -46,13 +46,19 @@ expand_home() { # <path>
 	esac
 }
 
-# host/owner/repo, lowercase, for https://h/o/r(.git), git@h:o/r(.git) and ssh://git@h(:port)/o/r(.git).
-# Anything else prints nothing and fails.
+# host/owner/repo, lowercase, for https://h(:port)/o/r(.git), git@h:o/r(.git) and ssh://git@h(:port)/o/r(.git).
+# The host of an http(s) URL keeps its port, part of the web host's address, as in the key of a GitHub Enterprise host
+# such as ghe.local:8443; but not the scheme's default port (443, 80). The port of an ssh or git URL is that of its
+# transport, not the web host's: dropped. Anything else prints nothing and fails.
 normalize_remote() { # <url>
 	local url="${1%/}" host path
 	if [[ "$url" =~ ^(https?|ssh|git)://([^@/]+@)?([^/:]+)(:[0-9]+)?/([^/]+/[^/]+)$ ]]; then
 		host="${BASH_REMATCH[3]}"
 		path="${BASH_REMATCH[5]}"
+		case "${BASH_REMATCH[1]}${BASH_REMATCH[4]}" in
+		https:443 | http:80 | ssh* | git*) ;;
+		*) host="$host${BASH_REMATCH[4]}" ;;
+		esac
 	elif [[ "$url" =~ ^([^@/:]+@)?([^/:]+):/?([^/]+/[^/]+)$ ]]; then
 		host="${BASH_REMATCH[2]}"
 		path="${BASH_REMATCH[3]}"
@@ -62,11 +68,18 @@ normalize_remote() { # <url>
 	tr '[:upper:]' '[:lower:]' <<<"$host/${path%.git}"
 }
 
-# True when some remote of the clone points at host/owner/repo (any remote name).
+# True when some remote of the clone points at host/owner/repo (any remote name). The host may have a port
+# (ghe.local:8443): an http(s) remote must have the same one (normalize_remote). An ssh or scp-style remote names no
+# web port (its own, if any, is the SSH server's): it matches the host without the port.
 clone_matches() { # <dir> <host/owner/repo, lowercase>
-	local _name url
+	local _name url remote host="${2%%/*}"
+	local unported="${host%%:*}/${2#*/}"
 	while read -r _name url; do
-		[[ "$(normalize_remote "$url" || true)" == "$2" ]] && return 0
+		remote=$(normalize_remote "$url") || continue
+		case "$url" in
+		http://* | https://*) [[ "$remote" == "$2" ]] && return 0 ;;
+		*) [[ "$remote" == "$unported" ]] && return 0 ;;
+		esac
 	done < <(rgit -C "$1" config --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
 	return 1
 }

@@ -39,6 +39,15 @@ for url in https://h/o/r https://h/o/r.git https://H/O/R.git/ http://user@h/o/r.
 	h:o/r.git ssh://git@h/o/r ssh://git@h/o/r.git ssh://git@h:2222/o/r.git; do
 	check "normalize_remote $url" "$(normalize_remote "$url" || true)" h/o/r
 done
+# An http(s) remote keeps its port, part of the web host's address (a GitHub Enterprise host can be ghe.local:8443),
+# but not the scheme's default one. An ssh remote's port is the SSH server's, not the web host's: dropped.
+for case in https://ghe.local:8443/o/r.git=ghe.local:8443/o/r https://GHE.local:8443/O/R=ghe.local:8443/o/r \
+	https://u:tok@ghe.local:8443/o/r=ghe.local:8443/o/r http://ghe.local:8080/o/r.git=ghe.local:8080/o/r \
+	https://ghe.local/o/r.git=ghe.local/o/r https://ghe.local:443/o/r.git=ghe.local/o/r \
+	http://ghe.local:80/o/r=ghe.local/o/r ssh://git@ghe.local:2222/o/r.git=ghe.local/o/r \
+	git@ghe.local:o/r.git=ghe.local/o/r; do
+	check "normalize_remote ${case%%=*}" "$(normalize_remote "${case%%=*}" || true)" "${case#*=}"
+done
 check "normalize_remote rejects a path" "$(normalize_remote /srv/r.git || echo none)" none
 check "normalize_remote rejects a deeper path" "$(normalize_remote https://h/a/o/r.git || echo none)" none
 
@@ -297,6 +306,39 @@ check "a lock without a pid file that holds a clone: the error names it" "$(grep
 	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $lock8" "$t/notes")" 1
 check "a lock without a pid file that holds a clone: left as it is, no cache clone made" \
 	"$(ls -A "$lock8") $(cat "$lock8/clone/HEAD") $(ls -A "$t/cache8/gh-pr-review/clones/h/o")" "clone partial "
+# ── a host with a port (GitHub Enterprise at ghe.local:8443) ──
+# The key keeps the port, and so does an https remote. An ssh remote names the host without the web port (its port, if
+# any, is the SSH server's): it matches a key on the host, whatever the key's port.
+remote_dir() { # <dir> <url>
+	git init -q --bare "$1"
+	git -C "$1" config remote.origin.url "$2"
+}
+for case in "https://ghe.local:8443/o/r.git ghe.local:8443/o/r yes" "https://ghe.local/o/r.git ghe.local:8443/o/r no" \
+	"https://ghe.local:8444/o/r.git ghe.local:8443/o/r no" "https://ghe.local:8443/o/r.git ghe.local/o/r no" \
+	"ssh://git@ghe.local:2222/o/r.git ghe.local:8443/o/r yes" "git@ghe.local:o/r.git ghe.local:8443/o/r yes" \
+	"git@ghe.local:o/x.git ghe.local:8443/o/r no" "git@other:o/r.git ghe.local:8443/o/r no"; do
+	read -r url key want <<<"$case"
+	rm -rf "$t/match"
+	remote_dir "$t/match" "$url"
+	check "clone_matches: $url for $key" "$(clone_matches "$t/match" "$key" && echo yes || echo no)" "$want"
+done
+git clone -q --bare "$t/remote.git" "$t/port-bare"
+git -C "$t/port-bare" config remote.origin.url https://ghe.local:8443/o/r.git
+check "cache_clone_problem: a bare clone of https://ghe.local:8443/o/r.git is fine" \
+	"$(cache_clone_problem "$t/port-bare" ghe.local:8443/o/r)" ""
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="url.file://$t/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_1=https://ghe.local:8443/o/r.git
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a host with a port: the cache clone is made and used" "$(XDG_CACHE_HOME="$t/cache10" pick ghe.local:8443 o r)" \
+	"cache $t/cache10/gh-pr-review/clones/ghe.local:8443/o/r"
+check "a host with a port: the cache clone is used again" "$(XDG_CACHE_HOME="$t/cache10" pick ghe.local:8443 o r)" \
+	"cache $t/cache10/gh-pr-review/clones/ghe.local:8443/o/r"
+git clone -q https://ghe.local:8443/o/r.git "$t/roots4/ghe/r"
+jq -n --arg r "$t/roots4" '{roots: [$r]}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+check "a host with a port: a clone with that https remote is found by the scan" \
+	"$(XDG_CACHE_HOME="$t/cache11" pick ghe.local:8443 o r)" "scan $t/roots4/ghe/r"
+jq -n '{roots: []}' >"$XDG_CONFIG_HOME/gh-pr-review/config.json"
+
 # A cache clone made, whose lock can't be removed (its folder became read-only meanwhile): the clone is used, and the
 # lock is reported.
 if [[ $(id -u) == 0 ]]; then
