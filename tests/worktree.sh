@@ -375,6 +375,69 @@ check "clone lock: another PR of the clone is not" "$(bash -c 'for lib in clones
 check "clone lock: nothing in the clone or its .git" "$(find "$clone" -name '.locks' | wc -l | tr -d ' ')" 0
 rm "$t/clone-link"
 
+# ── a .reviews folder that is not the tool's: the clone lock refuses it before it makes or changes anything ──
+# <clone>.reviews another checkout, or a symlink to one: the lock would make .locks/ in that checkout and make its top
+# folder 0700. Refused, naming it; the checkout's files, mode and status stay as they were.
+git clone -q "$url" "$t/f4/r"
+other_checkout() { # <dir>: a checkout of mine, 0755, with a committed file
+	git init -q -b main "$1"
+	echo mine >"$1/file"
+	git -C "$1" add file
+	git -C "$1" commit -q -m mine
+	chmod 755 "$1"
+}
+checkout_state() { # <dir>: a checkout's mode, files and status
+	mode "$1"
+	(cd "$1" && find . -path ./.git -prune -o -print | LC_ALL=C sort)
+	git -C "$1" status --porcelain --untracked-files=all
+	cat "$1/file"
+}
+take_f4() { # the clone lock of $t/f4/r for h/o/r/7, released at once: "taken <lock>", or its error and "refused"
+	(clone_lock "$t/f4/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused
+}
+other_checkout "$t/f4/r.reviews"
+other_before=$(checkout_state "$t/f4/r.reviews")
+got=$(take_f4)
+check "clone lock: a .reviews folder that is another checkout: refused, naming it" \
+	"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+check "clone lock: a .reviews folder that is another checkout: its mode, files and status unchanged, no .locks" \
+	"$(checkout_state "$t/f4/r.reviews")" "$other_before"
+rm -rf "$t/f4/r.reviews"
+other_checkout "$t/f4/other"
+ln -s "$t/f4/other" "$t/f4/r.reviews"
+other_before=$(checkout_state "$t/f4/other")
+got=$(take_f4)
+check "clone lock: a .reviews symlink to another checkout: refused, naming it" \
+	"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+check "clone lock: a .reviews symlink to another checkout: its mode, files and status unchanged, no .locks" \
+	"$(checkout_state "$t/f4/other")" "$other_before"
+# A .locks folder in .reviews that leads elsewhere: nothing made there.
+rm "$t/f4/r.reviews"
+mkdir -p "$t/f4/r.reviews" "$t/f4/away"
+ln -s "$t/f4/away" "$t/f4/r.reviews/.locks"
+got=$(take_f4)
+check "clone lock: a .locks symlink out of .reviews: refused, nothing made where it leads" \
+	"$(grep -c "leads out of $t/f4/r.reviews" <<<"$got") $(tail -1 <<<"$got") $(ls -A "$t/f4/away")" "1 refused "
+# A plain .reviews folder made before the folders were private: used, and made 0700.
+rm -rf "$t/f4/r.reviews"
+mkdir "$t/f4/r.reviews"
+chmod 755 "$t/f4/r.reviews"
+check "clone lock: a plain .reviews folder at 0755: taken, and the folder made 0700" \
+	"$(take_f4) $(mode "$t/f4/r.reviews")" "taken $t/f4/r.reviews/.locks/h/o/r/7 drwx------"
+# review_worktree, reusing a saved worktree, checks the folder too before it makes it 0700: here a symlink to a folder
+# elsewhere, holding a worktree of the clone.
+rm -rf "$t/f4/r.reviews"
+mkdir "$t/f4/away/reviews"
+chmod 755 "$t/f4/away/reviews"
+ln -s "$t/f4/away/reviews" "$t/f4/r.reviews"
+git -C "$t/f4/r" worktree add -q --detach "$t/f4/r.reviews/h/o/r/x/7" "$head1"
+PR_STATE_DIR="$t/state/f4/7"
+pr_json_set worktree "$t/f4/r.reviews/h/o/r/x/7"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .reviews symlink: refused, naming it; the folder it leads to keeps its mode" \
+	"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(mode "$t/f4/away/reviews")" \
+	"1 1 drwxr-xr-x"
+
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"

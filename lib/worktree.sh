@@ -125,17 +125,54 @@ owned_worktree() { # <clone> <path>
 	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
+# Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
+# before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
+# repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
+# made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
+# outside <reviews> (a symlink in it to elsewhere). Says why, naming the folder, and fails otherwise.
+reviews_check() { # <reviews> [<path>]
+	local why="" outer real
+	if [[ -L "$1" ]]; then
+		why="it is a symlink"
+	elif [[ -e "$1" && ! -d "$1" ]]; then
+		why="it is not a folder"
+	elif [[ -d "$1" && ! -O "$1" ]]; then
+		why="it is not yours"
+	elif outer=$(working_tree_at "$1"); then
+		why="it is in the working tree of $outer"
+		[[ "$outer" != "$1" ]] || why="it is a checkout"
+	elif [[ -d "$1" ]] && git_dir_of "$1" --git-dir >/dev/null; then
+		why="it is in a git repository"
+	fi
+	if [[ -n "$why" ]]; then
+		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
+		echo "    Move it away (the review worktrees and locks go there), or pass --fresh." >&2
+		return 1
+	fi
+	[[ -n "${2:-}" ]] || return 0
+	if outer=$(working_tree_at "$2"); then
+		echo "Error: $2 would be inside the working tree of $outer; nothing was made." >&2
+		return 1
+	fi
+	real=$(missing_path "$2") || return 1
+	if [[ "$real" != "$1" && "$real" != "$1/"* ]]; then
+		echo "Error: $2 leads out of $1 (to $real); nothing was made." >&2
+		return 1
+	fi
+}
+
 # Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
 # caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
 # folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
 # fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
-# the clone's or its .git.
+# the clone's or its .git. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check).
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 clone_lock() { # <clone> <pr-key>
 	local reviews
 	CLONE_LOCK=""
 	pr_refs "$2" >/dev/null || return 1
 	reviews="$(cd "$1" && pwd -P).reviews" || return 1
+	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
 	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
 	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
 	CLONE_LOCK="$reviews/.locks/$2"
@@ -145,11 +182,11 @@ clone_lock() { # <clone> <pr-key>
 # (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
 # warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
 # when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
-# deleted. <clone>.reviews is made 0700, and the folders and files the run makes in it are this user's only
-# (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# deleted. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check). <clone>.reviews is
+# made 0700, and the folders and files the run makes in it are this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved reviews default force list outer dirty
+	local clone path="" saved reviews default force list dirty
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -164,6 +201,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		return 1
 	fi
 	reviews="$(dirname "$clone")/$(basename "$clone").reviews"
+	reviews_check "$reviews" || return 1
 	default="$reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
 	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
@@ -185,11 +223,9 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# The folder is gone. When the clone still lists a worktree at this very path (deleted outside git), --force
 		# replaces that one entry (not a locked one). No `git worktree prune`: the clone's other worktrees, missing
 		# or not (on a volume that is not mounted), keep their registrations.
-		# A folder on the way (a symlink in .reviews, a repository made there) may lead into a working tree.
-		if outer=$(working_tree_at "$path"); then
-			echo "Error: $path would be inside the working tree of $outer; nothing was made." >&2
-			return 1
-		fi
+		# A folder on the way (a symlink in .reviews, a repository made there) may lead into a working tree, or out of
+		# .reviews.
+		reviews_check "$reviews" "$path" || return 1
 		force=()
 		list=$(rgit -C "$clone" worktree list --porcelain) || return 1
 		if grep -qxF "worktree $(missing_path "$path")" <<<"$list"; then
