@@ -502,8 +502,47 @@ git clone -q "$url" "$t/f4p/r"
 dotgit "$t/f4p" file
 got=$( (clone_lock "$t/f4p/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
 check "clone lock: the clone's folder has a .git git cannot read: refused, naming it, no .reviews made" \
-	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: the folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
+	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: a folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
 	"1 refused none"
+# Higher up: the clone at <outer>/vendor/r (or <outer>/x/vendor/r), <outer>/.git a file that points at a missing admin
+# folder (or a broken symlink). Git, run below <outer>, finds no checkout there (clone_problem accepts the clone), yet
+# .reviews would be in <outer>'s. Refused by the clone lock and by review_worktree, naming <outer>; no .reviews is made,
+# and <outer> keeps its files and modes.
+outer_state() { # <dir>: its folders and files, with their modes, the clone left out
+	local f
+	(cd "$1" && find . -path ./vendor/r -prune -o -path ./x/vendor/r -prune -o -print | LC_ALL=C sort) |
+		while IFS= read -r f; do printf '%s %s\n' "$(mode "$1/$f")" "$f"; done
+}
+for case in "file vendor" "symlink x/vendor"; do
+	kind=${case% *} o="$t/f4o-${case% *}" sub=${case#* }
+	git clone -q "$url" "$o/$sub/r"
+	echo mine >"$o/notes"
+	dotgit "$o" "$kind"
+	chmod 755 "$o"
+	outer_before=$(outer_state "$o")
+	check "control: git sees no checkout above $sub/r (.git $kind in its outer folder): the clone is accepted" \
+		"$(toplevel_of "$o/$sub" || echo none) $(clone_problem "$o/$sub/r")" "none "
+	got=$( (clone_lock "$o/$sub/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
+	check "clone lock: a .git git cannot read ($kind) above $sub/r: refused, naming it, no .reviews made" \
+		"$(grep -c "^Error: $o/$sub/r.reviews is not this tool's folder: a folder it is in, $o, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$o/$sub/r.reviews" ]] && echo made || echo none)" \
+		"1 refused none"
+	PR_STATE_DIR="$t/state/f4o-$kind/7"
+	review_worktree "$o/$sub/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+	check "review_worktree: a .git git cannot read ($kind) above $sub/r: refused, naming it, no .reviews made" \
+		"$rc $(grep -c "^Error: $o/$sub/r.reviews is not this tool's folder: a folder it is in, $o, has a .git" "$t/err") $([[ -e "$o/$sub/r.reviews" ]] && echo made || echo none)" \
+		"1 1 none"
+	check "a .git git cannot read ($kind) above $sub/r: the outer folder keeps its files and modes" \
+		"$(outer_state "$o")" "$outer_before"
+done
+# Control: a deep layout with no .git above the clone: the lock is taken and the worktree made.
+git clone -q "$url" "$t/f4deep/a/b/vendor/r"
+got=$( (clone_lock "$t/f4deep/a/b/vendor/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 ||
+	echo refused)
+PR_STATE_DIR="$t/state/f4deep/7"
+review_worktree "$t/f4deep/a/b/vendor/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "control: a deep clone with no .git above it: lock taken, worktree made" \
+	"$got $rc $(git -C "$t/f4deep/a/b/vendor/r.reviews/h/o/r/x/7" rev-parse HEAD 2>&1)" \
+	"taken $t/f4deep/a/b/vendor/r.reviews/.locks/h/o/r/7 0 $head1"
 # Control: names close to .git (.github, .gitignore) in a plain .reviews folder are not a .git.
 mkdir -p "$t/f4/r.reviews/.github"
 touch "$t/f4/r.reviews/.gitignore"

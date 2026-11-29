@@ -173,15 +173,30 @@ has_dotgit() { # <dir>
 	[[ -e "$1/.git" || -L "$1/.git" ]]
 }
 
+# Prints the nearest folder above the physical path <path> (the folder it is in, up to /) that has a .git of any kind
+# (has_dotgit), and fails when none has. Git, run below a checkout whose .git it cannot read (a linked worktree whose
+# clone is gone or not mounted, a broken symlink), does not see that checkout: it stops there, or looks past it. So
+# neither working_tree_at nor clone_problem says that <path> is in it, however deep.
+dotgit_above() { # <path>
+	local d=$1
+	while [[ "$d" == /?* ]]; do
+		d=${d%/*}
+		if has_dotgit "${d:-/}"; then
+			printf '%s\n' "${d:-/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
 # before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
 # repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
 # made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
 # outside <reviews> (a symlink in it to elsewhere). Git finds working trees and repositories, but says nothing of one it
-# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in the folder it is in (the clone's),
-# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Not higher up: a .git there
-# would put the clone in that checkout too, which git finds (clone_problem) when it can read it. Says why, naming the
-# folder, and fails otherwise.
+# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in every folder it is in (dotgit_above),
+# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Says why, naming the folder,
+# and fails otherwise.
 reviews_check() { # <reviews> [<path>]
 	local why="" outer real dir rest
 	if [[ -L "$1" ]]; then
@@ -197,8 +212,8 @@ reviews_check() { # <reviews> [<path>]
 		why="it is in a git repository"
 	elif [[ -d "$1" ]] && has_dotgit "$1"; then
 		why="it has a .git, a checkout's even when git cannot read it"
-	elif has_dotgit "$(dirname "$1")"; then
-		why="the folder it is in, $(dirname "$1"), has a .git, a checkout's even when git cannot read it"
+	elif dir=$(dotgit_above "$1"); then
+		why="a folder it is in, $dir, has a .git, a checkout's even when git cannot read it"
 	fi
 	if [[ -n "$why" ]]; then
 		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
