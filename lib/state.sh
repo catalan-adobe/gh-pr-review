@@ -213,12 +213,38 @@ lock_take() { # <lock> <what> [<wait>]
 	[[ $taking == false ]] || lock_release "$take" || true
 }
 
-# Releases the lock folder <lock> (or <lock>.takeover) when this process holds it. Fails, with an error that names it,
-# when the lock can't be removed (lock_remove). One that holds other files than its pid file is not a lock: its pid
-# file is removed, the rest left, with a warning that names it; the release succeeds.
+# True when <path> is confirmed not there: the folder it would be in is there and can be searched (or is not a folder),
+# or is itself confirmed not there. False when it is there, or can't be told: a folder on the way can't be searched.
+path_absent() { # <path>
+	local p="$1" up
+	while [[ ! -e "$p" && ! -L "$p" ]]; do
+		up=${p%/*}
+		[[ "$p" == */* ]] || up=.
+		[[ -n "$up" ]] || up=/
+		if [[ -d "$up" ]]; then
+			[[ -x "$up" ]]
+			return
+		fi
+		[[ ! -e "$up" || -L "$up" ]] || return 0
+		[[ "$up" != "$p" ]] || return 1
+		p=$up
+	done
+	return 1
+}
+
+# Releases the lock folder <lock> (or <lock>.takeover) when this process holds it: a lock that is not there, or holds
+# another PID, is left, and the release succeeds. One whose pid file can't be read (a folder on the way can't be
+# searched, the file can't be read) may be this run's: it is left as it is, with an error that names it, and a failure.
+# Fails, with an error that names it, when the lock can't be removed (lock_remove). One that holds other files than its
+# pid file is not a lock: its pid file is removed, the rest left, with a warning that names it; the release succeeds.
 lock_release() { # <lock>
-	local rc=0
-	[[ "$(cat "$1/pid" 2>/dev/null)" == "$$" ]] || return 0
+	local pid rc=0
+	if ! pid=$(cat "$1/pid" 2>/dev/null); then
+		! path_absent "$1/pid" || return 0
+		echo "Error: could not read the lock's pid file, so the lock was left as it is: $1" >&2
+		return 1
+	fi
+	[[ "$pid" == "$$" ]] || return 0
 	lock_remove "$1" || rc=$?
 	[[ $rc == 2 ]] || return "$rc"
 	echo "Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and" \

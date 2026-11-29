@@ -254,7 +254,31 @@ Error: could not remove the lock: $PR_STATE_DIR/lock
 rc=0"
 	chmod 700 "$PR_STATE_DIR"
 	rm -rf "$PR_STATE_DIR/lock"
+	# A lock whose pid file can't be read because its parent folder can't be searched: whether it is this run's can't
+	# be told, so it is an error that names it, and nothing is deleted; a run still ends with its own status.
+	mkdir -p "$tmp/ns"
+	lock_take "$tmp/ns/lock" "test"
+	chmod 600 "$tmp/ns"
+	lock_release "$tmp/ns/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+	chmod 700 "$tmp/ns"
+	eq "lock_release: a lock in a folder that can't be searched is an error that names it" "rc=$rc $(cat "$tmp/out")" \
+		"rc=1 Error: could not read the lock's pid file, so the lock was left as it is: $tmp/ns/lock"
+	eq "lock_release: control: that lock is still there" "$(cat "$tmp/ns/lock/pid" 2>&1)" "$$"
+	rm -rf "$tmp/ns"
+	eq "lock: a run whose lock can't be read on exit says so, and keeps its status" \
+		"$(lock_in 'chmod 600 "$PR_STATE_DIR"; exit 3')" "Error: could not read the lock's pid file, so the lock was left as it is: $PR_STATE_DIR/lock
+rc=3"
+	chmod 700 "$PR_STATE_DIR"
+	eq "lock: control: that lock is still there" "$([[ -e "$PR_STATE_DIR/lock/pid" ]] && echo there)" there
+	rm -rf "$PR_STATE_DIR/lock"
 fi
+# Controls (pass before and after): a lock that is not there, or whose folder is not there, is released, silently.
+mkdir -p "$tmp/rel0"
+lock_release "$tmp/rel0/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: control: a lock that is not there, silently" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+lock_release "$tmp/rel0/none/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: control: a lock whose folder is not there, silently" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+rm -rf "$tmp/rel0"
 mkdir -p "$PR_STATE_DIR/lock"
 (exit 0) &
 gone=$!
