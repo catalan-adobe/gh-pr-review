@@ -490,6 +490,49 @@ check "review worktree inside the state folder: refused, nothing made" \
 	"1 1 none"
 rm -rf "$PR_STATE_DIR"
 
+# ── a saved worktree outside the clone's .reviews folder: left as it is, never reused ──
+# An earlier version made the worktree next to a symlink to the clone, under the umask: its folders 0755, its files
+# 0644. A checkout does not change the mode of files it leaves as they are, so reusing it would keep the review readable
+# by others. It is left as it is, with a warning (in the run's file too), and the review gets a worktree in .reviews.
+ln -s "$clone" "$t/link-old"
+old_wt="$t/link-old.reviews/h/o/r/old/17"
+(umask 022 && mkdir -p "$(dirname "$old_wt")" &&
+	git -C "$clone" -c core.hooksPath=/dev/null worktree add -q --detach "$old_wt" "$head1")
+echo mine >"$old_wt/untracked"
+old_state() { # the old worktree: its HEAD, files, contents and modes
+	git -C "$old_wt" rev-parse HEAD
+	git -C "$old_wt" status --porcelain --untracked-files=all
+	cat "$old_wt/f" "$old_wt/untracked"
+	mode "$t/link-old.reviews"
+	mode "$old_wt"
+	mode "$old_wt/f"
+}
+old_before=$(old_state)
+PR_STATE_DIR="$t/state/h/o/r/17"
+pr_json_set worktree "$old_wt"
+rm -f "$t/run/warnings-17.txt"
+review_worktree "$clone" h/o/r/17 old "$head2" "$t/run/warnings-17.txt" 2>"$t/err" && rc=0 || rc=$?
+check "a saved worktree outside .reviews: a new one in .reviews, saved in pr.json" \
+	"$rc $WORKTREE_DIR $(pr_json_get worktree) $(git -C "$t/repos/r.reviews/h/o/r/old/17" rev-parse HEAD 2>&1)" \
+	"0 $t/repos/r.reviews/h/o/r/old/17 $t/repos/r.reviews/h/o/r/old/17 $head2"
+check "a saved worktree outside .reviews: a warning that names it, here and in the run's file" \
+	"$(grep -c "^Warning: the saved review worktree $old_wt is outside $t/repos/r.reviews" "$t/err" \
+		"$t/run/warnings-17.txt" 2>&1 | sed 's/.*://' | paste -sd, -)" 1,1
+check "a saved worktree outside .reviews: left as it is, contents and modes" "$(old_state)" "$old_before"
+private_ancestor() { # <dir>: "private" when <dir> or a folder above it, below $t (itself 0700), is 0700
+	local d=$1
+	while [[ "$d" == "$t/"* ]]; do
+		[[ "$(mode "$d")" != drwx------ ]] || {
+			echo private
+			return
+		}
+		d=${d%/*}
+	done
+	echo none
+}
+check "a saved worktree outside .reviews: the review's folder has a 0700 ancestor" "$(private_ancestor "$WORKTREE_DIR")" \
+	private
+
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"

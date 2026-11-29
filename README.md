@@ -140,6 +140,8 @@ incremental. A clone that serves a repo and its fork keeps their PRs apart. It c
 its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a throwaway clone
 instead. The run prints the clone it picked. The `.reviews` folder and the cache folder are yours only (`0700`), and
 so are the folders and files the run makes in them: a clone kept in a private folder gets no readable copy next to it.
+A worktree is reused only inside that private `.reviews` folder: a saved one elsewhere (an earlier version made it next
+to a symlink to the clone, readable by others) is left as it is, with a warning that says how to remove it.
 A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
 one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`

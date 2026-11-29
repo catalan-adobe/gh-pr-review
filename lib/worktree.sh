@@ -197,17 +197,26 @@ clone_lock() { # <clone> <pr-key>
 	CLONE_LOCK="$reviews/.locks/$2"
 }
 
+# Prints the warning <text> on stderr, and adds it to <file> when given (the run folder's warnings.txt), so the run
+# keeps a record of it.
+run_warning() { # <file> <text>
+	echo "$2" >&2
+	if [[ -n "$1" ]] && ! echo "$2" >>"$1"; then
+		echo "Warning: could not write $1" >&2
+	fi
+}
+
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
-# (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
-# warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
-# when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
-# deleted. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check), or when the
-# worktree and the PR's state folder (PR_STATE_DIR, when set) overlap. <clone>.reviews is made 0700, and the folders
-# and files the run makes in it are this user's only (private_mkdir). Saves clone, worktree, head_branch and user
-# (GH_USER) in pr.json.
+# (owned_worktree) in <clone>.reviews, else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A saved worktree
+# elsewhere is left as it is, with a warning. A reused worktree is reset, with a warning when it was dirty (an error,
+# and no reset, when git can't tell). The warnings also go to <warnings-file> when given (the run folder's
+# warnings.txt), so the run keeps a record of them. A folder in the way is never deleted. Nothing is made or changed
+# when <clone>.reviews is not the tool's folder (reviews_check), or when the worktree and the PR's state folder
+# (PR_STATE_DIR, when set) overlap. <clone>.reviews is made 0700, and the folders and files the run makes in it are
+# this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved reviews default force list dirty
+	local clone path="" saved reviews default force list dirty msg
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -225,13 +234,23 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	reviews_check "$reviews" || return 1
 	default="$reviews/${2%/*}/$(branch_slug "$3")/${2##*/}"
 	saved=$(pr_json_get worktree) || return 1
+	# A worktree is reused only in .reviews, whose 0700 keeps it private: one elsewhere (made next to a symlink to the
+	# clone by an earlier version) keeps the modes it was made with, which a checkout does not change.
 	if [[ -n "$saved" ]] && owned_worktree "$clone" "$saved"; then
-		path="$saved"
-	else
-		if [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
-			echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
+		if [[ "$(cd "$saved" && pwd -P)/" == "$reviews/"* ]]; then
+			path="$saved"
+		else
+			msg='Warning: the saved review worktree %s is outside %s, so it may be readable by others; it was left as'
+			msg+=' is, and not used. Remove it once you no longer need it: git -C %q worktree remove %q'
+			# shellcheck disable=SC2059 # the format is msg
+			printf -v msg "$msg" "$saved" "$reviews" "$clone" "$saved"
+			run_warning "${5:-}" "$msg"
 		fi
-		owned_worktree "$clone" "$default" && path="$default"
+	elif [[ -n "$saved" && "$saved" != "$default" ]] && [[ -e "$saved" || -L "$saved" ]]; then
+		echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
+	fi
+	if [[ -z "$path" ]] && owned_worktree "$clone" "$default" && [[ "$(cd "$default" && pwd -P)/" == "$reviews/"* ]]; then
+		path="$default"
 	fi
 	# The PR's state folder must not be in the worktree (the reset's clean would delete it), nor hold it.
 	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "${path:-$default}" "$PR_STATE_DIR"; then
@@ -272,12 +291,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 			echo "Error: could not read the status of the review worktree; it was left as is: $path" >&2
 			return 1
 		fi
-		if [[ -n "$dirty" ]]; then
-			echo "Warning: the review worktree was dirty; resetting it: $path" >&2
-			if [[ -n "${5:-}" ]] && ! echo "Warning: the review worktree was dirty; resetting it: $path" >>"$5"; then
-				echo "Warning: could not write $5" >&2
-			fi
-		fi
+		[[ -z "$dirty" ]] || run_warning "${5:-}" "Warning: the review worktree was dirty; resetting it: $path"
 		# The tool's folder is made owner-only again (it may predate that rule, or have been changed).
 		[[ ! -d "$reviews" ]] || chmod 700 "$reviews" || return 1
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
