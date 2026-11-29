@@ -20,9 +20,9 @@ state_root_pin() {
 	GH_PR_REVIEW_STATE="$PWD${p:+/$p}"
 }
 
-# Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. GitHub names are case-insensitive, so host, owner
-# and repo are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the
-# state folder.
+# Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. The run gives the host as host_key gives it
+# (lib/clones.sh), so ghe.local:443 and ghe.local share it. GitHub names are case-insensitive, so host, owner and repo
+# are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the state folder.
 pr_state_dir() { # <host> <owner> <repo> <N>
 	local part
 	for part in "$1" "$2" "$3" "$4"; do

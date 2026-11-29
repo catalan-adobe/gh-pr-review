@@ -51,6 +51,20 @@ done
 check "normalize_remote rejects a path" "$(normalize_remote /srv/r.git || echo none)" none
 check "normalize_remote rejects a deeper path" "$(normalize_remote https://h/a/o/r.git || echo none)" none
 
+# ── host_key: the host's name in everything kept about a PR on disk ──
+# One host, one name: lowercase, without https's default port, but with any other port.
+for case in ghe.local=ghe.local ghe.local:443=ghe.local GHE.local:443=ghe.local GHE.LOCAL=ghe.local \
+	ghe.local:8443=ghe.local:8443 GHE.local:8443=ghe.local:8443 ghe.local:80=ghe.local:80 github.com=github.com \
+	GitHub.com=github.com github.com:443=github.com 10.0.0.1:443=10.0.0.1; do
+	check "host_key ${case%%=*}" "$(host_key "${case%%=*}" || echo none)" "${case#*=}"
+done
+check "host_key: ghe.local:8443 is not ghe.local" \
+	"$([[ $(host_key ghe.local:8443) != "$(host_key ghe.local)" ]] && echo apart)" apart
+check "host_key: as repo_key gives the host" "$(host_key GHE.local:443)/o/r" "$(repo_key GHE.local:443/O/R)"
+for host in "" . .. ghe..local ghe.local/o user@ghe.local ghe.local: ghe.local:x "ghe local" ghe.local:443/; do
+	check "host_key rejects '$host'" "$(host_key "$host" || echo none)" none
+done
+
 # ── a bare "remote" and clones ──
 git init -q -b main "$t/seed"
 git -C "$t/seed" commit -q --allow-empty -m one
@@ -381,6 +395,11 @@ check "a host with :443: the cache clone is used again, no error" \
 check "a host with :443: it is the cache clone of the host without the port too, not made again" \
 	"$(XDG_CACHE_HOME="$t/cache15" pick ghe.local o r) $(grep -c "making a cache clone" "$t/notes")" \
 	"cache $t/cache15/gh-pr-review/clones/ghe.local/o/r 0"
+check "a host given as host_key gives it, with the URL as given: the cache clone of the host without the port" \
+	"$(XDG_CACHE_HOME="$t/cache17" pick "$(host_key ghe.local:443)" o r https://ghe.local:443/o/r.git)" \
+	"cache $t/cache17/gh-pr-review/clones/ghe.local/o/r"
+check "a host given as host_key gives it: the cache clone is made from the URL as given" \
+	"$(git -C "$t/cache17/gh-pr-review/clones/ghe.local/o/r" config remote.origin.url)" https://ghe.local:443/o/r.git
 # Controls (pass before and after): :9443 and :8443 have a cache clone each.
 check "a host with :9443: control: another cache clone than :8443's" \
 	"$(XDG_CACHE_HOME="$t/cache10" pick ghe.local:9443 o r)" "cache $t/cache10/gh-pr-review/clones/ghe.local:9443/o/r"

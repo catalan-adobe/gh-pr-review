@@ -77,6 +77,17 @@ repo_key() { # <host/owner/repo>
 	normalize_remote "https://$1"
 }
 
+# The host's name in everything the tool keeps about a PR on disk: the PR's state folder and lock, its key (the
+# clone's lock, its refs and review worktree) and its clone, as repo_key gives the host. So ghe.local:443, ghe.local
+# and GHE.local are one name, and one PR has one lock, worktree and set of round pins whichever spelling a run is
+# given; ghe.local:8443 stays another host. A host that is not a name or address, with an optional port, prints
+# nothing and fails.
+host_key() { # <host>
+	local key
+	[[ "$1" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]+)?$ ]] && key=$(repo_key "$1/o/r") || return 1
+	printf '%s\n' "${key%/o/r}"
+}
+
 # True when some remote of the clone points at host/owner/repo (any remote name), compared as repo_key gives it. The
 # host may have a port (ghe.local:8443): an http(s) remote must have the same one (normalize_remote). An ssh or
 # scp-style remote names no web port (its own, if any, is the SSH server's): it matches the host without the port.
@@ -195,10 +206,11 @@ remember_clone() { # <host/owner/repo> <dir>
 
 # Sets CLONE_DIR and CLONE_KIND (override, config, scan or cache) for a repo. The order: CLONE_OVERRIDE
 # (--clone), the config `clones` map, clones.json, a scan of the config `roots`, then the cache clone. The repo's key,
-# and the keys of the clones map, are compared as repo_key gives them.
+# and the keys of the clones map, are compared as repo_key gives them. A cache clone is made from <url>, by default
+# https://<host>/<owner>/<repo>.git: the run passes the host as host_key gives it, and the URL with the host as given.
 # Notes go to stderr. Globals, not output, because the run needs both values.
 # shellcheck disable=SC2034 # the globals are the result, read by the caller
-find_clone() { # <host> <owner> <repo>
+find_clone() { # <host> <owner> <repo> [<url>]
 	local key clones roots path problem root gitdir dir time cache name best="" best_time=-1
 	if ! key=$(repo_key "$1/$2/$3"); then
 		echo "Error: not a repository: $1/$2/$3" >&2
@@ -281,7 +293,7 @@ find_clone() { # <host> <owner> <repo>
 	path="$cache/clones/$key"
 	private_mkdir "$cache" "$(dirname "$path")" || return 1
 	if [[ ! -e "$path" && ! -L "$path" ]]; then
-		cache_clone_make "$cache" "$key" "https://$1/$2/$3.git" || return 1
+		cache_clone_make "$cache" "$key" "${4:-https://$1/$2/$3.git}" || return 1
 	fi
 	problem=$(cache_clone_problem "$path" "$key")
 	if [[ -n "$problem" ]]; then

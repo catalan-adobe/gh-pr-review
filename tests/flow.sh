@@ -1668,6 +1668,96 @@ git -C "$clone" config --unset core.fsmonitor
 expect "local clone: a whole round never runs my clone's core.fsmonitor hook" \
 	'[[ $rc == 0 && ! -e "$stub/fsmonitor-ran" ]] && grep -qF "review worktree was dirty; resetting it: $wt" "$stub/out.log"'
 
+# One GitHub Enterprise host, two spellings: https://ghe.local:443/… and https://ghe.local/… are one host (443 is
+# https's default port), so the PR has one state folder, one lock, one review worktree and one set of round pins
+# whichever spelling a run is given. Both URLs reach my clone's remote, and ~/repos/ghe-r is a clone of it.
+ghe_run() { # <host> <log> [extra args...]: a run without --fresh of the PR at https://<host>/o/r/pull/1
+	local host=$1 log=$2
+	shift 2
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		"$ext_bash" "$root/gh-pr-review" "https://$host/o/r/pull/1" -y "$@" >"$log" 2>&1)
+}
+ghe_local() { # <host> [extra args...]: ghe_run, then what run_local collects
+	: >"$stub/pi.calls"
+	rm -f "$stub/posted.json" "$stub/heads.n"
+	ghe_run "$1" "$stub/out.log" "${@:2}" && rc=0 || rc=$?
+	collect
+	record=$(cat "$(sed -n 's/^    Session: //p' "$stub/out.log" | tail -1)/round.json" 2>/dev/null || true)
+}
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_1="url.file://$stub/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_1=https://ghe.local/o/r.git GIT_CONFIG_KEY_2="url.file://$stub/remote.git.insteadOf" \
+	GIT_CONFIG_VALUE_2=https://ghe.local:443/o/r.git
+# What the later cases start from is put back at the end: the PR's history, head and head branch, and the review
+# the stub returns.
+for f in rest-reviews.json discussion.json review.out head-ref; do cp "$stub/$f" "$stub/$f.ghe"; done
+gclone="$stub/home/repos/ghe-r"
+git clone -q https://ghe.local:443/o/r.git "$gclone"
+gstate="$stub/home/.local/state/gh-pr-review"
+gdir="$gstate/ghe.local/o/r/1"
+gwt="$(cd "$stub" && pwd -P)/home/repos/ghe-r.reviews/ghe.local/o/r/h/1"
+grefs=refs/pr-review/ghe.local/o/r/1
+echo '[]' >"$stub/rest-reviews.json"
+echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
+rm -f "$stub/head-ref"
+printf '%s' "$r1" >"$stub/review.out"
+GH1=$(seed rev-parse h) GB1=$(seed rev-parse main)
+echo "$GH1" >"$stub/heads"
+ghe_local ghe.local:443
+gpwd1=$(cat "$stub/pi.pwd")
+expect "one host, two spellings: round 1, given ghe.local:443, is posted from the clone the scan finds" \
+	'[[ $rc == 0 && -e "$stub/posted.json" && $gpwd1 == "$gwt" ]] && grep -qF "clone: $gclone (scan)" "$stub/out.log"'
+# Round 1's marker without its base: only the round-1-base pin can give round 2 the previous base.
+post_back "$GH1" 2026-07-01T10:00:00Z
+remark 'del(.base_sha)'
+echo three >>"$stub/seed/a.js"
+seed commit -q -am three
+seed push -q "$stub/remote.git" h h:refs/pull/1/head
+GH2=$(seed rev-parse h)
+echo "$GH2" >"$stub/heads"
+ghe_local ghe.local
+expect "one host, two spellings: round 2, given ghe.local, is incremental from round 1's pins" \
+	'[[ $rc == 0 && $(jq -r ".round, .mode, .previous_head_sha" <<<"$record" | paste -sd, -) == "2,incremental,$GH1" ]] &&
+		grep -qF "git diff --stat $GH1..$GH2" "$stub/code-prompt.txt"'
+expect "one host, two spellings: one state folder, with both rounds and one pr.json" \
+	'[[ $(cd "$gstate" && ls -d ghe* | paste -sd" " -) == ghe.local && -d "$gdir/round-1" && -d "$gdir/round-2" &&
+		$(jq -r .worktree "$gdir/pr.json") == "$gwt" ]]'
+expect "one host, two spellings: one review worktree and one lock folder, used by both rounds" \
+	'[[ $(cat "$stub/pi.pwd") == "$gwt" && $(ls "$gclone.reviews") == ghe.local && $(ls "$gclone.reviews/.locks") == ghe.local ]]'
+expect "one host, two spellings: one set of refs, with both rounds' pins" \
+	'[[ $(git -C "$gclone" for-each-ref --format="%(refname)" refs/pr-review/ | paste -sd" " -) == "$grefs/base $grefs/head $grefs/round-1 $grefs/round-1-base $grefs/round-2 $grefs/round-2-base" &&
+		$(git -C "$gclone" rev-parse $grefs/round-1 $grefs/round-1-base $grefs/round-2 | paste -sd, -) == "$GH1,$GB1,$GH2" ]]'
+# While a run given one spelling reviews (held inside pi), a run given the other is refused by the PR's lock.
+rm -f "$stub/pi.held" "$stub/pi.started" "$stub/pi.go"
+: >"$stub/pi.calls"
+printf 'if mkdir "%s/pi.held" 2>/dev/null; then\n\ttouch "%s/pi.started"\n\twhile [[ ! -e "%s/pi.go" ]]; do sleep 0.1; done\nfi\n' \
+	"$stub" "$stub" "$stub" >"$stub/pi.script"
+ghe_run ghe.local "$stub/out1.log" --no-post --force-round &
+first=$!
+for ((i = 0; i < 600; i++)); do
+	[[ ! -e "$stub/pi.started" ]] || break
+	sleep 0.1
+done
+held=$([[ -d "$gdir/lock" ]] && kill -0 "$(cat "$gdir/lock/pid")" 2>/dev/null && echo held || echo none)
+calls_before=$(wc -l <"$stub/pi.calls" | tr -d ' ')
+ghe_run GHE.local:443 "$stub/out2.log" --no-post --force-round && rc=0 || rc=$?
+calls_after=$(wc -l <"$stub/pi.calls" | tr -d ' ')
+touch "$stub/pi.go"
+wait "$first" && rc1=0 || rc1=$?
+expect "one host, two spellings: a run given ghe.local holds the PR's lock while it reviews" '[[ $held == held ]]'
+expect "one host, two spellings: a run given GHE.local:443 meanwhile is refused: no fetch, no model call" \
+	'[[ $rc == 1 && $calls_after == "$calls_before" ]] && grep -qF "another review of this PR" "$stub/out2.log" &&
+		grep -qF "Lock: $gdir/lock" "$stub/out2.log" && ! grep -q "Fetching" "$stub/out2.log"'
+expect "one host, two spellings: the first run ends normally, in the same worktree" \
+	'[[ $rc1 == 0 && ! -e "$gdir/lock" && $(cat "$stub/pi.pwd") == "$gwt" ]]'
+rm -rf "$stub/pi.script" "$stub/pi.held" "$stub/pi.started" "$stub/pi.go"
+rm -rf "$gclone" "$gclone.reviews" "$gstate/ghe.local"
+unset GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 GIT_CONFIG_KEY_2 GIT_CONFIG_VALUE_2
+export GIT_CONFIG_COUNT=1
+for f in rest-reviews.json discussion.json review.out head-ref; do mv "$stub/$f.ghe" "$stub/$f"; done
+seed reset -q --hard "$LH2"
+seed push -q -f "$stub/remote.git" h h:refs/pull/1/head
+echo "$LH2" >"$stub/heads"
+
 # ── the reviewer's sandbox in the shared review worktree ──
 # Both passes run pi in the review worktree, with the read-only git, between two snapshots of the worktree and of my
 # clone. Each run here is a round 1: no PR state, no reviews on GitHub, the head branch "h" again (its worktree, $wt,

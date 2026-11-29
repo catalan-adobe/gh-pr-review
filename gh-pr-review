@@ -419,8 +419,16 @@ fi
 
 # ── resolve owner/repo/PR number ─────────────────────────────────────────────
 resolve_target "$TARGET"
+# The host's one name for everything kept about the PR on disk (host_key, lib/clones.sh): its state folder and lock,
+# PR_KEY (the clone's lock, refs and review worktree) and its clone. ghe.local:443 and ghe.local are one PR's host, so
+# a run given either spelling finds the other's lock, worktree and round pins. GH_HOST_NAME, the host as the PR's URL
+# gives it, stays for the network: gh, the URL git fetches from, and the links the run prints.
+PR_HOST=$(host_key "$GH_HOST_NAME") || {
+	echo "Error: not a usable host: '$GH_HOST_NAME'" >&2
+	exit 1
+}
 # The PR's state folder: its runs, its lock, pr.json and the last loop check (lib/state.sh).
-PR_STATE_DIR=$(pr_state_dir "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || exit 1
+PR_STATE_DIR=$(pr_state_dir "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 
 # ── fetch PR metadata ────────────────────────────────────────────────────────
 echo "🔍  PR #${PR_NUM} — ${OWNER}/${REPO}"
@@ -568,7 +576,7 @@ APPROACH_FILE="${SESSION_DIR}/approach.md"
 GIT_AUTH=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
 CLONE_URL="https://${GH_HOST_NAME}/${OWNER}/${REPO}.git"
 # The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
-PR_KEY=$(pr_key "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || exit 1
+PR_KEY=$(pr_key "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 PR_REFS=$(pr_refs "$PR_KEY") || exit 1
 # A previous head that is missing is fetched by SHA from the PR's repository (lib/delta.sh), not from a remote name.
 # shellcheck disable=SC2034
@@ -586,7 +594,7 @@ if [[ "$FRESH" == "true" ]]; then
 	REVIEW_DIR="$CLONE_DIR"
 	echo "    clone: ${CLONE_DIR} (fresh)"
 else
-	find_clone "$GH_HOST_NAME" "$OWNER" "$REPO" || exit 1
+	find_clone "$PR_HOST" "$OWNER" "$REPO" "$CLONE_URL" || exit 1
 	echo "    clone: ${CLONE_DIR} (${CLONE_KIND})"
 	# Held until the run ends: from the fetch to the pins (mark_round), the PR's refs and worktree are this run's.
 	clone_lock "$CLONE_DIR" "$PR_KEY" || exit 1
