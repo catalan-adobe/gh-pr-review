@@ -20,9 +20,9 @@ state_root_pin() {
 	GH_PR_REVIEW_STATE="$PWD${p:+/$p}"
 }
 
-# Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. GitHub names are case-insensitive, so host, owner
-# and repo are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the
-# state folder.
+# Prints the PR's folder: <state_root>/<host>/<owner>/<repo>/<N>. The run gives the host as host_key gives it
+# (lib/clones.sh), so ghe.local:443 and ghe.local share it. GitHub names are case-insensitive, so host, owner and repo
+# are lowercased. A part that is empty, `.`, `..` or holds a `/` is an error: the folder never leaves the state folder.
 pr_state_dir() { # <host> <owner> <repo> <N>
 	local part
 	for part in "$1" "$2" "$3" "$4"; do
@@ -41,63 +41,127 @@ pr_state_mkdir() {
 	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
 }
 
-# Prints the PID in the lock folder <dir> (lock or lock.takeover). A folder without one may be one its run is still
-# writing: waits up to ~2 s for it while the folder is there. Prints nothing when there is none.
+# Prints the PID in the lock folder <dir> (lock or lock.takeover). Fails (1), printing nothing, when <dir> has no pid
+# file: its run released it, or it has no owner yet (lock_claim takes it when empty, refuses it when it holds other
+# files), so the caller claims it again rather than read the folder of a lock made since for this one. A pid file that
+# is there but empty is one its run is still writing: waits up to ~2 s for it, then prints nothing.
 lock_pid() { # <dir>
 	local pid n=0
-	pid=$(cat "$1/pid" 2>/dev/null || true)
-	while [[ -z "$pid" && -d "$1" && $n -lt 20 ]]; do
+	while [[ -e "$1/pid" ]]; do
+		pid=$(cat "$1/pid" 2>/dev/null || true)
+		if [[ -n "$pid" || $n -ge 20 ]]; then
+			echo "$pid"
+			return 0
+		fi
 		sleep 0.1
 		n=$((n + 1))
-		pid=$(cat "$1/pid" 2>/dev/null || true)
 	done
-	echo "$pid"
-}
-
-# Writes this process's PID in the lock folder <dir>: whole, then moved in, so a reader never sees a partial pid file.
-lock_pid_write() { # <dir>
-	echo "$$" >"$1/pid.$$" && mv "$1/pid.$$" "$1/pid"
-}
-
-# Refuses a lock folder <dir> whose owner can't be established: says why (<reason>, then <note>) and how to remove it:
-# a command to paste, its path shell-quoted as one operand.
-lock_refuse() { # <dir> <reason> [<note>]
-	echo "Error: $2: $1" >&2
-	printf '%s%s rm -rf -- %q\n' "${3:+$3. }" \
-		"It is never removed automatically: if no review of this PR is running, remove it, then run again:" "$1" >&2
 	return 1
 }
 
-# Takes the PR's lock: the folder <PR_STATE_DIR>/lock with this process's PID in lock/pid, released on exit. Only a
-# PID says who owns a lock, never its age. While the PID in the lock is alive, another run is refused. A lock whose
-# PID is gone (a killed run) is taken over. A lock that has no PID ~2 s after it is seen is refused, with the command
-# that removes it: its run may be alive, so it is never removed automatically.
-# One run at a time takes a lock over: the one that makes <PR_STATE_DIR>/lock.takeover and writes its PID in it. Under
-# it, the lock is checked again and replaced only when it still holds the same dead PID, so a run that saw that PID
-# never removes the lock another run just took. Nothing else removes a lock.takeover: while its PID is alive, another
-# run waits (~10 s at most, then is refused); one whose PID is gone, or that has none after ~2 s, was left by a run
-# killed while taking over: refused, with the command that removes it.
-pr_lock() {
-	local lock="${PR_STATE_DIR:?}/lock" take="${PR_STATE_DIR:?}/lock.takeover" pid tpid n tries=0 taking=false
-	pr_state_mkdir || return 1
-	while ! mkdir "$lock" 2>/dev/null; do
+# Makes the lock folder <dir> and claims it with this process's PID in <dir>/pid, or fails (1) when another process has
+# it. The claim is the pid file, made by bash with O_EXCL (noclobber): mkdir alone does not decide, since some mkdir
+# implementations report success for a folder another process made at the same moment (uutils coreutils 0.10, the
+# default mkdir on Ubuntu 26.04). A reader may see the pid file empty for an instant: lock_pid waits for it.
+# A lock folder holds its pid file only, and a run makes the pid file before anything could go in it, so a folder that
+# was there without a pid file is claimed only when the pid file just made is all it holds. One that holds other files
+# is not a lock (another folder at that path, such as a PR's state folder): the pid file just made is removed, and the
+# claim fails (2), with an error that names the folder, which is left as it is.
+lock_claim() { # <dir>
+	mkdir "$1" 2>/dev/null || [[ -d "$1" ]] || return 1
+	(set -C && echo "$$" >"$1/pid") 2>/dev/null || return 1
+	[[ "$(ls -A "$1" 2>/dev/null)" != pid ]] || return 0
+	rm -f "$1/pid"
+	echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $1" >&2
+	return 2
+}
+
+# Removes the lock folder <dir>, whose pid file is this run's or that of a run that is gone: deletes that pid file,
+# then the folder with rmdir, which removes it only when empty. Nothing else in it is ever deleted: a lock folder holds
+# its pid file alone, so anything else there is someone's data (a PR's state folder at that path). Without a rename
+# first, this is still safe against a run claiming the lock meanwhile: no run can make a pid file while this one is
+# there (O_EXCL), and once it is gone, a run that makes its own before the rmdir keeps it (rmdir fails on a folder that
+# is not empty: the lock is that run's now), and one that makes it after finds no folder, and claims again.
+# A lock that is not there is removed. One whose parent folder is read-only, or whose pid file can't be deleted, is
+# left as it is: an error that names it, and a failure (1). One that holds other files: its pid file is deleted, the
+# folder and the rest are left, and a failure (2), with no message: the caller says what it means.
+lock_remove() { # <dir>
+	local left
+	[[ -e "$1" || -L "$1" ]] || return 0
+	if [[ ! -w "$(dirname "$1")" ]] || ! rm -f "$1/pid" 2>/dev/null; then
+		echo "Error: could not remove the lock: $1" >&2
+		return 1
+	fi
+	rmdir "$1" 2>/dev/null && return 0
+	[[ -e "$1" ]] || return 0
+	left=$(ls -A "$1" 2>/dev/null) && [[ -n "$left" ]] || {
+		echo "Error: could not remove the lock: $1" >&2
+		return 1
+	}
+	# Only a pid file: a run claimed the lock meanwhile.
+	[[ "$left" != pid ]] || return 0
+	return 2
+}
+
+# Refuses a lock folder <dir> whose owner can't be established: says why (<reason>, then <note>) and how to remove it:
+# a command to paste, its path shell-quoted as one operand. <what> names the run that holds the lock ("review of this
+# PR").
+lock_refuse() { # <dir> <what> <reason> [<note>]
+	echo "Error: $3: $1" >&2
+	printf '%s%s rm -rf -- %q\n' "${4:+$4. }" \
+		"It is never removed automatically: if no $2 is running, remove it, then run again:" "$1" >&2
+	return 1
+}
+
+# Takes the lock folder <lock>, whose parent is there, with this process's PID in <lock>/pid. <what> names the run
+# that holds it, in the messages ("review of this PR"). The run that makes the pid file holds the lock (lock_claim);
+# only a PID says who owns a lock, never its age. An empty lock folder without a pid file is no one's: claimed. One
+# without a pid file that holds other files is not a lock: refused at once, and left as it is (lock_claim). While the
+# PID in the lock is alive, another run is refused, or with <wait> waits for it, that many seconds at most. A lock whose
+# PID is gone (a killed run) is taken over, unless its folder holds other files than the pid file: then it is not a
+# lock (lock_remove); the dead run's pid file is removed, the rest left, and the run refused, with an error that names
+# it (the next run is refused as for a folder without a pid file that holds other files). A lock whose pid file stays
+# empty ~2 s is refused, with the command that removes it: its run may be alive, so it is never removed automatically.
+# One run at a time takes a lock over: the one that claims <lock>.takeover. Under it, the lock is checked again and
+# replaced only when it still holds the same dead PID, so a run that saw that PID never removes the lock another run
+# just took. Nothing else removes a <lock>.takeover: while its PID is alive, another run waits (~10 s at most, then is
+# refused); one whose PID is gone, or whose pid file stays empty ~2 s, was left by a run killed while taking over:
+# refused, with the command that removes it.
+lock_take() { # <lock> <what> [<wait>]
+	local lock="$1" take="$1.takeover" pid tpid n rc tries=0 waited=0 taking=false
+	while :; do
+		rc=0
+		lock_claim "$lock" || rc=$?
+		[[ $rc != 0 ]] || break
+		[[ $rc != 2 ]] || return 1
 		tries=$((tries + 1))
 		if [[ $tries -gt 100 ]]; then
 			echo "Error: could not take the lock: $lock" >&2
 			return 1
 		fi
-		pid=$(lock_pid "$lock")
 		# Released meanwhile: try again.
+		pid=$(lock_pid "$lock") || continue
 		[[ -d "$lock" ]] || continue
 		if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-			lock_refuse "$lock" "the lock has no PID, so whether its run is still going can't be checked" \
+			lock_refuse "$lock" "$2" "the lock has no PID, so whether its run is still going can't be checked" \
 				"A run killed while taking it leaves it so" || return 1
 		fi
 		if kill -0 "$pid" 2>/dev/null; then
-			echo "Error: another review of this PR is running (pid $pid). Lock: $lock" >&2
+			# Waiting, 0.2 s at a time: each turn is a fresh try.
+			if [[ $waited -lt $((${3:-0} * 5)) ]]; then
+				[[ $waited -gt 0 ]] || echo "Waiting for another $2 (pid $pid). Lock: $lock" >&2
+				waited=$((waited + 1))
+				tries=0
+				sleep 0.2
+				continue
+			fi
+			echo "Error: another $2 is running (pid $pid). Lock: $lock" >&2
 			return 1
 		fi
-		if ! mkdir "$take" 2>/dev/null; then
+		rc=0
+		lock_claim "$take" || rc=$?
+		[[ $rc != 2 ]] || return 1
+		if [[ $rc != 0 ]]; then
 			# Another run is taking over: wait while its PID lives, until it releases lock.takeover.
 			n=0
 			while tpid=$(lock_pid "$take") && [[ -d "$take" ]]; do
@@ -107,51 +171,98 @@ pr_lock() {
 					return 1
 				fi
 				if [[ ! "$tpid" =~ ^[0-9]+$ ]]; then
-					lock_refuse "$take" "the takeover lock has no PID, so whether its run is still going can't be checked" \
+					lock_refuse "$take" "$2" "the takeover lock has no PID, so whether its run is still going can't be checked" \
 						"A run killed while taking it leaves it so" || return 1
 				fi
 				if ! kill -0 "$tpid" 2>/dev/null; then
 					# Gone, and lock.takeover still its: its run never released it.
 					[[ "$(cat "$take/pid" 2>/dev/null || true)" == "$tpid" ]] || continue
-					lock_refuse "$take" "a run (pid $tpid) was stopped while taking over the lock, and left its takeover lock" ||
+					lock_refuse "$take" "$2" "a run (pid $tpid) was stopped while taking over the lock, and left its takeover lock" ||
 						return 1
 				fi
 				sleep 0.1
 			done
 			continue
 		fi
-		if ! lock_pid_write "$take"; then
-			rm -rf "$take"
-			echo "Error: could not write the takeover lock: $take" >&2
-			return 1
-		fi
 		# Still the lock seen gone: the same dead PID.
 		if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$pid" ]]; then
 			echo "Note: taking over the lock of a run that is gone (pid $pid): $lock" >&2
-			rm -rf "$lock"
-			if mkdir "$lock" 2>/dev/null; then
+			rc=0
+			lock_remove "$lock" || rc=$?
+			if [[ $rc != 0 ]]; then
+				[[ $rc != 2 ]] || echo "Error: not a lock folder (it holds other files than the pid file of a run that is" \
+					"gone): that pid file was removed, and the other files were left as they are: $lock" >&2
+				lock_release "$take" || true
+				return 1
+			fi
+			rc=0
+			lock_claim "$lock" || rc=$?
+			if [[ $rc == 0 ]]; then
 				taking=true
 				break
 			fi
+			if [[ $rc == 2 ]]; then
+				lock_release "$take" || true
+				return 1
+			fi
 		fi
-		rm -rf "$take"
+		lock_release "$take" || return 1
 	done
-	# A takeover ends once the pid file is there.
-	if ! lock_pid_write "$lock"; then
-		rm -rf "$lock"
-		[[ $taking == false ]] || rm -rf "$take"
-		echo "Error: could not write the lock: $lock" >&2
+	# A takeover ends once the lock is claimed. A takeover lock that can't be removed is reported (lock_remove), and the
+	# lock is still this run's: once this run is gone, the next one is refused, with the command that removes it.
+	[[ $taking == false ]] || lock_release "$take" || true
+}
+
+# True when <path> is confirmed not there: the folder it would be in is there and can be searched (or is not a folder),
+# or is itself confirmed not there. False when it is there, or can't be told: a folder on the way can't be searched.
+path_absent() { # <path>
+	local p="$1" up
+	while [[ ! -e "$p" && ! -L "$p" ]]; do
+		up=${p%/*}
+		[[ "$p" == */* ]] || up=.
+		[[ -n "$up" ]] || up=/
+		if [[ -d "$up" ]]; then
+			[[ -x "$up" ]]
+			return
+		fi
+		[[ ! -e "$up" || -L "$up" ]] || return 0
+		[[ "$up" != "$p" ]] || return 1
+		p=$up
+	done
+	return 1
+}
+
+# Releases the lock folder <lock> (or <lock>.takeover) when this process holds it: a lock that is not there, or holds
+# another PID, is left, and the release succeeds. One whose pid file can't be read (a folder on the way can't be
+# searched, the file can't be read) may be this run's: it is left as it is, with an error that names it, and a failure.
+# Fails, with an error that names it, when the lock can't be removed (lock_remove). One that holds other files than its
+# pid file is not a lock: its pid file is removed, the rest left, with a warning that names it; the release succeeds.
+lock_release() { # <lock>
+	local pid rc=0
+	if ! pid=$(cat "$1/pid" 2>/dev/null); then
+		! path_absent "$1/pid" || return 0
+		echo "Error: could not read the lock's pid file, so the lock was left as it is: $1" >&2
 		return 1
 	fi
-	[[ $taking == false ]] || rm -rf "$take"
+	[[ "$pid" == "$$" ]] || return 0
+	lock_remove "$1" || rc=$?
+	[[ $rc == 2 ]] || return "$rc"
+	echo "Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and" \
+		"the other files were left as they are: $1" >&2
+}
+
+# Takes the PR's lock: the folder <PR_STATE_DIR>/lock (lock_take), released on exit. A second review of the PR is
+# refused while it is held.
+pr_lock() {
+	pr_state_mkdir || return 1
+	lock_take "${PR_STATE_DIR:?}/lock" "review of this PR" || return 1
 	trap pr_unlock EXIT
 }
 
-# Releases the PR's lock when this process holds it.
+# Releases the PR's lock when this process holds it. It runs on exit: a lock that can't be removed is reported
+# (lock_remove), and never changes the run's exit status.
 pr_unlock() {
-	local lock="${PR_STATE_DIR:?}/lock"
-	[[ "$(cat "$lock/pid" 2>/dev/null)" == "$$" ]] || return 0
-	rm -rf "$lock"
+	lock_release "${PR_STATE_DIR:?}/lock" || true
 }
 
 # Fails, with an error that names it, when <file> is not exactly one JSON object.

@@ -112,8 +112,86 @@ eq "lock: the new run holds it" "$ok $(sed -n 3p <<<"$got")" "yes rc=0"
 got=$(lock_in 'ls "$PR_STATE_DIR/lock"')
 eq "lock: the pid file alone, no temp file left" "$got" "pid
 rc=0"
-# A lock folder whose pid file is still being written: the run waits for it, then is refused.
+# A lock folder without a pid file is no one's: the run that makes the pid file holds the lock.
 mkdir -p "$PR_STATE_DIR/lock"
+eq "lock: a folder without a pid file is claimed" "$(lock_in 'echo "ran $(cat "$PR_STATE_DIR/lock/pid") $$"' |
+	sed -n 's/^ran \([0-9]*\) \1$/ran own/p;/^rc=/p' | paste -sd' ' -)" "ran own rc=0"
+# A folder without a pid file that holds other files is not a lock (a PR's state folder that a clone lock path points
+# at): refused at once, with an error that names it, and left exactly as it is, never claimed nor removed.
+notlock="$tmp/notlock/h/o/r/1"
+mkdir -p "$notlock/round-1" "$notlock/lock"
+echo '{}' >"$notlock/pr.json"
+echo notes >"$notlock/round-1/review.md"
+echo "$$" >"$notlock/lock/pid"
+before=$(cd "$notlock" && find . | LC_ALL=C sort && cat pr.json round-1/review.md lock/pid)
+start=$SECONDS
+got=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" "review of this PR" && rc=0 || rc=$?
+	lock_release "$2"; exit "$rc"' _ "$root" "$notlock" 2>&1 && echo rc=0 || echo "rc=$?")
+eq "lock: a folder without a pid file that holds other files is refused, named" "$got" \
+	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $notlock
+rc=1"
+eq "lock: that folder is refused at once" "$([[ $((SECONDS - start)) -lt 2 ]] && echo fast || echo slow)" fast
+eq "lock: that folder is left exactly as it is, even after the run's release" \
+	"$(cd "$notlock" && find . | LC_ALL=C sort && cat pr.json round-1/review.md lock/pid)" "$before"
+# A lock folder is the tool's only while it holds its pid file alone: removing a lock deletes its pid file, then the
+# folder once empty, never anything else. The lock of a run that is gone, in a folder that also holds a PR's rounds
+# (GH_PR_REVIEW_STATE pointed a --fresh run there): not taken over; the error names it, the dead run's pid file is
+# removed, and every other file is left, readable at its path. The next run is refused as for a folder without a pid
+# file that holds other files.
+entries() { (cd "$1" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | LC_ALL=C sort | paste -sd, -); }
+dl="$tmp/deadlock"
+mkdir -p "$dl/lock/round-1"
+echo '{"head_branch":"h"}' >"$dl/lock/pr.json"
+echo kept >"$dl/lock/round-1/review.md"
+(exit 0) &
+gone=$!
+wait "$gone" || true
+echo "$gone" >"$dl/lock/pid"
+got=$(PR_STATE_DIR="$dl" lock_in 'echo ran')
+eq "lock: a dead run's lock that holds other files is not taken over, named" "$got" \
+	"Note: taking over the lock of a run that is gone (pid $gone): $dl/lock
+Error: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was removed, and the other files were left as they are: $dl/lock
+rc=1"
+eq "lock: that folder's other files are left, readable at their paths; no takeover lock left" \
+	"$(cat "$dl/lock/round-1/review.md" "$dl/lock/pr.json" | paste -sd' ' -) $(entries "$dl/lock") $(entries "$dl")" \
+	'kept {"head_branch":"h"} pr.json,round-1 lock'
+eq "lock: then that folder is refused as one without a pid file that holds other files" \
+	"$(PR_STATE_DIR="$dl" lock_in 'echo ran')" \
+	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $dl/lock
+rc=1"
+eq "lock: and still left, its files readable" "$(cat "$dl/lock/round-1/review.md") $(entries "$dl/lock")" \
+	"kept pr.json,round-1"
+# A run that releases its lock while something else is in it: its pid file is removed, the other files are left, with
+# a warning that names the folder. The release succeeds.
+mkdir -p "$tmp/rel"
+lock_take "$tmp/rel/lock" "test"
+echo data >"$tmp/rel/lock/extra"
+lock_release "$tmp/rel/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: a lock that holds another file: a warning that names it" "rc=$rc $(cat "$tmp/out")" \
+	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel/lock"
+eq "lock_release: its pid file is gone, the other file kept" "$(ls -A "$tmp/rel/lock") $(cat "$tmp/rel/lock/extra")" \
+	"extra data"
+# Control (passes before and after): a lock that holds its pid file alone is removed, folder and all, by a release and
+# by a takeover.
+mkdir -p "$tmp/plain"
+lock_take "$tmp/plain/own" "test"
+lock_release "$tmp/plain/own"
+eq "lock_release: control: a lock with its pid file alone is removed" "$(ls -A "$tmp/plain")" ""
+mkdir "$tmp/plain/dead"
+echo "$gone" >"$tmp/plain/dead/pid"
+got=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" test 2>/dev/null && lock_release "$2" && echo released' \
+	_ "$root" "$tmp/plain/dead" 2>&1)
+eq "lock: control: a dead run's lock with its pid file alone is taken over, then removed" \
+	"$got $(ls -A "$tmp/plain")" "released "
+rm -rf "$dl" "$tmp/rel" "$tmp/plain"
+# lock_pid on such a folder fails at once, printing nothing, so the run claims it instead of refusing it as one whose
+# pid file never came.
+mkdir -p "$tmp/nopid"
+lock_pid "$tmp/nopid" >"$tmp/out" && rc=0 || rc=$?
+eq "lock_pid: a folder without a pid file fails, printing nothing" "rc=$rc out=[$(cat "$tmp/out")]" "rc=1 out=[]"
+# A lock whose pid file is made but still empty (its run is writing it): the run waits for it, then is refused.
+mkdir -p "$PR_STATE_DIR/lock"
+: >"$PR_STATE_DIR/lock/pid"
 lock_in 'echo ran' >"$tmp/bg" &
 bg=$!
 sleep 0.5
@@ -122,20 +200,22 @@ wait "$bg"
 eq "lock: one whose pid file comes within the wait is not taken over" "$(tail -1 "$tmp/bg") $(cat "$PR_STATE_DIR/lock/pid")" \
 	"rc=1 $$"
 rm -rf "$PR_STATE_DIR/lock"
-# A lock folder that stays without a pid file past the wait: its owner can't be checked, so the run is refused, with
-# the command that removes it, and the lock is left as it is.
+# A lock whose pid file stays empty past the wait: its owner can't be checked, so the run is refused, with the command
+# that removes it, and the lock is left as it is.
 mkdir -p "$PR_STATE_DIR/lock"
+: >"$PR_STATE_DIR/lock/pid"
 got=$(lock_in 'echo ran')
 eq "lock: one that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock
 A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock
 rc=1"
-eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" " 1"
+eq "lock: one without a PID is left as it is" "$(ls -A "$PR_STATE_DIR/lock") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*' | wc -l | tr -d ' ')" "pid 1"
 rm -rf "$PR_STATE_DIR/lock"
 # The command to paste names the lock as one operand, whatever the characters in its path: split the way a shell
 # would split it (never run), it is exactly rm -rf -- <lock>.
 odd="$tmp/Projects Archive/it's \$HOME *"
 mkdir -p "$odd/lock"
+: >"$odd/lock/pid"
 got=$(PR_STATE_DIR="$odd" lock_in 'echo ran')
 cmd=$(sed -n 's/.*run again: //p' <<<"$got")
 eq "lock: the command to remove it is rm" "${cmd%% *}" rm
@@ -151,6 +231,69 @@ echo "$$" >"$PR_STATE_DIR/lock/pid"
 eq "lock: refused while the PID lives (this test's)" "$(lock_in 'echo ran' | tail -1)" "rc=1"
 pr_unlock
 eq "pr_unlock: releases its own lock" "$([[ -e "$PR_STATE_DIR/lock" ]] && echo there || echo gone)" gone
+# Removing a lock: one that is already gone is fine. One that can't be removed (its parent folder is read-only) is
+# an error that names it, and the lock stays; a run that held it still ends with its own status, and a takeover that
+# can't remove the dead run's lock is refused at once, never retried.
+lock_remove "$tmp/never-made" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_remove: a lock that is not there is removed" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+if [[ $(id -u) == 0 ]]; then
+	echo "skip lock_remove with a read-only parent: running as root"
+else
+	mkdir -p "$tmp/ro"
+	lock_take "$tmp/ro/lock" "test"
+	chmod 500 "$tmp/ro"
+	lock_release "$tmp/ro/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+	chmod 700 "$tmp/ro"
+	eq "lock_release: a lock in a read-only folder is an error that names it" "rc=$rc $(cat "$tmp/out")" \
+		"rc=1 Error: could not remove the lock: $tmp/ro/lock"
+	eq "lock_release: that lock is still there" "$(cat "$tmp/ro/lock/pid" 2>&1)" "$$"
+	rm -rf "$tmp/ro"
+	eq "lock: a run whose lock can't be removed on exit says so, and keeps its status" \
+		"$(lock_in 'chmod 500 "$PR_STATE_DIR"; echo ran')" "ran
+Error: could not remove the lock: $PR_STATE_DIR/lock
+rc=0"
+	chmod 700 "$PR_STATE_DIR"
+	rm -rf "$PR_STATE_DIR/lock"
+	# A lock whose pid file can't be read because its parent folder can't be searched: whether it is this run's can't
+	# be told, so it is an error that names it, and nothing is deleted; a run still ends with its own status.
+	mkdir -p "$tmp/ns"
+	lock_take "$tmp/ns/lock" "test"
+	chmod 600 "$tmp/ns"
+	lock_release "$tmp/ns/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+	chmod 700 "$tmp/ns"
+	eq "lock_release: a lock in a folder that can't be searched is an error that names it" "rc=$rc $(cat "$tmp/out")" \
+		"rc=1 Error: could not read the lock's pid file, so the lock was left as it is: $tmp/ns/lock"
+	eq "lock_release: control: that lock is still there" "$(cat "$tmp/ns/lock/pid" 2>&1)" "$$"
+	rm -rf "$tmp/ns"
+	eq "lock: a run whose lock can't be read on exit says so, and keeps its status" \
+		"$(lock_in 'chmod 600 "$PR_STATE_DIR"; exit 3')" "Error: could not read the lock's pid file, so the lock was left as it is: $PR_STATE_DIR/lock
+rc=3"
+	chmod 700 "$PR_STATE_DIR"
+	eq "lock: control: that lock is still there" "$([[ -e "$PR_STATE_DIR/lock/pid" ]] && echo there)" there
+	rm -rf "$PR_STATE_DIR/lock"
+fi
+# Controls (pass before and after): a lock that is not there, or whose folder is not there, is released, silently.
+mkdir -p "$tmp/rel0"
+lock_release "$tmp/rel0/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: control: a lock that is not there, silently" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+lock_release "$tmp/rel0/none/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: control: a lock whose folder is not there, silently" "rc=$rc out=[$(cat "$tmp/out")]" "rc=0 out=[]"
+rm -rf "$tmp/rel0"
+mkdir -p "$PR_STATE_DIR/lock"
+(exit 0) &
+gone=$!
+wait "$gone" || true
+echo "$gone" >"$PR_STATE_DIR/lock/pid"
+got=$(PR_STATE_DIR="$PR_STATE_DIR" bash -c 'source "$1/lib/state.sh"
+	rm() { [[ "${!#}" != "$PR_STATE_DIR/lock/pid" ]] || return 1; command rm "$@"; }
+	pr_lock && echo entered' _ "$root" 2>&1 && echo rc=0 || echo "rc=$?")
+eq "lock: a takeover that can't remove the dead run's lock is refused once" "$got" \
+	"Note: taking over the lock of a run that is gone (pid $gone): $PR_STATE_DIR/lock
+Error: could not remove the lock: $PR_STATE_DIR/lock
+rc=1"
+eq "lock: that takeover leaves the dead run's lock, and no takeover lock" \
+	"$(cat "$PR_STATE_DIR/lock/pid") $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock.*')" "$gone "
+rm -rf "$PR_STATE_DIR/lock"
 # Two runs both see a lock whose PID is gone. The first takes it over; the second must not then remove the first's
 # live lock. Their liveness check takes 0.5 s, so the second reads the dead PID before the first replaces the lock,
 # and decides after it did.
@@ -197,15 +340,15 @@ It is never removed automatically: if no review of this PR is running, remove it
 rc=1"
 eq "lock: a takeover lock whose PID is gone is left, and the lock too" \
 	"$(cat "$PR_STATE_DIR/lock.takeover/pid") $(cat "$PR_STATE_DIR/lock/pid")" "$dead $dead"
-# One that stays without a pid file past the wait: refused the same way.
-rm -f "$PR_STATE_DIR/lock.takeover/pid"
+# One whose pid file stays empty past the wait: refused the same way.
+: >"$PR_STATE_DIR/lock.takeover/pid"
 got=$(lock_in 'echo ran')
 eq "lock: a takeover lock that stays without a PID is refused, with how to remove it" "$got" \
 	"Error: the takeover lock has no PID, so whether its run is still going can't be checked: $PR_STATE_DIR/lock.takeover
 A run killed while taking it leaves it so. It is never removed automatically: if no review of this PR is running, remove it, then run again: rm -rf -- $PR_STATE_DIR/lock.takeover
 rc=1"
 eq "lock: a takeover lock without a PID is left, and the lock too" \
-	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" " $dead"
+	"$(ls -A "$PR_STATE_DIR/lock.takeover") $(cat "$PR_STATE_DIR/lock/pid")" "pid $dead"
 # Once removed as the message says, the next run takes the lock over.
 rm -rf "$PR_STATE_DIR/lock.takeover"
 eq "lock: after the takeover lock is removed by hand, the lock is taken over" "$(lock_in 'echo ran' | tail -2)" "ran
@@ -237,14 +380,14 @@ kill "$live"
 wait "$live" 2>/dev/null || true
 rm -rf "$PR_STATE_DIR/lock" "$PR_STATE_DIR/lock.takeover"
 # A run that has checked the dead PID again under lock.takeover is held there, well past 5 s, before it replaces the
-# lock (its rm of the lock waits for $tmp/pause to go). A second run started meanwhile must not enter; once the first
-# goes on, exactly one of them has entered.
+# lock (its removal of the lock, which starts by deleting the dead run's pid file, waits for $tmp/pause to go). A second
+# run started meanwhile must not enter; once the first goes on, exactly one of them has entered.
 mkdir -p "$PR_STATE_DIR/lock"
 echo "$dead" >"$PR_STATE_DIR/lock/pid"
 : >"$tmp/pause"
 PR_STATE_DIR="$PR_STATE_DIR" bash -c 'set -euo pipefail; source "$1/lib/state.sh"; pause=$2
 	rm() {
-		if [[ "${2:-}" == "$PR_STATE_DIR/lock" && "$(cat "$2/pid" 2>/dev/null)" != "$$" ]]; then
+		if [[ "${!#}" == "$PR_STATE_DIR/lock/pid" && "$(cat "${!#}" 2>/dev/null)" != "$$" ]]; then
 			: >"$pause.reached"
 			while [[ -e "$pause" ]]; do sleep 0.1; done
 		fi
@@ -269,6 +412,21 @@ eq "lock: the first run held past 5 s, then released: exactly one enters" \
 	"$(cat "$tmp/s1" "$tmp/s2" | grep -c entered || true)" 1
 eq "lock: the first run held, then no lock and no takeover lock left" \
 	"$(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" ""
+# A mkdir that reports success for a folder that is already there, as uutils coreutils 0.10 (the default mkdir on
+# Ubuntu 26.04) does when two processes make the same folder at once: the pid file, made with O_EXCL, still lets
+# exactly one run in.
+mkdir -p "$tmp/uubin"
+cat >"$tmp/uubin/mkdir" <<'S'
+#!/usr/bin/env bash
+command -p mkdir "$@" 2>/dev/null || [[ -d "${!#}" ]]
+S
+chmod +x "$tmp/uubin/mkdir"
+PATH="$tmp/uubin:$PATH" lock_in 'echo entered; sleep 1' >"$tmp/u1" &
+u1=$!
+PATH="$tmp/uubin:$PATH" lock_in 'echo entered; sleep 1' >"$tmp/u2" &
+wait "$u1" "$!" || true
+eq "lock: with a mkdir that succeeds on a folder that is there, exactly one of two runs enters" \
+	"$(cat "$tmp/u1" "$tmp/u2" | grep -c entered || true) $(find "$PR_STATE_DIR" -maxdepth 1 -name 'lock*')" "1 "
 
 mkdir -p "$PR_STATE_DIR/lock"
 echo 999999 >"$PR_STATE_DIR/lock/pid"

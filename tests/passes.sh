@@ -19,7 +19,8 @@ eq() { # name got want
 
 in_lib() { # script (runs with lib sourced and the stub pi on PATH)
 	PATH="$stub:$PATH" bash -c "set -euo pipefail; source '$stub/lib.sh'; source '$root/lib/guard.sh'
-		SESSION_DIR='$stub' REVIEW_DIR='$stub/repo' MODEL=m; $1" 2>&1 || echo "(exit $?)"
+		SESSION_DIR='$stub' CLONE_DIR='$stub/repo' REVIEW_DIR='$stub/repo' PR_REFS=refs/pr-review/github.com/o/r/1 \
+		MODEL=m; $1" 2>&1 || echo "(exit $?)"
 }
 # The review checkout and run_pi use this stub's git config only: no signing, hooks or other settings of mine, from
 # files or the environment.
@@ -59,7 +60,7 @@ git init -q "$stub/big"
 git -C "$stub/big" commit -q --allow-empty -m b
 for i in $(seq 1000); do echo "create refs/heads/branch-with-a-long-name-$i HEAD"; done | git -C "$stub/big" update-ref --stdin
 printf '#!/usr/bin/env bash\necho PI-RAN\n' >"$stub/pi"
-out=$(in_lib "REVIEW_DIR='$stub/big'; trap '' XFSZ; ulimit -f 8; PI_ARGS=(); run_pi '$stub/p.md' '$stub/o2.md'")
+out=$(in_lib "CLONE_DIR='$stub/big' REVIEW_DIR='$stub/big'; trap '' XFSZ; ulimit -f 8; PI_ARGS=(); run_pi '$stub/p.md' '$stub/o2.md'")
 eq "run_pi: a snapshot cut short says it could not be saved, exits 4" \
 	"$([[ "$out" == *"(exit 4)"* && "$out" == *"could not be saved"* && "$out" != *"could not be read"* &&
 		-s "$stub/tripwire/o2/before/clone.txt" && ! -e "$stub/o2.md" ]] && echo y)" y

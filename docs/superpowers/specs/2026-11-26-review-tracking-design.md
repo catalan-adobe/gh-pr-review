@@ -211,7 +211,8 @@ For `<host>/<owner>/<repo>`, in this order:
 
 A shallow or partial (blobless) clone is skipped, with a note, and the cache clone is used instead. In such a clone,
 `git show` and `git diff` fetch missing history or file contents on demand, which needs the network and the
-credentials that the reviewer's git sandbox removes. The script never deepens or changes my clone to fix that.
+credentials that the reviewer's git sandbox removes. A sparse clone is skipped too: a new worktree takes its patterns
+and would lack files the review reads. The script never deepens or changes my clone to fix that.
 
 `--clone <path>` overrides this for one run. `--fresh` keeps today's throwaway clone, in the state folder.
 
@@ -222,24 +223,27 @@ with the same per-command credential helper as today, into its own refs:
 
 ```bash
 git -C "$CLONE" -c core.hooksPath=/dev/null "${GIT_AUTH[@]}" fetch --no-tags "$CLONE_URL" \
-  "+refs/pull/${PR_NUM}/head:refs/pr-review/${PR_NUM}/head" \
-  "+refs/heads/${BASE_BRANCH}:refs/pr-review/${PR_NUM}/base"
+  "+refs/pull/${PR_NUM}/head:refs/pr-review/${HOST}/${OWNER}/${REPO}/${PR_NUM}/head" \
+  "+refs/heads/${BASE_BRANCH}:refs/pr-review/${HOST}/${OWNER}/${REPO}/${PR_NUM}/base"
 ```
 
-After it posts round K, it sets `refs/pr-review/<N>/round-<K>` to the reviewed head. These refs keep old commits
+The refs carry the whole PR key, host/owner/repo/N (lowercase), not the number alone: one clone can serve a repo and
+its fork, whose PR numbers overlap. A name part git refuses in a ref (`.github`) has its leading `.` written `%2E`.
+After it posts round K, it sets `refs/pr-review/<key>/round-<K>` to the reviewed head. These refs keep old commits
 alive after a force-push, so the delta between rounds is always there. The full history also ends the "no
 merge-base within depth 50" failure.
 
 ### The review worktree
 
-Path: `<clone-dir>.reviews/<head-branch-slug>/<N>`, next to the clone. For example
-`~/repos/ai/adobe/skills.reviews/feat-extend-pages/823`.
+Path: `<clone-dir>.reviews/<host>/<owner>/<repo>/<head-branch-slug>/<N>`, next to the clone. For example
+`~/repos/ai/adobe/skills.reviews/github.com/adobe/skills/feat-extend-pages/823`.
 
 - `<clone-dir>` is the clone's folder name: `~/repos/adobe-skills` gives `adobe-skills.reviews`.
 - The slug is the PR's head branch, with `/` and other unsafe characters replaced by `-`, cut at 60 characters.
-  The PR number keeps fork PRs with the same branch name apart.
+  The PR number keeps fork PRs with the same branch name apart; host, owner and repo keep apart the PRs of a repo
+  and its fork that share a number.
 - The run finds an existing worktree by PR number (saved in `pr.json`), so a renamed branch does not get a second one.
-- Round 1: `git worktree add --detach <path> refs/pr-review/<N>/head`. Later rounds reuse it:
+- Round 1: `git worktree add --detach <path> refs/pr-review/<key>/head`. Later rounds reuse it:
   `git checkout --detach --force <sha>`.
 - A detached HEAD also works for my own PRs, while their branch is checked out in another worktree.
 - Every git command of the script runs with `-c core.hooksPath=/dev/null`, so the clone's hooks (husky, lefthook) do
@@ -261,10 +265,19 @@ objects, stash and config with my working clone. Three guards:
    `range-diff`, `for-each-ref`, `describe`, `shortlog`, `status`) and refuses everything else with a clear message:
    commit, checkout, switch, reset, branch, tag, stash, merge, rebase, fetch, pull, push, worktree, update-ref. It
    guards against a model's mistake, not an attacker: `/usr/bin/git` with a full path gets past it.
-3. **A tripwire on the review worktree.** Before and after each pi pass, the script records the worktree's `HEAD` and
-   `git status --porcelain`. Nobody else works there, so any change is the reviewer's. The run stops before posting,
-   prints what changed and saves it. With `-y` it exits with code 4. The clone's own branches and stash are compared
-   too, but a change there is only a warning: I may be working in the clone while a review runs.
+3. **A tripwire on the review worktree.** Before and after each pi pass (the approach pass and the code review, both
+   run in the review worktree with the sandbox and the read-only `git`), the script records the worktree's `HEAD`,
+   `git status --porcelain` (every untracked file and submodule), the worktree's own refs (`refs/worktree/`,
+   `refs/bisect/`) and the PR's own `refs/pr-review/<key>/*`. Nobody else works there, and nothing else writes those
+   refs while pi runs (the run writes them before and after the passes; another PR's run, in its own folder), so any
+   change is the reviewer's. The run stops before posting, prints what changed and saves it: exit code 4. The same
+   goes for a new stash entry made in the review worktree, on its detached `HEAD` (the entry's commit says
+   `On (no branch)` and has that `HEAD` as its parent): the stash is shared with my clone, and nothing else stashes
+   there. The clone's own refs (but `refs/pr-review/`), its `HEAD` and its stash are compared too, from the clone
+   (`CLONE_DIR`, distinct from the review worktree `REVIEW_DIR`), but a change there is only a warning, printed and
+   kept in the run folder's `warnings.txt`: I may be working in the clone while a review runs, and a branch or a stash
+   entry made in it can't be told from mine. A stash entry I make in my clone detached at the PR head itself counts
+   as the reviewer's. With `--fresh`, the clone and the review worktree are the same throwaway clone.
 
 A dirty review worktree at the start of a run is reset (`git checkout --force`, `git clean -fd`), with a warning in
 the record.
@@ -414,7 +427,7 @@ Stopping at the first bad round would have cut short #460 and #466, which recove
 | 0 | Done (posted, or printed with `--no-post`) |
 | 1 | Error |
 | 3 | The loop check stopped the run |
-| 4 | The tripwire found a change in the review worktree; nothing posted |
+| 4 | The tripwire found a change in the review worktree, its refs or the PR's refs, or a stash entry made in it; nothing posted |
 | 5 | No new commits since the last round |
 
 ## Phase 4: `gh pr-review status`
@@ -582,7 +595,7 @@ gh pr-review gc [--dry-run] [--purge]
 ```
 
 For each PR in the state folder that is merged or closed: remove its review worktree (`git worktree remove --force`),
-delete `refs/pr-review/<N>/*`, remove empty `<branch>` and `.reviews` folders, and run `git worktree prune`. Records
+delete `refs/pr-review/<key>/*`, remove empty `<branch>` and `.reviews` folders, and run `git worktree prune`. Records
 stay, since they are small and feed the stats, unless `--purge` is passed.
 
 ## Config
@@ -632,8 +645,9 @@ Stub tests in `tests/`, as today:
 - Loop rules: the series in the calibration table give the labels, warn rounds and stop rounds in it.
 - Checkout: the clone lookup (config, scan, two clones, cache fallback), the worktree path and slug, reuse across
   rounds, a detached HEAD, and hooks off.
-- Guards: the git wrapper passes read commands and refuses writes; the tripwire stops a post when the worktree
-  changes, and only warns when a branch of the clone changes.
+- Guards: the git wrapper passes read commands and refuses writes, in both passes, in the review worktree; the
+  tripwire stops a post when the worktree, its refs or the PR's refs change or it stashes, and only warns when a
+  branch, the `HEAD` or the stash of the clone changes.
 - Loop check: the prompt, exit code 3 with `-y`, `--force-round`, and exit code 5 on an unchanged head.
 - `status`: filters, whose-turn rules and superseded detection, on stub GraphQL output.
 - Shepherd: draft and auto, own and all, the hard limits, the executor for each action with a stub `gh`, and the

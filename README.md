@@ -64,6 +64,8 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 | `--json` | off | With `--check`: print the decision as JSON on stdout |
 | `--force-round` | off | Run a round even when the loop check stops it or nothing changed |
 | `--full` | off | Review the whole PR again, as in round 1. Earlier findings are still re-checked by ID |
+| `--clone <path>` | looked up | Review in a worktree of this local clone (see Artifacts) |
+| `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
 | `--doctor` | — | Check prerequisites and exit |
 
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
@@ -111,18 +113,62 @@ point; this PR branches inside the JSON exporter instead ...
 
 Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE` (a
 relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review` (a
-relative `XDG_STATE_HOME` is ignored, as the XDG spec says). The PR's folder and its run folders are readable by you
-only (0700), whatever the umask:
+relative `XDG_STATE_HOME` is ignored, as the XDG spec says). `<host>`, here and in the PR's lock, refs and review
+worktree below, is the PR URL's host in lowercase, with its port but not `:443`, the `https` default: a run given
+`https://ghe.local:443/o/r/pull/7` and one given `https://GHE.local/o/r/pull/7` share the PR's folder, lock, worktree
+and round pins, while `ghe.local:8443` is another host. Calls to GitHub use the host as the URL gives it. The PR's
+folder and its run folders are readable by you only (0700), whatever the umask:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs, so a second one on this machine is refused. Its `pid` file says who
-  holds it, never its age: a lock whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`,
-  with its own `pid`, held for that moment only). A lock or `lock.takeover/` whose holder can't be established (no
-  `pid`, or a takeover whose run is gone) is never removed automatically: the run is refused, with the `rm -rf`
-  command that removes it once you know no review of the PR is running
-- `pr.json`: facts about the PR kept between runs
+  holds it, never its age: the run that creates the `pid` file holds the lock (bash's noclobber, so one run even where
+  `mkdir` is not exclusive, as with uutils coreutils on Ubuntu 26.04). An empty `lock/` without one is no one's, and
+  is taken; one without a `pid` file that holds other files is not a lock: the run is refused, and it is left as it
+  is, never removed. A lock whose run is gone (killed) is taken over, by one run at a time (`lock.takeover/`, with its
+  own `pid`, held for that moment only). Removing a lock (a release, a takeover) deletes its `pid` file, then the
+  folder only if it is then empty: nothing else in a lock folder is ever deleted. A release that finds other files
+  there leaves them, with a warning; a lock of a run that is gone that holds other files is not taken over: the run is
+  refused, naming it, and the other files are left. A lock or `lock.takeover/` whose holder can't be established (a
+  `pid` file that stays empty, or a takeover whose run is gone) is never removed automatically: the run is refused,
+  with the `rm -rf` command that removes it once you know no review of the PR is running
+- `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch
+
+The review runs in a worktree of a local clone of the repository, at
+`<clone>.reviews/<host>/<owner>/<repo>/<head-branch>/<N>`, reused from round to round. The clone is `--clone <path>`,
+else the config's `clones` map (`{"clones": {"<host>/<owner>/<repo>": "<path>"}}`), else the newest-fetched clone
+with a matching remote under the config's `roots` (default `["~/repos"]`), else a cache clone in
+`~/.cache/gh-pr-review/clones/`. A remote matches when it names the host, owner and repo; for a host with a port
+(GitHub Enterprise at `ghe.local:8443`), an `https` remote must have that port, an `ssh` one any port (its own is
+the SSH server's). `:443`, the `https` default, is the same as no port, in the host and in a remote: `ghe.local:443` is
+`ghe.local`, in the clones map and the cache folder too. A path inside a clone (a subfolder, a linked worktree) stands
+for that clone.
+Shallow, partial and sparse clones are skipped, with a note, and so is a clone inside another one's working tree,
+where its `.reviews` folder would land. The run fetches the PR into `refs/pr-review/<host>/<owner>/<repo>/<N>/head`
+and `…/base`, and keeps each posted round's commits as `…/<N>/round-<K>`, so a force-push leaves the next round
+incremental. A clone that serves a repo and its fork keeps their PRs apart. It changes nothing else in the clone: not
+its branches, remote-tracking refs, `HEAD`, index, stash, config or files. `--fresh` reviews in a throwaway clone
+instead. The run prints the clone it picked. The `.reviews` folder and the cache folder are yours only (`0700`), and
+so are the folders and files the run makes in them: a clone kept in a private folder gets no readable copy next to it.
+A worktree is reused only inside that private `.reviews` folder: a saved one elsewhere (an earlier version made it next
+to a symlink to the clone, readable by others) is left as it is, with a warning that says how to remove it.
+A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
+one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it. A `.git`
+of any kind, even one git cannot read (a linked worktree whose clone is gone or not mounted, a broken symlink), counts
+as a checkout: in `.reviews`, in every folder above it (up to `/`: a clone anywhere under a `~` with a `.git` is
+refused, `--fresh` still works), and in the folders on the way to a lock or worktree in it.
+While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
+(with the same rules as `lock/`: a release or takeover never deletes anything but its `pid` file and the emptied
+folder), so two runs with different state folders never use the PR's refs and review worktree in one clone at the same
+time. A state folder that is the clone's lock or review worktree, holds it or is inside it
+(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: the lock would be in the PR's
+folder, and cleaning the worktree would delete the PR's history. Existing folders are compared as folders, not by
+their paths, so another spelling of one (`…/H/1` for `…/h/1` on a case-insensitive file system, macOS's default) is the
+same folder, and a path is followed as the file system follows it (`<symlink>/..` is the folder above the one the
+symlink leads to). A cache clone is made by one run at a time (others wait for it), in a folder beside its place
+(`<repo>~clone.<random>`), and renamed into place once complete; one there that is not a usable bare clone of the repo
+is reported and left as it is.
 
 A run folder holds:
 
@@ -131,9 +177,10 @@ A run folder holds:
   without its findings block, and `findings.json` the block itself
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
-- `repo/`: the checkout
-- `tripwire/`: the snapshots of the checkout around each model call; `warnings.txt`, when there is one: a change in
-  the clone only (its refs, HEAD or stash) while the reviewer ran
+- `repo/`: the checkout, with `--fresh` only
+- `tripwire/`: the snapshots of the review worktree and its clone around each model call
+- `warnings.txt`, when there is one: the run's warnings about its checkout, such as a dirty review worktree it reset,
+  or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
 
 Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone. The optional config file is
 `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
@@ -337,17 +384,31 @@ record a preview, and exits with code 1. Another run's review on the same
 commit, by the same account, does not count. Run
 `gh pr-review rounds <PR>` before retrying, so the round is not posted twice.
 
-The reviewer (pi) works read-only. Its `git` is a wrapper that runs only the
+The reviewer (pi) works read-only, in both passes (the approach and the code
+review), in the review worktree. Its `git` is a wrapper that runs only the
 commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
 refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
 keeps its authenticated `gh` access (with `--user`, that account's token), so
 the wrapper is a guard rail against mistakes, not credential isolation. A
-snapshot of the review checkout (its HEAD and `git status`) is taken before
-and after each model call: if the reviewer changed it anyway, the run stops
-before posting, says what changed, keeps the session folder, and exits with
-code 4. A checkout the snapshot can't read (its HEAD or `git status` fails),
-or a snapshot that can't be saved in the session folder, stops the run the
-same way: a change would go unseen.
+snapshot of the review worktree (its HEAD, `git status`, its own refs and the
+PR's `refs/pr-review/…` refs) and of the clone it belongs to (its refs, HEAD
+and stash) is taken before and after each model call:
+
+- A change in the review worktree, its refs or the PR's refs, or a new stash
+  entry made in the review worktree (on its detached HEAD: the stash is shared
+  with your clone), is the reviewer's: the run stops before posting, says what
+  changed, keeps the session folder, and exits with code 4. The checkout is
+  left as it is; a stash entry stays in your stash list.
+- A change in your clone only (a commit, a branch, its HEAD, a stash entry on
+  your branch) may be your own work while the review runs: the run warns,
+  keeps the warning in the run folder's `warnings.txt`, and posts. A stash
+  entry made in your clone while it is detached at the PR head itself can't
+  be told from the reviewer's, and counts as the reviewer's.
+
+With `--fresh`, the clone and the review worktree are the same throwaway
+clone. A checkout the snapshot can't read (its HEAD, `git status` or stash
+fails), or a snapshot that can't be saved in the session folder, stops the run
+with code 4 too: a change would go unseen.
 
 `gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
 or 5 (no new commits); `--check --json` prints the decision as JSON for
@@ -358,7 +419,7 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 0 | Done |
 | 1 | Error |
 | 3 | Stopped by the loop check |
-| 4 | The reviewer changed the review checkout (its HEAD or its files), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
+| 4 | The reviewer changed the review checkout (its HEAD, its files, its refs or the PR's refs, or it stashed there), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
 
