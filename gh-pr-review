@@ -22,7 +22,7 @@
 #   --full          Review the whole PR again (round 2 and later still re-check the earlier findings)
 #   --clone <path>  Review in a worktree of this local clone (default: found under the config's roots, ~/repos)
 #   --fresh         Review in a throwaway depth-50 clone in the run folder instead of a local clone
-#   --doctor        Check all prerequisites and exit
+#   --doctor        Check all prerequisites, print the state folder, config file and clone roots, and exit
 #   -h, --help      Show this help
 #
 # Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout, or it could
@@ -401,9 +401,44 @@ run_preflight() {
 	fi
 }
 
+# --doctor: where the tool keeps its files, without a scan: the state folder (with a note when it is not writable),
+# the config file, and the folders a clone lookup scans. A config file that is not one JSON object fails the check: a
+# run that looks up a clone stops on it.
+doctor_paths() {
+	local state dir file roots
+	state=$(state_root)
+	dir=$state
+	while [[ ! -e "$dir" && "$dir" == */* ]]; do dir=${dir%/*}; done
+	if [[ -d "$state" && -w "$state" ]] || [[ ! -e "$state" && -d "${dir:-/}" && -w "${dir:-/}" ]]; then
+		echo "  state folder: $state"
+	elif [[ -e "$state" ]]; then
+		echo "  state folder: $state (note: not writable, so a review can't keep its runs or take its lock)"
+	else
+		echo "  state folder: $state (note: ${dir:-/} is not writable, so it can't be made)"
+	fi
+	file=$(config_file)
+	if [[ -e "$file" ]]; then
+		echo "  config file: $file"
+	else
+		echo "  config file: none ($file is optional)"
+	fi
+	if ! command -v jq &>/dev/null; then
+		echo "  clone roots: unknown (needs jq)"
+		return 0
+	fi
+	if ! roots=$(clone_roots 2>/dev/null); then
+		pf_fail "invalid config file (not one JSON object): $file" "fix it, or remove it"
+		echo "  clone roots: unknown (the config file is invalid)"
+		return 0
+	fi
+	roots=$(jq -r 'map(strings) | join(", ")' <<<"$roots")
+	echo "  clone roots: ${roots:-none (no scan for clones)}"
+}
+
 run_preflight
 
 if [[ "$DOCTOR" == "true" ]]; then
+	doctor_paths
 	if [[ "$PREFLIGHT_FAILURES" -eq 0 ]]; then
 		echo ""
 		echo "All checks passed — try: gh pr-review <PR-URL | PR-number>"

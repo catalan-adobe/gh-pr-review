@@ -231,6 +231,13 @@ remember_clone() { # <host/owner/repo> <dir>
 	fi
 }
 
+# Prints the folders a lookup scans for clones, the config's `roots`, as a JSON array: missing, null or "" is the
+# default, ["~/repos"]; a string is one folder; [] turns the scan off, and so does a value of another type.
+clone_roots() {
+	config_get '.roots | if . == null or . == "" then null elif type == "string" then [.] elif type == "array"
+		then . else [] end' '["~/repos"]'
+}
+
 # Sets CLONE_DIR and CLONE_KIND (override, config, scan or cache) for a repo. The order: CLONE_OVERRIDE
 # (--clone), the config `clones` map, clones.json, a scan of the config `roots`, then the cache clone. The repo's key,
 # and the keys of the clones map, are compared as repo_key gives them. A cache clone is made from <url>, by default
@@ -259,10 +266,9 @@ find_clone() { # <host> <owner> <repo> [<url>]
 		return 0
 	fi
 
-	# A value of the wrong type: no clones, no roots. Missing, null or "" roots: the default; [] turns the scan off.
+	# A value of the wrong type: no clones.
 	clones=$(config_get '.clones | objects' '{}') || return 1
-	roots=$(config_get '.roots | if . == null or . == "" then null elif type == "string" then [.] elif type == "array"
-		then . else [] end' '["~/repos"]') || return 1
+	roots=$(clone_roots) || return 1
 	path=""
 	while IFS= read -r name; do
 		[[ "$(repo_key "$name" || true)" == "$key" ]] || continue

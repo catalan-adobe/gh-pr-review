@@ -2099,6 +2099,34 @@ rm "$stub/git.old"
 run --doctor
 expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUNT (control)" \
 	'[[ $rc == 0 ]] && grep -q "^✓ git reads config from the environment" "$stub/out.log"'
+# The config folder in effect: XDG_CONFIG_HOME, which real_git_env exported, else ~/.config.
+cfg="${XDG_CONFIG_HOME:-$stub/home/.config}/gh-pr-review"
+rm -rf "$cfg"
+run --doctor
+expect "doctor: the state folder, no config file, the default clone roots" \
+	'grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review" "$stub/out.log" &&
+	grep -qxF "  config file: none ($cfg/config.json is optional)" "$stub/out.log" &&
+	grep -qxF "  clone roots: ~/repos" "$stub/out.log"'
+mkdir -p "$cfg"
+echo '{"roots": ["~/src", "/work"], "clones": {"github.com/o/r": "~/src/r"}}' >"$cfg/config.json"
+run --doctor
+expect "doctor: the config file and its clone roots" \
+	'[[ $rc == 0 ]] && grep -qxF "  config file: $cfg/config.json" "$stub/out.log" &&
+	grep -qxF "  clone roots: ~/src, /work" "$stub/out.log"'
+echo '{"roots": []}' >"$cfg/config.json"
+run --doctor
+expect "doctor: roots [] turns the scan off" '[[ $rc == 0 ]] && grep -qxF "  clone roots: none (no scan for clones)" "$stub/out.log"'
+echo '{' >"$cfg/config.json"
+run --doctor
+expect "doctor: an invalid config file fails the check" \
+	'[[ $rc == 1 ]] && grep -q "^✗ invalid config file (not one JSON object): $cfg/config.json" "$stub/out.log"'
+rm -rf "$cfg"
+mkdir -p "$stub/home/.local"
+chmod 500 "$stub/home/.local"
+run --doctor
+chmod 700 "$stub/home/.local"
+expect "doctor: a state folder that can't be made, with a note" \
+	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: $stub/home/.local is not writable, so it can'"'"'t be made)" "$stub/out.log"'
 
 # A before-snapshot the run can't save: no baseline to compare with, so no model call.
 real_mkdir=$(command -v mkdir)
