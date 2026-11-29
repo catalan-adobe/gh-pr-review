@@ -1804,6 +1804,67 @@ expect "state folder = the clone lock: refused before the fetch, no model call; 
 		! grep -q "Fetching" "$stub/out.log"'
 rm -rf "$stub/home/repos/r.reviews/.locks/github.com"
 
+# ── a filesystem layout an earlier version left ──
+# The PR's saved worktree is outside .reviews (an earlier version made it next to a symlink to my clone, under the
+# umask: folders 0755, files 0644), and .reviews is 0755. The run leaves that worktree as it is, contents and modes,
+# warns about it, and reviews in a worktree under .reviews, made 0700.
+rm -rf "$stub/home/.local/state"
+echo '[]' >"$stub/rest-reviews.json"
+echo '{"comments":[],"reviews":[]}' >"$stub/discussion.json"
+mkdir -p "$stub/old"
+ln -s "$clone" "$stub/old/r"
+old_wt="$(cd "$stub" && pwd -P)/old/r.reviews/github.com/o/r/h/1"
+(umask 022 && mkdir -p "$(dirname "$old_wt")" &&
+	git -C "$clone" -c core.hooksPath=/dev/null worktree add -q --detach "$old_wt" "$LH1" && echo mine >"$old_wt/notes")
+chmod 755 "$stub/home/repos/r.reviews"
+mkdir -p "$(prdir)"
+jq -n --arg w "$old_wt" '{worktree: $w, head_branch: "h"}' >"$(prdir)/pr.json"
+old_state() { # the old worktree: HEAD, status, contents and modes
+	git -C "$old_wt" rev-parse HEAD
+	git -C "$old_wt" status --porcelain --untracked-files=all
+	cat "$old_wt/a.js" "$old_wt/notes"
+	mode "$stub/old/r.reviews"
+	mode "$old_wt"
+	mode "$old_wt/a.js"
+	mode "$old_wt/notes"
+}
+old_before=$(old_state)
+run_local --no-post
+expect "an earlier layout: pi works in the worktree under .reviews, not in the saved one outside it" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(jq -r .worktree "$(prdir)/pr.json") == "$wt" ]]'
+expect "an earlier layout: the saved worktree outside .reviews keeps its contents and modes, with a warning (also kept)" \
+	'[[ $(old_state) == "$old_before" ]] && grep -qF "saved review worktree $old_wt is outside" "$stub/out.log" &&
+		grep -qF "saved review worktree $old_wt is outside" "$(prdir)"/preview-*/warnings.txt'
+expect "an earlier layout: the folder pi works in is under .reviews, made 0700" \
+	'[[ $(mode "$stub/home/repos/r.reviews") == drwx------ && $(cat "$stub/pi.pwd") == "$(cd "$stub/home/repos/r.reviews" && pwd -P)/"* ]]'
+git -C "$clone" worktree remove --force "$old_wt"
+rm -rf "$stub/old"
+
+# <clone>.reviews another checkout of mine (0755): the run is refused before it makes or changes anything in it, and
+# before the fetch.
+mv "$stub/home/repos/r.reviews" "$stub/home/repos/r.reviews.away"
+mine_co="$stub/home/repos/r.reviews"
+git init -q -b main "$mine_co"
+echo mine >"$mine_co/file"
+git -C "$mine_co" add file
+git -C "$mine_co" commit -q -m mine
+echo draft >"$mine_co/draft"
+chmod 755 "$mine_co"
+co_state() { # that checkout: mode, files, status and contents
+	mode "$mine_co"
+	(cd "$mine_co" && find . -path ./.git -prune -o -print | LC_ALL=C sort)
+	git -C "$mine_co" status --porcelain --untracked-files=all
+	cat "$mine_co/file" "$mine_co/draft"
+}
+co_before=$(co_state)
+run_local --no-post
+expect "a .reviews that is another checkout: refused before the fetch, naming it, no model call" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep "is not this tool.s folder" "$stub/out.log" | grep -qF "$(cd "$mine_co" && pwd -P)" &&
+		! grep -q "Fetching" "$stub/out.log"'
+expect "a .reviews that is another checkout: its mode, files and status unchanged" '[[ $(co_state) == "$co_before" ]]'
+rm -rf "$mine_co"
+mv "$stub/home/repos/r.reviews.away" "$stub/home/repos/r.reviews"
+
 # ── two state folders, one clone ──
 # Runs with different state folders (GH_PR_REVIEW_STATE=./state from two folders) take different PR locks, but the
 # same clone, refs and review worktree. The clone's lock for the PR, in <clone>.reviews/.locks, lets one at a time
