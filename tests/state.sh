@@ -116,6 +116,23 @@ rc=0"
 mkdir -p "$PR_STATE_DIR/lock"
 eq "lock: a folder without a pid file is claimed" "$(lock_in 'echo "ran $(cat "$PR_STATE_DIR/lock/pid") $$"' |
 	sed -n 's/^ran \([0-9]*\) \1$/ran own/p;/^rc=/p' | paste -sd' ' -)" "ran own rc=0"
+# A folder without a pid file that holds other files is not a lock (a PR's state folder that a clone lock path points
+# at): refused at once, with an error that names it, and left exactly as it is, never claimed nor removed.
+notlock="$tmp/notlock/h/o/r/1"
+mkdir -p "$notlock/round-1" "$notlock/lock"
+echo '{}' >"$notlock/pr.json"
+echo notes >"$notlock/round-1/review.md"
+echo "$$" >"$notlock/lock/pid"
+before=$(cd "$notlock" && find . | LC_ALL=C sort && cat pr.json round-1/review.md lock/pid)
+start=$SECONDS
+got=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" "review of this PR" && rc=0 || rc=$?
+	lock_release "$2"; exit "$rc"' _ "$root" "$notlock" 2>&1 && echo rc=0 || echo "rc=$?")
+eq "lock: a folder without a pid file that holds other files is refused, named" "$got" \
+	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $notlock
+rc=1"
+eq "lock: that folder is refused at once" "$([[ $((SECONDS - start)) -lt 2 ]] && echo fast || echo slow)" fast
+eq "lock: that folder is left exactly as it is, even after the run's release" \
+	"$(cd "$notlock" && find . | LC_ALL=C sort && cat pr.json round-1/review.md lock/pid)" "$before"
 # lock_pid on such a folder fails at once, printing nothing, so the run claims it instead of refusing it as one whose
 # pid file never came.
 mkdir -p "$tmp/nopid"

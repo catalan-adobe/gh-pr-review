@@ -264,15 +264,14 @@ find_clone() { # <host> <owner> <repo>
 # Makes the cache clone of <host/owner/repo> at <cache>/clones/<host/owner/repo>, one run at a time: under the lock
 # <cache>/locks/<host/owner/repo> (lock_take; a run that finds it held waits for it, up to an hour), it clones into
 # the lock folder, then moves the clone into place once complete. A run killed while cloning leaves its clone in its
-# lock, removed when the next run takes the lock over. Fine when another run made it meanwhile.
+# lock, beside its pid file: removed when the next run takes the lock over. A lock folder without a pid file that
+# holds a clone is not taken (lock_claim): it is reported and left as it is. Fine when another run made it meanwhile.
 cache_clone_make() { # <cache> <host/owner/repo> <url>
 	local lock="$1/locks/$2" path="$1/clones/$2"
 	private_mkdir "$1" "$(dirname "$lock")" || return 1
 	lock_take "$lock" "run making the cache clone of $2" 3600 || return 1
 	if [[ ! -e "$path" && ! -L "$path" ]]; then
 		echo "Note: no local clone of $2; making a cache clone: $path" >&2
-		# A lock folder claimed without a pid file (its run was killed before it made one) may hold that run's clone.
-		rm -rf "$lock/clone"
 		if ! (umask 077 && rgit_net clone --bare --quiet --end-of-options "$3" "$lock/clone"); then
 			lock_release "$lock"
 			echo "Error: could not clone $3 (check gh auth and network)." >&2

@@ -287,12 +287,14 @@ echo "$dead" >"$t/cache7/gh-pr-review/locks/h/o/r/pid"
 check "a killed run's lock and temporary clone: taken over, the cache clone made" "$(XDG_CACHE_HOME="$t/cache7" pick h o r)" \
 	"cache $t/cache7/gh-pr-review/clones/h/o/r"
 check "a killed run's lock and temporary clone: nothing left of them" "$([[ -e "$t/cache7/gh-pr-review/locks/h/o/r" ]] && echo there || echo gone)" gone
-# A run killed after it made its lock folder, before its pid file: the folder is no one's, so claimed, and a clone
-# left in it is removed before the cache clone is made there.
-mkdir -p "$t/cache8/gh-pr-review/locks/h/o/r/clone"
-echo partial >"$t/cache8/gh-pr-review/locks/h/o/r/clone/HEAD"
-check "a lock without a pid file and a temporary clone: claimed, the cache clone made" \
-	"$(XDG_CACHE_HOME="$t/cache8" pick h o r)" "cache $t/cache8/gh-pr-review/clones/h/o/r"
-check "a lock without a pid file and a temporary clone: nothing left of them" \
-	"$([[ -e "$t/cache8/gh-pr-review/locks/h/o/r" ]] && echo there || echo gone)" gone
+# A lock folder without a pid file that holds a clone is not a lock (a lock is only its pid file): refused, with an
+# error that names it, and left as it is.
+lock8="$t/cache8/gh-pr-review/locks/h/o/r"
+mkdir -p "$lock8/clone"
+echo partial >"$lock8/clone/HEAD"
+check "a lock without a pid file that holds a clone: refused" "$(XDG_CACHE_HOME="$t/cache8" pick h o r)" error
+check "a lock without a pid file that holds a clone: the error names it" "$(grep -cxF \
+	"Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $lock8" "$t/notes")" 1
+check "a lock without a pid file that holds a clone: left as it is, no cache clone made" \
+	"$(ls -A "$lock8") $(cat "$lock8/clone/HEAD") $(ls -A "$t/cache8/gh-pr-review/clones/h/o")" "clone partial "
 exit "$fail"
