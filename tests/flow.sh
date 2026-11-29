@@ -1543,7 +1543,7 @@ real_git_env() { # the fixture repos and the run use this stub's git config only
 	# of mine, from files or the environment
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 		GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR GIT_CONFIG_COUNT \
-		"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+		"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}" GIT_NO_REPLACE_OBJECTS
 	export HOME="$stub/home" XDG_CONFIG_HOME="$stub/home/.config" GIT_CONFIG_NOSYSTEM=1 \
 		GIT_CONFIG_GLOBAL="$stub/home/.gitconfig"
 	export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x
@@ -1769,8 +1769,10 @@ blob=$(echo replaced | git -C "$clone" hash-object -w --stdin)
 fake=$(printf '100644 blob %s\ta.js\n100644 blob %s\tz.js\n' "$blob" "$blob" | git -C "$clone" mktree)
 fake=$(git -C "$clone" commit-tree "$fake" -p "$LH2^" -m fake)
 git -C "$clone" replace "$LH2" "$fake"
+plain_a=$(git -C "$clone" show "$LH2:a.js")
 printf 'git diff --name-only HEAD^ HEAD >"%s/pi.diff"\ncat a.js >"%s/pi.file"\n' "$stub" "$stub" >"$stub/pi.script"
 run_sandboxed
+expect "local sandbox: a replaced PR head: control: plain git sees the replacement" '[[ $plain_a == replaced ]]'
 expect "local sandbox: a replaced PR head: the review worktree has the real commit's files" \
 	'[[ $rc == 0 && $(cat "$wt/a.js") == "$real_a" && ! -e "$wt/z.js" ]]'
 expect "local sandbox: a replaced PR head: pi's git shows the real commit" \

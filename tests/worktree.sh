@@ -11,10 +11,11 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 t=$(cd "$t" && pwd -P)
 # Before any git command: none of the caller's repository, index or object-store routing (a hook or a task may export
-# them), and git settings from this test only, as tests/flow.sh's real_git_env does.
+# them), and git settings from this test only, as tests/flow.sh's real_git_env does. GIT_NO_REPLACE_OBJECTS too: the
+# run exports it (git_env_clear), and the replacement cases' control, plain git, must see replacements.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR \
 	GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR GIT_CONFIG_COUNT \
-	"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"
+	"${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}" GIT_NO_REPLACE_OBJECTS
 export HOME="$t/home" XDG_STATE_HOME="$t/state" XDG_CONFIG_HOME="$t/config" GIT_CONFIG_GLOBAL="$t/home/.gitconfig"
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
