@@ -1790,6 +1790,20 @@ expect "local clone: --clone through a symlink in another checkout: the worktree
 	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$wt" && $(git -C "$other" status --porcelain --untracked-files=all) == "$other_status" ]]'
 rm "$other/dep"
 
+# GH_PR_REVIEW_STATE=<clone>.reviews/.locks: the PR's state folder is the clone's lock folder for the PR. The run is
+# refused before it takes that lock, which it would release by deleting the folder; the folder keeps its rounds, pr.json
+# and run folder.
+lstate="$stub/home/repos/r.reviews/.locks/github.com/o/r/1"
+mkdir -p "$lstate/round-1"
+echo kept >"$lstate/round-1/review.md"
+echo '{"head_branch":"h"}' >"$lstate/pr.json"
+GH_PR_REVIEW_STATE="$stub/home/repos/r.reviews/.locks" run_local --no-post
+expect "state folder = the clone lock: refused before the fetch, no model call; its rounds, pr.json and run folder kept" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$lstate/round-1/review.md") == kept && -f "$lstate/pr.json" ]] &&
+		ls -d "$lstate"/run-* >/dev/null && grep -q "and the PR.s state folder, .*, overlap" "$stub/out.log" &&
+		! grep -q "Fetching" "$stub/out.log"'
+rm -rf "$stub/home/repos/r.reviews/.locks/github.com"
+
 # ── two state folders, one clone ──
 # Runs with different state folders (GH_PR_REVIEW_STATE=./state from two folders) take different PR locks, but the
 # same clone, refs and review worktree. The clone's lock for the PR, in <clone>.reviews/.locks, lets one at a time

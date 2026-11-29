@@ -99,6 +99,16 @@ missing_path() { # <path>
 	printf '%s%s\n' "$(cd "${dir:-/}" && pwd -P)" "$rest"
 }
 
+# True when the folders <a> and <b> are the same, or one is inside the other, symlinks resolved (missing_path); a
+# relative path is the current folder's.
+paths_overlap() { # <a> <b>
+	local a=$1 b=$2
+	[[ "$a" == /* ]] || a="$PWD/$a"
+	[[ "$b" == /* ]] || b="$PWD/$b"
+	a=$(missing_path "$a") && b=$(missing_path "$b") || return 0
+	[[ "$a" == "$b" || "$a" == "$b/"* || "$b" == "$a/"* ]]
+}
+
 # Prints the top folder of the working tree that <path>'s nearest existing folder is in, symlinks resolved; fails
 # when it is in none (or <path> leads nowhere: mkdir says why).
 working_tree_at() { # <path>
@@ -165,7 +175,8 @@ reviews_check() { # <reviews> [<path>]
 # caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
 # folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
 # fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
-# the clone's or its .git. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check).
+# the clone's or its .git. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check),
+# or when the lock and the PR's state folder (PR_STATE_DIR, when set) overlap.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 clone_lock() { # <clone> <pr-key>
 	local reviews
@@ -173,6 +184,14 @@ clone_lock() { # <clone> <pr-key>
 	pr_refs "$2" >/dev/null || return 1
 	reviews="$(cd "$1" && pwd -P).reviews" || return 1
 	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
+	# The PR's state folder (GH_PR_REVIEW_STATE=<clone>.reviews/.locks) must not be the lock or hold it, nor be in it:
+	# the lock would claim it, and its release would delete the PR's history.
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
+		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
+			"overlap; nothing was made." >&2
+		echo "    Use a state folder (GH_PR_REVIEW_STATE) outside $reviews." >&2
+		return 1
+	fi
 	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
 	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
 	CLONE_LOCK="$reviews/.locks/$2"
@@ -182,8 +201,10 @@ clone_lock() { # <clone> <pr-key>
 # (owned_worktree), else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A reused worktree is reset, with a
 # warning when it was dirty (an error, and no reset, when git can't tell); the warning also goes to <warnings-file>
 # when given (the run folder's warnings.txt), so the run keeps a record of the reset. A folder in the way is never
-# deleted. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check). <clone>.reviews is
-# made 0700, and the folders and files the run makes in it are this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# deleted. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check), or when the
+# worktree and the PR's state folder (PR_STATE_DIR, when set) overlap. <clone>.reviews is made 0700, and the folders
+# and files the run makes in it are this user's only (private_mkdir). Saves clone, worktree, head_branch and user
+# (GH_USER) in pr.json.
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 	local clone path="" saved reviews default force list dirty
@@ -211,6 +232,13 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 			echo "Note: $saved is no longer this PR's review worktree; it was left as is." >&2
 		fi
 		owned_worktree "$clone" "$default" && path="$default"
+	fi
+	# The PR's state folder must not be in the worktree (the reset's clean would delete it), nor hold it.
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "${path:-$default}" "$PR_STATE_DIR"; then
+		echo "Error: the review worktree, ${path:-$default}, and the PR's state folder, $PR_STATE_DIR, overlap;" \
+			"nothing was made or reset." >&2
+		echo "    Use a state folder (GH_PR_REVIEW_STATE) outside it." >&2
+		return 1
 	fi
 
 	if [[ -z "$path" ]]; then

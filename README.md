@@ -144,8 +144,10 @@ A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's fol
 one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
 (with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
-in one clone at the same time. A cache clone is made by one run at a time (others wait for it) and moved into place
-once complete; one there that is not a usable bare clone of the repo is reported and left as it is.
+in one clone at the same time. A state folder that is the clone's lock or review worktree, holds it or is inside it
+(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: releasing the lock, or
+cleaning the worktree, would delete the PR's history. A cache clone is made by one run at a time (others wait for it)
+and moved into place once complete; one there that is not a usable bare clone of the repo is reported and left as it is.
 
 A run folder holds:
 

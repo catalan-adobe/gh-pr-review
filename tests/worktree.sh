@@ -438,6 +438,58 @@ check "review_worktree: a .reviews symlink: refused, naming it; the folder it le
 	"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(mode "$t/f4/away/reviews")" \
 	"1 1 drwxr-xr-x"
 
+# ── the PR's state folder and the clone's lock or review worktree in one place ──
+# GH_PR_REVIEW_STATE=<clone>.reviews/.locks makes the PR's state folder the clone's lock folder for the PR: taking the
+# lock would claim the state folder, and releasing it would delete the PR's history. A state folder inside the lock is
+# deleted with it too. Refused, naming both; the state folder keeps its runs, pr.json and lock.
+locks="$t/repos/r.reviews/.locks"
+state_folder() { # <dir>: a PR's state folder, with a round, pr.json and its held lock
+	mkdir -p "$1/round-1" "$1/lock"
+	echo '{"worktree":"x"}' >"$1/pr.json"
+	echo 1 >"$1/lock/pid"
+	echo round >"$1/round-1/review.md"
+}
+state_files() { # <dir>
+	(cd "$1" && find . | LC_ALL=C sort && cat pr.json lock/pid round-1/review.md)
+}
+clone_lock_with_state() { # <state> <pr-key>: the clone lock of my clone, then released, with <state> the PR's folder
+	(PR_STATE_DIR=$1 && clone_lock "$clone" "$2" && echo taken && lock_release "$CLONE_LOCK") 2>&1 || echo refused
+}
+state_folder "$locks/h/o/r/7"
+state_before=$(state_files "$locks/h/o/r/7")
+got=$(clone_lock_with_state "$locks/h/o/r/7" h/o/r/7)
+check "state folder = the clone lock: refused, naming both" \
+	"$(grep -c "^Error: the clone's lock for the PR, $locks/h/o/r/7, and the PR's state folder, $locks/h/o/r/7, overlap" <<<"$got") $(tail -1 <<<"$got")" \
+	"1 refused"
+check "state folder = the clone lock: its runs, pr.json and lock kept" "$(state_files "$locks/h/o/r/7" 2>&1)" "$state_before"
+state_folder "$locks/h/o/r/8/state"
+state_before=$(state_files "$locks/h/o/r/8/state")
+got=$(clone_lock_with_state "$locks/h/o/r/8/state" h/o/r/8)
+check "state folder inside the clone lock: refused, its runs, pr.json and lock kept" \
+	"$(tail -1 <<<"$got") $(state_files "$locks/h/o/r/8/state" 2>&1)" "refused $state_before"
+got=$(clone_lock_with_state "$locks/h/o" h/o/r/9)
+check "clone lock inside the state folder: refused, nothing made" \
+	"$(tail -1 <<<"$got") $([[ -e "$locks/h/o/r/9" ]] && echo made || echo none)" "refused none"
+rm -rf "${locks:?}/h"
+# The review worktree: reset and cleaned, it would delete a state folder inside it; one inside the state folder would be
+# in the PR's history. Refused, naming both.
+PR_STATE_DIR="$wt/.state/h/o/r/7"
+state_folder "$PR_STATE_DIR"
+pr_json_set worktree "$wt"
+state_before=$(state_files "$PR_STATE_DIR")
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "state folder inside the review worktree: refused, naming both" \
+	"$rc $(grep -c "^Error: the review worktree, $wt, and the PR's state folder, $PR_STATE_DIR, overlap" "$t/err")" "1 1"
+check "state folder inside the review worktree: its runs, pr.json and lock kept" \
+	"$(state_files "$PR_STATE_DIR" 2>&1)" "$state_before"
+rm -rf "$wt/.state"
+PR_STATE_DIR="$t/repos/r.reviews/h/o/r/st"
+review_worktree "$clone" h/o/r/7 st "$head2" 2>"$t/err" && rc=0 || rc=$?
+check "review worktree inside the state folder: refused, nothing made" \
+	"$rc $(grep -c "^Error: the review worktree, $PR_STATE_DIR/7, and the PR's state folder" "$t/err") $([[ -e "$PR_STATE_DIR/7" ]] && echo made || echo none)" \
+	"1 1 none"
+rm -rf "$PR_STATE_DIR"
+
 # ── fetch errors ──
 git -C "$clone" update-ref refs/pr-review/h/o/r/7/head "$head1"
 mkdir -p "$clone/.git/refs/pr-review/h/o/r/7"
