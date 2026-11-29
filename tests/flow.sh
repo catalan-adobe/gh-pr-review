@@ -1863,6 +1863,25 @@ expect "a .reviews that is another checkout: refused before the fetch, naming it
 		! grep -q "Fetching" "$stub/out.log"'
 expect "a .reviews that is another checkout: its mode, files and status unchanged" '[[ $(co_state) == "$co_before" ]]'
 rm -rf "$mine_co"
+# <clone>.reviews a linked worktree of another clone, gone since (deleted, or on a volume that is not mounted): its .git
+# file leads to no admin folder, so git sees no repository there. Refused the same way, before the fetch.
+mkdir "$mine_co"
+echo draft >"$mine_co/draft"
+echo "gitdir: $stub/gone/.git/worktrees/r.reviews" >"$mine_co/.git"
+chmod 755 "$mine_co"
+gone_state() { # that folder: mode, files and contents
+	mode "$mine_co"
+	(cd "$mine_co" && find . | LC_ALL=C sort)
+	cat "$mine_co/.git" "$mine_co/draft"
+}
+gone_before=$(gone_state)
+run_local --no-post
+expect "a .reviews with a .git git cannot read: refused before the fetch, naming it, no model call" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep "is not this tool.s folder" "$stub/out.log" | grep -qF "$(cd "$mine_co" && pwd -P)" &&
+		! grep -q "Fetching" "$stub/out.log"'
+expect "a .reviews with a .git git cannot read: its mode and files unchanged, no .locks" \
+	'[[ $(gone_state) == "$gone_before" ]]'
+rm -rf "$mine_co"
 mv "$stub/home/repos/r.reviews.away" "$stub/home/repos/r.reviews"
 
 # ── two state folders, one clone ──

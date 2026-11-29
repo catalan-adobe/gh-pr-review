@@ -437,6 +437,79 @@ review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
 check "review_worktree: a .reviews symlink: refused, naming it; the folder it leads to keeps its mode" \
 	"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(mode "$t/f4/away/reviews")" \
 	"1 1 drwxr-xr-x"
+git -C "$t/f4/r" worktree remove --force "$t/f4/r.reviews/h/o/r/x/7"
+rm "$t/f4/r.reviews"
+# A .reviews folder with a .git that git cannot read: a linked worktree's .git file whose admin folder is gone (its
+# clone deleted, or on a volume that is not mounted), an empty or broken .git folder, a broken .git symlink. Git sees no
+# repository there, yet it is (or was) a checkout. Refused, naming it, by the clone lock and by review_worktree; the
+# folder keeps its mode and files, and no .locks is made.
+dotgit() { # <dir> <kind>: a .git of that kind in <dir>
+	case "$2" in
+	file) echo "gitdir: $t/f4/gone/.git/worktrees/x" >"$1/.git" ;;
+	empty) mkdir "$1/.git" ;;
+	broken) mkdir "$1/.git" && echo junk >"$1/.git/HEAD" ;;
+	symlink) ln -s "$t/f4/gone/.git" "$1/.git" ;;
+	esac
+}
+folder_state() { # <dir>: its mode, its files and a note's contents
+	mode "$1"
+	(cd "$1" && find . | LC_ALL=C sort)
+	cat "$1/notes"
+}
+PR_STATE_DIR="$t/state/f4git/7"
+for kind in file empty broken symlink; do
+	mkdir "$t/f4/r.reviews"
+	echo mine >"$t/f4/r.reviews/notes"
+	dotgit "$t/f4/r.reviews" "$kind"
+	chmod 755 "$t/f4/r.reviews"
+	dotgit_before=$(folder_state "$t/f4/r.reviews")
+	got=$(take_f4)
+	check "clone lock: a .reviews with a .git git cannot read ($kind): refused, naming it" \
+		"$(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" <<<"$got") $(tail -1 <<<"$got")" "1 refused"
+	check "clone lock: a .reviews with a .git git cannot read ($kind): its mode and files unchanged, no .locks" \
+		"$(folder_state "$t/f4/r.reviews")" "$dotgit_before"
+	review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+	check "review_worktree: a .reviews with a .git git cannot read ($kind): refused, naming it, unchanged" \
+		"$rc $(grep -c "^Error: $t/f4/r.reviews is not this tool's folder" "$t/err") $(folder_state "$t/f4/r.reviews")" \
+		"1 1 $dotgit_before"
+	rm -rf "$t/f4/r.reviews"
+done
+# A .git that git cannot read in a folder on the way from .reviews to the lock or the worktree: nothing made below it.
+mkdir -p "$t/f4/r.reviews/.locks" "$t/f4/r.reviews/h/o"
+dotgit "$t/f4/r.reviews/.locks" file
+dotgit "$t/f4/r.reviews/h/o" symlink
+got=$(take_f4)
+check "clone lock: a .git git cannot read in .reviews/.locks: refused, naming it, nothing made in it" \
+	"$(grep -c "^Error: $t/f4/r.reviews/.locks/h/o/r/7 is inside $t/f4/r.reviews/.locks, which has a .git" <<<"$got") $(tail -1 <<<"$got") $(ls -A "$t/f4/r.reviews/.locks")" \
+	"1 refused .git"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .git git cannot read on the way to a new worktree: refused, naming it, nothing made" \
+	"$rc $(grep -c "is inside $t/f4/r.reviews/h/o, which has a .git" "$t/err") $(ls -A "$t/f4/r.reviews/h/o")" \
+	"1 1 .git"
+# On the way to a saved worktree that review_worktree would reset: no reset, its untracked file kept.
+rm -rf "$t/f4/r.reviews"
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err"
+echo mine >"$WORKTREE_DIR/untracked"
+dotgit "$t/f4/r.reviews/h/o" file
+review_worktree "$t/f4/r" h/o/r/7 x "$head1" 2>"$t/err" && rc=0 || rc=$?
+check "review_worktree: a .git git cannot read on the way to the saved worktree: refused, not reset" \
+	"$rc $(grep -c "is inside $t/f4/r.reviews/h/o, which has a .git" "$t/err") $(cat "$t/f4/r.reviews/h/o/r/x/7/untracked")" \
+	"1 1 mine"
+git -C "$t/f4/r" worktree remove --force "$t/f4/r.reviews/h/o/r/x/7"
+rm -rf "$t/f4/r.reviews"
+# The folder the clone and .reviews are in has a .git that git cannot read: .reviews would be in that checkout.
+git clone -q "$url" "$t/f4p/r"
+dotgit "$t/f4p" file
+got=$( (clone_lock "$t/f4p/r" h/o/r/7 && echo "taken $CLONE_LOCK" && lock_release "$CLONE_LOCK") 2>&1 || echo refused)
+check "clone lock: the clone's folder has a .git git cannot read: refused, naming it, no .reviews made" \
+	"$(grep -c "^Error: $t/f4p/r.reviews is not this tool's folder: the folder it is in, $t/f4p, has a .git" <<<"$got") $(tail -1 <<<"$got") $([[ -e "$t/f4p/r.reviews" ]] && echo made || echo none)" \
+	"1 refused none"
+# Control: names close to .git (.github, .gitignore) in a plain .reviews folder are not a .git.
+mkdir -p "$t/f4/r.reviews/.github"
+touch "$t/f4/r.reviews/.gitignore"
+check "clone lock: control: a .reviews with .github and .gitignore in it is taken" "$(take_f4)" \
+	"taken $t/f4/r.reviews/.locks/h/o/r/7"
+rm -rf "$t/f4/r.reviews"
 
 # ── the PR's state folder and the clone's lock or review worktree in one place ──
 # GH_PR_REVIEW_STATE=<clone>.reviews/.locks makes the PR's state folder the clone's lock folder for the PR: taking the

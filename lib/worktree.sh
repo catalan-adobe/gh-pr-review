@@ -135,13 +135,24 @@ owned_worktree() { # <clone> <path>
 	[[ "$(cd "$gitdir" && cd "$(dirname "$back")" 2>/dev/null && pwd -P)" == "$want" ]]
 }
 
+# True when <dir> has a .git of any kind: a file, a folder or a symlink, broken or not. A linked worktree whose admin
+# folder is gone (its clone deleted, or on a volume that is not mounted) is still a checkout, though git, run there,
+# sees no repository; so is one with an empty or broken .git folder.
+has_dotgit() { # <dir>
+	[[ -e "$1/.git" || -L "$1/.git" ]]
+}
+
 # Checks the tool's folder <reviews> (<clone>.reviews, next to the clone's physical path) and, when given, <path> in it,
 # before anything is made or changed there. <reviews> must not be a symlink, nor be or be in a working tree or a
 # repository: another checkout there, or a symlink to one, would get .locks/ and worktrees in it, and its top folder
 # made 0700. When it is there, it must be a folder of this user's. <path> must lead into no working tree, and nowhere
-# outside <reviews> (a symlink in it to elsewhere). Says why, naming the folder, and fails otherwise.
+# outside <reviews> (a symlink in it to elsewhere). Git finds working trees and repositories, but says nothing of one it
+# cannot read, so a .git of any kind (has_dotgit) is refused too: in <reviews>, in the folder it is in (the clone's),
+# and in the folders on the way from <reviews> to <path>, <path> included, that are there. Not higher up: a .git there
+# would put the clone in that checkout too, which git finds (clone_problem) when it can read it. Says why, naming the
+# folder, and fails otherwise.
 reviews_check() { # <reviews> [<path>]
-	local why="" outer real
+	local why="" outer real dir rest
 	if [[ -L "$1" ]]; then
 		why="it is a symlink"
 	elif [[ -e "$1" && ! -d "$1" ]]; then
@@ -153,6 +164,10 @@ reviews_check() { # <reviews> [<path>]
 		[[ "$outer" != "$1" ]] || why="it is a checkout"
 	elif [[ -d "$1" ]] && git_dir_of "$1" --git-dir >/dev/null; then
 		why="it is in a git repository"
+	elif [[ -d "$1" ]] && has_dotgit "$1"; then
+		why="it has a .git, a checkout's even when git cannot read it"
+	elif has_dotgit "$(dirname "$1")"; then
+		why="the folder it is in, $(dirname "$1"), has a .git, a checkout's even when git cannot read it"
 	fi
 	if [[ -n "$why" ]]; then
 		echo "Error: $1 is not this tool's folder: $why. Nothing was made or changed in it." >&2
@@ -169,6 +184,18 @@ reviews_check() { # <reviews> [<path>]
 		echo "Error: $2 leads out of $1 (to $real); nothing was made." >&2
 		return 1
 	fi
+	dir=$1 rest=${real#"$1"}
+	while [[ -n "$rest" ]]; do
+		rest=${rest#/}
+		dir="$dir/${rest%%/*}"
+		[[ "$rest" == */* ]] && rest=/${rest#*/} || rest=""
+		[[ -d "$dir" ]] || break
+		if has_dotgit "$dir"; then
+			echo "Error: $2 is inside $dir, which has a .git, a checkout's even when git cannot read it." \
+				"Nothing was made or changed there." >&2
+			return 1
+		fi
+	done
 }
 
 # Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
@@ -285,6 +312,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		(umask 077 && rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
 			${force[@]+"${force[@]}"} --end-of-options "$path" "$4") || return 1
 	else
+		# The folders on the way to it, as for a new one: one with a .git is a checkout's, even when git cannot read it.
+		reviews_check "$reviews" "$(dirname "$path")" || return 1
 		# Every untracked file and submodule change, whatever the config says (status.showUntrackedFiles=no would hide
 		# what clean then deletes). A status git can't give: no reset, no clean.
 		if ! dirty=$(rgit -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none); then

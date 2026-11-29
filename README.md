@@ -146,7 +146,9 @@ so are the folders and files the run makes in them: a clone kept in a private fo
 A worktree is reused only inside that private `.reviews` folder: a saved one elsewhere (an earlier version made it next
 to a symlink to the clone, readable by others) is left as it is, with a warning that says how to remove it.
 A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
-one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it.
+one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it. A `.git`
+of any kind, even one git cannot read (a linked worktree whose clone is gone or not mounted, a broken symlink), counts
+as a checkout: in `.reviews`, in the folder it is in, and in the folders on the way to a lock or worktree in it.
 While a review runs, it also holds the clone's lock for its PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`
 (with the same rules as `lock/`), so two runs with different state folders never use the PR's refs and review worktree
 in one clone at the same time. A state folder that is the clone's lock or review worktree, holds it or is inside it
