@@ -268,30 +268,32 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
   changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,
   whatever `core.checkStat` and `core.trustctime` say); no file is flagged assume-unchanged or skip-worktree (`git
   status` does not look at those, nor at any file of a checkout made with `core.ignoreStat=true`); no folder below it
-  has a `.git` but its own, at any depth, symlinks not followed, asked of the file system as git asks it (so `.GIT` on a
-  case-insensitive volume counts too; `git status` never lists one, so a clone or worktree of yours checked out over
+  has a `.git` but its own, at any depth, symlinks not followed, asked of the file system as git asks it (so `.GIT` on
+  a case-insensitive volume counts too; `git status` never lists one, so a clone or worktree of yours checked out over
   files the PR tracks shows only there); the folder of each submodule that is not checked out is empty (`git status`
-  does not look in it); no rebase, merge, cherry-pick, revert or bisect is in progress in it; and no commit is lost with
-  it: removing a worktree deletes its `HEAD`, its `HEAD`'s reflog and its own refs (`refs/worktree/*`, `refs/bisect/*`,
-  `refs/rewritten/*`) with their reflogs, so each commit those name must be in the history of a ref of the clone (the
-  PR's refs included: their commits are GitHub's) or of another worktree's `HEAD`, unless the run checked it out there
-  (a PR head: the one it made the worktree at, which it records in `pr.json` as `worktree_sha`, or one whose reflog
-  entry the run labelled; a force-push may have dropped it from every ref). A worktree an earlier version made (its
-  `pr.json` has no `worktree_sha`) is left, naming the commit IDs, unless every commit it was made or moved at is in
-  such a ref. Anything else in it may not
-  be the tool's (a change of yours, a file the repo ignores, another run's state folder, a checkout of yours, a commit
-  made there), so such a worktree is left as it is, with a line that names its first entries, flagged files, `.git`,
-  submodule folders, operation or commit IDs found (so you can keep them: `git branch <name> <id>`), and the command
-  that removes it anyway (`git -C <clone> worktree remove --force <path>`); so is one that can't be searched for a
-  `.git`, whose submodule folders can't be listed, or whose commits can't be read (a repository whose refs are in the
-  reftable format, whose reflogs `gc` does not read). It is removed with `git worktree remove`, without `--force`, and
-  only when it is also a worktree of the clone that git, run in it, agrees on, at
-  `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no `.git` on the
-  way, holding neither the state folder nor the PR's folder. Otherwise it is left as it is, with a line that says why. A
-  worktree whose folder was deleted outside git has that one registration removed, when its recorded path still leads
-  where the run puts it, with no symlink and no `.git` on the way; otherwise it is left. A PR whose worktree is left
-  keeps its refs and `pr.json`, so a later `gc` can finish. `gc` never runs `git worktree prune`, which would drop the
-  registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
+  does not look in it); no rebase, merge, cherry-pick, revert or bisect is in progress in it; and no commit is lost
+  with it: removing a worktree deletes its `HEAD`, its `HEAD`'s reflog and its own refs (`refs/worktree/*`,
+  `refs/bisect/*`, `refs/rewritten/*`) with their reflogs, so each commit those name must be in the history of what
+  `gc` leaves: a ref of the clone that is not symbolic and not a PR's private ref (`refs/pr-review/`, any PR's: this
+  `gc` deletes this PR's, a `gc` of another PR may be deleting theirs), the main worktree's `HEAD`, or the `HEAD` of a
+  worktree outside `.reviews` (a review worktree's may be going too); unless the run checked it out there (a PR head:
+  the one it made the worktree at, which it records in `pr.json` as `worktree_sha`, or one whose reflog entry the run
+  labelled; a force-push may have dropped it from every ref). A worktree an earlier version made (its `pr.json` has no
+  `worktree_sha`) is left, naming the commit IDs, unless every commit it was made or moved at is in such a ref.
+  Anything else in it may not be the tool's (a change of yours, a file the repo ignores, another run's state folder, a
+  checkout of yours, a commit made there), so such a worktree is left as it is, with a line that names its first
+  entries, flagged files, `.git`, submodule folders, operation or commit IDs found (so you can keep them: `git branch
+  <name> <id>`), and the command that removes it anyway (`git -C <clone> worktree remove --force <path>`); so is one
+  that can't be searched for a `.git`, whose submodule folders can't be listed, or whose commits can't be read (a
+  repository whose refs are in the reftable format, whose reflogs `gc` does not read). It is removed with `git
+  worktree remove`, without `--force`, and only when it is also a worktree of the clone that git, run in it, agrees
+  on, at `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no
+  `.git` on the way, holding neither the state folder nor the PR's folder. Otherwise it is left as it is, with a line
+  that says why. A worktree whose folder was deleted outside git has that one registration removed, when its recorded
+  path still leads where the run puts it, with no symlink and no `.git` on the way; otherwise it is left. A PR whose
+  worktree is left keeps its refs and `pr.json`, so a later `gc` can finish. `gc` never runs `git worktree prune`,
+  which would drop the registrations of your other worktrees whose folders are missing (on a volume that is not
+  mounted).
 - deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
   deleted itself, never the branch it points at.
 - removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself when it

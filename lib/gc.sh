@@ -140,12 +140,28 @@ gc_operations() { # <gitdir>
 	done
 }
 
+# True when the worktree whose git folder is <admin> (<common>/worktrees/<id>) is one gc leaves, so that its HEAD
+# keeps commits: its gitdir file names <path>/.git (absolute, or relative to <admin>), and <path>, symlinks resolved
+# (missing_path), is not in the tool's folder <reviews> (path_within: by identity where the folders are there). One in
+# <reviews> is a review worktree, which a gc of another PR may be removing now; one whose path can't be read or placed
+# may be one too: neither counts.
+gc_kept_worktree() { # <admin> <reviews>
+	local p
+	[[ -f "$1/gitdir" ]] && p=$(cat "$1/gitdir" 2>/dev/null) || return 1
+	[[ "$p" == */.git ]] || return 1
+	[[ "$p" == /* ]] || p="$1/$p"
+	p=$(missing_path "${p%/.git}") || return 1
+	! path_within "$p" "$2"
+}
+
 # Prints the commits that the linked worktree <dir> alone names, one per line: removing it deletes its HEAD, its HEAD's
 # reflog and its own refs (refs/worktree/*, refs/bisect/*, refs/rewritten/*) with their reflogs, and then nothing keeps
-# them. Each commit those name, in an entry's old and new value, must be in the history of a ref that stays, or of the
-# PR's refs (GitHub's commits): any ref of the repository, read from its common git folder <common> (so the
-# worktree's own refs are not among them), or another worktree's HEAD (worktrees/<id>/HEAD, main-worktree/HEAD). Not
-# asked about: the PR heads the run checked out there (review_worktree), which are the commit it made the worktree at,
+# them. Each commit those name, in an entry's old and new value, must be in the history of what gc leaves, read from
+# the common git folder <common> (so the worktree's own refs are not among them): every ref but the private refs of
+# every PR (refs/pr-review/: this gc deletes this PR's, a gc of another PR may be deleting theirs now) and symbolic
+# refs (one may point there; the ref it points at counts for itself); the main worktree's HEAD; and the HEAD of each
+# other worktree that is not a review worktree, in the tool's folder <reviews> (gc_kept_worktree: a gc of another PR
+# may be removing it now). Not asked about: the PR heads the run checked out there (review_worktree), which are the commit it made the worktree at,
 # <made> (pr.json's worktree_sha: git worktree add writes no message, nor any entry in a bare clone), and the new value
 # of an entry with the run's message (REVIEW_REFLOG): a --no-post run's head, force-pushed away since, is in no ref. Any
 # other entry's commit, the first one's too, may be one of yours, even one that git worktree add made (a worktree
@@ -154,8 +170,8 @@ gc_operations() { # <gitdir>
 # cat-file says it is missing): there is nothing left to lose. One that is not a commit (a tag, a tree, a blob on a ref
 # of the worktree) is printed too. The reflogs are read from their files. Fails, saying why on stderr, when git can't
 # tell, or the repository keeps its refs in another format than files (reftable).
-gc_commits() { # <dir> <gitdir> <common> <made>
-	local dir=$1 gitdir=$2 common=$3 format named="" out list commits="" other=() e
+gc_commits() { # <dir> <gitdir> <common> <reviews> <made>
+	local dir=$1 gitdir=$2 common=$3 reviews=$4 made=$5 format named="" out list commits="" other=() e
 	# shellcheck disable=SC2016 # expanded by awk
 	local read_log='{ t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
 		if ($1 ~ /^[0-9a-f]+$/ && $1 !~ /^0+$/) print "n " $1
@@ -167,7 +183,7 @@ gc_commits() { # <dir> <gitdir> <common> <made>
 		return 1
 	fi
 	# Only an object ID: pr.json is a file of the run's, but may have been edited.
-	[[ ! "$4" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || named="x $4"$'\n'
+	[[ ! "$made" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || named="x $made"$'\n'
 	out=$(rgit -C "$dir" rev-parse --verify --quiet HEAD | sed 's/^/n /') || out=""
 	named+=$out
 	if [[ -e "$gitdir/logs/HEAD" ]]; then
@@ -194,14 +210,15 @@ gc_commits() { # <dir> <gitdir> <common> <made>
 	done <<<"$list"
 	[[ -n "$commits" ]] || return 0
 	for e in "$common"/worktrees/*; do
-		[[ ! -d "$e" || "$e" == "$gitdir" ]] || other+=("^worktrees/${e##*/}/HEAD")
+		[[ -d "$e" && ! "$e" -ef "$gitdir" ]] || continue
+		! gc_kept_worktree "$e" "$reviews" || other+=("^worktrees/${e##*/}/HEAD")
 	done
-	out=$(rgit --git-dir="$common" for-each-ref --format='^%(objectname)') || return 1
+	out=$(rgit --git-dir="$common" for-each-ref --format='%(objectname) %(refname) %(symref)') || return 1
 	list=$(
 		printf '%s' "$commits"
 		echo "^main-worktree/HEAD"
 		[[ ${#other[@]} == 0 ]] || printf '%s\n' "${other[@]}"
-		printf '%s\n' "$out"
+		awk '$2 !~ /^refs\/pr-review\// && $3 == "" { print "^" $1 }' <<<"$out"
 	)
 	list=$(rgit --git-dir="$common" rev-list --ignore-missing --stdin <<<"$list") || return 1
 	[[ -n "$list" ]] || return 0
@@ -215,14 +232,14 @@ gc_commits() { # <dir> <gitdir> <common> <made>
 # the PR heads the run checked out: git status prints nothing (gc_status), no file is flagged so that git status does
 # not look at it (gc_flagged), no folder below it has a .git that git would find but its own at its top (gc_nested),
 # the folder of each submodule that is not checked out is empty (gc_gitlinks), no rebase, merge, cherry-pick, revert or
-# bisect is in progress (gc_operations), and every commit that it alone names is one of those heads (gc_commits). git
-# status never lists a .git: a clone or a worktree of yours checked out over files the checkout tracks adds nothing
-# else that it sees, and its history would go with the folder; nor does it look in such a submodule's folder. <dir> is
-# a linked worktree. <made> is the commit the run made it at (pr.json's worktree_sha), if known. <git> is the options
-# that place the repository, if any.
-gc_disposable() { # <dir> <made> [<git>...]
-	local dir=$1 made=$2 out gitdir common
-	shift 2
+# bisect is in progress (gc_operations), and every commit that it alone names is one of those heads or in what gc
+# leaves (gc_commits). git status never lists a .git: a clone or a worktree of yours checked out over files the
+# checkout tracks adds nothing else that it sees, and its history would go with the folder; nor does it look in such a
+# submodule's folder. <dir> is a linked worktree, <reviews> the tool's folder it is in. <made> is the commit the run
+# made it at (pr.json's worktree_sha), if known. <git> is the options that place the repository, if any.
+gc_disposable() { # <dir> <reviews> <made> [<git>...]
+	local dir=$1 reviews=$2 made=$3 out gitdir common
+	shift 3
 	if ! out=$(gc_status "$dir" "$@" 2>&1); then
 		printf 'git could not read its status: %s\n' "$(gc_why "$out")"
 		return 2
@@ -267,13 +284,13 @@ gc_disposable() { # <dir> <made> [<git>...]
 		printf 'an operation is in progress in it (%s)\n' "$(gc_entries "$out")"
 		return 1
 	fi
-	if ! out=$(gc_commits "$dir" "$gitdir" "$common" "$made" 2>&1 >"$GC_ERR"); then
+	if ! out=$(gc_commits "$dir" "$gitdir" "$common" "$reviews" "$made" 2>&1 >"$GC_ERR"); then
 		printf 'git could not tell which commits only it names: %s\n' "$(gc_why "$out")"
 		return 2
 	fi
 	out=$(cat "$GC_ERR")
 	if [[ -n "$out" ]]; then
-		printf 'it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)\n' \
+		printf 'it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)\n' \
 			"$(gc_entries "$out")"
 		return 1
 	fi
@@ -287,7 +304,7 @@ gc_disposable() { # <dir> <made> [<git>...]
 # untracked and ignored files and submodule changes, prints nothing, no file is flagged so that it does not look at it,
 # no folder below it has a .git but its own (gc_nested), its submodules' folders that are not checked out are empty
 # (gc_gitlinks), no operation is in progress (gc_operations), and every commit that it alone names is one of those heads
-# (gc_commits). So nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of
+# or in what gc leaves (gc_commits). So nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of
 # yours in it is untracked or ignored, a .git, or in a submodule's folder; a change to the PR's files is a change, or a
 # flagged file; a commit made there is named by its HEAD, its reflog or its refs. git's own check without --force is a
 # second net (it does not look at ignored files, and refuses a worktree that holds submodules). Otherwise it is left as
@@ -343,7 +360,7 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved> <made>
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
 		else
 			rc=0
-			why=$(gc_disposable "$real" "$5") || rc=$?
+			why=$(gc_disposable "$real" "$2" "$5") || rc=$?
 			if [[ $rc == 0 ]]; then
 				GC_WT=$real
 			elif [[ $rc == 1 ]]; then

@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 92 93; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 83 84 85 86 87 88 92 93 94; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -700,8 +700,8 @@ check "gitlink: control: the submodule's folder empty, as the run made it: remov
 unset GH_PR_REVIEW_STATE
 
 # Commits that only the review worktree names go with it: its HEAD, its HEAD's reflog, and its own refs
-# (refs/worktree/*, refs/bisect/*, refs/rewritten/*). Each must be in a ref that stays, or in the PR's refs (GitHub's),
-# else the worktree is left, its line names the commits, and they are still there, at the ref that names them; so are
+# (refs/worktree/*, refs/bisect/*, refs/rewritten/*). Each must be in a ref that stays, or be a PR head the run checked
+# out there, else the worktree is left, its line names the commits, and they are still there, at the ref that names them; so are
 # the PR's refs and pr.json. A commit on its detached HEAD (74, as a reviewer that commits past the wrapper leaves it), a
 # commit then reset away (75, only in the reflog), a commit on refs/worktree/x (76); a rebase stopped mid-way (79).
 # Controls: a commit that is on a branch of mine (77): removed, the branch keeps it. Worktrees the run moved across
@@ -776,7 +776,7 @@ gc
 check "commits: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
 check "commits: exit 1" "$rc" 1
 named() { # <N> <commit>: the line of a worktree left for the commit it names
-	printf 'h/o/r#%s: failed (closed): the worktree %s was left as it is: it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)%s' \
+	printf 'h/o/r#%s: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' \
 		"$1" "$(commits_wt "$1")" "$2" "$(fix "$(commits_wt "$1")")"
 }
 check "commits: a commit on its detached HEAD: left, its ID named" "$(line 'h/o/r#74')" "$(named 74 "$c74")"
@@ -849,12 +849,89 @@ check "created: the preview changes nothing" "$(everything)" "$before"
 gc
 check "created: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
 check "created: a worktree of mine at the saved path, made at a commit of mine: left, named" "$(line 'h/o/r#92')" \
-	"$(printf 'h/o/r#92: failed (closed): the worktree %s was left as it is: it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)%s' "$wt92" "$c92" "$(fix "$wt92")")"
+	"$(printf 'h/o/r#92: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' "$wt92" "$c92" "$(fix "$wt92")")"
 check "created: that commit is still its HEAD, readable by its ID; its refs and pr.json stay" \
 	"$(git -C "$wt92" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c92") $(refs_of "$clone" o/r 92) $(there "$states/h/o/r/92/pr.json")" \
 	"$c92 mine, on a temporary branch base head round-1 round-1-base  there"
 check "created: an earlier version's worktree, its heads merged into main: removed" "$(line 'h/o/r#93') $(there "$wt93")" \
 	"h/o/r#93: removed (closed): the worktree $wt93, 4 refs gone"
+unset GH_PR_REVIEW_STATE
+
+# The commits the review worktree alone names are kept only by what gc leaves: no ref that gc may delete, nor the
+# private refs of any PR, this one's or another's (another gc may be deleting them now), nor another review worktree's
+# HEAD (another gc may be removing it). A commit made on its detached HEAD, this PR's base ref moved to it (83); the
+# same commit, on no branch, the detached HEAD of two review worktrees (84, 85); a commit that another PR's private
+# ref alone has (86, kept by open PR 87's round-2); a worktree an earlier version made (94: pr.json without
+# worktree_sha), at its PR head, which only its PR's refs have. Each is left, the commit named, still at its HEAD,
+# readable by its ID, and reachable; so are the refs and pr.json. Control (88): a commit that a worktree of mine,
+# outside .reviews, has as its detached HEAD: removed. The preview says the same.
+scenario s-roots
+for n in 83 84 85 86 87 88 94; do
+	make_pr "$clone" o/r "$n" "feat/roots-$n"
+	pr_state o/r "$n" CLOSED
+done
+pr_state o/r 87 OPEN
+roots_wt() { # <N>
+	echo "$clone.reviews/h/o/r/feat-roots-$1/$1"
+}
+wt83=$(roots_wt 83) wt84=$(roots_wt 84) wt85=$(roots_wt 85) wt86=$(roots_wt 86) wt88=$(roots_wt 88) wt94=$(roots_wt 94)
+git -C "$wt83" commit -q --allow-empty -m "mine, on 83's HEAD and its base ref"
+c83=$(git -C "$wt83" rev-parse HEAD)
+git -C "$clone" update-ref refs/pr-review/h/o/r/83/base "$c83"
+git -C "$wt84" commit -q --allow-empty -m "mine, on 84's and 85's HEAD"
+c84=$(git -C "$wt84" rev-parse HEAD)
+git -C "$wt85" checkout -q --detach "$c84"
+git -C "$wt86" commit -q --allow-empty -m "mine, on 86's HEAD and 87's round-2"
+c86=$(git -C "$wt86" rev-parse HEAD)
+git -C "$clone" update-ref refs/pr-review/h/o/r/87/round-2 "$c86"
+git -C "$wt88" commit -q --allow-empty -m "mine, on 88's HEAD and my worktree's"
+c88=$(git -C "$wt88" rev-parse HEAD)
+git -C "$clone" worktree add -q --detach "$t/repos/r-mine88" "$c88"
+jq 'del(.worktree_sha)' "$states/h/o/r/94/pr.json" >"$t/pr.json" && mv "$t/pr.json" "$states/h/o/r/94/pr.json"
+c94=$(git -C "$wt94" rev-parse HEAD)
+check "roots: fixture: 84's commit is on no ref, 86's on 87's round-2 only, 94's on its PR's refs only" \
+	"[$(git -C "$clone" for-each-ref --contains "$c84")] $(git -C "$clone" for-each-ref --format='%(refname)' --contains "$c86") $(git -C "$clone" for-each-ref --format='%(refname)' --contains "$c94" | grep -vc '^refs/pr-review/h/o/r/94/')" \
+	"[] refs/pr-review/h/o/r/87/round-2 0"
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "roots: the preview changes nothing" "$(everything)" "$before"
+gc
+check "roots: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+roots_named() { # <N> <commit>: the line of a worktree left for the commit it names
+	printf 'h/o/r#%s: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' \
+		"$1" "$(roots_wt "$1")" "$2" "$(fix "$(roots_wt "$1")")"
+}
+reachable() { # <commit>: whether git takes it for reachable (fsck: from a ref or a worktree's HEAD)
+	if git -C "$clone" fsck --unreachable --no-reflogs --no-progress 2>/dev/null | grep -q "$1"; then
+		echo unreachable
+	else
+		echo reachable
+	fi
+}
+check "roots: a commit on its HEAD that this PR's base ref has: left, named" "$(line 'h/o/r#83')" "$(roots_named 83 "$c83")"
+check "roots: that commit is still its HEAD, readable, reachable; its refs, the base ref at it, and pr.json stay" \
+	"$(git -C "$wt83" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c83") $(reachable "$c83") $(refs_of "$clone" o/r 83) $(git -C "$clone" rev-parse refs/pr-review/h/o/r/83/base) $(there "$states/h/o/r/83/pr.json")" \
+	"$c83 mine, on 83's HEAD and its base ref reachable base head round-1 round-1-base  $c83 there"
+check "roots: the same commit on two review worktrees' HEADs: both left, named" \
+	"$(line 'h/o/r#84')|$(line 'h/o/r#85')" "$(roots_named 84 "$c84")|$(roots_named 85 "$c84")"
+check "roots: that commit is still both HEADs, readable, reachable; their refs and pr.json stay" \
+	"$(git -C "$wt84" rev-parse HEAD) $(git -C "$wt85" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c84") $(reachable "$c84") $(refs_of "$clone" o/r 84)$(refs_of "$clone" o/r 85)$(there "$states/h/o/r/84/pr.json") $(there "$states/h/o/r/85/pr.json")" \
+	"$c84 $c84 mine, on 84's and 85's HEAD reachable base head round-1 round-1-base base head round-1 round-1-base there there"
+check "roots: a commit that another PR's private ref alone has: left, named" "$(line 'h/o/r#86')" "$(roots_named 86 "$c86")"
+check "roots: that commit is still its HEAD, and on 87's round-2; its refs and pr.json stay" \
+	"$(git -C "$wt86" rev-parse HEAD) $(git -C "$clone" rev-parse refs/pr-review/h/o/r/87/round-2) $(refs_of "$clone" o/r 86) $(there "$states/h/o/r/86/pr.json")" \
+	"$c86 $c86 base head round-1 round-1-base  there"
+check "roots: the open PR is kept" "$(line 'h/o/r#87')" "h/o/r#87: kept (open)"
+check "roots: an earlier version's worktree whose head only its PR's refs have: left, named" "$(line 'h/o/r#94')" \
+	"$(roots_named 94 "$c94")"
+check "roots: that head is still its HEAD; its refs and pr.json stay" \
+	"$(git -C "$wt94" rev-parse HEAD) $(refs_of "$clone" o/r 94) $(there "$states/h/o/r/94/pr.json")" \
+	"$c94 base head round-1 round-1-base  there"
+check "roots: control: a commit that a worktree of mine has as its HEAD: removed, my worktree keeps it" \
+	"$(line 'h/o/r#88') $(git -C "$t/repos/r-mine88" rev-parse HEAD)" "h/o/r#88: removed (closed): the worktree $wt88, 4 refs $c88"
+git -C "$clone" worktree remove "$t/repos/r-mine88"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when
