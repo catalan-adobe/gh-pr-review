@@ -526,8 +526,8 @@ expect "accounts: each with its own token on its own host" \
 		$(grep -c "graphql --hostname github.com .*token=tok-me" "$stub/calls.log") == 4 &&
 		$(grep -c "graphql --hostname github.com .*token=tok-alt" "$stub/calls.log") == 4 &&
 		$(grep -c "auth token --hostname ghe.example.com --user gm" "$stub/calls.log") == 1 ]]'
-want="github.com#2 me author+reviewer,github.com#3 me reviewed,github.com#4 alt author"
-expect "accounts: a PR seen by two accounts is one row, roles merged, the first account that saw it" \
+want="github.com#2 alt author+reviewer,github.com#3 me reviewed,github.com#4 alt author"
+expect "accounts: a PR seen by two accounts is one row, roles merged, under the account whose turn it is" \
 	'[[ $(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 me author,$want" ]]'
 touch "$stub/notoken.alt"
 status --json
@@ -553,6 +553,24 @@ status --json -u alt
 expect "-u: keeps that account only, gh auth status not asked" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
 		$(jq -r "$keys" <<<"$out") == "github.com#2 alt reviewer,github.com#4 alt author" ]]'
+
+# ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
+# account's; --mine and --reviewing keep an account's row only when its own roles match ──
+setup 'def p6: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
+	[pr(6; p6), pr(6; p6 + {login: "alt", roles: ["reviewer"]}),
+	pr(7; bob + {roles: ["reviewed"]}), pr(7; bob + {login: "alt", roles: ["reviewed"]})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+row='[.prs[] | select(.key == $k) | "\(.account) \(.roles | join("+")) \(.turn.who)"] | join(",")'
+pick() { jq -r --arg k "github.com/o/r#$1" "$row" <<<"$out"; }
+status --json
+expect "shared PR: my PR, alt's review requested: alt's row (its turn is me), with the roles of both" \
+	'[[ $rc == 0 && $(pick 6) == "alt author+reviewer me" ]]'
+expect "shared PR (control): the same turn for both, the first account's row" '[[ $(pick 7) == "me reviewed others" ]]'
+status --json --reviewing
+expect "shared PR: --reviewing shows alt's row, the reviewer's, and its roles only" \
+	'[[ $rc == 0 && $(pick 6) == "alt reviewer me" && $(pick 7) == "me reviewed others" ]]'
+status --json --mine
+expect "shared PR: --mine shows my row, the author's" '[[ $rc == 0 && $(pick 6) == "me author others" && -z $(pick 7) ]]'
 
 # ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
 repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }

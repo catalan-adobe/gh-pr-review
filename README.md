@@ -449,11 +449,17 @@ and not from you, does not list the PR yet.
 It reads every account, one after the other, each with its own token (`gh auth token --user`): the config's `accounts`
 list in its order (`host` defaults to github.com), else every login that `gh auth status --json hosts` lists, on every
 host (when gh lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that
-one account, on github.com or the host `GH_HOST` names. A PR that two accounts see is listed once, with the roles of
-both, under the first account that read it. An account that fails is listed in `--json`'s `accounts` with its error;
-the others are still read, and the exit status is 1.
+one account, on github.com or the host `GH_HOST` names. An account that fails is listed in `--json`'s `accounts` with
+its error; the others are still read, and the exit status is 1.
 
-`--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed.
+`--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
+is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
+first, reviewing for the second.
+
+A PR that two accounts see is listed once, with the roles of each account that kept it, under the account whose turn
+is the most yours: `me`, then `merge`, then `author`, then `others`, and the first account in the order above when
+they tie. So a PR you authored with one account, and whose review was requested from another, is listed under the
+reviewer, `me: review requested`, with both roles; `--mine` lists it under the author.
 
 ```
 TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE

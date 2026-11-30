@@ -136,18 +136,23 @@ def status_ignored($patterns):
 
 def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
 
-# The whole status from the accounts' parts, in the accounts' order. A PR that more than one account read is listed
-# once: the first account's, with the roles of all. $opts: {all, ignore (the config's list), role ("author": --mine,
-# "reviewer": --reviewing, or null)}. Bots, stale PRs and those the ignore list names are counted, and listed only with
-# all (then none is counted, and an ignored one is flagged ignored). My turn first, then Churning, Nit loop, Converging,
-# Early, Ready and the rest, then the most recently updated first.
+# The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
+# ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only
+# when that account's own roles match. A PR that more than one account read is listed once: its kept row whose turn is
+# the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
+# kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
+# counted, and an ignored one is flagged ignored). My turn first, then Churning, Nit loop, Converging, Early, Ready and
+# the rest, then the most recently updated first.
 def status_merge($gc; $opts):
-  [map(.prs[]) | group_by(.pr.key | ascii_downcase)[]
-    | . as $g | .[0]
+  . as $parts
+  | [to_entries[] | .key as $i | .value.prs[] | .i = $i
+    | select($opts.role == null or any(.pr.roles[]; . == $opts.role or ($opts.role == "reviewer" and . == "reviewed")))]
+  | [group_by(.pr.key | ascii_downcase)[]
+    | . as $g
+    | sort_by([({me: 0, merge: 1, author: 2}[.pr.turn.who] // 3), .i]) | .[0] | del(.i)
     | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))
-    | select($opts.role == null or any(.pr.roles[]; . == $opts.role or ($opts.role == "reviewer" and . == "reviewed")))
     | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end] as $each
-  | {schema: 1, generated_at: (now | todate), accounts: map(.account),
+  | {schema: 1, generated_at: (now | todate), accounts: ($parts | map(.account)),
     hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
       | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),
         ignored: ($h | map(select(. == "ignored")) | length)}),

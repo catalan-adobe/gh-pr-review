@@ -377,7 +377,7 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 		return 1
 	}
 	accounts=$(status_accounts "$user") || return 1
-	# One account after the other, in that order: the first that reads a PR lists it.
+	# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
 	while IFS=$'\t' read -r h u; do
 		part=$(status_account "$h" "$u" "$days" </dev/null)
 		[[ -n "$part" ]] || part=$(jq -n -c --arg h "$h" --arg u "$u" '{account: {host: $h,
