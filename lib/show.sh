@@ -46,18 +46,18 @@ commits_between() { # <host> <owner> <repo> <previous-head> <head>
 	fi
 }
 
-# Prints a round's review as a JSON string: the GitHub review's body (a REST review object on stdin), what reviewers
-# see, without the marker lines gh-pr-review writes into it, wherever they are: every line that is only an HTML
-# comment starting "<!-- gh-pr-review" and a space or colon (the generated header, the round marker, the code-review
-# boundary). A line that only quotes one, among other text, stays.
-round_review_body() { # < review-json
-	jq -c '.body // "" | sub("\n+$"; "") | split("\n")
-		| map(select(sub("\\s+$"; "") | test("^<!-- gh-pr-review[ :].*-->$") | not)) | join("\n")'
+# Prints the rounds' reviews as a JSON array of strings, one per round: the body of each GitHub review (the reviews of
+# rounds_model's output on stdin), what reviewers see, without the marker lines gh-pr-review writes into it, wherever
+# they are: every line that is only an HTML comment starting "<!-- gh-pr-review" and a space or colon (the generated
+# header, the round marker, the code-review boundary). A line that only quotes one, among other text, stays.
+round_review_bodies() { # < model-json
+	jq -c '[.reviews[] | .body // "" | sub("\n+$"; "") | split("\n")
+		| map(select(sub("\\s+$"; "") | test("^<!-- gh-pr-review[ :].*-->$") | not)) | join("\n")]'
 }
 
 cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
-	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" usage reviews_file model pr host extra
-	local extras='[]' n=0 previous="" round head review since
+	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" usage model pr host bodies since=""
+	local n=0 previous="" head commits
 	usage="Usage: gh pr-review show <PR-URL | PR-number> --json [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -101,32 +101,28 @@ cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
 	use_gh_user "$user"
 	resolve_target "$target"
 
-	reviews_file=$(mktemp) || return 1
-	if ! model=$(rounds_model "$reviews_file") ||
-		! pr=$(fetch_pr_threads "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM"); then
-		rm -f "$reviews_file"
+	# The reviews stay in memory (rounds_model true): an interrupted show leaves no review body on disk.
+	if ! model=$(rounds_model true) || ! pr=$(fetch_pr_threads "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM"); then
 		return 1
 	fi
+	bodies=$(round_review_bodies <<<"$model") || {
+		echo "Error: could not read the reviews of $OWNER/$REPO#$PR_NUM." >&2
+		return 1
+	}
 	host=$(host_key "$GH_HOST_NAME") || host=$(tr '[:upper:]' '[:lower:]' <<<"$GH_HOST_NAME")
-	# Round n's review is line n of reviews_file (fetch_round_records): its body, and the commits since round n-1.
-	while IFS=$'\t' read -r round head; do
+	# The commits since round n-1, as a list of numbers and nulls: null for round 1.
+	while IFS= read -r head; do
 		n=$((n + 1))
-		review=$(sed -n "${n}p" "$reviews_file")
-		since=null
-		[[ "$n" == 1 ]] || since=$(commits_between "$GH_HOST_NAME" "$OWNER" "$REPO" "$previous" "$head")
+		commits=null
+		[[ "$n" == 1 ]] || commits=$(commits_between "$GH_HOST_NAME" "$OWNER" "$REPO" "$previous" "$head")
 		previous="$head"
-		if ! extra=$(round_review_body <<<"$review" |
-			jq -c --argjson since "$since" '{body: ., commits_since: $since}') ||
-			! extras=$(printf '%s\n%s\n' "$extras" "$extra" | jq -cs '.[0] + [.[1]]'); then
-			echo "Error: could not read the review of round $round." >&2
-			rm -f "$reviews_file"
-			return 1
-		fi
-	done < <(jq -r '.records[] | [.round, (.head_sha // "")] | @tsv' <<<"$model")
-	rm -f "$reviews_file"
-	printf '%s\n%s\n%s\n' "$model" "$pr" "$extras" | jq -s --arg host "$host" --argjson n "$PR_NUM" '
-		.[0] as $m | .[1] as $pr | .[2] as $extras
+		since="${since:+$since,}$commits"
+	done < <(jq -r '.records[] | .head_sha // ""' <<<"$model")
+	printf '%s\n%s\n%s\n' "$model" "$pr" "$bodies" | jq -s --arg host "$host" --argjson n "$PR_NUM" \
+		--argjson since "[$since]" '
+		.[0] as $m | .[1] as $pr | .[2] as $bodies
 		| {schema: 1, key: "\($host)/\($pr.name)#\($n)", description: $pr.description,
-			rounds: [range(0; $m.records | length) as $i | $m.records[$i] + $extras[$i]],
+			rounds: [range(0; $m.records | length) as $i
+				| $m.records[$i] + {body: $bodies[$i], commits_since: $since[$i]}],
 			decision: $m.decision, ignored: $m.ignored, threads: $pr.threads}'
 }

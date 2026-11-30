@@ -76,7 +76,12 @@ if [[ -f "$stub/fail" && "\$*" == *"\$(cat "$stub/fail")"* ]]; then
 	exit 1
 fi
 case "\$*" in
-*graphql*) cat "$stub/graphql.json" ;;
+*graphql*)
+	if [[ -f "$stub/hold" ]]; then
+		touch "$stub/held"
+		while [[ -f "$stub/hold" ]]; do sleep 0.1; done
+	fi
+	cat "$stub/graphql.json" ;;
 "auth token --user alice") echo token-alice ;;
 "auth token --user "*) exit 1 ;;
 "repo view --json owner,name,url") echo '{"owner":{"login":"o"},"name":"r","url":"https://h/o/r"}' ;;
@@ -153,6 +158,29 @@ expect "show: read only: the state folder is as it was" '[[ $(find "$stub/state"
 # API calls for 3 rounds: login, reviews, PR shape, 3 for lifted_since, GraphQL, and k-1 = 2 compares.
 expect "show: 9 gh calls for 3 rounds" '[[ $(calls) == 9 && $(calls compare/) == 2 ]]'
 show="$out"
+
+# Stopped during the thread fetch (the GraphQL call holds until the test lets it go), show leaves no review text in
+# its temporary folder. macOS's mktemp prefers its own folder to TMPDIR: a wrapper puts its files in TMPDIR.
+mkdir "$stub/tmp" "$stub/tmpbin"
+printf '#!/usr/bin/env bash\nif [[ $# == 0 ]]; then exec %q "$TMPDIR/tmp.XXXXXXXXXX"; else exec %q "$@"; fi\n' \
+	"$(command -v mktemp)" "$(command -v mktemp)" >"$stub/tmpbin/mktemp"
+chmod +x "$stub/tmpbin/mktemp"
+touch "$stub/hold"
+PATH="$stub/tmpbin:$stub:$PATH" GH_PR_REVIEW_STATE="$stub/state" GH_PR_REVIEW_USER='' GH_TOKEN='' TMPDIR="$stub/tmp" \
+	bash "$root/gh-pr-review" show https://h/o/r/pull/1 --json >/dev/null 2>&1 &
+pid=$!
+for _ in $(seq 100); do
+	[[ ! -f "$stub/held" ]] || break
+	sleep 0.1
+done
+held=false
+[[ ! -f "$stub/held" ]] || held=true
+kill -TERM "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+rm -f "$stub/hold" "$stub/held"
+out="" err=""
+expect "show stopped during the thread fetch: no review text left in TMPDIR" \
+	'[[ $held == true && -z $(grep -rl "Retry loop writes twice" "$stub/tmp") ]]'
 
 # A bare PR number costs one more call: resolve_target reads the repository of the clone (gh repo view).
 run show 7 --json
