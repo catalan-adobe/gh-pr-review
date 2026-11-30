@@ -702,12 +702,41 @@ GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
 expect "env login: the config's list too; GH_TOKEN's login is not the GHE account" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true" &&
 		$(grep -c "graphql --hostname ghe.example.com .*token=env-gm" "$stub/calls.log") == 4 &&
-		$(grep -c "graphql.*--paginate.*token=env-ci" "$stub/calls.log") == 0 ]]'
+		$(grep -c "^api .*token=env-ci" "$stub/calls.log") == 0 ]]'
 rm "$stub/config/gh-pr-review/config.json"
 GH_TOKEN=env-ci status --json -u gm
 expect "env login (control): gh auth status names no environment token for the login on that host: no gh login" \
 	'[[ $rc == 1 && $(jq -r ".accounts[0].error" <<<"$out") == "no gh login for '"'"'gm'"'"' on github.com"* &&
 		$(grep -c "graphql.*--paginate" "$stub/calls.log") == 0 ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: a host is asked only with an account of this run that read it, by the name gh takes; never with
+# gh's own login ──
+setup '[pr(1; {login: "alice"})]'
+pr_state github.com/o/r/10
+pr_state ghe.example.com/o/r/16
+echo '{"github.com/o/r#10": "MERGED", "ghe.example.com/o/r#16": "MERGED"}' >"$stub/states.json"
+GH_TOKEN=env-amb GH_ENTERPRISE_TOKEN=env-ent status --json -u alice
+expect "gc hosts: -u alice on github.com, a GHE PR in the state folder: the GHE host gets no call, nor any other token" \
+	'[[ $rc == 0 && $(grep -c -- "--hostname ghe.example.com" "$stub/calls.log") == 0 &&
+		$(grep -c "token=env-ent\|graphql.*token=env-amb" "$stub/calls.log") == 0 && $(grep -c ghe.example.com "$stub/gc.log") == 0 ]]'
+expect "gc hosts: gc_candidates null (it can't be told), a warning names the host; the account still ok" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"no account of this run read ghe.example.com"* &&
+		$(jq -c "[.accounts[].ok]" <<<"$out") == "[true]" ]]'
+rm -rf "$stub/state/ghe.example.com"
+status --json -u alice
+expect "gc hosts (control): the host of the account is asked with its token" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 1 && $(cat "$stub/gc.log") == "github.com token=tok-alice github.com/o/r#10" ]]'
+rm -rf "$stub/state" "$stub/wt"
+pr_state ghe.example.com:8443/o/r/7
+pr_state ghe.example.com/o/r/16
+echo '{"ghe.example.com/o/r#7": "MERGED", "ghe.example.com/o/r#16": "MERGED"}' >"$stub/states.json"
+echo "$auth" >"$stub/auth.json"
+status --json
+expect "gc ports: a PR folder on a host with another port than https's: no call for it, on that host or without the port" \
+	'[[ $rc == 0 && $(grep -c "#7" "$stub/gc.log") == 0 && $(grep -c -- "--hostname ghe.example.com:8443" "$stub/calls.log") == 0 ]]'
+expect "gc ports: gc_candidates null, a warning names the host and its port" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"ghe.example.com:8443"* ]]'
 rm -rf "$stub/state" "$stub/wt"
 
 finished=true

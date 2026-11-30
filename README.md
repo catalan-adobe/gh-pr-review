@@ -501,10 +501,13 @@ The last line also counts the review worktrees of merged or closed PRs, the ones
 folders in the state folder whose `pr.json` names a review worktree that is still there, and whose PR is merged or
 closed (`gc_candidates` in `--json`). It does not say which ones `gc` removes: `gc` decides that, and leaves a dirty
 worktree or one whose PR a run holds the lock of; `gh pr-review gc --dry-run` lists them. A PR an account listed as open
-is not asked about; the others are asked in one GraphQL query per host, with the host's first account that worked, and
-the ones it can't see (a private repo of another account) again with the next. One no account can see is not counted:
-`gc` can't read its state either. When the state folder can't be searched or a query fails, `gc_candidates` is `null`,
-with a warning on stderr; the accounts stay `ok`.
+is not asked about; the others are asked in one GraphQL query per host, with the host's first account of this run that
+read it, with that account's own token, and the ones it can't see (a private repo of another account) again with the
+next. No other credential is used: a host that no account of this run read (a former Enterprise host, or one `-u` left
+out) is not asked at all, nor is one with a port other than https's (`gh` can't address it); its PRs can't be counted,
+and `gc_candidates` is `null`, with a warning that names the host. One no account can see is not counted: `gc` can't
+read its state either. When the state folder can't be searched or a query fails, `gc_candidates` is `null`, with a
+warning on stderr; the accounts stay `ok`.
 
 `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`

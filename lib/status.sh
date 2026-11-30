@@ -289,16 +289,28 @@ status_accounts() { # <login from -u>
 	printf '%s\n' "$list"
 }
 
+# Prints why gc_candidates can't be told, as a warning.
+status_gc_warn() { # <why>
+	echo "Warning: could not count the review worktrees of merged or closed PRs: $1" >&2
+}
+
+# Prints the accounts that may ask <host> (host_key's name) the states of PRs, one per line, <login> TAB <source>, in
+# the accounts' order: those of this run that read it (ok), with where their token came from (status_account).
+status_gc_accounts() { # <parts> <host>
+	jq -r --arg h "$2" 'select(.account.ok and .keyhost == $h and (.account.user | type == "string"))
+		| [.account.user, .source // "stored"] | @tsv' <<<"$1"
+}
+
 # Prints how many review worktrees of merged or closed PRs gc looks at, or null when it can't tell: the PR folders in
 # the state folder whose pr.json names a review worktree that is there, and whose PR is merged or closed. Which of them
 # gc removes is gc's to decide (a dirty worktree, a held lock). A PR an account read as open (the open list of each of
-# <parts>) is not asked about. The others are asked in one GraphQL query per host, with the token of the host's first
-# account that is ok (else gh's own login there); the ones it can't see (NOT_FOUND: a private repo of another account)
-# are asked again with the next account. One that no account can see is not counted: gc can't read its state either. A
-# state folder that can't be searched, or a query that fails, is a warning, and null; the accounts stay ok. Read-only:
-# no lock.
+# <parts>) is not asked about. The others are asked in one GraphQL query per host, with the credential of the host's
+# first account of this run that read it (status_gc_accounts), never another; the ones it can't see (NOT_FOUND: a
+# private repo of another account) are asked again with the next account. One that no account can see is not counted:
+# gc can't read its state either. A host without such an account, or with a port, a state folder that can't be
+# searched, or a query that fails, is a warning, and null; the accounts stay ok. Read-only: no lock.
 status_gc() { # <parts: one account part per line>
-	local parts=$1 root found f rel h o r n wt open cands host users user src cred pending query rc result token tmp
+	local parts=$1 root found f rel h o r n wt open cands hosts host user src cred pending query rc result token tmp
 	local count=0
 	root=$(state_root)
 	if path_absent "$root"; then
@@ -306,7 +318,7 @@ status_gc() { # <parts: one account part per line>
 		return 0
 	fi
 	if ! found=$(find "$root" -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
-		echo "Warning: could not count the review worktrees of merged or closed PRs: $root could not be searched" >&2
+		status_gc_warn "$root could not be searched"
 		echo null
 		return 0
 	fi
@@ -319,24 +331,39 @@ status_gc() { # <parts: one account part per line>
 		wt=$(jq -r '.worktree | strings' "$f" 2>/dev/null) && [[ -n "$wt" && -d "$wt" ]] || continue
 		printf '%s\n' "$rel"
 	done <<<"$found" | jq -R -s -c --argjson open "$open" 'split("\n") - [""] - $open | sort')
+	hosts=$(jq -r 'map(split("/")[0]) | unique[]' <<<"$cands")
+	# A host is asked only with the accounts of this run that read it, each with its own credential: one without such
+	# an account, or one gh can't address (a port other than https's: gh refuses it, and the host without it may be
+	# another service), is not asked at all, and its PRs can't be counted. Then no host is asked: the count is null.
+	for host in $hosts; do
+		if [[ "$host" == *:* ]]; then
+			status_gc_warn "gh can't address $host (its port), so its PRs are not asked about"
+			count=null
+		elif [[ -z "$(status_gc_accounts "$parts" "$host")" ]]; then
+			status_gc_warn "no account of this run read $host, so its PRs are not asked about"
+			count=null
+		fi
+	done
+	if [[ "$count" == null ]]; then
+		echo null
+		return 0
+	fi
 	tmp=$(mktemp -d) || {
 		echo null
 		return 0
 	}
-	for host in $(jq -r 'map(split("/")[0]) | unique[]' <<<"$cands"); do
+	for host in $hosts; do
 		pending=$(jq -c --arg h "$host" 'map(select(split("/")[0] == $h))' <<<"$cands")
-		users=$(jq -r --arg h "$host" 'select(.account.ok and .keyhost == $h) | [.account.user // "", .source // ""]
-			| @tsv' <<<"$parts")
 		while IFS=$'\t' read -r user src; do
 			# The names are a PR key's (pr_key): letters, digits, ".", "_" and "-", safe in a GraphQL string.
 			query=$(jq -r 'to_entries | map(.key as $i | .value | split("/") as [$h, $o, $r, $n]
 				| "p\($i): repository(owner: \"\($o)\", name: \"\($r)\") { pullRequest(number: \($n)) { state } }")
 				| "query { \(join(" ")) }"' <<<"$pending")
 			rc=0
-			# The account's token for this call only, from where the account's came from (status_credential); none: gh's
-			# own login on the host.
+			# The account's token for this call only, from where the account's came from (status_credential); none for
+			# the active account (ambient): gh's own login on the host, the one it read the host with.
 			token=""
-			if [[ -n "$user" && "$src" != ambient ]]; then
+			if [[ "$src" != ambient ]]; then
 				if cred=$(status_credential "$host" "$user" "$src"); then
 					token=${cred#*$'\n'}
 				else
@@ -349,10 +376,10 @@ status_gc() { # <parts: one account part per line>
 				:
 			elif [[ -n "$token" ]]; then
 				jq -n -c --arg q "$query" '{query: $q}' | GH_TOKEN=$token GH_ENTERPRISE_TOKEN=$token \
-					gh api graphql --hostname "${host%%:*}" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+					gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 			else
 				jq -n -c --arg q "$query" '{query: $q}' |
-					gh api graphql --hostname "${host%%:*}" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+					gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 			fi
 			# shellcheck disable=SC2016 # $r and $p are jq variables
 			if ! result=$(jq -c -s --argjson p "$pending" '.[0] as $r
@@ -360,15 +387,15 @@ status_gc() { # <parts: one account part per line>
 				| {n: [$r.data[] | .pullRequest.state? | select(. == "MERGED" or . == "CLOSED")] | length,
 					left: [$p | to_entries[] | select($r.data["p\(.key)"].pullRequest? == null) | .value]}' \
 				"$tmp/out" 2>/dev/null) || [[ -z "$result" ]]; then
-				echo "Warning: could not count the review worktrees of merged or closed PRs: the states of PRs on $host:" \
-					"$(status_gh_failure "$tmp/out" "$tmp/err" "$rc" || echo "no data in the response")" >&2
+				status_gc_warn "the states of PRs on $host: $(status_gh_failure "$tmp/out" "$tmp/err" "$rc" ||
+					echo "no data in the response")"
 				count=null
 				break 2
 			fi
 			count=$((count + $(jq .n <<<"$result")))
 			pending=$(jq -c .left <<<"$result")
 			[[ "$pending" != "[]" ]] || break
-		done <<<"$users"
+		done < <(status_gc_accounts "$parts" "$host")
 	done
 	rm -rf "$tmp"
 	echo "$count"
