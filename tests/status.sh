@@ -16,8 +16,8 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
 # The stub logs each call with the token it got: its own dummy (tok-<login>), none, or "other", never another value. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
 # for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks is NOT_FOUND). rest.json:
-# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, fail.pages the
-# older comments, token.fail the token, user.fail the login. pages.log logs each read of older comments. A response
+# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, count.<role> sets
+# its issueCount (else the IDs it has), fail.pages the older comments, token.fail the token, user.fail the login. pages.log logs each read of older comments. A response
 # with GraphQL errors prints them on stderr and exits 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
@@ -58,9 +58,11 @@ case "$*" in
 	esac
 	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
 	respond "$(jq -c --arg r "$role" --argjson teams "$teams" \
-		--arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" '
-		{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
-			nodes: ((.[$r] // []) + (if $teams then .team // [] else [] end) | map({id: .}) + [{}])}}}
+		--arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" \
+		--arg n "$( [[ -e "$stub/count.$role" ]] && cat "$stub/count.$role")" '
+		((.[$r] // []) + (if $teams then .team // [] else [] end)) as $ids
+		| {data: {search: {issueCount: ($n | tonumber? // ($ids | length)), pageInfo: {hasNextPage: false, endCursor: null},
+			nodes: ($ids | map({id: .}) + [{}])}}}
 		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$stub/search.json")" ;;
 *graphql*--input*)
 	in=$(cat)
@@ -102,7 +104,7 @@ def rv($login; $state; $h): {fullDatabaseId: "\(100000 + $h * 10 + ($login | len
 def round($h; $b; $ready): rv("me"; "COMMENTED"; $h) + {body: gen(marker($b; $ready))};
 def pr($n; $o): {id: "P\($n)", number: $n, url: "https://github.com/o/r/pull/\($n)", title: "PR \($n)",
 	repository: {nameWithOwner: "o/r"},
-	isDraft: false, additions: 10, deletions: 2, changedFiles: 3, createdAt: ago(72), updatedAt: ago(1),
+	state: "OPEN", isDraft: false, additions: 10, deletions: 2, changedFiles: 3, createdAt: ago(72), updatedAt: ago(1),
 	reviewDecision: null, headRefOid: "head\($n)", author: {__typename: "User", login: "me"},
 	commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "SUCCESS"}}}]},
 	reviewRequests: {nodes: []}, reviews: {nodes: []}, reviewThreads: {nodes: []}, comments: {nodes: []},
@@ -116,7 +118,7 @@ setup() { # jq expression: the PRs, each with its roles
 	jq '[.[] | .id as $i | .roles[] | {r: ., i: $i}] | group_by(.r) | map({key: .[0].r, value: map(.i)})
 		| from_entries' "$stub/all.json" >"$stub/search.json"
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
-	rm -f "$stub"/fail.* "$stub"/errors.* "$stub/token.fail" "$stub/user.fail"
+	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub/token.fail" "$stub/user.fail"
 }
 status() { # args → out, rc; stderr in $stub/err
 	: >"$stub/calls.log"
@@ -423,6 +425,22 @@ status --json
 expect "partial search: what it found, the account not ok with the GraphQL error, exit 1" \
 	'[[ $rc == 1 && $(jq -c "[.prs[].key] | sort" <<<"$out") == "[\"github.com/o/r#66\",\"github.com/o/r#67\"]" &&
 		$(jq -r ".accounts[0].error" <<<"$out") == *"review-requested:me"*"Something went wrong while executing"* ]]'
+# A PR merged or closed since the search is left out, at no extra call.
+setup '[pr(68; {state: "MERGED"}), pr(69; {state: "CLOSED"}), pr(70; {})]'
+status --json
+expect "state: a PR merged or closed since the search is left out, no error, no extra call" \
+	'[[ $rc == 0 && $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#70\"]" &&
+		$(grep -c "graphql.*--input" "$stub/calls.log") == 1 ]]'
+# More than a search can read (1,000): the account is incomplete, with the role and the count, and keeps what it read.
+setup '[pr(71; {}), pr(72; bob + {roles: ["reviewer"]})]'
+echo 1500 >"$stub/count.author"
+status --json
+expect "search cap: over 1,000 matches is the account's error, with the role and the count; what was read is kept" \
+	'[[ $rc == 1 && $(jq -r ".accounts[0].error" <<<"$out") == *author:me*1500* &&
+		$(jq -c "[.prs[].key] | sort" <<<"$out") == "[\"github.com/o/r#71\",\"github.com/o/r#72\"]" ]]'
+echo 1000 >"$stub/count.author"
+status --json
+expect "search cap (control): 1,000 matches can all be read" '[[ $rc == 0 && $(jq ".accounts[0].ok" <<<"$out") == true ]]'
 touch "$stub/user.fail"
 status --json
 expect "failure: no login, no search" \

@@ -5,17 +5,22 @@
 # PRs per GraphQL query for their data.
 STATUS_BATCH=20
 
-# One page of up to 100 PR IDs for a search; gh --paginate follows endCursor.
+# The most results GitHub's search gives for one query.
+STATUS_SEARCH_MAX=1000
+
+# One page of up to 100 PR IDs for a search; gh --paginate follows endCursor. issueCount is how many PRs match: a
+# search reads at most STATUS_SEARCH_MAX of them.
 # shellcheck disable=SC2016 # $q etc. are GraphQL variables, not shell ones
 STATUS_SEARCH_QUERY='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
-    pageInfo { hasNextPage endCursor }
+    issueCount pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { id } } } }'
 
-# What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account).
+# What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account). The
+# state leaves out a PR merged or closed since the search.
 # shellcheck disable=SC2016 # $ids is a GraphQL variable
 STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
-  id number url title isDraft repository { nameWithOwner } additions deletions changedFiles createdAt updatedAt
+  id number url title state isDraft repository { nameWithOwner } additions deletions changedFiles createdAt updatedAt
   reviewDecision headRefOid
   author { __typename login }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
@@ -96,8 +101,8 @@ status_worktree() { # <host> <owner> <repo> <N>
 # (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
 # and one per 100 older comments a PR's answer needs (STATUS_OLDER).
 status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
-	local given=$1 me=$2 host tmp token role q rc failure batch node info h o r n more reviews records worktree pr cursor
-	local merged
+	local given=$1 me=$2 host tmp token role q rc failure count batch node info h o r n more reviews records worktree pr
+	local cursor merged
 	STATUS_ERROR=""
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
@@ -132,6 +137,11 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 				status_error "could not search the PRs of $me on $host ($q): $failure"
 			fi
+			count=$(jq -s 'map(.data?.search?.issueCount? | numbers) | max // 0' "$tmp/out" 2>/dev/null) || count=0
+			if [[ "$count" -gt "$STATUS_SEARCH_MAX" ]]; then
+				failure="$q matches $count open PRs, and a search reads the first $STATUS_SEARCH_MAX"
+				status_error "too many PRs to list for the $role role on $host: $failure"
+			fi
 		done
 	fi
 	while IFS= read -r batch; do
@@ -140,8 +150,9 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
 			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
-		# count, and the error makes the account incomplete.
-		jq -c '.data?.nodes? // [] | .[] | select(. != null)' "$tmp/out" >>"$tmp/nodes.jsonl" 2>/dev/null || true
+		# count, and the error makes the account incomplete. One merged or closed since the search is left out.
+		jq -c '.data?.nodes? // [] | .[] | select(. != null and .state == "OPEN")' "$tmp/out" >>"$tmp/nodes.jsonl" \
+			2>/dev/null || true
 		if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 			status_error "could not read the data of $(jq -r length <<<"$batch") PRs on $host: $failure"
 		fi
