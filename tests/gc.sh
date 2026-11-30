@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 83 84 85 86 87 88 89 90 91 92 93 94; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 83 84 85 86 87 88 89 90 91 92 93 94 95; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -977,6 +977,28 @@ check "gone: that rebase is still in progress; its registration, refs and pr.jso
 check "gone: control: a worktree the run made, its folder deleted: its registration removed" \
 	"$(line 'h/o/r#91') $(registered "$clone" "$wt91")" \
 	"h/o/r#91: removed (closed): the worktree $wt91 (its folder was already gone), 4 refs none"
+unset GH_PR_REVIEW_STATE
+
+# A worktree left for the commits it alone names names each of them, all on its line, however many: the IDs are needed
+# to keep them. Four commits made on its detached HEAD (95), all still readable after the run. The preview says the
+# same.
+scenario s-many
+make_pr "$clone" o/r 95 feat/many-95
+pr_state o/r 95 CLOSED
+wt95=$WORKTREE_DIR
+for k in 1 2 3 4; do
+	git -C "$wt95" commit -q --allow-empty -m "mine, $k of 4"
+done
+c95=$(git -C "$wt95" rev-parse HEAD)
+ids95="$c95, $(git -C "$wt95" rev-list --reverse HEAD~4..HEAD~1 | paste -sd, - | sed 's/,/, /g')"
+gc --dry-run
+dry="$rc|$(line 'h/o/r#95')"
+gc
+check "many: all four commits named, in the preview as in the run" "$dry|$rc|$(line 'h/o/r#95')" \
+	"$(printf '1|h/o/r#95: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' "$wt95" "$ids95" "$(fix "$wt95")")|$(printf '1|h/o/r#95: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' "$wt95" "$ids95" "$(fix "$wt95")")"
+check "many: the four commits are still on its HEAD; its refs and pr.json stay" \
+	"$(git -C "$wt95" log --format=%s -4 | paste -sd, -) $(refs_of "$clone" o/r 95) $(there "$states/h/o/r/95/pr.json")" \
+	"mine, 4 of 4,mine, 3 of 4,mine, 2 of 4,mine, 1 of 4 base head round-1 round-1-base  there"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when

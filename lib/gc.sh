@@ -59,6 +59,15 @@ gc_shape() { # <path> <reviews> <pr-key>
 	[[ -n "$rest" && "$rest" != */* && "$rest" != . && "$rest" != .. ]]
 }
 
+# Prints every line of <list> (commit IDs), on one line, comma-separated: each one is needed to keep it.
+gc_all() { # <list>
+	local line list=""
+	while IFS= read -r line; do
+		list="${list:+$list, }$line"
+	done <<<"$1"
+	printf '%s\n' "$list"
+}
+
 # Prints the first entries of git's status <status> (three, then how many more), on one line.
 gc_entries() { # <status>
 	local line list="" n=0
@@ -309,7 +318,7 @@ gc_history() { # <gitdir> <common> <reviews> <made>
 	out=$(cat "$GC_ERR")
 	if [[ -n "$out" ]]; then
 		printf 'it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)\n' \
-			"$(gc_entries "$out")"
+			"$(gc_all "$out")"
 		return 1
 	fi
 }
