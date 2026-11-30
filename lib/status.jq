@@ -111,31 +111,35 @@ def status_pr($keyhost; $me; $time; $stale):
     restart_of: null, superseded_by: null, worktree: .worktree, shepherd_pending: 0,
     loop_check: (if $records == [] then null else $loop end)}};
 
-# One account's part: {account, hidden, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Hidden PRs are
-# counted, and listed only with $show_all (then none is counted).
-def status_account($prs; $roles; $host; $keyhost; $me; $failure; $show_all; $stale_days):
+# One account's part: {account, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Each PR is
+# status_pr's {hide, pr}.
+def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days):
   now as $time
   | (reduce $roles[] as $r ({}; .[$r.id] += [$r.role])) as $rolemap
-  | [$prs[] | ($rolemap[.node.id] // []) as $r
-    | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
-    | status_pr($keyhost; $me; $time; $stale_days * 86400)] as $each
   | {account: {host: $host, user: (if $me == "" then null else $me end), ok: ($failure == ""),
       error: (if $failure == "" then null else $failure end)},
-    hidden: {bots: (if $show_all then 0 else [$each[] | select(.hide == "bots")] | length end),
-      stale: (if $show_all then 0 else [$each[] | select(.hide == "stale")] | length end), ignored: 0},
-    prs: [$each[] | select($show_all or .hide == null) | .pr]};
+    prs: [$prs[] | ($rolemap[.node.id] // []) as $r
+      | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
+      | status_pr($keyhost; $me; $time; $stale_days * 86400)]};
 
 def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
 
-# The whole status from the accounts' parts: my turn first, then Churning, Nit loop, Converging, Early, Ready and the
-# rest, then the most recently updated first.
-def status_merge($gc):
-  {schema: 1, generated_at: (now | todate), accounts: map(.account),
-    hidden: {bots: (map(.hidden.bots) | add // 0), stale: (map(.hidden.stale) | add // 0),
-      ignored: (map(.hidden.ignored) | add // 0)},
+# The whole status from the accounts' parts, in the accounts' order. A PR that more than one account read is listed
+# once: the first account's, with the roles of all. $opts: {all}. Bots and stale PRs are counted, and listed only with
+# all (then none is counted). My turn first, then Churning, Nit loop, Converging, Early, Ready and the rest, then the
+# most recently updated first.
+def status_merge($gc; $opts):
+  [map(.prs[]) | group_by(.pr.key | ascii_downcase)[]
+    | . as $g | .[0]
+    | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))] as $each
+  | {schema: 1, generated_at: (now | todate), accounts: map(.account),
+    hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
+      | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),
+        ignored: ($h | map(select(. == "ignored")) | length)}),
     gc_candidates: $gc,
-    prs: (map(.prs[]) | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
-      -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
+    prs: ([$each[] | select($opts.all or .hide == null) | .pr]
+      | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
+        -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
 
 def status_age($time):
   ($time - (try fromdateiso8601 catch $time)) as $s

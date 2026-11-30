@@ -94,13 +94,13 @@ status_worktree() { # <host> <owner> <repo> <N>
 	jq -r '.worktree | strings' "$dir/pr.json" 2>/dev/null || true
 }
 
-# Prints one account's part of the status as one JSON object, {account: {host, user, ok, error}, hidden, prs}: the open
-# PRs that <user> authored, was asked to review (directly, not through a team) or reviewed on <host>, each with its
-# roles (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what
-# could be read is still printed. Runs in a subshell: the account's token stays in it. API calls: one for the login
+# Prints one account's part of the status as one JSON object (status_account in lib/status.jq): the open PRs that
+# <user> authored, was asked to review (directly, not through a team) or reviewed on <host>, each with its roles
+# (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what could be
+# read is still printed. Runs in a subshell: the account's token stays in it. API calls: one for the login
 # (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
 # and one per 100 older comments a PR's answer needs (STATUS_OLDER).
-status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
+status_account() ( # <host> <user, empty: the active account> <stale-days>
 	local given=$1 me=$2 host tmp token role q rc failure count batch node info h o r n more reviews records worktree pr
 	local cursor merged
 	STATUS_ERROR=""
@@ -209,17 +209,41 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	jq -n -c -L "${LIB_DIR:?}" --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" \
 		--arg host "$given" --arg keyhost "$host" --arg me "$me" \
-		--arg failure "$STATUS_ERROR" --argjson all "$3" --argjson days "$4" '
+		--arg failure "$STATUS_ERROR" --argjson days "$3" '
 		include "loop"; include "records"; include "status";
 		[$prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
 				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
-		| status_account(.; $roles; $host; $keyhost; $me; $failure; $all; $days)'
+		| status_account(.; $roles; $host; $keyhost; $me; $failure; $days)'
 	rm -rf "$tmp"
 )
 
+# Prints the accounts status reads, one per line, <host> TAB <login>: <login from -u> on GH_HOST's host (github.com by
+# default); else the config's accounts list, in its order, each host github.com by default; else every login that
+# `gh auth status --json hosts` lists, on every host, in its order; else (it lists none, or this gh has no --json) the
+# active account on GH_HOST's host, an empty login.
+status_accounts() { # <login from -u>
+	local list
+	if [[ -n "$1" ]]; then
+		printf '%s\t%s\n' "${GH_HOST:-github.com}" "$1"
+		return 0
+	fi
+	list=$(config_get .accounts "") || return 1
+	if [[ -n "$list" ]] && ! list=$(jq -r 'if type == "array" and all(.[]; type == "object"
+		and (.user | type == "string" and . != "") and (.host | . == null or type == "string"))
+		then .[] | [(.host // "" | if . == "" then "github.com" else . end), .user] | @tsv else error("accounts") end' \
+		<<<"$list" 2>/dev/null); then
+		echo "Error: the config's accounts must be a list of {\"host\": <host>, \"user\": <login>}: $(config_file)" >&2
+		return 1
+	fi
+	[[ -n "$list" ]] || list=$(gh auth status --json hosts 2>/dev/null | jq -r '.hosts | to_entries[] | .key as $h
+		| .value[]? | [.host // $h, .login] | select(.[1] | type == "string" and . != "") | @tsv' 2>/dev/null) || list=""
+	[[ -n "$list" ]] || list="${GH_HOST:-github.com}"$'\t'
+	printf '%s\n' "$list"
+}
+
 cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
-	local as_json=false all=false days=30 user="${GH_PR_REVIEW_USER:-}" host="${GH_HOST:-github.com}" parts status
+	local as_json=false all=false days=30 user="${GH_PR_REVIEW_USER:-}" accounts h u part parts="" status
 	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -249,8 +273,10 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		-h | --help)
 			echo "$usage"
-			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and whose"
-			echo "turn it is. Bots and PRs without an update for --stale-days (default 30) are hidden; --all shows them."
+			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and"
+			echo "whose turn it is, for each gh account: the config's accounts, else every login gh auth status"
+			echo "lists; -u, one. Bots and PRs without an update for --stale-days (default 30) are hidden, and"
+			echo "counted on the last line; --all shows them."
 			return 0
 			;;
 		*)
@@ -260,9 +286,17 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		esac
 	done
-	# One account on one host for now; more accounts are more parts.
-	parts=$(status_account "$host" "$user" "$all" "$days")
-	status=$(jq -s -L "${LIB_DIR:?}" 'include "status"; status_merge(null)' <<<"$parts") || return 1
+	accounts=$(status_accounts "$user") || return 1
+	# One account after the other, in that order: the first that reads a PR lists it.
+	while IFS=$'\t' read -r h u; do
+		part=$(status_account "$h" "$u" "$days" </dev/null)
+		[[ -n "$part" ]] || part=$(jq -n -c --arg h "$h" --arg u "$u" '{account: {host: $h,
+			user: (if $u == "" then null else $u end), ok: false, error: "the account could not be read"},
+			prs: []}')
+		parts+=$part$'\n'
+	done <<<"$accounts"
+	status=$(jq -s -L "${LIB_DIR:?}" --argjson all "$all" \
+		'include "status"; status_merge(null; {all: $all})' <<<"$parts") || return 1
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
 	else
