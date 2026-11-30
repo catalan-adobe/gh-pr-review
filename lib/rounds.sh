@@ -140,12 +140,7 @@ lifted_since() { # <host> <owner> <repo> <N> <time> <pr-author>
 			gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/comments"
 	} | jq -s -L "${LIB_DIR:?}" --arg since "$5" --arg author "$6" '
 		include "records";
-		[.[] | .[]?] | any(.[];
-			((.submitted_at // .created_at // "") > $since)
-			and ((.user.type // "") != "Bot")
-			and ((.user.login // "") as $login
-				| $login != "" and $login != "ghost" and $login != $author and ($login | endswith("[bot]") | not))
-			and ((.body | is_generated_review) | not))'); then
+		[.[] | .[]?] | any(.[]; lifts_stop($since; $author))'); then
 		printf '%s\n' "$out"
 	else
 		echo "Warning: could not read the PR's comments; the loop check ignores them." >&2
