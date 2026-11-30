@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# Runs `gh pr-review status` against a stub gh: which PRs, batching, whose turn, labels, hidden PRs, the JSON contract,
+# the table, failures, -u and the review worktree. The rounds of a PR must be the ones `rounds --json` gives.
+# Conditions are single-quoted on purpose: expect() evals them after each run sets out and rc.
+# shellcheck disable=SC2016,SC2034,SC2329
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+stub=$(mktemp -d)
+# The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
+finished=false
+trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+fail=0
+unset XDG_STATE_HOME GH_PR_REVIEW_STATE
+
+# The stub logs each call with the token it got. search.json: role → PR IDs; prs.json: ID → GraphQL PR; rest.json:
+# number → REST reviews. fail.<role> fails that search, token.fail the token, user.fail the login.
+cat >"$stub/gh" <<S
+#!/usr/bin/env bash
+echo "\$(tr '\n' ' ' <<<"\$*") token=\${GH_TOKEN:-}" >>"$stub/calls.log"
+q=""
+for a in "\$@"; do case "\$a" in q=*) q=\${a#q=} ;; esac; done
+case "\$*" in
+*"auth token"*) [[ -e "$stub/token.fail" ]] && exit 1; echo "tok-\${@: -1}" ;;
+*" user --jq"*) [[ -e "$stub/user.fail" ]] && exit 1; echo me ;;
+*graphql*--paginate*)
+	case "\$q" in *review-requested:*) role=reviewer ;; *reviewed-by:*) role=reviewed ;; *author:*) role=author ;; esac
+	[[ -e "$stub/fail.\$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+	jq -c --arg r "\$role" '{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
+		nodes: ((.[\$r] // []) | map({id: .}) + [{}])}}}' "$stub/search.json" ;;
+*graphql*--input*) jq -c --slurpfile p "$stub/prs.json" '{data: {nodes: [.variables.ids[] as \$i | \$p[0][\$i]]}}' ;;
+*/reviews*) jq --arg n "\$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"\$*")" '.[\$n]' "$stub/rest.json" ;;
+*comments*) echo '[]' ;;
+*"pr view"*) jq --arg n "\$3" '.[] | select(.number == (\$n | tonumber))
+	| {additions, deletions, changedFiles, headRefOid, author: {login: .author.login}}' "$stub/prs.json" ;;
+*) echo "unexpected gh call: \$*" >&2; exit 9 ;;
+esac
+S
+chmod +x "$stub/gh"
+
+# Test data: times are hours ago; every PR's last push is 48 hours ago.
+cat >"$stub/t.jq" <<'J'
+def ago($h): now - $h * 3600 | floor | todate;
+def marker($b; $ready): {schema: 1, round: 1, source: "model", code_review: true, approach: "sound", ready: $ready,
+	findings: [], counts: {open_blocking: $b, critical: 0, important: $b, minor: 0}};
+def gen($m): "<!-- gh-pr-review generated -->\n<!-- gh-pr-review:round " + ($m | tojson) + " -->\nx";
+def rv($login; $state; $h): {fullDatabaseId: "\(100000 + $h * 10 + ($login | length))", state: $state,
+	submittedAt: ago($h), authorAssociation: "MEMBER", body: "ok", commit: {oid: "c\($h)"},
+	author: {__typename: "User", login: $login}};
+def round($h; $b; $ready): rv("me"; "COMMENTED"; $h) + {body: gen(marker($b; $ready))};
+def pr($n; $o): {id: "P\($n)", number: $n, url: "https://github.com/o/r/pull/\($n)", title: "PR \($n)",
+	repository: {nameWithOwner: "o/r"},
+	isDraft: false, additions: 10, deletions: 2, changedFiles: 3, createdAt: ago(72), updatedAt: ago(1),
+	reviewDecision: null, headRefOid: "head\($n)", author: {__typename: "User", login: "me"},
+	commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "SUCCESS"}}}]},
+	reviewRequests: {nodes: []}, reviews: {nodes: []}, reviewThreads: {nodes: []}, comments: {nodes: []},
+	roles: ["author"]} * $o | .reviews.totalCount //= (.reviews.nodes | length);
+def bob: {author: {__typename: "User", login: "bob"}};
+J
+setup() { # jq expression: the PRs, each with its roles
+	jq -n -L "$stub" "include \"t\"; $1" >"$stub/all.json"
+	jq 'map({key: .id, value: del(.roles)}) | from_entries' "$stub/all.json" >"$stub/prs.json"
+	jq '[.[] | .id as $i | .roles[] | {r: ., i: $i}] | group_by(.r) | map({key: .[0].r, value: map(.i)})
+		| from_entries' "$stub/all.json" >"$stub/search.json"
+	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
+	rm -f "$stub"/fail.* "$stub/token.fail" "$stub/user.fail"
+}
+status() { # args → out, rc; stderr in $stub/err
+	: >"$stub/calls.log"
+	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
+		bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
+}
+expect() { # name condition
+	if eval "$2"; then echo "ok   $1"; else
+		echo "FAIL $1 ($2)"
+		printf '%s\n' "$out" | sed 's/^/     | /'
+		sed 's/^/     ! /' "$stub/err"
+		fail=1
+	fi
+}
+turn() { jq -r --arg k "github.com/o/r#$1" '.prs[] | select(.key == $k) | "\(.turn.who): \(.turn.reason)"' <<<"$out"; }
+field() { jq -c --arg k "github.com/o/r#$1" ".prs[] | select(.key == \$k) | $2" <<<"$out"; }
+
+# ── Which PRs ──
+setup '[pr(40; {roles: ["author", "reviewed"]}), pr(41; bob + {roles: ["reviewer", "reviewed"]}),
+	pr(42; bob + {roles: ["reviewed"]})]'
+status --json
+expect "selection: runs" '[[ $rc == 0 ]]'
+want="[[\"40\",[\"author\",\"reviewed\"]],[\"41\",[\"reviewer\",\"reviewed\"]],[\"42\",[\"reviewed\"]]]"
+expect "selection: each PR once, with its roles" \
+	'[[ $(jq -c "[.prs[] | [(.key | sub(\".*#\"; \"\")), .roles]] | sort" <<<"$out") == "$want" ]]'
+expect "selection: one search per role, open PRs only" \
+	'[[ $(grep -c "is:pr is:open archived:false author:me " "$stub/calls.log") == 1 &&
+		$(grep -c "review-requested:me " "$stub/calls.log") == 1 && $(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
+expect "selection: API calls: the login, 3 searches, 1 batch" '[[ $(wc -l <"$stub/calls.log") -eq 5 ]]'
+
+# ── Batching ──
+setup '[range(1; 46) | pr(100 + .; {})]'
+status --json
+expect "batching: 45 PRs in 3 queries of at most 20" \
+	'[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 45 && $(grep -c "graphql.*--input" "$stub/calls.log") == 3 ]]'
+
+# ── Whose turn and labels ──
+setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "FAILURE"}}}]}}),
+	pr(2; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "ERROR"}}}]}}),
+	pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}),
+	pr(4; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]},
+		commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "FAILURE"}}}]}}),
+	pr(5; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 2; "no"), rv("bob"; "APPROVED"; 20)]}}),
+	pr(6; bob + {roles: ["reviewer"]}),
+	pr(7; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 60)]}}),
+	pr(8; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 24)]}}),
+	pr(9; {reviews: {nodes: [rv("carol"; "COMMENTED"; 24)]}}),
+	pr(10; {reviews: {nodes: [rv("carol"; "COMMENTED"; 60)]}}),
+	pr(11; {comments: {nodes: [{createdAt: ago(24), body: "hm", author: {__typename: "User", login: "carol"}}]}}),
+	pr(12; {reviews: {nodes: [round(24; 2; "no")]}}),
+	pr(13; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no")]}}),
+	pr(14; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 0; "no")]}}),
+	pr(15; {reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]}}),
+	pr(16; {isDraft: true}),
+	pr(17; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 1; "no") + {state: "CHANGES_REQUESTED"}]}}),
+	pr(18; {reviews: {nodes: [rv("copilot"; "COMMENTED"; 24) + {author: {__typename: "Bot", login: "copilot"}}]}}),
+	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
+	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}})]'
+status --json
+expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 20 ]]'
+while IFS='~' read -r n want; do
+	expect "turn: #$n is $want" '[[ $(turn "$n") == "$want" ]]'
+done <<'T'
+1~me: checks fail
+2~me: checks fail
+3~merge: approved by bob · checks green
+4~me: checks fail
+5~me: bob reviewed after your last push
+6~me: review requested
+7~me: review requested again after a push
+8~author: you asked for changes
+9~me: carol reviewed after your last push
+10~others: waiting on others
+11~me: carol commented after your last push
+12~me: round 1 after your last push
+13~author: you left 2 open findings in round 1
+14~others: waiting on others
+15~others: waiting on a review from dave
+16~others: draft
+17~author: you asked for changes in round 1
+18~others: waiting on others
+19~others: waiting on others
+20~others: waiting on others
+T
+while IFS='~' read -r n want; do
+	expect "label: #$n is $want" '[[ $(field "$n" "[.label, (.rounds | length), (.loop_check != null)]") == "$want" ]]'
+done <<'T'
+3~["ready",1,true]
+12~["early",1,true]
+6~["new",0,false]
+9~["in-review",0,false]
+18~["new",0,false]
+T
+expect "flags: from the loop rules" '[[ $(field 20 .flags) == "[\"too-big\"]" && $(field 12 .flags) == "[]" ]]'
+want="[{\"open\":0,\"outdated_unresolved\":0,\"resolved\":0},null,null,null,0]"
+expect "threads, worktree and the 4c fields" \
+	'[[ $(field 1 "[.threads, .worktree, .restart_of, .superseded_by, .shepherd_pending]") == "$want" ]]'
+
+# ── The JSON contract (dash/src/model.rs): every field and its type ──
+contract='
+def str: type == "string"; def num: type == "number"; def opt(f): . == null or f;
+def time: str and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
+(keys == ["accounts", "gc_candidates", "generated_at", "hidden", "prs", "schema"]) and .schema == 1
+and (.generated_at | time) and (.gc_candidates | opt(num))
+and (.hidden | keys == ["bots", "ignored", "stale"] and all(.[]; num))
+and all(.accounts[]; keys == ["error", "host", "ok", "user"] and (.host | str) and (.user | opt(str))
+	and (.ok | type == "boolean") and (.error | opt(str)))
+and all(.prs[];
+	keys == ["account", "author", "checks", "created_at", "draft", "flags", "key", "label", "loop_check", "restart_of",
+		"roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn", "updated_at", "url",
+		"worktree"]
+	and (.key | test("^[^/]+/[^/]+/[^/]+#[0-9]+$")) and all(.url, .title, .author, .account; str)
+	and (.roles | all(.[]; . == "author" or . == "reviewer" or . == "reviewed")) and (.draft | type == "boolean")
+	and (.checks | opt(str)) and (.size | keys == ["additions", "deletions", "files"] and all(.[]; num))
+	and (.created_at | time) and (.updated_at | time)
+	and (.turn | keys == ["reason", "who"] and (.who | IN("me", "author", "merge", "others")) and (.reason | str))
+	and (.label | IN("ready", "early", "converging", "nit-loop", "churning", "unknown", "new", "in-review", "stale"))
+	and (.flags | all(.[]; str))
+	and all(.rounds[]; keys == ["approach", "at", "blocking", "code_review", "critical", "head", "important", "minor",
+		"ready", "round", "source"] and (.round | num) and (.at | opt(time)) and (.head | opt(str))
+		and (.code_review | type == "boolean") and all(.critical, .important, .minor, .blocking; opt(num))
+		and all(.approach, .ready, .source; opt(str)))
+	and (.threads | keys == ["open", "outdated_unresolved", "resolved"] and all(.[]; num))
+	and all(.restart_of, .superseded_by, .worktree; opt(str)) and (.shepherd_pending | num)
+	and (.loop_check | opt(keys == ["decision", "flags", "label", "labels", "next_round", "reason", "series",
+		"suggestion"])))'
+expect "--json: every field has the contract's type" '[[ $(jq "$contract" <<<"$out") == true ]]'
+expect "--json: stdout is the JSON alone" '[[ $(jq -s length <<<"$out") == 1 && ! -s "$stub/err" ]]'
+
+# ── The table ──
+json=$out
+status
+header=$(head -1 <<<"$out" | tr -s ' ')
+expect "table: the columns" '[[ $header == "TURN PR LABEL ROUNDS BLOCKING APPROACH SIZE AGE TITLE" ]]'
+want="$(jq -r "[.prs[].key | sub(\"^[^/]*/\"; \"\")] | join(\",\")" <<<"$json")"
+expect "table: the rows in the JSON order" \
+	'[[ $(awk "NR > 1 && \$1 != \"↳\" {print \$2}" <<<"$out" | paste -sd, -) == "$want" ]]'
+expect "table: my turn first, then Churning, Nit loop, Converging, Early, Ready and the rest" \
+	'[[ $(jq -L "$root/lib" "include \"status\"; [.prs[] | [(.turn.who != \"me\"), (.label | status_rank)]]
+		| . == sort and .[0][0] == false and .[-1][0] == true" <<<"$json") == true ]]'
+expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "me o/r#12 Early 1 2 sound 12 3f 3d PR 12" ]]'
+expect "table: flags on a ↳ line under their row" '[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big" ]]'
+expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
+
+# ── Hidden: bots and stale ──
+setup '[pr(30; {author: {__typename: "Bot", login: "dependabot"}}), pr(31; {updatedAt: ago(40 * 24)}), pr(32; {})]'
+status --json
+expect "hidden: bots and stale PRs are counted, not listed" \
+	'[[ $(jq -c "[[.prs[].key], .hidden]" <<<"$out") == "[[\"github.com/o/r#32\"],{\"bots\":1,\"stale\":1,\"ignored\":0}]" ]]'
+status --json --all
+expect "--all: lists them, the stale one labelled stale" \
+	'[[ $(jq ".prs | length" <<<"$out") == 3 && $(field 31 "[.label, .turn.reason]") == "[\"stale\",\"no activity for 40 days\"]" &&
+		$(field 30 .author) == "\"dependabot[bot]\"" && $(jq -c .hidden <<<"$out") == "{\"bots\":0,\"stale\":0,\"ignored\":0}" ]]'
+status --json --stale-days 50
+expect "--stale-days: a PR updated 40 days ago is not stale at 50" '[[ $(jq -c .hidden.stale <<<"$out") == 0 && -n $(field 31 .key) ]]'
+status
+expect "table: the hidden PRs on the last line" '[[ $(tail -1 <<<"$out") == "2 hidden: 1 bots · 1 stale  (--all shows them)" ]]'
+status --stale-days x
+expect "--stale-days: a number" '[[ $rc == 1 ]]'
+
+# ── The review worktree: from pr.json, read only ──
+mkdir -p "$stub/state/github.com/o/r/32" "$stub/state/github.com/o/r/31"
+echo '{"worktree": "/repos/o/r.reviews/pr-32/32", "clone": "/repos/o/r"}' >"$stub/state/github.com/o/r/32/pr.json"
+before=$(find "$stub/state" -exec ls -ld {} + | sort)
+status --json --all
+want="[[\"30\",null],[\"31\",null],[\"32\",\"/repos/o/r.reviews/pr-32/32\"]]"
+expect "worktree: from the PR's pr.json, else null" \
+	'[[ $(jq -c "[.prs[] | [(.key | sub(\".*#\"; \"\")), .worktree]] | sort" <<<"$out") == "$want" ]]'
+expect "read-only: the state folder is unchanged" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
+
+# ── Rounds: the same records as rounds --json, from the same reviews ──
+nl=$'\n'
+backfill_body="<!-- gh-pr-review generated -->${nl}### Approach${nl}**Approach:** Questionable${nl}${nl}### Issues${nl}"
+backfill_body+="#### 🚨 Critical (Must Fix Before Merge)${nl}- **\`a.js:1\` — crit.**${nl}"
+backfill_body+="#### ⚠️ Important (Should Fix)${nl}- **\`b.js:2\` — imp one.**${nl}"
+backfill_body+="#### 💡 Minor (Nice to Have)${nl}*(none found)*${nl}### Assessment${nl}**Ready to merge?** No"
+marker='{"schema":1,"source":"model","round":7,"head_sha":"stale00","approach":"sound","ready":"yes-with-fixes",'
+marker+='"code_review":true,"findings":[],"counts":{"open_blocking":1,"critical":0,"important":1,"minor":1}}'
+jq -n --arg b "$backfill_body" --arg m "<!-- gh-pr-review generated -->${nl}<!-- gh-pr-review:round ${marker} -->${nl}x" \
+	--arg r "<!-- gh-pr-review generated -->${nl}### Approach${nl}**Approach:** Rethink" '
+	def rest($id; $body; $at; $login; $assoc): {id: $id, body: $body, state: "COMMENTED", commit_id: "c\($id)",
+		submitted_at: $at, author_association: $assoc, user: {login: $login, type: "User"}};
+	[rest(1; "plain"; "2026-01-01T08:00:00Z"; "carol"; "MEMBER"), rest(2; $b; "2026-01-02T10:00:00Z"; "me"; "CONTRIBUTOR"),
+	 rest(3; $m; "2026-01-03T10:00:00Z"; "ann"; "COLLABORATOR"), rest(4; $m; "2026-01-03T11:00:00Z"; "x"; "CONTRIBUTOR"),
+	 rest(5; $r; "2026-01-04T10:00:00Z"; "ann"; "OWNER"), rest(6; $b; "2026-01-05T10:00:00Z"; "me"; "NONE")
+		+ {state: "PENDING", submitted_at: null}, rest(7; $m; "2026-01-06T10:00:00Z"; "me"; "MEMBER")]
+	| {"50": ., "51": .}' >"$stub/rest.json"
+# The same reviews as GraphQL gives them; #51 has more than 100, so status reads them from REST.
+jq -n -L "$stub" --slurpfile rest "$stub/rest.json" 'include "t"; [pr(50; bob + {roles: ["reviewed"],
+	reviews: {nodes: [$rest[0]["50"][] | {fullDatabaseId: (.id | tostring), body, state, submittedAt: .submitted_at,
+	authorAssociation: .author_association, commit: {oid: .commit_id}, author: {__typename: "User", login: .user.login}}]}}),
+	pr(51; bob + {roles: ["reviewed"], reviews: {totalCount: 101, nodes: []}})]' >"$stub/all.json"
+jq 'map({key: .id, value: del(.roles)}) | from_entries' "$stub/all.json" >"$stub/prs.json"
+echo '{"reviewed": ["P50", "P51"]}' >"$stub/search.json"
+status --json
+status_out=$out
+expect "agreement: status reads #51's reviews from REST (more than 100)" \
+	'[[ $rc == 0 && $(grep -c "pulls/51/reviews" "$stub/calls.log") == 1 && $(grep -c "pulls/50/reviews" "$stub/calls.log") == 0 ]]'
+for n in 50 51; do
+	out=$(PATH="$stub:$PATH" GH_PR_REVIEW_USER='' bash "$root/gh-pr-review" rounds "https://github.com/o/r/pull/$n" --json \
+		2>"$stub/err") && rc=0 || rc=$?
+	rounds_out=$out
+	out=$status_out
+	expect "agreement #$n: rounds --json runs, with 4 rounds" '[[ $rc == 0 && $(jq ".records | length" <<<"$rounds_out") == 4 ]]'
+	expect "agreement #$n: the same rounds, counts and sources" \
+		'[[ $(jq -c -L "$root/lib" "include \"status\"; .records | map(status_round)" <<<"$rounds_out") == "$(field "$n" .rounds)" ]]'
+	expect "agreement #$n: the same blocking counts" \
+		'[[ $(jq -c "[.records[].counts.open_blocking]" <<<"$rounds_out") == "$(field "$n" "[.rounds[].blocking]")" ]]'
+	expect "agreement #$n: the loop check is the rounds decision" \
+		'[[ $(jq -c .decision <<<"$rounds_out") == "$(field "$n" .loop_check)" ]]'
+done
+expect "agreement: a backfill, a marker, a Rethink, a marker; the contributor's and the pending one left out" \
+	'[[ $(field 50 "[.rounds[] | [.source, .blocking]]") == "[[\"backfill\",2],[\"model\",1],[\"backfill\",null],[\"model\",1]]" ]]'
+
+# ── A failing gh call ──
+setup '[pr(60; {}), pr(61; bob + {roles: ["reviewer"]})]'
+touch "$stub/fail.reviewer"
+status --json
+expect "failure: exit 1, the account not ok, with the error" \
+	'[[ $rc == 1 && $(jq -c ".accounts[0] | [.ok, (.error | test(\"review-requested:me\"))]" <<<"$out") == "[false,true]" ]]'
+expect "failure: the PRs it could read are still listed" '[[ $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#60\"]" ]]'
+touch "$stub/fail.reviewer"
+status
+expect "failure: the table is printed too" '[[ $rc == 1 && $(grep -c "o/r#60 " <<<"$out") == 1 ]]'
+touch "$stub/user.fail"
+status --json
+expect "failure: no login, no search" \
+	'[[ $rc == 1 && $(jq -c "[.accounts[0].ok, .accounts[0].user, .prs]" <<<"$out") == "[false,null,[]]" &&
+		$(grep -c graphql "$stub/calls.log") == 0 ]]'
+
+# ── -u and the host ──
+setup '[pr(70; {author: {__typename: "User", login: "alt"}, repository: {nameWithOwner: "Acme/Widgets"}})]'
+host=GHE.example.com:443 status --json -u alt
+expect "-u: its token, its login, the GH_HOST host" \
+	'[[ $rc == 0 &&
+		$(jq -c ".accounts" <<<"$out") == "[{\"host\":\"GHE.example.com:443\",\"user\":\"alt\",\"ok\":true,\"error\":null}]" &&
+		$(grep -c "auth token --hostname GHE.example.com:443 --user alt" "$stub/calls.log") == 1 &&
+		$(grep -c "graphql --hostname GHE.example.com:443.*token=tok-alt" "$stub/calls.log") == 4 &&
+		$(grep -c " user --jq" "$stub/calls.log") == 0 && $(grep -c "author:alt" "$stub/calls.log") == 1 ]]'
+expect "-u: the account is the author" \
+	'[[ $(jq -c ".prs[0] | [.account, .roles]" <<<"$out") == "[\"alt\",[\"author\"]]" ]]'
+expect "key: show's, host_key of the host and GitHub's owner/repo" \
+	'[[ $(jq -r ".prs[0].key" <<<"$out") == "ghe.example.com/Acme/Widgets#70" ]]'
+touch "$stub/token.fail"
+status --json -u nobody
+expect "-u: an account without a login fails, still prints" \
+	'[[ $rc == 1 && $(jq -c "[.accounts[0].user, .accounts[0].ok, .prs]" <<<"$out") == "[\"nobody\",false,[]]" ]]'
+
+finished=true
+exit "$fail"

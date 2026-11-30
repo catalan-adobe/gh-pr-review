@@ -1,0 +1,165 @@
+# The status subcommand's rules: each PR's label, whose turn it is, its round summaries, and the table.
+# Load with: jq -L "$LIB_DIR" 'include "loop"; include "records"; include "status"; …'. It includes neither: jq 1.8
+# fails on a module whose included module's functions call each other, so the caller gives status_pr the loop check
+# (status_loop in lib/status.sh).
+
+# A GraphQL actor as a REST user, {login, type}: a bot's login ends in [bot], as the REST API gives it.
+def status_user:
+  if . == null then null
+  else {login: (if .__typename == "Bot" and (.login | endswith("[bot]") | not) then .login + "[bot]" else .login end),
+    type: (if .__typename == "Bot" then "Bot" else "User" end)}
+  end;
+
+def status_bot: . != null and (.type == "Bot" or (.login // "" | endswith("[bot]")));
+
+# A person other than $login: not a bot, not GitHub's deleted-account placeholder.
+def status_other($login):
+  . != null and (status_bot | not) and (.login // "") != "" and .login != "ghost" and .login != $login;
+
+# A GraphQL review as fetch_reviews gives it (GitHub's REST review object), for round_records.
+def status_review:
+  {id: (.fullDatabaseId | if type == "string" then tonumber else . end), body, state, commit_id: .commit.oid,
+    submitted_at: .submittedAt, author_association: .authorAssociation, user: (.author | status_user)};
+
+# A round record in short, as status --json lists it.
+def status_round:
+  {round, at: .posted_at, head: (.head_sha | if type == "string" then .[0:7] else null end), approach, ready,
+    code_review: (.code_review != false), critical: .counts.critical, important: .counts.important,
+    minor: .counts.minor, blocking: .counts.open_blocking, source};
+
+# The PR's reviews (not pending) and comments, in GitHub's REST shape: what lifts_stop and the turn read.
+def status_reviews: [.reviews[] | select(.state != "PENDING")];
+def status_comments: [.node.comments.nodes[]? | {created_at: .createdAt, body, user: (.author | status_user)}];
+def status_author: .node.author | status_user | .login // "ghost";
+def status_size: {lines: (.additions + .deletions), files: .changedFiles};
+
+def status_plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)";
+
+# Whose turn it is, {who, reason}, from the facts status_pr gathers. The first rule that holds wins: my PR's failing
+# checks; Ready and approved; my requested review not given since the last push; a review or comment by someone else
+# on my PR since my last push; my review since the last push that asked for changes or left open blockers. A
+# gh-pr-review round is a review, whoever posted it. The last push is the last commit's date.
+def status_turn:
+  . as $f
+  | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
+  | (($f.my.submitted_at // "") > $f.push) as $reviewed
+  | if $f.mine and ($f.checks == "failure" or $f.checks == "error") then {who: "me", reason: "checks fail"}
+  elif $f.label == "ready" and $f.decision == "APPROVED" then
+    {who: "merge", reason: ((if $f.approvers == [] then "approved" else "approved by \($f.approvers | join(", "))" end)
+      + (if $f.checks == "success" then " · checks green" else "" end))}
+  elif $f.requested and ($reviewed | not) then
+    {who: "me", reason: (if $f.my == null then "review requested" else "review requested again after a push" end)}
+  elif $f.mine and $f.activity != null then {who: "me", reason: "\($f.activity.what) after your last push"}
+  elif $reviewed and $f.my.state == "CHANGES_REQUESTED" then
+    {who: "author", reason: ("you asked for changes"
+      + (if $myround != null and $myround.review_id == $f.my.id then " in round \($myround.round)" else "" end))}
+  elif $reviewed and $myround != null and ($myround.posted_at // "") > $f.push
+    and ($myround.counts.open_blocking // 0) > 0 then
+    {who: "author",
+      reason: "you left \(status_plural($myround.counts.open_blocking; "open finding")) in round \($myround.round)"}
+  elif $f.waiting != [] then {who: "others", reason: "waiting on a review from \($f.waiting | join(", "))"}
+  elif $f.draft then {who: "others", reason: "draft"}
+  else {who: "others", reason: "waiting on others"}
+  end;
+
+# One PR of status --json, and why it is hidden ("bots", "stale" or null): {hide, pr}. In: {node (the GraphQL PR),
+# roles, reviews (status_review's shape), records (round_records), loop (loop_decide), worktree}. The key is show's:
+# $keyhost (host_key of the host), GitHub's owner/repo, and the number. $time and $stale in seconds.
+def status_pr($keyhost; $me; $time; $stale):
+  .node as $n | .records as $records | .loop as $loop
+  | ($n.author | status_user) as $author
+  | status_author as $login
+  | ($n.commits.nodes[0].commit // {}) as $commit
+  | ($commit.statusCheckRollup.state | if type == "string" then ascii_downcase else null end) as $checks
+  | status_reviews as $reviews
+  | status_comments as $comments
+  | ($time - ($n.updatedAt | fromdateiso8601)) as $idle
+  | (if $author | status_bot then "bots" elif $idle > $stale then "stale" else null end) as $hide
+  | (if $records != [] then $loop.label // "in-review"
+    elif any($reviews[]; .user | status_other($login)) then "in-review"
+    else "new" end) as $label
+  | ($commit.committedDate // "") as $push
+  | {hide: $hide, pr: {
+    key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
+    account: $me,
+    roles: .roles, draft: $n.isDraft, checks: $checks,
+    size: {additions: $n.additions, deletions: $n.deletions, files: $n.changedFiles},
+    created_at: $n.createdAt, updated_at: $n.updatedAt,
+    turn: (if $hide == "stale" then {who: "others", reason: "no activity for \($idle / 86400 | floor) days"}
+      else {me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
+        label: $label, decision: $n.reviewDecision, push: $push, draft: $n.isDraft, rounds: $records,
+        approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
+        my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),
+        activity: ([(($reviews[], $comments[]) | select(.user | status_other($me))
+            | {at: (.submitted_at // .created_at),
+              what: (.user.login + if .submitted_at then " reviewed" else " commented" end)}),
+          ($records[] | {at: .posted_at, what: "round \(.round)"})]
+          | map(select((.at // "") > $push)) | sort_by(.at) | last),
+        waiting: [$n.reviewRequests.nodes[]?.requestedReviewer | .login // .slug // empty | select(. != $me)]}
+        | status_turn end),
+    label: (if $hide == "stale" then "stale" else $label end),
+    flags: $loop.flags,
+    rounds: ($records | map(status_round)),
+    threads: ([$n.reviewThreads.nodes[]?] | {open: map(select((.isResolved or .isOutdated) | not)) | length,
+      outdated_unresolved: map(select(.isOutdated and (.isResolved | not))) | length,
+      resolved: map(select(.isResolved)) | length}),
+    restart_of: null, superseded_by: null, worktree: .worktree, shepherd_pending: 0,
+    loop_check: (if $records == [] then null else $loop end)}};
+
+# One account's part: {account, hidden, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Hidden PRs are
+# counted, and listed only with $show_all (then none is counted).
+def status_account($prs; $roles; $host; $keyhost; $me; $failure; $show_all; $stale_days):
+  now as $time
+  | (reduce $roles[] as $r ({}; .[$r.id] += [$r.role])) as $rolemap
+  | [$prs[] | ($rolemap[.node.id] // []) as $r
+    | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
+    | status_pr($keyhost; $me; $time; $stale_days * 86400)] as $each
+  | {account: {host: $host, user: (if $me == "" then null else $me end), ok: ($failure == ""),
+      error: (if $failure == "" then null else $failure end)},
+    hidden: {bots: (if $show_all then 0 else [$each[] | select(.hide == "bots")] | length end),
+      stale: (if $show_all then 0 else [$each[] | select(.hide == "stale")] | length end), ignored: 0},
+    prs: [$each[] | select($show_all or .hide == null) | .pr]};
+
+def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
+
+# The whole status from the accounts' parts: my turn first, then Churning, Nit loop, Converging, Early, Ready and the
+# rest, then the most recently updated first.
+def status_merge($gc):
+  {schema: 1, generated_at: (now | todate), accounts: map(.account),
+    hidden: {bots: (map(.hidden.bots) | add // 0), stale: (map(.hidden.stale) | add // 0),
+      ignored: (map(.hidden.ignored) | add // 0)},
+    gc_candidates: $gc,
+    prs: (map(.prs[]) | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
+      -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
+
+def status_age($time):
+  ($time - (try fromdateiso8601 catch $time)) as $s
+  | if $s < 60 then "now" elif $s < 3600 then "\($s / 60 | floor)m" elif $s < 86400 then "\($s / 3600 | floor)h"
+  elif $s < 1209600 then "\($s / 86400 | floor)d" else "\($s / 604800 | floor)w" end;
+
+def status_label_name:
+  if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
+
+# The table for a person: one row per PR, its flags on a ↳ line below it, and the hidden PRs on the last line.
+def status_table:
+  def dash: if . == null or . == "" then "–" else tostring end;
+  def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
+  now as $time
+  | . as $s
+  | ([["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"]]
+    + [$s.prs[] | [.turn.who, (.key | sub("^[^/]*/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+      ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
+        | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
+      (.rounds | last | .approach | dash),
+      ((.size.additions + .size.deletions) | if . >= 1000 then "\(. / 100 | floor / 10)k" else tostring end)
+        + " \(.size.files)f",
+      (.created_at | status_age($time)),
+      (.title | if length > 60 then .[:59] + "…" else . end)]]) as $rows
+  | ($rows | transpose | map(map(length) | max)) as $w
+  | (range(0; $rows | length) as $i
+    | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
+    (select($i > 0) | $s.prs[$i - 1].flags | select(length > 0) | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
+  (select($s.prs == []) | "No open PRs to show."),
+  ($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
+    | "\n\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
+      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)");
