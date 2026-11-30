@@ -502,25 +502,28 @@ folders in the state folder whose `pr.json` names a review worktree that is stil
 closed (`gc_candidates` in `--json`). It does not say which ones `gc` removes: `gc` decides that, and leaves a dirty
 worktree or one whose PR a run holds the lock of; `gh pr-review gc --dry-run` lists them. A PR an account listed as open
 is not asked about; the others are asked in one GraphQL query per host, with the host's first account of this run that
-read it, with that account's own token, and the ones it can't see (a private repo of another account) again with the
-next. No other credential is used: a host that no account of this run read (a former Enterprise host, or one `-u` left
-out) is not asked at all, nor is one with a port other than https's (`gh` can't address it); its PRs can't be counted,
-and `gc_candidates` is `null`, with a warning that names the host. One no account can see is not counted: `gc` can't
-read its state either. The state folder counts the same however it is spelled (a link to it, a trailing slash), and
-links in it are followed, as `gc` follows them; without one, the count is 0. When the state folder is there but can't be
-searched, a `pr.json` can't be read or is not one JSON object (the warning names it), or a query fails, `gc_candidates`
-is `null`, with a warning on stderr; the accounts stay `ok`.
+read it, with that account's own token, and the ones it can't read (`NOT_FOUND` or `FORBIDDEN` on that PR: a private
+repo of another account) again with the next; the ones read stand. No other credential is used: a host that no account
+of this run read (a former Enterprise host, or one `-u` left out) is not asked at all, nor is one with a port other than
+https's (`gh` can't address it); its PRs can't be counted, and `gc_candidates` is `null`, with a warning that names the
+host. A PR that no account of this run can read may be merged or closed: `gc_candidates` is `null`, with a warning that
+names it, rather than a count that may be short. The state folder counts the same however it is spelled (a link to it, a
+trailing slash), and links in it are followed, as `gc` follows them; without one, the count is 0. When the state folder
+is there but can't be searched, a `pr.json` can't be read or is not one JSON object (the warning names it), or a query
+fails as a whole (no data, or an error on no one PR, such as a rate limit), `gc_candidates` is `null`, with a warning on
+stderr; the accounts stay `ok`.
 
 `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
 (with the config's `accounts` or `-u`, only for a login without a stored token; it checks each login with GitHub); then,
 per account, one search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older
 comments when a PR has over 100 and the answer depends on the older ones (whether someone commented on your PR since
-your last push, or lifted a loop-check stop since the last round); then one query per host for `gc_candidates`, when it
-has review worktrees of PRs not listed open. A PR two accounts see is read by both. If a call fails, or GitHub answers
-part of it with an error (a PR the account can't read, or one gone since the search), it prints what it could read,
-marks the account `ok: false` with the error, and exits 1, as it does when a role matches more PRs than a search can
-read (1,000). A PR merged or closed since the search is left out.
+your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
+worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
+login asked). A PR two accounts see is read by both. If a call fails, or GitHub answers part of it with an error (a PR
+the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false` with
+the error, and exits 1, as it does when a role matches more PRs than a search can read (1,000). A PR merged or closed
+since the search is left out.
 
 ## Round 2 and later
 

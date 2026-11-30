@@ -305,11 +305,13 @@ status_gc_accounts() { # <parts> <host>
 # the state folder whose pr.json names a review worktree that is there, and whose PR is merged or closed. Which of them
 # gc removes is gc's to decide (a dirty worktree, a held lock). A PR an account read as open (the open list of each of
 # <parts>) is not asked about. The others are asked in one GraphQL query per host, with the credential of the host's
-# first account of this run that read it (status_gc_accounts), never another; the ones it can't see (NOT_FOUND: a
-# private repo of another account) are asked again with the next account. One that no account can see is not counted:
-# gc can't read its state either. No state folder: 0. A host without such an account, or with a port, a state folder
-# that is there but can't be searched, a pr.json that can't be read or is not one JSON object (named), or a query that
-# fails, is a warning, and null; the accounts stay ok. Read-only: no lock.
+# first account of this run that read it (status_gc_accounts), never another; the ones it can't read (an error on their
+# alias: NOT_FOUND, FORBIDDEN, a private repo of another account) are asked again with the next account, and the ones
+# read stand. No state folder: 0. A host without such an account, or with a port, a state folder that is there but can't
+# be searched, a pr.json that can't be read or is not one JSON object (named), a query that fails as a whole, or a PR
+# that no account can read (named: whether it is merged or closed is unknown), is a warning, and null; the accounts stay
+# ok. API calls: per host with PRs to ask, one query per account until all are read, and one gh auth token per stored
+# account asked. Read-only: no lock.
 status_gc() { # <parts: one account part per line>
 	local parts=$1 root real found f rel h o r n wt open cands hosts host user src cred pending query rc result
 	local token tmp count=0
@@ -401,12 +403,22 @@ status_gc() { # <parts: one account part per line>
 				jq -n -c --arg q "$query" '{query: $q}' |
 					gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 			fi
-			# shellcheck disable=SC2016 # $r and $p are jq variables
-			if ! result=$(jq -c -s --argjson p "$pending" '.[0] as $r
-				| select($r.data != null and all($r.errors[]?; .type == "NOT_FOUND"))
-				| {n: [$r.data[] | .pullRequest.state? | select(. == "MERGED" or . == "CLOSED")] | length,
-					left: [$p | to_entries[] | select($r.data["p\(.key)"].pullRequest? == null) | .value]}' \
-				"$tmp/out" 2>/dev/null) || [[ -z "$result" ]]; then
+			# An error whose path starts at a PR's alias (NOT_FOUND, FORBIDDEN: a repository the account can't see)
+			# leaves that PR to the next account; the PRs read stand. Any other error (no path: a rate limit, …), a
+			# response without data, or a gh failure without such errors, is the whole query's: null.
+			# shellcheck disable=SC2016 # $r, $p, $n and $a are jq variables
+			if ! result=$(jq -c -s --argjson p "$pending" --argjson rc "$rc" '
+				def alias($n): if type == "array" and length > 0 and (.[0] | type == "string" and test("^p[0-9]+$"))
+					and (.[0][1:] | tonumber) < $n then .[0] else null end;
+				.[0] as $r | ($p | length) as $n
+				| select(($r | type) == "object" and ($r.data | type) == "object")
+				| [$r.errors[]? | .path | alias($n)] as $erred
+				| select(all($r.errors[]?; .path | alias($n) != null) and ($rc == 0 or $erred != []))
+				| [$p | to_entries[] | "p\(.key)" as $a | {key: .value,
+					state: (if any($erred[]; . == $a) then null else $r.data[$a].pullRequest.state? end)}]
+				| {n: map(select(.state == "MERGED" or .state == "CLOSED")) | length,
+					left: map(select(.state | type != "string") | .key)}' "$tmp/out" 2>/dev/null) ||
+				[[ -z "$result" ]]; then
 				status_gc_warn "the states of PRs on $host: $(status_gh_failure "$tmp/out" "$tmp/err" "$rc" ||
 					echo "no data in the response")"
 				count=null
@@ -416,6 +428,14 @@ status_gc() { # <parts: one account part per line>
 			pending=$(jq -c .left <<<"$result")
 			[[ "$pending" != "[]" ]] || break
 		done < <(status_gc_accounts "$parts" "$host")
+		# A PR that no account of this run can read may be merged or closed: the count can't be told. Leaving it out
+		# would print a count that may be short.
+		if [[ "$pending" != "[]" ]]; then
+			status_gc_warn "no account of this run can read the state of $(jq -r 'map(sub("/(?<n>[0-9]+)$"; "#\(.n)"))
+				| join(", ")' <<<"$pending")"
+			count=null
+			break
+		fi
 	done
 	rm -rf "$tmp"
 	echo "$count"

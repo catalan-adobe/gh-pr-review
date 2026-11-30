@@ -24,8 +24,9 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 # token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments.
 # auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
 # <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
-# can read; gc.log logs each such query (host, token, PRs), fail.gc fails it. A response with GraphQL errors prints them
-# on stderr and exits 1, as gh does.
+# can read (another gets NOT_FOUND on the repository; with error: "FORBIDDEN", FORBIDDEN on the pull request); gc.log
+# logs each such query (host, token, PRs), fail.gc fails it, gc.limit adds an error on the whole query (no path) to its
+# data. A response with GraphQL errors prints them on stderr and exits 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
@@ -98,11 +99,19 @@ case "$*" in
 			| from_entries' <<<"$in")
 		echo "$host token=$token $(jq -r '[.[]] | join(",")' <<<"$asked")" >>"$stub/gc.log"
 		[[ -e "$stub/fail.gc" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
-		respond "$(jq -c --arg login "$login" --slurpfile s "$stub/states.json" '
-			map_values($s[0][.] | if type == "object" then (if .login == $login then .state else null end) else . end) as $st
-			| {data: ($st | map_values(if . == null then null else {pullRequest: {state: .}} end))}
-			+ ([$st | to_entries[] | select(.value == null) | {type: "NOT_FOUND", path: [.key],
-				message: "Could not resolve to a Repository"}] | if . == [] then {} else {errors: .} end)' <<<"$asked")"
+		limit=false
+		[[ ! -e "$stub/gc.limit" ]] || limit=true
+		respond "$(jq -c --arg login "$login" --slurpfile s "$stub/states.json" --argjson limit "$limit" '
+			map_values($s[0][.] | if type == "object" then
+				(if .login == $login then .state else {error: (.error // "NOT_FOUND")} end) else . end) as $st
+			| {data: ($st | map_values(if type == "string" then {pullRequest: {state: .}}
+				elif .error == "FORBIDDEN" then {pullRequest: null} else null end))}
+			+ ([($st | to_entries[] | select(.value | type != "string")
+				| if .value.error == "FORBIDDEN" then {type: "FORBIDDEN", path: [.key, "pullRequest"],
+					message: "Resource not accessible by personal access token"}
+				else {type: "NOT_FOUND", path: [.key], message: "Could not resolve to a Repository"} end),
+				(select($limit) | {type: "RATE_LIMITED", message: "API rate limit exceeded"})]
+				| if . == [] then {} else {errors: .} end)' <<<"$asked")"
 	fi
 	if jq -e '.variables.id' <<<"$in" >/dev/null; then
 		jq -r '"\(.variables.id) \(.variables.before)"' <<<"$in" >>"$stub/pages.log"
@@ -794,6 +803,38 @@ pr_state github.com/o/r/11 none
 status --json
 expect "gc pr.json (control): one read that names no worktree is not counted, and the count stands" \
 	'[[ $(jq .gc_candidates <<<"$out") == 1 && ! -s "$stub/err" ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: a PR the account can't read (an error on its alias) is asked again with the next account; the PRs it
+# read stand; one no account reads, or an error on the whole query, can't be told ──
+setup '[pr(1; {}), pr(2; {login: "alt"})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+for n in 10 11 18 19; do pr_state "github.com/o/r/$n"; done
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN",
+	"github.com/o/r#18": {"state": "CLOSED", "login": "alt", "error": "FORBIDDEN"},
+	"github.com/o/r#19": {"state": "MERGED", "login": "alt"}}' >"$stub/states.json"
+status --json
+expect "gc aliases: FORBIDDEN on one PR: the next account is asked for the ones the first could not read, and counts them" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 3 && ! -s "$stub/err" &&
+		$(cat "$stub/gc.log") == "github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#18,github.com/o/r#19
+github.com token=tok-alt github.com/o/r#18,github.com/o/r#19" ]]'
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN", "github.com/o/r#18": "CLOSED",
+	"github.com/o/r#19": {"state": "MERGED", "login": "carol"}}' >"$stub/states.json"
+status --json
+expect "gc aliases: a PR no account can read: null (it can't be told), a warning names it; each account asked once" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r#19"* &&
+		$(wc -l <"$stub/gc.log") -eq 2 && $(tail -1 "$stub/gc.log") == "github.com token=tok-alt github.com/o/r#19" ]]'
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN", "github.com/o/r#18": "CLOSED",
+	"github.com/o/r#19": "MERGED"}' >"$stub/states.json"
+touch "$stub/gc.limit"
+status --json
+expect "gc aliases (control): an error on the whole query, even with data: null, a warning; not asked again" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"API rate limit exceeded"* &&
+		$(wc -l <"$stub/gc.log") -eq 1 ]]'
+rm "$stub/gc.limit"
+status --json
+expect "gc aliases (control): all read by the first account: one query" \
+	'[[ $(jq .gc_candidates <<<"$out") == 3 && $(wc -l <"$stub/gc.log") -eq 1 ]]'
 rm -rf "$stub/state" "$stub/wt"
 
 finished=true
