@@ -193,9 +193,26 @@ gc_clone() { # <clone> <pr-key> <saved>
 	gc_tidy "$reviews" "$2" "$GC_WT"
 }
 
+# True when <path>, in a PR's state folder, is what a run makes there, by its name and its type: the files pr.json and
+# loop-check.md and their temporary files, pr.json.<pid> (pr_json_set) and loop-check.md.XXXXXX (mktemp in
+# loop_check_save); the folders run-<time> and preview-<time>, <time> as run_dir_new writes it (20260131T235959, then
+# -2, -3… when taken), and round-<K>, K a round. Never a symlink, nor anything else: a look-alike is not deleted.
+gc_artifact() { # <path>
+	local name=${1##*/} re
+	[[ ! -L "$1" ]] || return 1
+	if [[ -f "$1" ]]; then
+		re='^(pr\.json(\.[0-9]+)?|loop-check\.md(\.[A-Za-z0-9]{6})?)$'
+	elif [[ -d "$1" ]]; then
+		re='^((run|preview)-[0-9]{8}T[0-9]{6}(-[0-9]+)?|round-[1-9][0-9]*)$'
+	else
+		return 1
+	fi
+	[[ "$name" =~ $re ]]
+}
+
 # --purge: removes the PR's state folder <dir>. gc_pr found it as <state_root>/<host>/<owner>/<repo>/<N>, its names
 # those of a PR (pr_key), N a number; none of its folders below the state folder may be a symlink, and it must not
-# overlap the clone or its .reviews. While the PR's lock is held, it deletes what runs put there: pr.json,
+# overlap the clone or its .reviews. While the PR's lock is held, it deletes what runs put there (gc_artifact): pr.json,
 # loop-check.md (and their temporary files), and the run-, round- and preview- folders. Then it releases the lock, and
 # removes the folder with rmdir, so it stays when it holds anything else (a file of yours, a lock a run took since),
 # and so does that; then the <repo>, <owner> and <host> folders, when empty. Never the state folder itself.
@@ -217,9 +234,8 @@ gc_purge() { # <dir> <clone>
 		gc_done "the state folder $1"
 		return 0
 	fi
-	for e in "$1/pr.json" "$1"/pr.json.* "$1/loop-check.md" "$1"/loop-check.md.* "$1"/run-* "$1"/round-* \
-		"$1"/preview-*; do
-		[[ -e "$e" || -L "$e" ]] || continue
+	for e in "$1"/*; do
+		gc_artifact "$e" || continue
 		rm -rf -- "$e" || {
 			GC_LEFT="could not remove $e, so the rest of the state folder was left"
 			return 0

@@ -70,7 +70,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -347,4 +347,53 @@ rm -rf "$states"
 gc
 check "no state folder: exit 0" "$rc" 0
 check "no state folder: says so" "$(cat "$t/out")" "No PRs in $states."
+
+# ── scenarios, each in a state folder of its own (GH_PR_REVIEW_STATE) ──
+scenario() { # <name>
+	states="$t/$1"
+	export GH_PR_REVIEW_STATE="$states"
+	mkdir -p "$states"
+}
+fresh_pr() { # <owner/repo> <N> <state>: a PR folder as a --fresh run leaves it (pr.json without clone or worktree)
+	mkdir -p "$states/h/$1/$2"
+	echo '{"user":""}' >"$states/h/$1/$2/pr.json"
+	pr_state "$1" "$2" "$3"
+}
+names() { # <dir>: what it holds, sorted, on one line
+	(cd "$1" 2>/dev/null && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')
+}
+
+# --purge deletes what runs make, by name and type: run-<time>[-<n>], preview-<time>[-<n>] and round-<K> folders,
+# pr.json and loop-check.md, and their temporary files (pr.json.<pid>, loop-check.md.XXXXXX). Look-alikes stay.
+scenario s-names
+fresh_pr o/r 21 CLOSED
+d21="$states/h/o/r/21"
+mkdir "$d21/run-20260101T000000" "$d21/run-20260101T000000-2" "$d21/preview-20260102T030405" "$d21/round-12"
+echo review >"$d21/round-12/review.md"
+echo loop >"$d21/loop-check.md"
+echo loop >"$d21/loop-check.md.Ab3dE9"
+echo '{}' >"$d21/pr.json.4242"
+echo mine >"$d21/round-notes.md"
+echo mine >"$d21/pr.json.backup"
+fresh_pr o/r 22 CLOSED
+d22="$states/h/o/r/22"
+mkdir -p "$d22/loop-check.md/sub" "$d22/run-latest" "$d22/preview-x" "$d22/round-0" "$d22/run-20260101T00000" "$t/target"
+echo mine >"$d22/loop-check.md/sub/f"
+echo mine >"$t/target/f"
+ln -s "$t/target" "$d22/round-1"
+echo mine >"$d22/run-20260101T000000"
+echo mine >"$d22/loop-check.md.tmp"
+echo mine >"$d22/pr.json.bak"
+mkdir "$d22/pr.json.4242"
+gc --purge
+check "names: exit 0" "$rc" 0
+check "names: the run's files go, look-alikes stay" "$(names "$d21")" "pr.json.backup round-notes.md "
+check "names: and says so" "$(line 'h/o/r#21')" \
+	"h/o/r#21: removed (closed): the state folder's runs and pr.json; kept the state folder $d21: it holds other files (pr.json.backup, round-notes.md)"
+check "names: the wrong type or a near name stays" "$(names "$d22")" \
+	"loop-check.md loop-check.md.tmp pr.json.4242 pr.json.bak preview-x round-0 round-1 run-20260101T00000 run-20260101T000000 run-latest "
+check "names: a folder named loop-check.md keeps what it holds" "$(cat "$d22/loop-check.md/sub/f")" mine
+check "names: a symlink named round-1 stays, and so does where it leads" \
+	"$(readlink "$d22/round-1") $(cat "$t/target/f")" "$t/target mine"
+unset GH_PR_REVIEW_STATE
 exit "$fail"
