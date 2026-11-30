@@ -105,7 +105,9 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 }
 
 # Deletes the PR's private refs in <clone>, every ref under refs/pr-review/<pr-key>/ (pr_refs): its head, base and
-# round pins. One `update-ref --stdin` transaction, each delete with the value just read, so all go or none.
+# round pins. One `update-ref --stdin` transaction, each delete with the value just read, so all go or none. With
+# --no-deref: a symbolic ref there is deleted itself, never the ref it points at (a branch of yours); its value check
+# is then against that ref's object, as for-each-ref read it.
 gc_refs() { # <clone> <pr-key>
 	local refs list n err
 	refs=$(pr_refs "$2") || return 1
@@ -115,7 +117,7 @@ gc_refs() { # <clone> <pr-key>
 	fi
 	[[ -n "$list" ]] || return 0
 	n=$(grep -c . <<<"$list")
-	if [[ $GC_DRY == false ]] && ! err=$(printf '%s\n' "$list" | rgit -C "$1" update-ref --stdin 2>&1); then
+	if [[ $GC_DRY == false ]] && ! err=$(printf '%s\n' "$list" | rgit -C "$1" update-ref --no-deref --stdin 2>&1); then
 		GC_LEFT="${GC_LEFT:+$GC_LEFT; }git could not delete the PR's refs in $1: $(gc_why "$err")"
 		return 0
 	fi

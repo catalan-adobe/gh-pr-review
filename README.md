@@ -270,7 +270,8 @@ PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's
   the way, and holding no state folder. Otherwise it is left as it is, with a line that says why. A worktree whose
   folder was deleted outside git has that one registration removed. `gc` never runs `git worktree prune`, which would
   drop the registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
-- deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction.
+- deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
+  deleted itself, never the branch it points at.
 - removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself
   when it is empty.
 

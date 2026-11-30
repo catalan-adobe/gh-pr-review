@@ -396,4 +396,18 @@ check "names: a folder named loop-check.md keeps what it holds" "$(cat "$d22/loo
 check "names: a symlink named round-1 stays, and so does where it leads" \
 	"$(readlink "$d22/round-1") $(cat "$t/target/f")" "$t/target mine"
 unset GH_PR_REVIEW_STATE
+
+# A symbolic ref in the PR's ref folder, pointing at my branch: deleted itself (no dereference), the branch stays.
+scenario s-symref
+make_pr "$clone" o/r 23 feat/twentythree
+pr_state o/r 23 MERGED
+git -C "$clone" symbolic-ref refs/pr-review/h/o/r/23/extra refs/heads/mine
+mine_sha=$(git -C "$clone" rev-parse refs/heads/mine)
+gc
+check "symref: exit 0" "$rc" 0
+check "symref: my branch stays" "$(git -C "$clone" rev-parse --verify --quiet refs/heads/mine || echo gone)" "$mine_sha"
+check "symref: the PR's refs, the symbolic one too, are gone" "$(refs_of "$clone" o/r 23)" ""
+check "symref: the symbolic ref itself is gone" \
+	"$(git -C "$clone" symbolic-ref -q refs/pr-review/h/o/r/23/extra || echo gone)" gone
+unset GH_PR_REVIEW_STATE
 exit "$fail"
