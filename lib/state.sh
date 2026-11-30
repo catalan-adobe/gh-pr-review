@@ -302,15 +302,19 @@ pr_json_get() { # <key>
 }
 
 # Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing. A file that is not one JSON object
-# is an error that names it, and is left as it is.
+# is an error that names it, and is left as it is. Written to .pr.json.tmp.<pid> next to it, then renamed: a name that
+# is the tool's (gc --purge deletes it), never one a file of yours may have. Removed when the write fails.
 pr_json_set() { # <key> <value>
-	local file="${PR_STATE_DIR:?}/pr.json" json='{}'
+	local file="${PR_STATE_DIR:?}/pr.json" tmp="$PR_STATE_DIR/.pr.json.tmp.$$" json='{}'
 	pr_state_mkdir || return 1
 	if [[ -e "$file" ]]; then
 		pr_json_check "$file" || return 1
 		json=$(jq -c . "$file") || return 1
 	fi
-	jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$file.$$" && mv "$file.$$" "$file"
+	if ! jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$json" >"$tmp" || ! mv "$tmp" "$file"; then
+		rm -f "$tmp"
+		return 1
+	fi
 }
 
 # Makes the run folder <PR_STATE_DIR>/run-<UTC time>, 0700, and prints its path. The time is free among the run- and
@@ -346,13 +350,14 @@ run_dir_finish() { # <run-dir> <K | preview>
 	echo "$1"
 }
 
-# Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it, moved
-# in once complete, so a failed or interrupted check keeps the last diagnosis, and two checks never mix their output.
+# Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it,
+# .loop-check.md.tmp.XXXXXX (a name that is the tool's, for gc --purge), moved in once complete, so a failed or
+# interrupted check keeps the last diagnosis, and two checks never mix their output.
 # A loop-check.md that is there and not a file (a folder, which mv would move the temporary file into) is not
 # replaced. A failure is a warning only.
 loop_check_save() { # <decision-json>
 	local file="${PR_STATE_DIR:?}/loop-check.md" tmp=""
-	if ! pr_state_mkdir || ! tmp=$(mktemp "$file.XXXXXX") || ! loop_text "$1" >"$tmp" ||
+	if ! pr_state_mkdir || ! tmp=$(mktemp "$PR_STATE_DIR/.loop-check.md.tmp.XXXXXX") || ! loop_text "$1" >"$tmp" ||
 		[[ -e "$file" && ! -f "$file" ]] || ! mv "$tmp" "$file"; then
 		[[ -z "$tmp" ]] || rm -f "$tmp"
 		echo "Warning: could not write $file" >&2

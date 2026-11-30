@@ -290,11 +290,13 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
 With `--purge`, it then removes the PR's state folder, when something in it shows it is the tool's: its
 `.gh-pr-review-pr`, a `pr.json` or a run folder (a folder of yours of that shape, with `GH_PR_REVIEW_STATE=.`, is
 not one, even in a marked state folder; nor is one that only holds a `loop-check.md`, which a run made before the
-markers can leave: remove it yourself). It removes what runs put there, matched by name and type (the files `pr.json`,
-`loop-check.md` and `.gh-pr-review-pr` and the temporary files `pr.json.<pid>` and `loop-check.md.XXXXXX`, the
-folders `run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), `pr.json` and `.gh-pr-review-pr` last, then
-the lock, then the folder only when it is empty, so a file of yours, or a look-alike such as `round-notes.md`, keeps
-it (`gc` says so). It also handles PR folders without a `pr.json` (left by `--fresh` runs) the same way; one with a
+markers can leave: remove it yourself). It removes what runs put there, matched by exact name and type (the files `pr.json`,
+`loop-check.md` and `.gh-pr-review-pr` and the temporary files `.pr.json.tmp.<pid>` and `.loop-check.md.tmp.XXXXXX`,
+the folders `run-<time>`, `preview-<time>` and `round-<K>`, `<time>` as a run writes it, `20260131T235959` then `-2`,
+`-3`…; never a symlink), `pr.json` and `.gh-pr-review-pr` last, then the lock, then the folder only when it is empty,
+so a file of yours, or a look-alike such as `round-notes.md` or `run-20260131T235959-1`, keeps it (`gc` names what it
+holds). So do the temporary files of earlier versions, `pr.json.<pid>` and `loop-check.md.XXXXXX`, which a file of
+yours such as `loop-check.md.backup` may look like: remove them yourself. It also handles PR folders without a `pr.json` (left by `--fresh` runs) the same way; one with a
 symlink on its path is left, before its lock is taken. A state folder that can't be read, changed and searched, or
 that would be left empty in a folder that can't be changed, is left as it is. A PR that was not fully cleaned up keeps
 its state folder, so a later `gc` can finish.

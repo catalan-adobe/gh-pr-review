@@ -584,6 +584,30 @@ eq "loop_check_save: a failed diagnosis keeps the last one" "$(sed -n 1p "$PR_ST
 	"Loop check for round 1: run"
 eq "loop_check_save: no temporary file left" "$(cd "$PR_STATE_DIR" && echo loop-check*)" loop-check.md
 
+# The temporary files are the tool's by their names, which no file of yours has: .pr.json.tmp.<pid> and
+# .loop-check.md.tmp.XXXXXX, next to the file they replace, so the move is one rename. Seen while they are written.
+PR_STATE_DIR=$(pr_state_dir github.com o r 43)
+tmps() { # the temporary files in the PR's folder, one per line
+	local f
+	for f in "$PR_STATE_DIR"/.*tmp* "$PR_STATE_DIR"/*tmp*; do
+		[[ ! -e "$f" ]] || echo "${f##*/}"
+	done
+}
+loop_text() { tmps; }
+loop_check_save '{}'
+eq "loop_check_save: its temporary file is .loop-check.md.tmp.XXXXXX" \
+	"$(grep -cE '^\.loop-check\.md\.tmp\.[A-Za-z0-9]{6}$' "$PR_STATE_DIR/loop-check.md") [$(tmps)]" "1 []"
+seen="$tmp/seen"
+: >"$seen"
+jq() {
+	tmps >>"$seen"
+	command jq "$@"
+}
+pr_json_set clone y
+unset -f jq
+eq "pr_json_set: its temporary file is .pr.json.tmp.<pid>" "$(cat "$seen") $(pr_json_get clone)" ".pr.json.tmp.$$ y"
+eq "pr_json_set: no temporary file left" "[$(tmps)]" "[]"
+
 rm -rf "$tmp"
 finished=true
 exit "$fail"

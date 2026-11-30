@@ -326,18 +326,20 @@ gc_clone() { # <clone> <pr-key> <saved>
 	gc_tidy "$reviews" "$2" "$GC_WT"
 }
 
-# True when <path>, in a PR's state folder, is what a run makes there, by its name and its type: the files pr.json and
-# loop-check.md and their temporary files, pr.json.<pid> (pr_json_set) and loop-check.md.XXXXXX (mktemp in
-# loop_check_save), and the PR's marker .gh-pr-review-pr (pr_state_mkdir); the folders run-<time> and preview-<time>,
-# <time> as run_dir_new writes it (20260131T235959, then -2, -3… when taken), and round-<K>, K a round. Never a symlink,
-# nor anything else: a look-alike is not deleted.
+# True when <path>, in a PR's state folder, is what a run makes there, by its exact name and its type: the files
+# pr.json, loop-check.md and the PR's marker .gh-pr-review-pr (pr_state_mkdir), and the temporary files
+# .pr.json.tmp.<pid> (pr_json_set) and .loop-check.md.tmp.XXXXXX (loop_check_save); the folders run-<time> and
+# preview-<time>, <time> as run_dir_new writes it (20260131T235959, then -2, -3… when taken), and round-<K>, K a round.
+# Never a symlink, nor anything else: a look-alike is not deleted, nor are the temporary files of earlier versions,
+# pr.json.<pid> and loop-check.md.XXXXXX, which a file of yours may look like (loop-check.md.backup).
 gc_artifact() { # <path>
 	local name=${1##*/} re
 	[[ ! -L "$1" ]] || return 1
 	if [[ -f "$1" ]]; then
-		re='^(pr\.json(\.[0-9]+)?|loop-check\.md(\.[A-Za-z0-9]{6})?|\.gh-pr-review-pr)$'
+		re='^(pr\.json|loop-check\.md|\.gh-pr-review-pr|\.pr\.json\.tmp\.[0-9]+|'
+		re+='\.loop-check\.md\.tmp\.[A-Za-z0-9]{6})$'
 	elif [[ -d "$1" ]]; then
-		re='^((run|preview)-[0-9]{8}T[0-9]{6}(-[0-9]+)?|round-[1-9][0-9]*)$'
+		re='^((run|preview)-[0-9]{8}T[0-9]{6}(-([2-9]|[1-9][0-9]+))?|round-[1-9][0-9]*)$'
 	else
 		return 1
 	fi
