@@ -5,14 +5,16 @@
 # shellcheck disable=SC2016,SC2034,SC2329
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stub: it only ever sees its own dummy tokens.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 stub=$(mktemp -d)
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
-# The stub logs each call with the token it got. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
+# The stub logs each call with the token it got: its own dummy (tok-<login>), none, or "other", never another value. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
 # for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks is NOT_FOUND). rest.json:
 # number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, fail.pages the
 # older comments, token.fail the token, user.fail the login. pages.log logs each read of older comments. A response
@@ -20,7 +22,8 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
-echo "$(tr '\n' ' ' <<<"$*") token=${GH_TOKEN:-}" >>"$stub/calls.log"
+case "${GH_TOKEN:-}" in "") token=none ;; tok-*) token=$GH_TOKEN ;; *) token=other ;; esac
+echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 q=""
 host=""
 for a in "$@"; do
@@ -439,6 +442,9 @@ expect "-u: the account is the author" \
 	'[[ $(jq -c ".prs[0] | [.account, .roles]" <<<"$out") == "[\"alt\",[\"author\"]]" ]]'
 expect "key: show's, host_key of the host and GitHub's owner/repo" \
 	'[[ $(jq -r ".prs[0].key" <<<"$out") == "ghe.example.com/Acme/Widgets#70" ]]'
+GH_TOKEN=canary-not-a-dummy GITHUB_TOKEN=canary-not-a-dummy status --json
+expect "credentials: a token that is not the stub's dummy is never written down" \
+	'[[ $rc == 0 && $(grep -c "token=other" "$stub/calls.log") -ge 1 ]] && ! grep -rq canary-not-a-dummy "$stub"'
 touch "$stub/token.fail"
 status --json -u nobody
 expect "-u: an account without a login fails, still prints" \
