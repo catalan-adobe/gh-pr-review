@@ -164,7 +164,9 @@ lock_state() { # <dir>
 # gone, that the run takes over), which lock_take takes; else why it would refuse it: cannot, notlock, nopid or live
 # <pid>, as lock_state; taking <pid> (another run is taking it over), takeover-dead <pid> (a run stopped while taking it
 # over), takeover-nopid or takeover-notlock (<lock>.takeover is so); cannot-remove (the dead run's lock can't be
-# removed, its folder is read-only); dead-notlock <pid> (the dead run's lock holds other files than its pid file).
+# removed: the folder it is in, or the lock folder itself, is read-only, so its pid file can't be deleted, which
+# lock_remove does first, whatever else the lock holds); dead-notlock <pid> (the dead run's lock holds other files
+# than its pid file).
 lock_probe() { # <lock>
 	local state take
 	state=$(lock_state "$1")
@@ -179,7 +181,7 @@ lock_probe() { # <lock>
 	nopid | notlock) echo "takeover-$take" ;;
 	cannot) echo cannot ;;
 	*)
-		if [[ ! -w "${1%/*}" ]]; then
+		if [[ ! -w "${1%/*}" || ! -w "$1" ]]; then
 			echo cannot-remove
 		elif [[ "$(ls -A "$1" 2>/dev/null)" != pid ]]; then
 			echo "dead-notlock ${state#dead }"

@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -639,7 +639,8 @@ unset GH_PR_REVIEW_STATE
 
 # --dry-run and gc on the same state: the preview says what the run then does (its lines, its total, its exit code),
 # and what stays. A PR lock folder that is not a lock (a file of mine in it, or a dead run's with one); a dead run's
-# lock with an empty lock.takeover (taken over); a clone lock that is not a lock.
+# lock with an empty lock.takeover (taken over); a clone lock that is not a lock; a dead run's lock whose folder can't
+# be changed (its pid file can't be deleted, so it can't be taken over), the PR's (69) or the clone's (70).
 scenario s-paired
 fresh_pr o/r 42 CLOSED
 mkdir "$states/h/o/r/42/lock"
@@ -669,13 +670,23 @@ make_pr "$clone3" o/r 56 feat/fiftysix
 wt56=$WORKTREE_DIR
 pr_state o/r 56 CLOSED
 chmod 500 "$clone3.reviews"
+fresh_pr o/r 69 CLOSED
+mkdir "$states/h/o/r/69/lock"
+echo "$dead" >"$states/h/o/r/69/lock/pid"
+chmod 500 "$states/h/o/r/69/lock"
+make_pr "$clone" o/r 70 feat/seventy
+wt70=$WORKTREE_DIR
+pr_state o/r 70 CLOSED
+mkdir -p "$clone.reviews/.locks/h/o/r/70"
+echo "$dead" >"$clone.reviews/.locks/h/o/r/70/pid"
+chmod 500 "$clone.reviews/.locks/h/o/r/70"
 before=$(cd "$states" && find . | LC_ALL=C sort)
 gc --dry-run
 dry_rc=$rc
 preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
 check "paired: the preview changes nothing" "$(cd "$states" && find . | LC_ALL=C sort)" "$before"
 gc
-chmod 700 "$states/h/o/r/55/lock" "$clone3.reviews"
+chmod 700 "$states/h/o/r/55/lock" "$clone3.reviews" "$states/h/o/r/69/lock" "$clone.reviews/.locks/h/o/r/70"
 check "paired: the preview's exit code is the run's" "$dry_rc" "$rc"
 check "paired: the preview's lines are the run's" "$preview" "$(cat "$t/out")"
 check "paired: exit 1" "$rc" 1
@@ -694,12 +705,19 @@ h/o/r#46: removed (closed): nothing to remove
 h/o/r#47: failed (closed): nothing was removed: not a lock folder (it has no pid file, and holds other files); it was left as it is: $clone.reviews/.locks/h/o/r/47
 h/o/r#55: failed (closed): could not take its lock: could not take the lock: $states/h/o/r/55/lock
 h/o/r#56: failed (closed): nothing was removed: could not take the lock, as $clone3.reviews can't be changed: $clone3.reviews/.locks/h/o/r/56
-6 PRs: 1 removed, 0 kept, 0 skipped, 5 failed."
+h/o/r#69: failed (closed): could not take its lock: could not remove the lock: $states/h/o/r/69/lock
+h/o/r#70: failed (closed): nothing was removed: could not remove the lock: $clone.reviews/.locks/h/o/r/70
+8 PRs: 1 removed, 0 kept, 0 skipped, 7 failed."
 check "paired: an empty lock that can't be changed: all stays" "$(names "$states/h/o/r/55") [$(names "$states/h/o/r/55/lock")]" \
 	"lock pr.json  []"
 check "paired: a clone lock that can't be made: the worktree, refs and pr.json stay, no lock made" \
 	"$(there "$wt56/f") $(refs_of "$clone3" o/r 56) $(there "$states/h/o/r/56/pr.json") $(there "$clone3.reviews/.locks")" \
 	"there base head round-1 round-1-base  there gone"
+check "paired: a dead run's read-only PR lock: it stays as it was, no takeover left" \
+	"$(names "$states/h/o/r/69") [$(cat "$states/h/o/r/69/lock/pid")]" "lock pr.json  [$dead]"
+check "paired: a dead run's read-only clone lock: it stays as it was, and the worktree, refs and pr.json" \
+	"$(names "$clone.reviews/.locks/h/o/r/70") $(there "$clone.reviews/.locks/h/o/r/70.takeover") [$(cat "$clone.reviews/.locks/h/o/r/70/pid")] $(there "$wt70/f") $(refs_of "$clone" o/r 70) $(there "$states/h/o/r/70/pr.json")" \
+	"pid  gone [$dead] there base head round-1 round-1-base  there"
 unset GH_PR_REVIEW_STATE
 
 # The folders left empty are removed on both paths, independently: a folder above the worktree that still holds another

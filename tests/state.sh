@@ -438,7 +438,9 @@ rm -rf "$PR_STATE_DIR/lock"
 # One read-only check of a lock, the one lock_take decides by: what it finds, then what lock_take would do. Each kind
 # of lock is made twice from scratch: lock_probe on one (and lock_check, the preview gc --dry-run prints), lock_take
 # on the other. lock_probe changes nothing; lock_check fails, with lock_take's first error, exactly when lock_take
-# does. Read-only folders: not as root.
+# does. Read-only folders: not as root. A dead run's lock whose folder can't be changed (mode 0500, its parent
+# writable) can't be taken over: its pid file can't be deleted (dead-ro, with other files too, or an empty
+# lock.takeover); controls: a live lock, a read-only lock.takeover (empty, or a dead run's), a read-only pid file.
 probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 	rm -rf "$1"
 	mkdir -p "$1"
@@ -451,6 +453,7 @@ probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 	notlock) mkdir "$1/lock" && echo mine >"$1/lock/notes" ;;
 	nopid) mkdir "$1/lock" && : >"$1/lock/pid" ;;
 	live) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" ;;
+	live-ro) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" && chmod 500 "$1/lock" ;;
 	pid-dangling) mkdir "$1/lock" && ln -s "$1/nowhere" "$1/lock/pid" ;;
 	*)
 		mkdir "$1/lock"
@@ -464,6 +467,12 @@ probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 		takeover-file) echo mine >"$1/lock.takeover" ;;
 		dead-notlock) echo mine >"$1/lock/notes" ;;
 		cannot-remove) mkdir "$1/lock.takeover" && chmod 500 "$1" ;;
+		dead-ro) chmod 500 "$1/lock" ;;
+		dead-notlock-ro) echo mine >"$1/lock/notes" && chmod 500 "$1/lock" ;;
+		dead-empty-takeover-ro) mkdir "$1/lock.takeover" && chmod 500 "$1/lock" ;;
+		takeover-ro) mkdir -m 500 "$1/lock.takeover" ;;
+		takeover-dead-ro) mkdir "$1/lock.takeover" && echo "$dead" >"$1/lock.takeover/pid" && chmod 500 "$1/lock.takeover" ;;
+		pid-ro) chmod 400 "$1/lock/pid" ;;
 		esac
 		;;
 	esac
@@ -471,7 +480,8 @@ probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 probe_cases="free:free parent-ro:cannot file:cannot empty:empty empty-ro:cannot notlock:notlock nopid:nopid pid-dangling:cannot
 	live:live_$$ dead:takeover_$dead dead-empty-takeover:takeover_$dead taking:taking_$$ takeover-dead:takeover-dead_$dead
 	takeover-nopid:takeover-nopid takeover-notlock:takeover-notlock takeover-file:cannot dead-notlock:dead-notlock_$dead
-	cannot-remove:cannot-remove"
+	cannot-remove:cannot-remove dead-ro:cannot-remove dead-notlock-ro:cannot-remove dead-empty-takeover-ro:cannot-remove
+	live-ro:live_$$ takeover-ro:cannot takeover-dead-ro:takeover-dead_$dead pid-ro:takeover_$dead"
 for c in $probe_cases; do
 	kind=${c%%:*}
 	if [[ $(id -u) == 0 && ($kind == *-ro || $kind == cannot-remove) ]]; then
@@ -485,7 +495,7 @@ for c in $probe_cases; do
 	eq "lock_probe: $kind" "${got// /_}" "${c#*:}"
 	eq "lock_probe: $kind, nothing changed" \
 		"$(cd "$tmp/probe" && find . -exec ls -ld {} + | sed 's/  */ /g' | cut -d' ' -f1,5,9- | LC_ALL=C sort)" "$before"
-	chmod 700 "$tmp/probe"
+	chmod -R u+rwx "$tmp/probe"
 	probe_fixture "$tmp/probe" "$kind"
 	take_err=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" "review of this PR"' _ "$root" "$tmp/probe/lock" 2>&1) &&
 		take_rc=0 || take_rc=$?
