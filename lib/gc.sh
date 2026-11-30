@@ -254,6 +254,32 @@ gc_artifact() { # <path>
 	[[ "$name" =~ $re ]]
 }
 
+# Prints why the PR's state folder <dir>, in <state_root> (GC_ROOT), is not one --purge may remove, and succeeds, when a
+# folder on its path below <state_root>, <dir> included, is a symlink or not a folder.
+gc_path_bad() { # <dir>
+	local d=$1
+	while [[ "$d" == "$GC_ROOT/"* ]]; do
+		if [[ -L "$d" || ! -d "$d" ]]; then
+			printf '%s\n' "$d is a symlink, or not a folder"
+			return 0
+		fi
+		d=${d%/*}
+	done
+	return 1
+}
+
+# True when the folder <dir>, a PR's folder in the state folder without pr.json, is the tool's for --purge (one that
+# --fresh runs left): it holds a run-, preview- or round- folder (gc_artifact), or the state folder has its marker
+# (pr_state_mkdir). Any other folder of that shape is not: GH_PR_REVIEW_STATE=. may hold folders of yours.
+gc_runs_left() { # <dir>
+	local e
+	[[ ! -f "$GC_ROOT/.gh-pr-review-state" || -L "$GC_ROOT/.gh-pr-review-state" ]] || return 0
+	for e in "$1"/*; do
+		[[ ! -d "$e" ]] || ! gc_artifact "$e" || return 0
+	done
+	return 1
+}
+
 # --purge: removes the PR's state folder <dir>. gc_pr found it as <state_root>/<host>/<owner>/<repo>/<N>, its names
 # those of a PR (pr_key), N a number; none of its folders below the state folder may be a symlink, and it must not
 # overlap the clone or its .reviews. While the PR's lock is held, it deletes what runs put there (gc_artifact): pr.json,
@@ -261,15 +287,11 @@ gc_artifact() { # <path>
 # removes the folder with rmdir, so it stays when it holds anything else (a file of yours, a lock a run took since),
 # and so does that; then the <repo>, <owner> and <host> folders, when empty. Never the state folder itself.
 gc_purge() { # <dir> <clone>
-	local d e left=""
-	d=$1
-	while [[ "$d" == "$GC_ROOT/"* ]]; do
-		if [[ -L "$d" || ! -d "$d" ]]; then
-			GC_LEFT="the state folder was left as it is: $d is a symlink, or not a folder"
-			return 0
-		fi
-		d=${d%/*}
-	done
+	local d e left="" why
+	if why=$(gc_path_bad "$1"); then
+		GC_LEFT="the state folder was left as it is: $why"
+		return 0
+	fi
 	if [[ -n "$2" ]] && { paths_overlap "$1" "$2" || paths_overlap "$1" "$2.reviews"; }; then
 		GC_LEFT="the state folder was left as it is: it overlaps the clone $2 or its .reviews"
 		return 0
@@ -341,7 +363,8 @@ gc_report() { # <label> <status> <state> [<reason>]
 }
 
 # Cleans up the PR whose state folder is <dir>, one of <state_root>/*/*/*/*, and prints its line (gc_report). A folder
-# whose names are not a PR's is passed over; so is one without pr.json, except with --purge. The PR's state comes from
+# whose names are not a PR's is passed over; so is one without pr.json, except with --purge when it is the tool's
+# (gc_runs_left), and is then refused, before its lock is taken, when a folder on its path is a symlink. The PR's state comes from
 # gh, with the account that -u names, else pr.json's `user` (the run's -u or GH_PR_REVIEW_USER), else
 # GH_PR_REVIEW_USER, selected as the run does (use_gh_user). An open PR is kept. A merged or closed one is cleaned up
 # under its lock (the one a review of the PR holds), and then the clone's lock for it (gc_clone): a PR either lock of
@@ -359,7 +382,7 @@ gc_pr() { # <dir>
 			gc_report "$label" failed "" "$(gc_why "$user")"
 			return 0
 		fi
-	elif [[ $GC_PURGE == false ]]; then
+	elif [[ $GC_PURGE == false ]] || ! gc_runs_left "$dir"; then
 		return 0
 	fi
 	[[ -z "$GC_USER" ]] || user=$GC_USER
@@ -386,6 +409,11 @@ gc_pr() { # <dir>
 	esac
 	if pid=$(gc_holder "$dir/lock"); then
 		gc_report "$label" skipped "$state" "a review of it is running (pid $pid)"
+		return 0
+	fi
+	# Without pr.json, there is nothing but the state folder to remove: its path is checked before its lock is taken.
+	if [[ ! -e "$dir/pr.json" && ! -L "$dir/pr.json" ]] && err=$(gc_path_bad "$dir"); then
+		gc_report "$label" failed "$state" "the state folder was left as it is: $err"
 		return 0
 	fi
 	if [[ $GC_DRY == false ]]; then

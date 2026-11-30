@@ -462,4 +462,31 @@ check "a live lock in the worktree: kept" "$(cat "$wt28/x/lock/pid")" "$$"
 check "control: look-alikes less than 4 folders deep don't keep a worktree" "$(line 'h/o/r#26')" \
 	"h/o/r#26: removed (closed): the worktree $wt26, 4 refs, the state folder $states/h/o/r/26"
 unset GH_PR_REVIEW_STATE
+
+# --purge and a PR folder without pr.json (--fresh runs): taken as the tool's only with a run folder in it, or the
+# state folder's marker; its path is checked (no symlink) before its lock is taken. GH_PR_REVIEW_STATE=. can hold
+# folders that only look like PR folders.
+scenario s-nopr
+mkdir -p "$states/h/x/y/7" "$states/h/x/y/8/notes" "$states/h/x/y/9/run-20260101T000000" "$t/linked/7/run-20260101T000000"
+ln -s "$t/linked" "$states/h/x/z"
+chmod 500 "$t/linked/7"
+for n in 7 8 9; do pr_state x/y "$n" CLOSED; done
+pr_state x/z 7 CLOSED
+gc --purge
+chmod 700 "$t/linked/7"
+check "no pr.json: exit 1 (the symlink)" "$rc" 1
+check "no pr.json, no run folder: no line" "$(line 'h/x/y#7')$(line 'h/x/y#8')" ""
+check "no pr.json, no run folder: not asked to GitHub" "$(grep -c 'pr view [78] --repo h/x/y' "$t/gh.log")" 0
+check "no pr.json, no run folder: left as it is" "$(there "$states/h/x/y/7") $(names "$states/h/x/y/8")" "there notes "
+check "no pr.json, a run folder: removed" "$(line 'h/x/y#9')" "h/x/y#9: removed (closed): the state folder $states/h/x/y/9"
+check "no pr.json, behind a symlink: left, before its lock" "$(line 'h/x/z#7')" \
+	"h/x/z#7: failed (closed): the state folder was left as it is: $states/h/x/z is a symlink, or not a folder"
+check "no pr.json, behind a symlink: kept" "$(names "$t/linked/7")" "run-20260101T000000 "
+scenario s-nopr-marked
+echo "gh-pr-review state folder" >"$states/.gh-pr-review-state"
+mkdir -p "$states/h/x/y/7"
+gc --purge
+check "control: no pr.json, in a marked state folder: removed" "$(line 'h/x/y#7') $(there "$states/h")" \
+	"h/x/y#7: removed (closed): the state folder $states/h/x/y/7 gone"
+unset GH_PR_REVIEW_STATE
 exit "$fail"

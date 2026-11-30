@@ -284,7 +284,9 @@ With `--purge`, it then removes the PR's state folder: what runs put there, matc
 `pr.json` and `loop-check.md` and their temporary files `pr.json.<pid>` and `loop-check.md.XXXXXX`, the folders
 `run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), then the lock, then the folder only when it is empty,
 so a file of yours, or a look-alike such as `round-notes.md`, keeps it (`gc` says so). It also
-handles PR folders without a `pr.json` (left by `--fresh` runs) the same way. A PR that was not fully cleaned up
+handles PR folders without a `pr.json` (left by `--fresh` runs) the same way, when they hold a run folder or the
+state folder has its `.gh-pr-review-state` (a folder of yours that only has the shape, with `GH_PR_REVIEW_STATE=.`, is
+not one); one with a symlink on its path is left, before its lock is taken. A PR that was not fully cleaned up
 keeps its state folder, so a later `gc` can finish. `--dry-run` prints what `gc` would do, and changes nothing.
 
 `gc` never changes your clone's branches, `HEAD`, index, stash, config or other worktrees, and it leaves cache clones
