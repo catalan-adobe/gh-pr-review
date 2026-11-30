@@ -296,8 +296,10 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
 
 `gc` keeps the review history: the PR's state folder, with its run folders, `pr.json` and `loop-check.md`, stays. A
 PR folder without a `pr.json` (a `--fresh` run writes none) is passed over, without asking GitHub. To delete a closed
-PR's history, remove its folder, `<state>/<host>/<owner>/<repo>/<N>`, yourself, once you know no review of it is
-running (its `lock/` is not held).
+PR's history, remove its folder, `<state>/<host>/<owner>/<repo>/<N>`, yourself, but only once `gc` has removed that
+PR's worktree and refs (its line said `removed`, or `gc --dry-run` says `nothing to remove` for it): its `pr.json`
+names the clone and the worktree, which a later `gc` needs to finish after a worktree was left or its clone was not
+there. And only while no review of it is running (its `lock/` is not held).
 
 `--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
 that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of a
