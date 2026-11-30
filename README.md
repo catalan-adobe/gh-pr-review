@@ -317,10 +317,13 @@ while no review runs). It only knows the clone named in each `pr.json`: refs and
 before are not found.
 
 It prints one line per PR (kept, removed, skipped or failed, and why) and a total. A PR a review is running on (either
-lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. `gc` exits with code
-1 when a PR failed (something was left: a check refused it, git or a file removal failed, or `rmdir` could not remove a
-folder it emptied, other than for holding files) or its state could not be read (a `gh` error, no network, an unknown
-repo), and 0 otherwise.
+lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. A folder of the state
+folder that can't be read and searched while `gc` looks for PRs (the state folder itself, a `<host>`, `<owner>`,
+`<repo>` or `<N>` folder) is not taken for an empty one: its line names it, and the folders beside it are still looked
+at. A state folder that is not there holds no PR. `gc` exits with code 1 when a PR failed (something was left: a check
+refused it, git or a file removal failed, or `rmdir` could not remove a folder it emptied, other than for holding
+files), its state could not be read (a `gh` error, no network, an unknown repo), or a folder could not be listed (even
+when no PR was found), and 0 otherwise.
 
 ## Round history
 

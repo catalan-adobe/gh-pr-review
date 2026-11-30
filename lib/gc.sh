@@ -606,13 +606,31 @@ gc_pr() { # <dir>
 	fi
 }
 
+# Prints the line of the folder <dir>, met while looking for PRs, that can't be listed, and counts it: a failure (exit
+# 1), never taken for an empty folder, since PRs may be in it.
+gc_unlisted() { # <dir>
+	GC_UNLISTED=$((GC_UNLISTED + 1))
+	GC_RC=1
+	echo "$1: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were" \
+		"not looked at"
+}
+
 # Cleans up each folder <depth> levels below <dir> (gc_pr): with <state_root> and 4, each <host>/<owner>/<repo>/<N>,
-# names that start with a dot included (a repo named .github), never . or ..; gc_pr checks they are a PR's.
+# names that start with a dot included (a repo named .github), never . or ..; only names a PR's key can have at that
+# level (pr_key: lowercase), since gc_pr passes over any other. A folder on the way, or a PR's folder, that can't be
+# read and searched is named (gc_unlisted), and the others are still looked at.
 gc_walk() { # <dir> <depth>
-	local e
+	local e re
+	case "$2" in
+	4) re='^[a-z0-9.:-]+$' ;;
+	1) re='^[0-9]+$' ;;
+	*) re='^[a-z0-9._-]+$' ;;
+	esac
 	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-		[[ -d "$e" ]] || continue
-		if [[ $2 == 1 ]]; then
+		[[ -d "$e" && "${e##*/}" =~ $re ]] || continue
+		if [[ ! -r "$e" || ! -x "$e" ]]; then
+			gc_unlisted "$e"
+		elif [[ $2 == 1 ]]; then
 			gc_pr "$e" || true
 		else
 			gc_walk "$e" $(($2 - 1))
@@ -633,9 +651,9 @@ gc_exit() {
 # could not be read; 0 otherwise, also when PRs were skipped because a review of them is running or their clone is not
 # there.
 cmd_gc() {
-	local total prs
+	local total prs folders
 	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_RC=0
-	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0
+	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0 GC_UNLISTED=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--dry-run) GC_DRY=true ;;
@@ -663,11 +681,26 @@ cmd_gc() {
 	GC_ROOT=$(state_root)
 	trap gc_exit EXIT
 	GC_ERR=$(mktemp)
-	gc_walk "$GC_ROOT" 4
-	total=$((GC_REMOVED + GC_KEPT + GC_SKIPPED + GC_FAILED))
-	if [[ $total == 0 ]]; then
+	# A state folder that is not there holds no PR; one that can't be told to be there, or listed, is a failure.
+	if path_absent "$GC_ROOT"; then
 		echo "No PRs in $GC_ROOT."
 		return 0
+	fi
+	if [[ -d "$GC_ROOT" && -r "$GC_ROOT" && -x "$GC_ROOT" ]]; then
+		gc_walk "$GC_ROOT" 4
+	else
+		gc_unlisted "$GC_ROOT"
+	fi
+	total=$((GC_REMOVED + GC_KEPT + GC_SKIPPED + GC_FAILED))
+	folders=folders
+	[[ $GC_UNLISTED != 1 ]] || folders=folder
+	if [[ $total == 0 ]]; then
+		if [[ $GC_UNLISTED == 0 ]]; then
+			echo "No PRs in $GC_ROOT."
+		else
+			echo "No PRs found in $GC_ROOT, but $GC_UNLISTED $folders could not be listed."
+		fi
+		return "$GC_RC"
 	fi
 	prs=PRs
 	[[ $total != 1 ]] || prs=PR
@@ -676,6 +709,8 @@ cmd_gc() {
 	else
 		printf '%s %s: %s removed' "$total" "$prs" "$GC_REMOVED"
 	fi
-	printf ', %s kept, %s skipped, %s failed.\n' "$GC_KEPT" "$GC_SKIPPED" "$GC_FAILED"
+	printf ', %s kept, %s skipped, %s failed' "$GC_KEPT" "$GC_SKIPPED" "$GC_FAILED"
+	[[ $GC_UNLISTED == 0 ]] || printf '; %s %s could not be listed' "$GC_UNLISTED" "$folders"
+	echo .
 	return "$GC_RC"
 }

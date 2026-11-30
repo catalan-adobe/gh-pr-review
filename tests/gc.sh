@@ -772,4 +772,40 @@ check "paired: a clone lock that can't be made: the worktree, refs and pr.json s
 	"there base head round-1 round-1-base  there gone"
 unset GH_PR_REVIEW_STATE
 
+# A folder that can't be listed while looking for PRs is not an empty one: its line names it, the readable folders
+# beside it are cleaned up, and gc exits 1, even when it found no PR. A state folder that is not there holds no PR (exit
+# 0); one that can't be listed, or that can't be told to be there or not, is a failure.
+scenario s-unlisted
+fresh_pr o/r 7 CLOSED
+fresh_pr o/s 8 CLOSED
+chmod 300 "$states/h/o/r"
+gc --dry-run
+chmod 700 "$states/h/o/r"
+check "unlisted: exit 1" "$rc" 1
+check "unlisted: named, and the folder beside it cleaned up" "$(cat "$t/out")" \
+	"$states/h/o/r: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at
+h/o/s#8: would remove (closed): nothing to remove
+Dry run, nothing was changed. 1 PR: 1 would be removed, 0 kept, 0 skipped, 0 failed; 1 folder could not be listed."
+fresh_pr o/s 8 OPEN
+chmod 300 "$states/h/o/r" "$states/h/o/s/8"
+gc
+chmod 700 "$states/h/o/r" "$states/h/o/s/8"
+check "unlisted, and no PR found: exit 1" "$rc" 1
+check "unlisted, and no PR found: named" "$(cat "$t/out")" \
+	"$states/h/o/r: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at
+$states/h/o/s/8: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at
+No PRs found in $states, but 2 folders could not be listed."
+chmod 300 "$states"
+gc
+chmod 700 "$states"
+check "unlisted: a state folder that can't be listed: exit 1, named" "$rc $(head -1 "$t/out")" \
+	"1 $states: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at"
+mkdir -m 600 "$t/sealed"
+GH_PR_REVIEW_STATE="$t/sealed/state" gc
+chmod 700 "$t/sealed"
+check "unlisted: a state folder that can't be told to be there: exit 1, named" "$rc $(head -1 "$t/out")" \
+	"1 $t/sealed/state: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at"
+GH_PR_REVIEW_STATE="$t/never-made" gc
+check "unlisted: control: a state folder that is not there: exit 0" "$rc $(cat "$t/out")" "0 No PRs in $t/never-made."
+unset GH_PR_REVIEW_STATE
 exit "$fail"
