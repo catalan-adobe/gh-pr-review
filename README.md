@@ -267,9 +267,10 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
 - removes the review worktree, only when it is clean: `git status`, with untracked and ignored files and submodule
   changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,
   whatever `core.checkStat` and `core.trustctime` say); no file is flagged assume-unchanged or skip-worktree (`git
-  status` does not look at those, nor at any file of a checkout made with `core.ignoreStat=true`); and no `.git` is
-  below it but its own, at any depth, symlinks not followed (`git status` never lists one, so a clone or worktree of
-  yours checked out over files the PR tracks shows only there). Anything else in it may not be the tool's (a change of
+  status` does not look at those, nor at any file of a checkout made with `core.ignoreStat=true`); and no folder below
+  it has a `.git` but its own, at any depth, symlinks not followed, asked of the file system as git asks it (so `.GIT`
+  on a case-insensitive volume counts too; `git status` never lists one, so a clone or worktree of yours checked out
+  over files the PR tracks shows only there). Anything else in it may not be the tool's (a change of
   yours, a file the repo ignores, another run's state folder, a checkout of yours), so a worktree that is not clean is
   left as it is, with a line that names its first entries, flagged files or `.git` found, and the command that removes
   it anyway (`git -C <clone> worktree remove --force <path>`); so is one that can't be searched for a `.git`. It

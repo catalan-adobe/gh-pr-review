@@ -92,11 +92,24 @@ gc_flagged() { # <dir> [<git>...]
 	sed -n -e 's/^[Ss] /skip-worktree /p' -e 's/^[a-z] /assume-unchanged /p' <<<"$list"
 }
 
+# Prints the .git below the checkout <dir> that git would find, one per line, relative to <dir>: for each folder below
+# it, symlinks not followed and its own .git left out, whether <dir>/.git is there, asked of the file system as git
+# asks it, not matched by name. So a .git spelled otherwise that the file system takes for it is found too: .GIT on a
+# case-insensitive volume, or a name that differs in Unicode normalization or by a code point HFS+ ignores. One sh per
+# batch of folders, not per folder. Fails, find's error on stderr, when a folder can't be searched.
+gc_nested() { # <dir>
+	# shellcheck disable=SC2016 # expanded by sh
+	(cd "$1" && find . -mindepth 1 -path ./.git -prune -o -type d -exec sh -c '
+		for d; do
+			if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then printf "%s\n" "${d#./}/.git"; fi
+		done' sh {} +)
+}
+
 # Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, git status
 # does not look at some of its files, or it holds another checkout), 2 when that can't be told. Succeeds, printing
 # nothing, when all it holds is its files as git has them: git status prints nothing (gc_status), no file is flagged
-# so that git status does not look at it (gc_flagged), and no .git is below it but its own at its top, found by find,
-# without following symlinks. git status never lists a .git: a clone or a worktree of yours checked out over files the
+# so that git status does not look at it (gc_flagged), and no folder below it has a .git that git would find but its
+# own at its top (gc_nested). git status never lists a .git: a clone or a worktree of yours checked out over files the
 # checkout tracks adds nothing else that it sees, and its history would go with the folder. <git> is the options that
 # place the repository, if any.
 gc_disposable() { # <dir> [<git>...]
@@ -118,15 +131,13 @@ gc_disposable() { # <dir> [<git>...]
 		printf 'it has files that git status does not look at (%s)\n' "$(gc_entries "$out")"
 		return 1
 	fi
-	if ! out=$( (cd "$dir" && find . -path ./.git -prune -o -name .git -print) 2>"$GC_ERR"); then
+	if ! out=$(gc_nested "$dir" 2>"$GC_ERR"); then
 		out=$(gc_why "$(cat "$GC_ERR")")
 		printf "it could not be searched for another checkout's .git: %s\n" "${out#find: }"
 		return 2
 	fi
 	if [[ -n "$out" ]]; then
-		out=${out#./}
-		printf "it holds another checkout's .git, which git status does not show (%s)\n" \
-			"$(gc_entries "${out//$'\n'.\//$'\n'}")"
+		printf "it holds another checkout's .git, which git status does not show (%s)\n" "$(gc_entries "$out")"
 		return 1
 	fi
 }
@@ -136,10 +147,11 @@ gc_disposable() { # <dir> [<git>...]
 # (owned_worktree); its physical path is where the run puts it, in the checked <reviews> (gc_shape), with no .git and no
 # working tree on the way (reviews_check); it holds neither the state folder nor the PR's folder, nor is in the PR's
 # folder; and all it holds is the PR's files (gc_disposable): `git status`, with untracked and ignored files and
-# submodule changes, prints nothing, no file is flagged so that it does not look at it, and no .git is below it but its
-# own. So nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of yours in it
-# is untracked or ignored, or a .git; a change to the PR's files is a change, or a flagged file. git's own check
-# without --force is a second net (it does not look at ignored files, and refuses a worktree that holds submodules).
+# submodule changes, prints nothing, no file is flagged so that it does not look at it, and no folder below it has a
+# .git but its own (gc_nested). So nothing that is not the tool's goes with it: another run's state folder, a checkout
+# or a file of yours in it is untracked or ignored, or a .git; a change to the PR's files is a change, or a flagged
+# file. git's own check without --force is a second net (it does not look at ignored files, and refuses a worktree that
+# holds submodules).
 # Otherwise it is left as it is, and GC_LEFT says why: for one that holds what may not be the tool's, what it is and the
 # command that removes it anyway. A worktree whose folder is confirmed gone (path_absent) and that the clone does not
 # list is done: nothing to remove. One that the clone still lists (deleted outside git) has that one registration

@@ -86,7 +86,7 @@ echo build/ >"$seed/.gitignore"
 git -C "$seed" add fixtures/pid .gitignore
 git -C "$seed" commit -q -m "pr 48"
 git -C "$seed" push -q "$t/remote.git" b48:refs/pull/48/head b48:refs/pull/49/head
-# 59 to 68: a head that tracks vendor/g, as the other repo below has it (theirs), and vendor/linked, a symlink to a
+# 59 to 68 and 71: a head that tracks vendor/g, as the other repo below has it (theirs), and vendor/linked, a symlink to a
 # folder elsewhere that holds a .git: gc's search for a .git must not follow it.
 git -C "$seed" checkout -q -b b59 main
 mkdir -p "$seed/vendor" "$t/elsewhere-git/.git"
@@ -94,7 +94,7 @@ echo theirs >"$seed/vendor/g"
 ln -s "$t/elsewhere-git" "$seed/vendor/linked"
 git -C "$seed" add vendor/g vendor/linked
 git -C "$seed" commit -q -m "pr 59"
-for n in 59 60 61 62 63 64 65 66 67 68; do
+for n in 59 60 61 62 63 64 65 66 67 68 71; do
 	git -C "$seed" push -q "$t/remote.git" "b59:refs/pull/$n/head"
 done
 git -C "$seed" checkout -q main
@@ -508,7 +508,9 @@ unset GH_PR_REVIEW_STATE
 # What git status can't see, and gc must: a checkout over files the PR tracks. Its .git is the only entry it adds, and
 # git never lists a .git: in the tracked vendor/, a clone of mine with a commit no one else has (59), a worktree of
 # another repo (60). Each is left, with the path and the command that removes it anyway, and its history or
-# registration stays; so do the PR's refs and pr.json. A folder that find can't search, which git can't list either
+# registration stays; so do the PR's refs and pr.json. On a case-insensitive file system (macOS's default), that clone's
+# .git spelled .GIT (71): git finds it all the same, through the file system, and git status does not list it. A folder
+# that find can't search, which git can't list either
 # (61, vendor/ not readable: git warns), is left. Control (66): a worktree the run made, nothing added: removed. The
 # preview says the same.
 # Edits git status does not look at, each left with the file named, the edit kept: a file flagged assume-unchanged
@@ -516,7 +518,7 @@ unset GH_PR_REVIEW_STATE
 # an edit that keeps the file's size and mtime, with core.trustctime=false and core.checkStat=minimal in the clone's
 # config (64). Control (67): an edit an fsmonitor hook of the clone's config does not report (rgit turns it off).
 scenario s-hidden
-for n in 59 60 61 62 63 64 66 67; do
+for n in 59 60 61 62 63 64 66 67 71; do
 	make_pr "$clone" o/r "$n" "feat/hidden-$n"
 	pr_state o/r "$n" CLOSED
 done
@@ -528,11 +530,19 @@ hidden_wt() { # <N>: the worktree the run made for PR <N>
 	echo "$clone.reviews/h/o/r/feat-hidden-$1/$1"
 }
 wt59=$(hidden_wt 59) wt60=$(hidden_wt 60) wt61=$(hidden_wt 61) wt62=$(hidden_wt 62) wt63=$(hidden_wt 63)
-wt64=$(hidden_wt 64) wt66=$(hidden_wt 66) wt67=$(hidden_wt 67) wt68=$(hidden_wt 68)
+wt64=$(hidden_wt 64) wt66=$(hidden_wt 66) wt67=$(hidden_wt 67) wt68=$(hidden_wt 68) wt71=$(hidden_wt 71)
 git clone -q "$other" "$t/nested59"
 git -C "$t/nested59" commit -q --allow-empty -m "mine, unpublished"
 mv "$t/nested59/.git" "$wt59/vendor/.git"
 rm -rf "$t/nested59"
+touch "$t/CaseProbe"
+if [[ -e "$t/caseprobe" ]]; then caseless=true; else caseless=false; fi
+rm "$t/CaseProbe"
+git clone -q "$other" "$t/nested71"
+git -C "$t/nested71" commit -q --allow-empty -m "mine, unpublished, under .GIT"
+nested71=$(git -C "$t/nested71" rev-parse HEAD)
+mv "$t/nested71/.git" "$wt71/vendor/.GIT"
+rm -rf "$t/nested71"
 git -C "$other" worktree add -q --detach "$t/linked60"
 mv "$t/linked60/.git" "$wt60/vendor/.git"
 rm -rf "$t/linked60"
@@ -566,6 +576,10 @@ check "hidden: fixture: the run made the worktrees there, vendor/linked leading 
 	"$(there "$wt59/vendor/g") $(there "$wt66/vendor/linked/.git")" "there there"
 check "hidden: fixture: git status sees nothing in 59 to 64, 67 and 68" \
 	"$(for n in 59 60 61 62 63 64 67 68; do hidden_status "$(hidden_wt "$n")"; done)" ""
+if [[ "$caseless" == true ]]; then
+	check "hidden: fixture: 71's vendor/.GIT is the nested clone's .git, and git status does not list it" \
+		"$(git -C "$wt71/vendor" rev-parse HEAD) [$(hidden_status "$wt71")]" "$nested71 []"
+fi
 check "hidden: fixture: 68's files are flagged assume-unchanged" "$(git -C "$wt68" ls-files -v | cut -c1 | sort -u)" h
 check "hidden: fixture: 60's vendor/ is a worktree of the other repo" "$(registered "$other" "$wt60/vendor")" registered
 before=$(everything)
@@ -587,6 +601,15 @@ check "hidden: that clone's unpublished commit stays" "$(git -C "$wt59/vendor" l
 check "hidden: the worktree, its refs and pr.json stay" \
 	"$(registered "$clone" "$wt59") $(refs_of "$clone" o/r 59) $(there "$states/h/o/r/59/pr.json")" \
 	"registered base head round-1 round-1-base  there"
+if [[ "$caseless" == true ]]; then
+	check "hidden: a clone of mine over tracked files, its .git spelled .GIT: left, named" "$(line 'h/o/r#71')" \
+		"h/o/r#71: failed (closed): the worktree $wt71 was left as it is: it holds another checkout's .git, which git status does not show (vendor/.git)$(fix "$wt71")"
+	check "hidden: that clone's unpublished commit is still readable at its path, and the worktree, its refs and pr.json stay" \
+		"$(git -C "$wt71/vendor" log -1 --format='%H %s' 2>&1) $(registered "$clone" "$wt71") $(refs_of "$clone" o/r 71) $(there "$states/h/o/r/71/pr.json")" \
+		"$nested71 mine, unpublished, under .GIT registered base head round-1 round-1-base  there"
+else
+	echo "skip hidden: a nested clone's .git spelled .GIT: a case-insensitive file system's"
+fi
 check "hidden: a worktree of another repo over tracked files: left, named" "$(line 'h/o/r#60')" \
 	"h/o/r#60: failed (closed): the worktree $wt60 was left as it is: it holds another checkout's .git, which git status does not show (vendor/.git)$(fix "$wt60")"
 check "hidden: that worktree stays, registered" \
