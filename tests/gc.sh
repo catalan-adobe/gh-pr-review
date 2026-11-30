@@ -103,7 +103,12 @@ printf '[submodule "sdk"]\n\tpath = deps/sdk\n\turl = https://h/o/sdk.git\n' >"$
 git -C "$seed" add .gitmodules
 git -C "$seed" update-index --add --cacheinfo "160000,$(git -C "$seed" rev-parse main),deps/sdk"
 git -C "$seed" commit -q -m "pr 72"
-git -C "$seed" push -q "$t/remote.git" b72:refs/pull/72/head b72:refs/pull/73/head
+git -C "$seed" push -q "$t/remote.git" b72:refs/pull/72/head b72:refs/pull/73/head b72:refs/pull/81/head
+# 82: a head with a submodule whose path is a newline, not initialized either.
+git -C "$seed" checkout -q -b b82 main
+git -C "$seed" update-index --add --cacheinfo "160000,$(git -C "$seed" rev-parse main),"$'\n'
+git -C "$seed" commit -q -m "pr 82"
+git -C "$seed" push -q "$t/remote.git" b82:refs/pull/82/head
 git -C "$seed" checkout -q main
 git -C "$seed" push -q "$t/remote.git" main
 git -C "$seed" push -q "$t/remote-s.git" main
@@ -645,7 +650,8 @@ check "hidden: control: a worktree the run made: removed" "$(line 'h/o/r#66') $(
 unset GH_PR_REVIEW_STATE
 
 # A submodule that is not initialized: its folder is empty, and git status does not look in it, nor does git worktree
-# remove. A file of mine put in it (72) is left, named, and stays at its path; so do the worktree, its refs and
+# remove. A file of mine put in it (72), or only a file whose name is a newline (81), or a file in the folder of a
+# submodule whose path is a newline (82), is left, named, and stays at its path; so do the worktree, its refs and
 # pr.json. Control (73): its folder empty, as the run made it: removed. The preview says the same.
 scenario s-gitlink
 make_pr "$clone" o/r 72 feat/gitlink-72
@@ -654,7 +660,15 @@ pr_state o/r 72 CLOSED
 make_pr "$clone" o/r 73 feat/gitlink-73
 wt73=$WORKTREE_DIR
 pr_state o/r 73 CLOSED
+make_pr "$clone" o/r 81 feat/gitlink-81
+wt81=$WORKTREE_DIR
+pr_state o/r 81 CLOSED
+make_pr "$clone" o/r 82 feat/gitlink-82
+wt82=$WORKTREE_DIR
+pr_state o/r 82 CLOSED
 echo mine >"$wt72/deps/sdk/notes.txt"
+echo mine >"$wt81/deps/sdk/"$'\n'
+echo mine >"$wt82/"$'\n'"/notes.txt"
 check "gitlink: fixture: the submodule's folder, empty in 73, and git status sees nothing in 72" \
 	"$(git -C "$wt73" ls-files -s deps/sdk | cut -c1-6) [$(names "$wt73/deps/sdk")] [$(hidden_status "$wt72")]" \
 	"160000 [] []"
@@ -669,6 +683,17 @@ check "gitlink: a file in the folder of a submodule that is not checked out: lef
 	"h/o/r#72: failed (closed): the worktree $wt72 was left as it is: it holds files where a submodule is not checked out, which git status does not show (deps/sdk)$(fix "$wt72")"
 check "gitlink: that file is still at its path, and the worktree, its refs and pr.json stay" \
 	"$(cat "$wt72/deps/sdk/notes.txt") $(registered "$clone" "$wt72") $(refs_of "$clone" o/r 72) $(there "$states/h/o/r/72/pr.json")" \
+	"mine registered base head round-1 round-1-base  there"
+check "gitlink: a file named newline, alone in the folder of a submodule that is not checked out: left, named" \
+	"$(line 'h/o/r#81')" \
+	"h/o/r#81: failed (closed): the worktree $wt81 was left as it is: it holds files where a submodule is not checked out, which git status does not show (deps/sdk)$(fix "$wt81")"
+check "gitlink: that file is still at its path, and the worktree, its refs and pr.json stay" \
+	"$(cat "$wt81/deps/sdk/"$'\n') $(registered "$clone" "$wt81") $(refs_of "$clone" o/r 81) $(there "$states/h/o/r/81/pr.json")" \
+	"mine registered base head round-1 round-1-base  there"
+check "gitlink: a file in the folder of a submodule whose path is a newline: left, the path named" "$(line 'h/o/r#82')" \
+	"h/o/r#82: failed (closed): the worktree $wt82 was left as it is: it holds files where a submodule is not checked out, which git status does not show ($'\\n')$(fix "$wt82")"
+check "gitlink: that file is still at its path, and the worktree, its refs and pr.json stay" \
+	"$(cat "$wt82/"$'\n'"/notes.txt") $(registered "$clone" "$wt82") $(refs_of "$clone" o/r 82) $(there "$states/h/o/r/82/pr.json")" \
 	"mine registered base head round-1 round-1-base  there"
 check "gitlink: control: the submodule's folder empty, as the run made it: removed" "$(line 'h/o/r#73') $(there "$wt73")" \
 	"h/o/r#73: removed (closed): the worktree $wt73, 4 refs gone"
@@ -780,12 +805,13 @@ check "commits: control: two --no-post runs' heads, force-pushed away, then a po
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when
-# GC_TEST_FIND_FAIL is set) leaves the worktree, naming find's error, in the preview as in the run.
+# GC_TEST_FIND_FAIL is set, on a search from ., gc_nested's) leaves the worktree, naming find's error, in the preview
+# as in the run.
 scenario s-finderr
 mkdir -p "$t/findbin"
 cat >"$t/findbin/find" <<S
 #!/usr/bin/env bash
-[[ -z "\${GC_TEST_FIND_FAIL:-}" ]] || { echo "find: ./vendor: Input/output error" >&2; exit 1; }
+[[ -z "\${GC_TEST_FIND_FAIL:-}" || "\$1" != . ]] || { echo "find: ./vendor: Input/output error" >&2; exit 1; }
 exec $(command -v find) "\$@"
 S
 chmod +x "$t/findbin/find"

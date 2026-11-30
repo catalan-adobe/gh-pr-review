@@ -59,6 +59,21 @@ lock_pid() { # <dir>
 	return 1
 }
 
+# True when the folder <dir> holds an entry other than <name> (any entry, when <name> is not given), <dir> a symlink to
+# a folder followed. find tells, and stops at the first one: never decided from the names as text, which drops the
+# newlines a name ends with (a file named a newline alone would look like no file, one named pid and a newline like
+# pid). Fails (1) when it holds none, (2) when it can't be listed, with find's error on stderr.
+dir_holds() { # <dir> [<name>]
+	local d=$1 out
+	[[ "$d" == /* ]] || d="./$d"
+	if [[ -n "${2:-}" ]]; then
+		out=$(find "$d/." -mindepth 1 -maxdepth 1 ! -name "$2" -exec printf x \; -quit) || return 2
+	else
+		out=$(find "$d/." -mindepth 1 -maxdepth 1 -exec printf x \; -quit) || return 2
+	fi
+	[[ -n "$out" ]]
+}
+
 # Makes the lock folder <dir> and claims it with this process's PID in <dir>/pid, or fails (1) when another process has
 # it. The claim is the pid file, made by bash with O_EXCL (noclobber): mkdir alone does not decide, since some mkdir
 # implementations report success for a folder another process made at the same moment (uutils coreutils 0.10, the
@@ -68,9 +83,12 @@ lock_pid() { # <dir>
 # is not a lock (another folder at that path, such as a PR's state folder): the pid file just made is removed, and the
 # claim fails (2), with an error that names the folder, which is left as it is.
 lock_claim() { # <dir>
+	local rc=0
 	mkdir "$1" 2>/dev/null || [[ -d "$1" ]] || return 1
 	(set -C && echo "$$" >"$1/pid") 2>/dev/null || return 1
-	[[ "$(ls -A "$1" 2>/dev/null)" != pid ]] || return 0
+	# Its pid file alone (dir_holds): one that can't be listed is not claimed.
+	dir_holds "$1" pid 2>/dev/null || rc=$?
+	[[ $rc != 1 ]] || return 0
 	rm -f "$1/pid"
 	lock_why "$1" "" notlock || true
 	return 2
@@ -86,7 +104,7 @@ lock_claim() { # <dir>
 # left as it is: an error that names it, and a failure (1). One that holds other files: its pid file is deleted, the
 # folder and the rest are left, and a failure (2), with no message: the caller says what it means.
 lock_remove() { # <dir>
-	local left
+	local rc=0
 	[[ -e "$1" || -L "$1" ]] || return 0
 	if [[ ! -w "$(dirname "$1")" ]] || ! rm -f "$1/pid" 2>/dev/null; then
 		echo "Error: could not remove the lock: $1" >&2
@@ -94,12 +112,14 @@ lock_remove() { # <dir>
 	fi
 	rmdir "$1" 2>/dev/null && return 0
 	[[ -e "$1" ]] || return 0
-	left=$(ls -A "$1" 2>/dev/null) && [[ -n "$left" ]] || {
+	# What it holds, told by dir_holds: empty, or not listed, rmdir failed otherwise.
+	if ! dir_holds "$1" 2>/dev/null; then
 		echo "Error: could not remove the lock: $1" >&2
 		return 1
-	}
+	fi
 	# Only a pid file: a run claimed the lock meanwhile.
-	[[ "$left" != pid ]] || return 0
+	dir_holds "$1" pid 2>/dev/null || rc=$?
+	[[ $rc != 1 ]] || return 0
 	return 2
 }
 
@@ -121,7 +141,7 @@ lock_refuse() { # <dir> <what> <reason> [<note>]
 # notlock (a folder without a pid file that holds other files: not a lock); nopid (a pid file without a PID, once
 # lock_pid has waited for it); live <pid> (held by a process that is alive); dead <pid> (its run is gone: taken over).
 lock_state() { # <dir>
-	local pid
+	local pid rc=0
 	if [[ ! -e "$1" && ! -L "$1" ]]; then
 		if [[ -d "${1%/*}" && -w "${1%/*}" && -x "${1%/*}" ]]; then echo free; else echo cannot; fi
 		return 0
@@ -136,7 +156,9 @@ lock_state() { # <dir>
 		return 0
 	fi
 	if [[ ! -e "$1/pid" ]]; then
-		if [[ -n "$(ls -A "$1" 2>/dev/null)" ]]; then
+		# Anything in it (dir_holds), or a folder that can't be listed, which lock_claim refuses as well.
+		dir_holds "$1" 2>/dev/null || rc=$?
+		if [[ $rc != 1 ]]; then
 			echo notlock
 		elif [[ -w "$1" ]]; then
 			echo empty
@@ -168,7 +190,7 @@ lock_state() { # <dir>
 # lock_remove does first, whatever else the lock holds); dead-notlock <pid> (the dead run's lock holds other files
 # than its pid file).
 lock_probe() { # <lock>
-	local state take
+	local state take rc=0
 	state=$(lock_state "$1")
 	[[ "$state" == "dead "* ]] || {
 		echo "$state"
@@ -183,10 +205,14 @@ lock_probe() { # <lock>
 	*)
 		if [[ ! -w "${1%/*}" || ! -w "$1" ]]; then
 			echo cannot-remove
-		elif [[ "$(ls -A "$1" 2>/dev/null)" != pid ]]; then
-			echo "dead-notlock ${state#dead }"
 		else
-			echo "takeover ${state#dead }"
+			# Its pid file alone (dir_holds); else lock_remove leaves it.
+			dir_holds "$1" pid 2>/dev/null || rc=$?
+			if [[ $rc != 1 ]]; then
+				echo "dead-notlock ${state#dead }"
+			else
+				echo "takeover ${state#dead }"
+			fi
 		fi
 		;;
 	esac

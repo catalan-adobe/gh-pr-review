@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # gh pr-review gc: removes the review worktrees and private refs of merged and closed PRs. Functions only.
-# Uses state_root, lock_state, lock_check, lock_take, lock_release, path_absent and pr_json_get (lib/state.sh), rgit,
-# clone_root and git_dir_of (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock,
-# clone_lock_check, missing_path, path_within, paths_overlap and REVIEW_REFLOG (lib/worktree.sh), and use_gh_user
-# (lib/common.sh).
+# Uses state_root, lock_state, lock_check, lock_take, lock_release, path_absent, dir_holds and pr_json_get
+# (lib/state.sh), rgit, clone_root and git_dir_of (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check,
+# clone_lock, clone_lock_check, missing_path, path_within, paths_overlap and REVIEW_REFLOG (lib/worktree.sh), and
+# use_gh_user (lib/common.sh).
 #
 # The run's settings and results are globals: GC_DRY, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK, GC_CLONE_LOCK),
 # released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was removed), GC_LEFT (why
@@ -107,25 +107,25 @@ gc_nested() { # <dir>
 }
 
 # Prints the path of each submodule of the checkout <dir> (a gitlink, mode 160000, in its index) whose folder holds
-# anything, or is not a folder (a file, a symlink), one per line. A submodule that is not checked out is an empty
-# folder: git status does not look in it, and neither does git worktree remove, so a file put there would go with the
-# worktree. One that is checked out has a .git (gc_nested). Its index read as gc_flagged reads it. Fails, saying why on
-# stderr, when git can't list the index or a folder can't be listed.
+# anything (dir_holds), or is not a folder (a file, a symlink), one per line, shell-quoted (%q: a path with a newline
+# stays on its line, and a path that is a newline is not an empty line). A submodule that is not checked out is an
+# empty folder: git status does not look in it, and neither does git worktree remove, so a file put there would go
+# with the worktree. One that is checked out has a .git (gc_nested). Its index read as gc_flagged reads it. Fails,
+# saying why on stderr, when git can't list the index or a folder can't be listed.
 gc_gitlinks() { # <dir> [<git>...]
-	local dir=$1 e path names
+	local dir=$1 e path rc
 	shift
 	rgit --no-optional-locks -C "$dir" "$@" ls-files -s -z | while IFS= read -r -d '' e; do
 		[[ "$e" == "160000 "* ]] || continue
 		e=${e#*$'\t'}
 		path="$dir/$e"
 		if [[ -L "$path" ]] || [[ -e "$path" && ! -d "$path" ]]; then
-			printf '%s\n' "$e"
+			printf '%q\n' "$e"
 		elif [[ -d "$path" ]]; then
-			names=$(ls -A "$path" 2>&1) || {
-				printf '%s\n' "$names" >&2
-				exit 1
-			}
-			[[ -z "$names" ]] || printf '%s\n' "$e"
+			rc=0
+			dir_holds "$path" || rc=$?
+			[[ $rc != 2 ]] || exit 1
+			[[ $rc != 0 ]] || printf '%q\n' "$e"
 		fi
 	done
 }
@@ -245,10 +245,10 @@ gc_disposable() { # <dir> [<git>...]
 		printf 'the folders of its submodules could not be listed: %s\n' "$(gc_why "$out")"
 		return 2
 	fi
-	out=$(cat "$GC_ERR")
-	if [[ -n "$out" ]]; then
+	# Anything printed (the file's size), not its text, says so.
+	if [[ -s "$GC_ERR" ]]; then
 		printf 'it holds files where a submodule is not checked out, which git status does not show (%s)\n' \
-			"$(gc_entries "$out")"
+			"$(gc_entries "$(cat "$GC_ERR")")"
 		return 1
 	fi
 	if ! gitdir=$(git_dir_of "$dir" --git-dir) || ! common=$(git_dir_of "$dir" --git-common-dir); then
@@ -381,14 +381,14 @@ gc_refs() { # <clone> <pr-key>
 }
 
 # Removes the folder <dir> when it is empty (rmdir), and succeeds; also when it is not there, or not a folder. Fails
-# (1) when it holds anything: it stays, as expected. Fails (2) when rmdir could not remove it otherwise (its parent is
-# read-only…), adding why to GC_LEFT: a failure.
+# (1) when it holds anything (dir_holds): it stays, as expected. Fails (2) when rmdir could not remove it otherwise
+# (its parent is read-only…), or it can't be listed, adding why to GC_LEFT: a failure.
 gc_rmdir() { # <dir>
 	local err
 	[[ -d "$1" ]] || return 0
 	err=$(rmdir "$1" 2>&1) && return 0
 	[[ -e "$1" ]] || return 0
-	[[ -z "$(ls -A "$1" 2>/dev/null)" ]] || return 1
+	! dir_holds "$1" 2>/dev/null || return 1
 	GC_LEFT="${GC_LEFT:+$GC_LEFT; }could not remove the folder $1: ${err##*: }"
 	return 2
 }

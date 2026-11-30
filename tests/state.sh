@@ -171,6 +171,17 @@ eq "lock_release: a lock that holds another file: a warning that names it" "rc=$
 	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel/lock"
 eq "lock_release: its pid file is gone, the other file kept" "$(ls -A "$tmp/rel/lock") $(cat "$tmp/rel/lock/extra")" \
 	"extra data"
+# A file whose name is a newline is a file too: the release removes the pid file only, and says so.
+mkdir -p "$tmp/rel-nl"
+lock_take "$tmp/rel-nl/lock" "test"
+echo data >"$tmp/rel-nl/lock/"$'\n'
+lock_release "$tmp/rel-nl/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: a lock that holds a file named newline: a warning that names it" "rc=$rc $(cat "$tmp/out")" \
+	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel-nl/lock"
+eq "lock_release: its pid file is gone, the file named newline kept at its path" \
+	"$([[ -e "$tmp/rel-nl/lock/pid" ]] && echo there || echo gone) $(cat "$tmp/rel-nl/lock/"$'\n')" \
+	"gone data"
+rm -rf "$tmp/rel-nl"
 # Control (passes before and after): a lock that holds its pid file alone is removed, folder and all, by a release and
 # by a takeover.
 mkdir -p "$tmp/plain"
@@ -440,7 +451,10 @@ rm -rf "$PR_STATE_DIR/lock"
 # on the other. lock_probe changes nothing; lock_check fails, with lock_take's first error, exactly when lock_take
 # does. Read-only folders: not as root. A dead run's lock whose folder can't be changed (mode 0500, its parent
 # writable) can't be taken over: its pid file can't be deleted (dead-ro, with other files too, or an empty
-# lock.takeover); controls: a live lock, a read-only lock.takeover (empty, or a dead run's), a read-only pid file.
+# lock.takeover); controls: a live lock, a read-only lock.takeover (empty, or a dead run's), a read-only pid file. A
+# file whose name is a newline, or pid and a newline, is a file: a lock folder without a pid file that holds one is not
+# a lock (notlock-nl; notlock-pidnl, a control), and neither is a dead run's that holds one beside its pid file
+# (dead-notlock-nl, dead-notlock-pidnl): its takeover refuses it as lock_check says.
 probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 	rm -rf "$1"
 	mkdir -p "$1"
@@ -451,6 +465,8 @@ probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 	empty) mkdir "$1/lock" ;;
 	empty-ro) mkdir -m 500 "$1/lock" ;;
 	notlock) mkdir "$1/lock" && echo mine >"$1/lock/notes" ;;
+	notlock-nl) mkdir "$1/lock" && echo mine >"$1/lock/"$'\n' ;;
+	notlock-pidnl) mkdir "$1/lock" && echo mine >"$1/lock/pid"$'\n' ;;
 	nopid) mkdir "$1/lock" && : >"$1/lock/pid" ;;
 	live) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" ;;
 	live-ro) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" && chmod 500 "$1/lock" ;;
@@ -466,6 +482,8 @@ probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
 		takeover-notlock) mkdir "$1/lock.takeover" && echo mine >"$1/lock.takeover/notes" ;;
 		takeover-file) echo mine >"$1/lock.takeover" ;;
 		dead-notlock) echo mine >"$1/lock/notes" ;;
+		dead-notlock-nl) echo mine >"$1/lock/"$'\n' ;;
+		dead-notlock-pidnl) echo mine >"$1/lock/pid"$'\n' ;;
 		cannot-remove) mkdir "$1/lock.takeover" && chmod 500 "$1" ;;
 		dead-ro) chmod 500 "$1/lock" ;;
 		dead-notlock-ro) echo mine >"$1/lock/notes" && chmod 500 "$1/lock" ;;
@@ -481,7 +499,8 @@ probe_cases="free:free parent-ro:cannot file:cannot empty:empty empty-ro:cannot 
 	live:live_$$ dead:takeover_$dead dead-empty-takeover:takeover_$dead taking:taking_$$ takeover-dead:takeover-dead_$dead
 	takeover-nopid:takeover-nopid takeover-notlock:takeover-notlock takeover-file:cannot dead-notlock:dead-notlock_$dead
 	cannot-remove:cannot-remove dead-ro:cannot-remove dead-notlock-ro:cannot-remove dead-empty-takeover-ro:cannot-remove
-	live-ro:live_$$ takeover-ro:cannot takeover-dead-ro:takeover-dead_$dead pid-ro:takeover_$dead"
+	live-ro:live_$$ takeover-ro:cannot takeover-dead-ro:takeover-dead_$dead pid-ro:takeover_$dead notlock-nl:notlock
+	notlock-pidnl:notlock dead-notlock-nl:dead-notlock_$dead dead-notlock-pidnl:dead-notlock_$dead"
 for c in $probe_cases; do
 	kind=${c%%:*}
 	if [[ $(id -u) == 0 && ($kind == *-ro || $kind == cannot-remove) ]]; then
