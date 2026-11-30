@@ -14,21 +14,21 @@ trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the
 fail=0
 unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
-# The stub logs each call with the token it got: its own dummy (tok-<login>), none, or "other", never another value.
-# search.json: role → PR IDs, for me (or no token); search.<login>.json for another login (none: no PRs). prs.json: ID →
-# GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks
-# is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to
-# its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments, token.fail the token
-# (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments. auth.json is what gh
-# auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json: <host>/<owner>/<repo>#N
-# → the state of a PR that gc_candidates asks about, or {state, login} for one only that login can read; gc.log logs
-# each such query (host, token, PRs), fail.gc fails it. A response with GraphQL errors prints them on stderr and exits
-# 1, as gh does.
+# The stub logs each call with the token it got, as gh picks it for the host (GH_TOKEN, else GITHUB_TOKEN, for
+# github.com; GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for another host): its own dummies, tok-<login> (a
+# stored token, as gh auth token prints it) or env-<login> (one a test puts in the environment), none, or "other", never
+# another value. search.json: role → PR IDs, for me (or no token); search.<login>.json for another login (none: no PRs).
+# prs.json: ID → GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it;
+# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
+# GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
+# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments.
+# auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
+# <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
+# can read; gc.log logs each such query (host, token, PRs), fail.gc fails it. A response with GraphQL errors prints them
+# on stderr and exits 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
-case "${GH_TOKEN:-}" in "") token=none ;; tok-*) token=$GH_TOKEN ;; *) token=other ;; esac
-echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 q=""
 host=""
 for a in "$@"; do
@@ -36,6 +36,12 @@ for a in "$@"; do
 	[[ "$host" != next ]] || host=$a
 	[[ "$a" != --hostname ]] || host=next
 done
+case "$host" in
+"" | github.com) t=${GH_TOKEN:-${GITHUB_TOKEN:-}} ;;
+*) t=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:-}} ;;
+esac
+case "$t" in "") token=none ;; tok-* | env-*) token=$t ;; *) token=other ;; esac
+echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 # What gh's own check refuses: a host with a port or a path.
 case "$host" in *:* | */*)
 	echo "error parsing --hostname: invalid hostname" >&2
@@ -49,7 +55,8 @@ respond() {
 	jq -r '"gh: " + (.errors | map(.message) | join("\n"))' <<<"$1" >&2
 	exit 1
 }
-login=${GH_TOKEN#tok-}
+login=${token#tok-}
+login=${login#env-}
 search=$stub/search.json
 [[ "$token" == none || "$login" == me ]] || search=$stub/search.$login.json
 [[ -e "$search" ]] || search=$stub/empty.json
@@ -657,6 +664,50 @@ expect "gc_candidates: null when a query fails, with a warning; the accounts are
 		$(jq "[.accounts[].ok] | all" <<<"$out") == true ]]'
 status
 expect "table: no gc line when it can't be told" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them)" ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── Credentials: a login whose token gh auth status says comes from the environment uses it, on that host only ──
+envauth='{"hosts": {"github.com": [{"host": "github.com", "login": "ci", "active": true, "tokenSource": "GH_TOKEN"},
+	{"host": "github.com", "login": "me", "tokenSource": "keyring"}],
+	"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "active": true, "tokenSource": "GH_ENTERPRISE_TOKEN"}]}}'
+setup '[pr(1; {login: "ci"}), pr(2; {}), pr(5; {login: "gm"})]'
+echo "$envauth" >"$stub/auth.json"
+touch "$stub/notoken.ci" "$stub/notoken.gm"
+pr_state github.com/o/r/30
+echo '{"github.com/o/r#30": "MERGED"}' >"$stub/states.json"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: a login whose token is only in the environment is read, with that token" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true,github.com/me/true,ghe.example.com/gm/true" &&
+		$(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 ci author,github.com#2 me author" ]]'
+expect "env login: its token on its own host only (its 4 calls, and gc's), no gh auth token for it; a stored login keeps its own" \
+	'[[ $(grep -c "graphql --hostname github.com .*token=env-ci" "$stub/calls.log") == 5 &&
+		$(grep -c "graphql --hostname ghe.example.com .*token=env-gm" "$stub/calls.log") == 4 &&
+		$(grep -c "graphql --hostname github.com .*token=tok-me" "$stub/calls.log") == 4 &&
+		$(grep "^api .*token=env-ci" "$stub/calls.log" | grep -vc -- "--hostname github.com ") == 0 &&
+		$(grep "^api .*token=env-gm" "$stub/calls.log" | grep -vc -- "--hostname ghe.example.com ") == 0 &&
+		$(grep -c "auth token .*--user ci\|auth token .*--user gm" "$stub/calls.log") == 0 ]]'
+expect "env login: gc_candidates asks with the host's first account, the environment's token" \
+	'[[ $(jq .gc_candidates <<<"$out") == 1 && $(cat "$stub/gc.log") == "github.com token=env-ci github.com/o/r#30" ]]'
+jq '.hosts["github.com"] += [{host: "github.com", login: "CI", tokenSource: "keyring"}]' <<<"$envauth" >"$stub/auth.json"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: a login gh lists twice on a host (environment, stored) is one account, the first listed" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true,github.com/me/true,ghe.example.com/gm/true" ]]'
+echo "$envauth" >"$stub/auth.json"
+GH_TOKEN=env-ci status --json -u ci
+expect "env login: -u names one: its stored token, else gh auth status's environment token for it on that host" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true" &&
+		$(grep -c "graphql --hostname github.com .*token=env-ci" "$stub/calls.log") == 5 ]]'
+config '{"accounts": [{"user": "gm", "host": "ghe.example.com"}]}'
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: the config's list too; GH_TOKEN's login is not the GHE account" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true" &&
+		$(grep -c "graphql --hostname ghe.example.com .*token=env-gm" "$stub/calls.log") == 4 &&
+		$(grep -c "graphql.*--paginate.*token=env-ci" "$stub/calls.log") == 0 ]]'
+rm "$stub/config/gh-pr-review/config.json"
+GH_TOKEN=env-ci status --json -u gm
+expect "env login (control): gh auth status names no environment token for the login on that host: no gh login" \
+	'[[ $rc == 1 && $(jq -r ".accounts[0].error" <<<"$out") == "no gh login for '"'"'gm'"'"' on github.com"* &&
+		$(grep -c "graphql.*--paginate" "$stub/calls.log") == 0 ]]'
 rm -rf "$stub/state" "$stub/wt"
 
 finished=true

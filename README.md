@@ -446,11 +446,15 @@ gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [
 and those you reviewed, each once. It only reads: no lock, clone or write. A review requested from a team you are in,
 and not from you, does not list the PR yet.
 
-It reads every account, one after the other, each with its own token (`gh auth token --user`): the config's `accounts`
-list in its order (`host` defaults to github.com), else every login that `gh auth status --json hosts` lists, on every
-host (when gh lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that
-one account, on github.com or the host `GH_HOST` names. An account that fails is listed in `--json`'s `accounts` with
-its error; the others are still read, and the exit status is 1.
+It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
+else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
+lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on
+github.com or the host `GH_HOST` names. Each account is read with its own token, and only on its host: the token `gh`
+stores for the login (`gh auth token --user`), or, for a login whose token `gh auth status` says comes from the
+environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that
+variable's token. A login of `-u` or the config's list without a stored token is looked up in `gh auth status` for such
+a token on its host. An account that fails is listed in `--json`'s `accounts` with its error; the others are still read,
+and the exit status is 1.
 
 `--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
 is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
@@ -502,16 +506,16 @@ the ones it can't see (a private repo of another account) again with the next. O
 `gc` can't read its state either. When the state folder can't be searched or a query fails, `gc_candidates` is `null`,
 with a warning on stderr; the accounts stay `ok`.
 
-`--json` prints the whole model, for scripts and the dashboard: its fields are described in [the
-dashboard's design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one
-`gh auth status` (none with the config's `accounts` or `-u`; it checks each login with GitHub); then, per account, one
-search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older comments when a PR
-has over 100 and the answer depends on the older ones (whether someone commented on your PR since your last push, or
-lifted a loop-check stop since the last round); then one query per host for `gc_candidates`, when it has review
-worktrees of PRs not listed open. A PR two accounts see is read by both. If a call fails, or GitHub answers part of it
-with an error (a PR the account can't read, or one gone since the search), it prints what it could read, marks the
-account `ok: false` with the error, and exits 1, as it does when a role matches more PRs than a search can read
-(1,000). A PR merged or closed since the search is left out.
+`--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
+design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
+(with the config's `accounts` or `-u`, only for a login without a stored token; it checks each login with GitHub); then,
+per account, one search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older
+comments when a PR has over 100 and the answer depends on the older ones (whether someone commented on your PR since
+your last push, or lifted a loop-check stop since the last round); then one query per host for `gc_candidates`, when it
+has review worktrees of PRs not listed open. A PR two accounts see is read by both. If a call fails, or GitHub answers
+part of it with an error (a PR the account can't read, or one gone since the search), it prints what it could read,
+marks the account `ok: false` with the error, and exits 1, as it does when a role matches more PRs than a search can
+read (1,000). A PR merged or closed since the search is left out.
 
 ## Round 2 and later
 
