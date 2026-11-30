@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -530,5 +530,39 @@ gc --purge
 check "missing, resolved: exit 0" "$rc" 0
 check "missing, resolved: the registrations removed" "$(line 'h/o/r#25')|$(line 'h/o/r#29')" \
 	"h/o/r#25: removed (closed): the worktree $wt25 (its folder was already gone), the state folder $states/h/o/r/25|h/o/r#29: removed (closed): the worktree $wt29 (its folder was already gone), the state folder $states/h/o/r/29"
+unset GH_PR_REVIEW_STATE
+
+# A removal that fails is a failure (exit 1), named: a run folder rm can't delete (pr.json, deleted last, stays for a
+# retry), a folder emptied that rmdir can't remove (in the state folder, in .reviews). A folder that holds files is not.
+scenario s-rmdir
+fresh_pr o/r 31 CLOSED
+d31="$states/h/o/r/31"
+mkdir -p "$d31/round-1/sub"
+echo review >"$d31/round-1/sub/review.md"
+echo loop >"$d31/loop-check.md"
+chmod 500 "$d31/round-1/sub"
+make_pr "$clone" o/r 30 feat/thirty
+wt30=$WORKTREE_DIR
+pr_state o/r 30 CLOSED
+fresh_pr o/q 32 CLOSED
+chmod 500 "$clone.reviews/h/o/r" "$states/h/o/q"
+gc --purge
+chmod 700 "$d31/round-1/sub" "$clone.reviews/h/o/r" "$states/h/o/q"
+check "rmdir: exit 1" "$rc" 1
+check "rmdir: a run folder rm can't delete: failed, named" "$(line 'h/o/r#31')" \
+	"h/o/r#31: failed (closed): could not remove $d31/round-1, so the rest of the state folder was left"
+check "rmdir: pr.json stays for a retry" "$(there "$d31/pr.json")" there
+check "rmdir: the PR's folder, emptied, rmdir can't remove: failed, named" "$(line 'h/o/q#32')" \
+	"h/o/q#32: failed (closed): could not remove the folder $states/h/o/q/32: Permission denied; removed the state folder's runs and pr.json"
+check "rmdir: an emptied folder in .reviews rmdir can't remove: failed, named" "$(line 'h/o/r#30')" \
+	"h/o/r#30: failed (closed): could not remove the folder $clone.reviews/h/o/r/feat-thirty: Permission denied; removed the worktree $wt30, 4 refs"
+scenario s-rmdir-root
+fresh_pr o/r 33 CLOSED
+chmod 500 "$states"
+gc --purge
+chmod 700 "$states"
+check "rmdir: an emptied folder in the state folder rmdir can't remove: exit 1" "$rc" 1
+check "rmdir: an emptied folder in the state folder rmdir can't remove: failed, named" "$(line 'h/o/r#33')" \
+	"h/o/r#33: failed (closed): could not remove the folder $states/h: Permission denied; removed the state folder $states/h/o/r/33"
 unset GH_PR_REVIEW_STATE
 exit "$fail"

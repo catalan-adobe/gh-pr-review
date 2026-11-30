@@ -180,24 +180,37 @@ gc_refs() { # <clone> <pr-key>
 	if [[ $n == 1 ]]; then gc_done "1 ref"; else gc_done "$n refs"; fi
 }
 
+# Removes the folder <dir> when it is empty (rmdir), and succeeds; also when it is not there, or not a folder. Fails
+# (1) when it holds anything: it stays, as expected. Fails (2) when rmdir could not remove it otherwise (its parent is
+# read-only…), adding why to GC_LEFT: a failure.
+gc_rmdir() { # <dir>
+	local err
+	[[ -d "$1" ]] || return 0
+	err=$(rmdir "$1" 2>&1) && return 0
+	[[ -e "$1" ]] || return 0
+	[[ -z "$(ls -A "$1" 2>/dev/null)" ]] || return 1
+	GC_LEFT="${GC_LEFT:+$GC_LEFT; }could not remove the folder $1: ${err##*: }"
+	return 2
+}
+
 # Removes the folders that are left empty in <reviews>: the ones above the worktree <path> (when given) up to
 # <reviews>, the folders above the PR's clone lock in .locks, .locks, and <reviews> itself, each only when it is empty
-# (rmdir). Nothing in them is ever deleted.
+# (gc_rmdir: one that rmdir can't remove otherwise is a failure). Nothing in them is ever deleted.
 gc_tidy() { # <reviews> <pr-key> [<path>]
 	local d
 	if [[ -n "${3:-}" ]]; then
 		d=${3%/*}
 		while [[ "$d" == "$1/"* ]]; do
-			[[ ! -d "$d" ]] || rmdir "$d" 2>/dev/null || break
+			gc_rmdir "$d" || return 0
 			d=${d%/*}
 		done
 	fi
 	d="$1/.locks/${2%/*}"
 	while [[ "$d" == "$1/.locks"* ]]; do
-		[[ ! -d "$d" ]] || rmdir "$d" 2>/dev/null || break
+		gc_rmdir "$d" || return 0
 		d=${d%/*}
 	done
-	rmdir "$1" 2>/dev/null || true
+	gc_rmdir "$1" || true
 }
 
 # Cleans up the PR in the clone that pr.json names, <clone>: under the clone's lock for the PR (clone_lock, which
@@ -294,14 +307,23 @@ gc_runs_left() { # <dir>
 	return 1
 }
 
+# Deletes <path>, a run's file or folder in the PR's state folder (rm -rf); fails, saying so in GC_LEFT, when rm can't.
+gc_rm() { # <path>
+	rm -rf -- "$1" && return 0
+	GC_LEFT="could not remove $1, so the rest of the state folder was left"
+	return 1
+}
+
 # --purge: removes the PR's state folder <dir>. gc_pr found it as <state_root>/<host>/<owner>/<repo>/<N>, its names
 # those of a PR (pr_key), N a number; none of its folders below the state folder may be a symlink, and it must not
 # overlap the clone or its .reviews. While the PR's lock is held, it deletes what runs put there (gc_artifact): pr.json,
-# loop-check.md (and their temporary files), and the run-, round- and preview- folders. Then it releases the lock, and
-# removes the folder with rmdir, so it stays when it holds anything else (a file of yours, a lock a run took since),
-# and so does that; then the <repo>, <owner> and <host> folders, when empty. Never the state folder itself.
+# loop-check.md (and their temporary files), and the run-, round- and preview- folders; pr.json last, so a failure
+# before keeps what a retry needs. Then it releases the lock, and removes the folder with rmdir, so it stays when it
+# holds anything else (a file of yours, a lock a run took since), and so does that; then the <repo>, <owner> and <host>
+# folders, when empty. Never the state folder itself. A folder that rmdir can't remove otherwise is a failure
+# (gc_rmdir).
 gc_purge() { # <dir> <clone>
-	local d e left="" why
+	local d e left="" why rc
 	if why=$(gc_path_bad "$1"); then
 		GC_LEFT="the state folder was left as it is: $why"
 		return 0
@@ -314,30 +336,33 @@ gc_purge() { # <dir> <clone>
 		gc_done "the state folder $1"
 		return 0
 	fi
+	# pr.json last: a failure before keeps what a retry needs.
 	for e in "$1"/*; do
+		[[ "$e" != "$1/pr.json" ]] || continue
 		gc_artifact "$e" || continue
-		rm -rf -- "$e" || {
-			GC_LEFT="could not remove $e, so the rest of the state folder was left"
-			return 0
-		}
+		gc_rm "$e" || return 0
 	done
+	! gc_artifact "$1/pr.json" || gc_rm "$1/pr.json" || return 0
 	GC_PR_LOCK=""
 	lock_release "$1/lock" || {
 		GC_LEFT="the state folder's runs and pr.json were removed, but not its lock: $1/lock"
 		return 0
 	}
-	if ! rmdir "$1" 2>/dev/null; then
+	rc=0
+	gc_rmdir "$1" || rc=$?
+	if [[ $rc != 0 ]]; then
+		gc_done "the state folder's runs and pr.json"
+		[[ $rc == 1 ]] || return 0
 		for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
 			[[ ! -e "$e" && ! -L "$e" ]] || left="${left:+$left, }${e##*/}"
 		done
-		gc_done "the state folder's runs and pr.json"
 		GC_DONE="$GC_DONE; kept the state folder $1: it holds other files ($left)"
 		return 0
 	fi
 	gc_done "the state folder $1"
 	d=${1%/*}
 	while [[ "$d" == "$GC_ROOT/"* ]]; do
-		rmdir "$d" 2>/dev/null || break
+		gc_rmdir "$d" || break
 		d=${d%/*}
 	done
 }

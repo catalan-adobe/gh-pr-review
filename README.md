@@ -284,7 +284,7 @@ PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's
 
 With `--purge`, it then removes the PR's state folder: what runs put there, matched by name and type (the files
 `pr.json` and `loop-check.md` and their temporary files `pr.json.<pid>` and `loop-check.md.XXXXXX`, the folders
-`run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), then the lock, then the folder only when it is empty,
+`run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), `pr.json` last, then the lock, then the folder only when it is empty,
 so a file of yours, or a look-alike such as `round-notes.md`, keeps it (`gc` says so). It also
 handles PR folders without a `pr.json` (left by `--fresh` runs) the same way, when they hold a run folder or the
 state folder has its `.gh-pr-review-state` (a folder of yours that only has the shape, with `GH_PR_REVIEW_STATE=.`, is
@@ -298,7 +298,8 @@ before are not found.
 
 It prints one line per PR (kept, removed, skipped or failed, and why) and a total. A PR a review is running on (either
 lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. `gc` exits with
-code 1 when a PR failed (something was left: a check refused it, git or a file removal failed) or its state could not
+code 1 when a PR failed (something was left: a check refused it, git or a file removal failed, or `rmdir` could not
+remove a folder it emptied, other than for holding files) or its state could not
 be read (a `gh` error, no network, an unknown repo), and 0 otherwise.
 
 ## Round history
