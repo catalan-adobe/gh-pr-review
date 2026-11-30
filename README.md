@@ -288,18 +288,24 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
   is empty.
 
 With `--purge`, it then removes the PR's state folder, when something in it shows it is the tool's: its
-`.gh-pr-review-pr`, a `pr.json` or a run folder (a folder of yours of that shape, with `GH_PR_REVIEW_STATE=.`, is
-not one, even in a marked state folder; nor is one that only holds a `loop-check.md`, which a run made before the
-markers can leave: remove it yourself). It removes what runs put there, matched by exact name and type (the files `pr.json`,
-`loop-check.md` and `.gh-pr-review-pr` and the temporary files `.pr.json.tmp.<pid>` and `.loop-check.md.tmp.XXXXXX`,
-the folders `run-<time>`, `preview-<time>` and `round-<K>`, `<time>` as a run writes it, `20260131T235959` then `-2`,
-`-3`…; never a symlink), `pr.json` and `.gh-pr-review-pr` last, then the lock, then the folder only when it is empty,
-so a file of yours, or a look-alike such as `round-notes.md` or `run-20260131T235959-1`, keeps it (`gc` names what it
-holds). So do the temporary files of earlier versions, `pr.json.<pid>` and `loop-check.md.XXXXXX`, which a file of
-yours such as `loop-check.md.backup` may look like: remove them yourself. It also handles PR folders without a `pr.json` (left by `--fresh` runs) the same way; one with a
-symlink on its path is left, before its lock is taken. A state folder that can't be read, changed and searched, or
-that would be left empty in a folder that can't be changed, is left as it is. A PR that was not fully cleaned up keeps
-its state folder, so a later `gc` can finish.
+`.gh-pr-review-pr`, a `pr.json` or a run folder (a folder of yours of that shape, with `GH_PR_REVIEW_STATE=.`, is not
+one, even in a marked state folder; nor is one that only holds a `loop-check.md`, which a run made before the markers
+can leave: remove it yourself). It removes what runs put there, matched by exact name and type (the files `pr.json`,
+`loop-check.md` and `.gh-pr-review-pr` and the temporary files `.pr.json.tmp.<pid>` and `.loop-check.md.tmp.XXXXXX`, the
+folders `run-<time>`, `preview-<time>` and `round-<K>`, `<time>` as a run writes it, `20260131T235959` then `-2`, `-3`…;
+never a symlink), `pr.json` and `.gh-pr-review-pr` last, then the lock, then the folder only when it is empty, so a file
+of yours, or a look-alike such as `round-notes.md` or `run-20260131T235959-1`, keeps it (`gc` names what it holds). So
+do the temporary files of earlier versions, `pr.json.<pid>` and `loop-check.md.XXXXXX`, which a file of yours such as
+`loop-check.md.backup` may look like: remove them yourself. Run folders are deleted with all they hold, so before it
+deletes anything in a PR's folder, it checks every run folder it would delete: none may hold a `.git`, a
+`.gh-pr-review-state` or `.gh-pr-review-pr`, a `pr.json`, a `loop-check.md` or a `lock` (another checkout, or another
+state folder, such as one made with `GH_PR_REVIEW_STATE=./state` in a `--fresh` checkout), except a `--fresh` run's
+checkout, `repo/` with its `.git` folder, which must be clean as a review worktree must be, hold no other `.git`, and
+have no worktree elsewhere. Otherwise nothing in the PR's folder is deleted, `pr.json` included, and the line names what
+is there. It also handles PR folders without a `pr.json` (left by `--fresh` runs) the same way; one with a symlink on
+its path is left, before its lock is taken. A state folder that can't be read, changed and searched, or that would be
+left empty in a folder that can't be changed, is left as it is. A PR that was not fully cleaned up keeps its state
+folder, so a later `gc` can finish.
 
 `--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
 that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of a

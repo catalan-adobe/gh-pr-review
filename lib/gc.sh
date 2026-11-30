@@ -115,16 +115,24 @@ gc_shape() { # <path> <reviews> <pr-key>
 	[[ -n "$rest" && "$rest" != */* && "$rest" != . && "$rest" != .. ]]
 }
 
-# Prints why the review worktree <path> of <clone> is not clean: the first entries of its status <status> (three, then
-# how many more), and the command that removes it anyway.
-gc_unclean() { # <clone> <path> <status>
+# Prints the first entries of git's status <status> (three, then how many more), on one line.
+gc_entries() { # <status>
 	local line list="" n=0
 	while IFS= read -r line; do
 		n=$((n + 1))
 		[[ $n -gt 3 ]] || list="${list:+$list, }$line"
-	done <<<"$3"
+	done <<<"$1"
 	[[ $n -le 3 ]] || list="$list and $((n - 3)) more"
-	printf 'it is not clean (%s); to remove it with them: git -C %q worktree remove --force %q\n' "$list" "$1" "$2"
+	printf '%s\n' "$list"
+}
+
+# Prints the status of the checkout <dir> as gc needs it to be empty: every change, every untracked and every ignored
+# file, every submodule change, whatever the config says; the index is never written (--no-optional-locks), hooks and
+# fsmonitor are off (rgit). <git> is the options that place the repository, if any. Fails when git can't tell.
+gc_status() { # <dir> [<git>...]
+	local dir=$1
+	shift
+	rgit --no-optional-locks -C "$dir" "$@" status --porcelain --untracked-files=all --ignored --ignore-submodules=none
 }
 
 # Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove`,
@@ -184,11 +192,11 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 			why="it holds the state folder $(state_root)"
 		elif paths_overlap "$real" "${PR_STATE_DIR:?}"; then
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
-		elif ! status=$(rgit --no-optional-locks -C "$real" status --porcelain --untracked-files=all --ignored \
-			--ignore-submodules=none 2>&1); then
+		elif ! status=$(gc_status "$real" 2>&1); then
 			why="git could not read its status: $(gc_why "$status")"
 		elif [[ -n "$status" ]]; then
-			why=$(gc_unclean "$1" "$real" "$status")
+			printf -v why 'it is not clean (%s); to remove it with them: git -C %q worktree remove --force %q' \
+				"$(gc_entries "$status")" "$1" "$real"
 		else
 			GC_WT=$real
 		fi
@@ -346,6 +354,41 @@ gc_artifact() { # <path>
 	[[ "$name" =~ $re ]]
 }
 
+# Prints why the run folder <run> (run-, preview- or round-, which --purge deletes with all it holds) may hold what is
+# not the run's, and succeeds; fails when it holds only what a run writes there. A run writes no .git, no marker
+# (.gh-pr-review-state, .gh-pr-review-pr), no pr.json, no loop-check.md and no lock there: one of them, found without
+# following symlinks, is another checkout or another state folder, whoever made it. The one exception is a --fresh
+# run's checkout, <run>/repo with its .git folder: it must be clean (gc_status: then all it holds is the PR's files, and
+# names in it are the repo's), hold no other .git (a submodule, a checkout of yours), and have no linked worktree
+# elsewhere. A folder that can't be searched, or a status git can't give, is a refusal too.
+gc_run_foreign() { # <run>
+	local repo="$1/repo" status hit=""
+	if [[ -d "$repo" && ! -L "$repo" && -d "$repo/.git" && ! -L "$repo/.git" ]]; then
+		if ! status=$(gc_status "$repo" --git-dir=.git --work-tree=. 2>&1); then
+			printf 'git could not read the status of its --fresh checkout %s: %s\n' "$repo" "$(gc_why "$status")"
+			return 0
+		elif [[ -n "$status" ]]; then
+			printf 'its --fresh checkout %s is not clean (%s)\n' "$repo" "$(gc_entries "$status")"
+			return 0
+		elif [[ -e "$repo/.git/worktrees" && -n "$(ls -A "$repo/.git/worktrees" 2>&1)" ]]; then
+			printf 'its --fresh checkout %s has worktrees elsewhere (%s)\n' "$repo" "$repo/.git/worktrees"
+			return 0
+		fi
+		hit=$(cd "$1" && find . -path ./repo/.git -prune -o -path './repo/*' -name .git -print -o ! -path './repo/*' \
+			\( -name .git -o -name .gh-pr-review-state -o -name .gh-pr-review-pr -o -name pr.json -o -name loop-check.md \
+			-o -name lock \) -print 2>"$GC_ERR")
+	else
+		hit=$(cd "$1" && find . \( -name .git -o -name .gh-pr-review-state -o -name .gh-pr-review-pr -o -name pr.json \
+			-o -name loop-check.md -o -name lock \) -print 2>"$GC_ERR")
+	fi || {
+		printf '%s could not be searched: %s\n' "$1" "$(gc_why "$(cat "$GC_ERR")")"
+		return 0
+	}
+	[[ -n "$hit" ]] || return 1
+	hit=${hit%%$'\n'*}
+	printf '%s is not what a run writes there\n' "$1/${hit#./}"
+}
+
 # Prints why the PR's state folder <dir>, in <state_root> (GC_ROOT), is not one --purge may remove, and succeeds, when a
 # folder on its path below <state_root>, <dir> included, is a symlink or not a folder.
 gc_path_bad() { # <dir>
@@ -408,6 +451,15 @@ gc_purge_plan() { # <dir> <clone>
 		GC_LEFT="the state folder was left as it is: $1 can't be read, changed and searched"
 		return 1
 	fi
+	# Every run folder first, before anything is deleted: one that may hold what is not the run's leaves all.
+	for e in "$1"/*; do
+		[[ -d "$e" && ! -L "$e" ]] || continue
+		gc_artifact "$e" || continue
+		if why=$(gc_run_foreign "$e"); then
+			GC_LEFT="the state folder was left as it is: $why"
+			return 1
+		fi
+	done
 	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
 		[[ -e "$e" || -L "$e" ]] || continue
 		! gc_artifact "$e" || continue

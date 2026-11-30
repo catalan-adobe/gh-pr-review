@@ -562,6 +562,70 @@ check "marked: the real PR: removed" "$(line 'h/o/r#61') $(there "$states/h/o")"
 	"h/o/r#61: removed (closed): the state folder $states/h/o/r/61 gone"
 unset GH_PR_REVIEW_STATE
 
+# --purge deletes run folders with all they hold: before it deletes anything in a PR's folder, it checks every run
+# folder it would delete. A --fresh run's checkout, <run>/repo, must be clean, as a review worktree; nothing in a run
+# folder may be another checkout (a .git) or another state folder (a marker, pr.json, loop-check.md, lock). Else nothing
+# in the PR's folder is deleted, pr.json included, and the line names what is there. The preview says the same.
+# 51: another PR's state folder in the archived checkout (GH_PR_REVIEW_STATE=./state from <run>/repo), its lock held.
+# 52: a worktree of another repo in the checkout, a change of mine in it. 54: a state folder made before the markers in
+# a run folder, beside the checkout. 53, control: a clean checkout and a run's files: all go.
+scenario s-fresh
+fresh_run() { # <N> <run>: a closed PR reviewed with --fresh, its checkout in <run>/repo
+	fresh_pr o/r "$1" CLOSED
+	mkdir -p "$states/h/o/r/$1/$2/context"
+	echo body >"$states/h/o/r/$1/$2/context/pr-body.md"
+	echo review >"$states/h/o/r/$1/$2/review.md"
+	git clone -q https://h/o/r.git "$states/h/o/r/$1/$2/repo"
+}
+fresh_run 51 preview-20260101T000000
+repo51="$states/h/o/r/51/preview-20260101T000000/repo"
+(
+	cd "$repo51"
+	GH_PR_REVIEW_STATE=./state
+	state_root_pin
+	PR_STATE_DIR=$(pr_state_dir h x y 5)
+	pr_state_mkdir
+	lock_take "$PR_STATE_DIR/lock" "review of this PR"
+	run=$(run_dir_new)
+	echo review >"$run/review.md"
+)
+mkdir "$states/h/o/r/51/round-1"
+fresh_run 52 round-1
+repo52="$states/h/o/r/52/round-1/repo"
+git -C "$other" worktree add -q --detach "$repo52/dep"
+echo "my work" >>"$repo52/dep/g"
+fresh_run 54 round-2
+mkdir -p "$states/h/o/r/54/round-2/old/h/x/y/8"
+echo '{}' >"$states/h/o/r/54/round-2/old/h/x/y/8/pr.json"
+fresh_run 53 round-1
+before=$(everything)
+gc --dry-run --purge
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "fresh: the preview changes nothing" "$(everything)" "$before"
+gc --purge
+check "fresh: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "fresh: exit 1" "$rc" 1
+check "fresh: another PR's state folder in the checkout: nothing removed, named" \
+	"$(line 'h/o/r#51')" \
+	"h/o/r#51: failed (closed): the state folder was left as it is: its --fresh checkout $repo51 is not clean (?? state/.gh-pr-review-state, ?? state/h/x/y/5/.gh-pr-review-pr, ?? state/h/x/y/5/lock/pid and 1 more)"
+check "fresh: that state folder's history and live lock stay" \
+	"$(there "$repo51/state/h/x/y/5/run-"*/review.md) $(cat "$repo51/state/h/x/y/5/lock/pid")" "there $$"
+check "fresh: the PR's folder stays whole, pr.json too" "$(names "$states/h/o/r/51")" \
+	"pr.json preview-20260101T000000 round-1 "
+check "fresh: a worktree of another repo in the checkout: nothing removed, named" "$(line 'h/o/r#52')" \
+	"h/o/r#52: failed (closed): the state folder was left as it is: its --fresh checkout $repo52 is not clean (?? dep/)"
+check "fresh: that worktree's change and its registration stay" \
+	"$(paste -sd ' ' - <"$repo52/dep/g") $(registered "$other" "$repo52/dep") $(there "$states/h/o/r/52/pr.json")" \
+	"theirs my work registered there"
+check "fresh: a state folder in a run folder: nothing removed, named" "$(line 'h/o/r#54')" \
+	"h/o/r#54: failed (closed): the state folder was left as it is: $states/h/o/r/54/round-2/old/h/x/y/8/pr.json is not what a run writes there"
+check "fresh: it stays" "$(there "$states/h/o/r/54/round-2/old/h/x/y/8/pr.json") $(there "$states/h/o/r/54/pr.json")" \
+	"there there"
+check "fresh: control: a clean checkout: all removed" "$(line 'h/o/r#53') $(there "$states/h/o/r/53")" \
+	"h/o/r#53: removed (closed): the state folder $states/h/o/r/53 gone"
+unset GH_PR_REVIEW_STATE
+
 # A worktree whose folder is gone: its registration is removed only when its recorded path is still where the run puts
 # it, and the folders on the way pass the checks; else it is left, and pr.json too (no --purge).
 scenario s-missing
