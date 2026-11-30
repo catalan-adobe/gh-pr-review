@@ -37,13 +37,14 @@ check() { # name got want
 	fi
 }
 
-# gh: `auth token --user <login>` knows alice, bob and carol. `pr view <N> --repo h/<owner>/<repo> --json state …`
-# prints the state in $t/gh/<owner>_<repo>_<N>, and fails when there is none. Each call is logged with its GH_TOKEN.
+# gh: `auth token --hostname github.com --user <login>` knows alice, bob and carol, github.com logins. `pr view <N>
+# --repo h/<owner>/<repo> --json state …` prints the state in $t/gh/<owner>_<repo>_<N>, and fails when there is none.
+# Each call is logged with its GH_TOKEN.
 cat >"$t/bin/gh" <<S
 #!/usr/bin/env bash
 echo "\${GH_TOKEN:--}|\$*" >>"$t/gh.log"
 case "\$*" in
-"auth token --user "*)
+"auth token --hostname github.com --user "*)
 	case "\${*: -1}" in
 	alice | bob | carol) echo "token-\${*: -1}" ;;
 	*) echo "no account \${*: -1}" >&2; exit 1 ;;

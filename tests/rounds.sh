@@ -44,11 +44,24 @@ done'
 gh_hosts() { # <log>
 	sed -nE 's/.*--hostname ([^ ]+).*/\1/p; s/.*--repo ([^/ ]+)\/.*/\1/p' "$1" | sort -u | paste -sd' ' -
 }
+# gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
+# github.com. alice is the only login, on github.com.
+gh_auth_token='h=${GH_HOST:-github.com} u=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
+	shift
+done
+[[ "$u@$h" == alice@github.com ]] || { echo "no oauth token found for $h account $u" >&2; exit 1; }
+echo token-alice'
+# Every call is logged, and the GH_TOKEN of those that have one in gh.tokens.
 cat >"$stub/gh" <<S
 #!/usr/bin/env bash
 printf '%s\n' "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.log"
+[[ -z "\${GH_TOKEN:-}" ]] || echo "\$GH_TOKEN" >>"$stub/gh.tokens"
 $gh_refuses
 case "\$*" in
+"auth token "*)
+	$gh_auth_token ;;
 *pulls/1/reviews*) jq 'map(.author_association //= "MEMBER")' "$stub/reviews.json" ;; # members unless set
 *" user --jq"*)
 	# user.fail: how many reads of this account's login fail from now on.
@@ -108,6 +121,16 @@ done
 out=$(rounds https://GHE.example.com:8443/o/r/pull/1) && rc=0 || rc=$?
 expect "rounds GHE.example.com:8443: gh is given ghe.example.com:8443, refuses it, and the run fails" \
 	'[[ $rc == 1 && $(gh_hosts "$stub/gh.log") == ghe.example.com:8443 && $out == *"could not read the account"* ]]'
+
+# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, and every other gh call
+# has its token.
+: >"$stub/gh.log"
+rm -f "$stub/gh.tokens"
+out=$(GH_HOST=GHE.example.com:443 rounds https://GHE.example.com:443/o/r/pull/1 -u alice) && rc=0 || rc=$?
+expect "rounds -u alice with GH_HOST=GHE.example.com:443: the github.com login's token, every gh call" \
+	'[[ $rc == 0 && $(row 3) == "3 "* &&
+		$(grep -c "^auth token --hostname github.com --user alice $" "$stub/gh.log") == 1 &&
+		$(sort -u "$stub/gh.tokens") == token-alice && $(wc -l <"$stub/gh.tokens") -eq $(($(wc -l <"$stub/gh.log") - 1)) ]]'
 
 out=$(rounds https://h/o/r/pull/1 --json) && rc=0 || rc=$?
 expect "rounds --json: records and decision" '[[ $rc == 0 && $(jq -r "(.records | length), .decision.decision, .decision.next_round" <<<"$out" | paste -sd, -) == "3,run,4" ]]'

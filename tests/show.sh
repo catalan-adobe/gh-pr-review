@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 stub=$(mktemp -d)
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 nl=$'\n'
 
@@ -80,6 +80,16 @@ gh_hosts() { # <log>
 	sed -nE 's/.*--hostname ([^ ]+).*/\1/p; s/.*--repo ([^/ ]+)\/.*/\1/p' "$1" | sort -u | paste -sd' ' -
 }
 
+# gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
+# github.com. alice is the only login, on github.com.
+gh_auth_token='h=${GH_HOST:-github.com} u=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
+	shift
+done
+[[ "$u@$h" == alice@github.com ]] || { echo "no oauth token found for $h account $u" >&2; exit 1; }
+echo token-alice'
+
 # Every call is logged with its GH_TOKEN. The file fail holds a text: the calls whose arguments hold it fail.
 cat >"$stub/gh" <<S
 #!/usr/bin/env bash
@@ -96,8 +106,8 @@ case "\$*" in
 		while [[ -f "$stub/hold" ]]; do sleep 0.1; done
 	fi
 	cat "$stub/graphql.json" ;;
-"auth token --user alice") echo token-alice ;;
-"auth token --user "*) exit 1 ;;
+"auth token "*)
+	$gh_auth_token ;;
 "repo view --json owner,name,url")
 	echo "\${GH_HOST-unset}" >"$stub/repo-view.host"
 	echo '{"owner":{"login":"o"},"name":"r","url":"https://h/o/r"}' ;;
@@ -274,6 +284,31 @@ run show -u alice https://h/o/r/pull/1 --json
 expect "show -u: every gh call uses the account's token" '[[ $rc == 0 && $(grep -vc "^token-alice|" "$stub/gh.log") == 1 ]]'
 run show https://h/o/r/pull/1 --json -u nobody
 expect "show -u: an unknown login fails" '[[ $rc == 1 && -z $out && $err == *"no gh login for '"'"'nobody'"'"'"* ]]'
+# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, with a port or not, for a
+# PR URL or a bare number.
+for target in https://h/o/r/pull/1 7; do
+	GH_HOST=GHE.example.com:443 run show -u alice "$target" --json
+	expect "show -u alice $target with GH_HOST=GHE.example.com:443: the github.com login's token, every gh call" \
+		'[[ $rc == 0 && $(jq ".rounds | length" <<<"$out") == 3 && $(grep -vc "^token-alice|" "$stub/gh.log") == 1 &&
+			$(grep -c "|auth token --hostname github.com --user alice $" "$stub/gh.log") == 1 ]]'
+done
+# The same lookup with the real gh, offline: its only login is the fixture's, a made-up token for alice on github.com,
+# in a config folder of the test's; no token of the caller's.
+if real_gh=$(command -v gh); then
+	mkdir -p "$stub/gh-config"
+	printf '%s\n' 'github.com:' '    users:' '        alice:' '            oauth_token: fixture-github-token' \
+		'    git_protocol: https' '    oauth_token: fixture-github-token' '    user: alice' >"$stub/gh-config/hosts.yml"
+	out=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN HOME="$stub" \
+		GH_CONFIG_DIR="$stub/gh-config" GH_HOST=GHE.example.com:443 PATH="$(dirname "$real_gh"):$PATH" \
+		bash -c 'source "$1/lib/common.sh" && use_gh_user alice && printf "%s\n" "$GH_TOKEN"' _ "$root" 2>&1) &&
+		rc=0 || rc=$?
+	err=""
+	expect "real gh, offline: use_gh_user alice with GH_HOST=GHE.example.com:443 gets the github.com login's token" \
+		'[[ $rc == 0 && $out == fixture-github-token ]]'
+else
+	echo "skip real gh, offline: use_gh_user alice with GH_HOST=GHE.example.com:443 gets the github.com login's" \
+		"token: gh is not installed"
+fi
 
 run show https://h/o/r/pull/1
 expect "show without --json: a usage error that points to rounds" \

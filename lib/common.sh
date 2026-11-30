@@ -47,10 +47,12 @@ resolve_target() { # <URL | number>
 	GH_API_HOST=$(gh_api_host "$GH_HOST_NAME")
 }
 
-# Uses another logged-in gh account for this run only: an env token, never `gh auth switch`.
+# Uses another logged-in gh account for this run only: an env token, never `gh auth switch`. A github.com account
+# (README): gh looks the login up on github.com, not on the host GH_HOST may name (an Enterprise host, which uses its
+# own stored login, or one gh refuses, GHE.example.com:443).
 use_gh_user() { # <login> (empty: keep the active account)
 	[[ -z "$1" ]] && return 0
-	GH_TOKEN=$(gh auth token --user "$1") || {
+	GH_TOKEN=$(gh auth token --hostname github.com --user "$1") || {
 		echo "Error: no gh login for '$1' — see: gh auth status" >&2
 		exit 1
 	}

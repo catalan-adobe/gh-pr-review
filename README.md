@@ -88,7 +88,9 @@ suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
 after `gh auth login --hostname git.example.com`. `--user` only selects the
-github.com account; Enterprise hosts use their own stored `gh` login.
+github.com account, looked up on github.com whatever host `GH_HOST` names (`status`
+excepted: its `-u` is a login on the host it reads); Enterprise hosts use their own
+stored `gh` login.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.
