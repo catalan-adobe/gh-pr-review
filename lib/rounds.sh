@@ -11,10 +11,11 @@
 # Only trusted reviews are rounds (trusted_review in lib/records.jq): by an owner, member or collaborator of the repo,
 # or by <me>, the account running the tool (empty when unknown). The other generated reviews are left out, and listed
 # in <ignored-out> when given: a JSON array of {login, association} (ignored_line prints it for a person).
-# <reviews-out>, when given, gets the trusted reviews, one JSON object per line and per round, in round order.
+# With <with-reviews> true, it prints {records, reviews} instead: the same array, and the trusted reviews it read them
+# from, one per round in round order. They stay in memory: no review body is written to a file.
 # Callers run it in conditions, where errexit is off: every step checks its own status, and the result is checked
 # (an array of records, each with a round number) before it is printed. Any failure prints nothing and returns 1.
-fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-out>]
+fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>]
 	local reviews
 	reviews=$(fetch_reviews "$1" "$2" "$3" "$4") || return 1
 	round_records "$@" <<<"$reviews"
@@ -30,7 +31,7 @@ fetch_reviews() { # <host> <owner> <repo> <N>
 
 # fetch_round_records without the fetch: the PR's reviews come on stdin, as fetch_reviews prints them (status reads
 # them from its GraphQL query in that shape), so both give the same records for the same reviews.
-round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-out>] <reviews-json on stdin>
+round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>] <reviews-json on stdin>
 	local me="${5:-}" generated reviews pr records='[]' previous=null round=0 review record body facts marker complete
 	generated=$(jq -c -L "${LIB_DIR:?}" '
 		include "records";
@@ -46,9 +47,6 @@ round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-o
 		jq -c -L "${LIB_DIR:?}" --arg me "$me" 'include "records";
 			map(select(trusted_review($me) | not) | {login: .user.login, association: .author_association})' \
 			<<<"$generated" >"$6" || return 1
-	fi
-	if [[ -n "${7:-}" ]]; then
-		printf '%s\n' "$reviews" >"$7" || return 1
 	fi
 	pr=$(jq -cn --arg host "$1" --arg owner "$2" --arg repo "$3" --argjson number "$4" \
 		'{host: $host, owner: $owner, repo: $repo, number: $number}') || return 1
@@ -107,7 +105,11 @@ round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-o
 		echo "Error: could not read the rounds of $2/$3#$4 from their reviews." >&2
 		return 1
 	fi
-	printf '%s\n' "$records"
+	if [[ "${7:-}" == true ]]; then
+		printf '%s\n%s\n' "$records" "$reviews" | jq -cs '{records: .[0], reviews: .[1:]}' || return 1
+	else
+		printf '%s\n' "$records"
+	fi
 }
 
 # One line for a person about the generated reviews fetch_round_records left out (what it wrote to <ignored-out>), or
@@ -165,20 +167,24 @@ operator_login() { # <host>
 }
 
 # Prints what `rounds --json` prints, {records, decision, ignored}, on one line, for the PR resolve_target set. Your own
-# rounds count even where you are only a contributor (fetch_round_records), which writes its trusted reviews to
-# <reviews-out> when given. Callers run it in conditions, where errexit is off: every step checks its own status, and
-# any failure prints nothing and returns 1.
-rounds_model() { # [<reviews-out>]
-	local me ignored_file ignored records shape lifted=false decision
+# rounds count even where you are only a contributor (fetch_round_records). With <with-reviews> true, it adds reviews:
+# the trusted review of each round, as fetch_round_records read it, kept in memory. Callers run it in conditions,
+# where errexit is off: every step checks its own status, and any failure prints nothing and returns 1.
+rounds_model() { # [<with-reviews>]
+	local me ignored_file ignored fetched records shape lifted=false decision model
 	me=$(operator_login "$GH_HOST_NAME") || return 1
 	ignored_file=$(mktemp) || return 1
-	if ! records=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
+	if ! fetched=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
 		rm -f "$ignored_file"
 		return 1
 	fi
 	ignored=$(cat "$ignored_file")
 	rm -f "$ignored_file"
 	[[ -n "$ignored" ]] || ignored='[]'
+	records="$fetched"
+	if [[ "${1:-}" == true ]]; then
+		records=$(jq -c .records <<<"$fetched") || return 1
+	fi
 	shape=$(fetch_pr_shape "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || {
 		echo "Error: could not read the size and head of $OWNER/$REPO#$PR_NUM (check gh auth and network)." >&2
 		return 1
@@ -188,8 +194,13 @@ rounds_model() { # [<reviews-out>]
 			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
 	fi
 	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted") || return 1
-	jq -c --argjson decision "$decision" --argjson ignored "$ignored" \
-		'{records: ., decision: $decision, ignored: $ignored}' <<<"$records"
+	model=$(jq -c --argjson decision "$decision" --argjson ignored "$ignored" \
+		'{records: ., decision: $decision, ignored: $ignored}' <<<"$records") || return 1
+	if [[ "${1:-}" == true ]]; then
+		printf '%s\n%s\n' "$model" "$fetched" | jq -cs '.[0] + {reviews: .[1].reviews}'
+	else
+		printf '%s\n' "$model"
+	fi
 }
 
 cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
