@@ -307,30 +307,53 @@ status_gc_accounts() { # <parts> <host>
 # <parts>) is not asked about. The others are asked in one GraphQL query per host, with the credential of the host's
 # first account of this run that read it (status_gc_accounts), never another; the ones it can't see (NOT_FOUND: a
 # private repo of another account) are asked again with the next account. One that no account can see is not counted:
-# gc can't read its state either. A host without such an account, or with a port, a state folder that can't be
-# searched, or a query that fails, is a warning, and null; the accounts stay ok. Read-only: no lock.
+# gc can't read its state either. No state folder: 0. A host without such an account, or with a port, a state folder
+# that is there but can't be searched, a pr.json that can't be read or is not one JSON object (named), or a query that
+# fails, is a warning, and null; the accounts stay ok. Read-only: no lock.
 status_gc() { # <parts: one account part per line>
-	local parts=$1 root found f rel h o r n wt open cands hosts host user src cred pending query rc result token tmp
-	local count=0
+	local parts=$1 root real found f rel h o r n wt open cands hosts host user src cred pending query rc result
+	local token tmp count=0
 	root=$(state_root)
 	if path_absent "$root"; then
 		echo 0
 		return 0
 	fi
-	if ! found=$(find "$root" -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
+	tmp=$(mktemp -d) || {
+		echo null
+		return 0
+	}
+	# The folder itself, whatever the spelling (a link to it, a trailing slash): the PR folders are named from it. Links
+	# below it are followed, as gc follows them (gc_walk).
+	if ! real=$(cd -P -- "$root" 2>/dev/null && pwd -P) ||
+		! found=$(cd -- "$real" && find -L . -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
 		status_gc_warn "$root could not be searched"
+		rm -rf "$tmp"
 		echo null
 		return 0
 	fi
 	open=$(jq -s -c 'map(.open[]?)' <<<"$parts")
-	cands=$(while IFS= read -r f; do
-		rel=${f#"$root/"}
+	: >"$tmp/cands"
+	# A pr.json read, as gc reads it (one JSON object), names a worktree or none; one that can't be read or isn't one
+	# object leaves its PR unknown: it is named, and the count can't be told.
+	while IFS= read -r f; do
+		rel=${f#./}
 		rel=${rel%/pr.json}
 		IFS=/ read -r h o r n <<<"$rel"
-		[[ "$(pr_key "$h" "$o" "$r" "$n" 2>/dev/null)" == "$rel" ]] || continue
-		wt=$(jq -r '.worktree | strings' "$f" 2>/dev/null) && [[ -n "$wt" && -d "$wt" ]] || continue
-		printf '%s\n' "$rel"
-	done <<<"$found" | jq -R -s -c --argjson open "$open" 'split("\n") - [""] - $open | sort')
+		[[ "$(pr_key "$h" "$o" "$r" "$n" 2>/dev/null)" == "$rel" && -f "$real/$rel/pr.json" ]] || continue
+		if ! wt=$(jq -r -s 'if length == 1 and (.[0] | type) == "object" then .[0].worktree | strings
+			else error("not one JSON object") end' "$real/$rel/pr.json" 2>/dev/null); then
+			status_gc_warn "${root%/}/$rel/pr.json could not be read, or is not one JSON object"
+			count=null
+		elif [[ -n "$wt" && -d "$wt" ]]; then
+			printf '%s\n' "$rel" >>"$tmp/cands"
+		fi
+	done <<<"$found"
+	if [[ "$count" == null ]]; then
+		rm -rf "$tmp"
+		echo null
+		return 0
+	fi
+	cands=$(jq -R -s -c --argjson open "$open" 'split("\n") - [""] - $open | sort' "$tmp/cands")
 	hosts=$(jq -r 'map(split("/")[0]) | unique[]' <<<"$cands")
 	# A host is asked only with the accounts of this run that read it, each with its own credential: one without such
 	# an account, or one gh can't address (a port other than https's: gh refuses it, and the host without it may be
@@ -345,13 +368,10 @@ status_gc() { # <parts: one account part per line>
 		fi
 	done
 	if [[ "$count" == null ]]; then
+		rm -rf "$tmp"
 		echo null
 		return 0
 	fi
-	tmp=$(mktemp -d) || {
-		echo null
-		return 0
-	}
 	for host in $hosts; do
 		pending=$(jq -c --arg h "$host" 'map(select(split("/")[0] == $h))' <<<"$cands")
 		while IFS=$'\t' read -r user src; do

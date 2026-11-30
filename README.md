@@ -506,8 +506,10 @@ read it, with that account's own token, and the ones it can't see (a private rep
 next. No other credential is used: a host that no account of this run read (a former Enterprise host, or one `-u` left
 out) is not asked at all, nor is one with a port other than https's (`gh` can't address it); its PRs can't be counted,
 and `gc_candidates` is `null`, with a warning that names the host. One no account can see is not counted: `gc` can't
-read its state either. When the state folder can't be searched or a query fails, `gc_candidates` is `null`, with a
-warning on stderr; the accounts stay `ok`.
+read its state either. The state folder counts the same however it is spelled (a link to it, a trailing slash), and
+links in it are followed, as `gc` follows them; without one, the count is 0. When the state folder is there but can't be
+searched, a `pr.json` can't be read or is not one JSON object (the warning names it), or a query fails, `gc_candidates`
+is `null`, with a warning on stderr; the accounts stay `ok`.
 
 `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`

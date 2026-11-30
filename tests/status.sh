@@ -162,11 +162,11 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
 		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
-status() { # args → out, rc; stderr in $stub/err
+status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state)
 	: >"$stub/calls.log"
 	: >"$stub/pages.log"
 	: >"$stub/gc.log"
-	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
+	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \
 		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
 }
 config() { # JSON: the config file
@@ -737,6 +737,63 @@ expect "gc ports: a PR folder on a host with another port than https's: no call 
 	'[[ $rc == 0 && $(grep -c "#7" "$stub/gc.log") == 0 && $(grep -c -- "--hostname ghe.example.com:8443" "$stub/calls.log") == 0 ]]'
 expect "gc ports: gc_candidates null, a warning names the host and its port" \
 	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"ghe.example.com:8443"* ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: the state folder however it is spelled, and a pr.json that can't be read ──
+setup '[pr(1; {})]'
+pr_state github.com/o/r/10
+pr_state github.com/o/r/11
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "CLOSED"}' >"$stub/states.json"
+ln -s "$stub/state" "$stub/state-link"
+for spelling in "$stub/state" "$stub/state/" "$stub/state-link" "$stub/state-link/" "$stub/./state"; do
+	statedir=$spelling status --json
+	label="gc root: <stub>${spelling#"$stub"}: the same count"
+	[[ $spelling != "$stub/state" && $spelling != "$stub/./state" ]] || label="$label (control)"
+	expect "$label" \
+		'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 2 && ! -s "$stub/err" ]]'
+done
+mkdir -p "$stub/elsewhere/o/r"
+mv "$stub/state/github.com/o/r/11" "$stub/elsewhere/o/r/11"
+mv "$stub/state/github.com/o" "$stub/state/github.com/o.old"
+ln -s "$stub/elsewhere/o" "$stub/state/github.com/o"
+mv "$stub/state/github.com/o.old/r/10" "$stub/elsewhere/o/r/10"
+status --json
+expect "gc root: a PR folder under a link in the state folder counts, as gc walks it" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 2 && ! -s "$stub/err" ]]'
+rm "$stub/state/github.com/o"
+mv "$stub/elsewhere/o" "$stub/state/github.com/o"
+rm -rf "$stub/elsewhere" "$stub/state/github.com/o.old"
+statedir="$stub/nowhere" status --json
+expect "gc root (control): no state folder, 0 and no warning" '[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 0 && ! -s "$stub/err" ]]'
+ln -s "$stub/nowhere" "$stub/state-dangling"
+statedir="$stub/state-dangling" status --json
+expect "gc root: a link to no folder is there, and can't be entered: null, a warning" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"state-dangling"* ]]'
+chmod 000 "$stub/state"
+status --json
+expect "gc root (control): a state folder that can't be entered: null, a warning" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"$stub/state"* ]]'
+chmod 700 "$stub/state"
+rm "$stub/state-link" "$stub/state-dangling"
+echo '{"worktree": ' >"$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that is not JSON is named on stderr, and gc_candidates is null; the accounts still ok" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"$stub/state/github.com/o/r/11/pr.json"* &&
+		$(jq -c "[.accounts[].ok]" <<<"$out") == "[true]" && ! -s "$stub/gc.log" ]]'
+echo '[]' >"$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that is not one object: the same" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r/11/pr.json"* ]]'
+pr_state github.com/o/r/11
+chmod 000 "$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that can't be read: the same" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r/11/pr.json"* ]]'
+chmod 600 "$stub/state/github.com/o/r/11/pr.json"
+pr_state github.com/o/r/11 none
+status --json
+expect "gc pr.json (control): one read that names no worktree is not counted, and the count stands" \
+	'[[ $(jq .gc_candidates <<<"$out") == 1 && ! -s "$stub/err" ]]'
 rm -rf "$stub/state" "$stub/wt"
 
 finished=true
