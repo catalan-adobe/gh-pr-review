@@ -505,7 +505,8 @@ HEAD_OID=$(echo "$PR_JSON" | jq -r '.headRefOid // empty')
 ME=$(operator_login "$GH_API_HOST") || exit 1
 ROUNDS_ME="$ME"
 IGNORED_FILE=$(mktemp)
-RECORDS=$(fetch_round_records "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "$ROUNDS_ME" "$IGNORED_FILE") || {
+RECORDS=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$ROUNDS_ME" \
+	"$IGNORED_FILE") || {
 	rm -f "$IGNORED_FILE"
 	exit 1
 }
@@ -1479,7 +1480,8 @@ echo ""
 rounds_now() {
 	local try
 	for try in 1 2; do
-		fetch_round_records "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "${ROUNDS_ME:-}" 2>/dev/null && return 0
+		fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "${ROUNDS_ME:-}" 2>/dev/null &&
+			return 0
 		[[ "$try" == 2 ]] || sleep 1
 	done
 	return 1

@@ -110,12 +110,16 @@ expect "rounds: a Rethink round has no counts" '[[ $(row 3) == "3 01-04 10:00 dd
 expect "rounds: the next-round line" 'grep -q "^next round: run · early" <<<"$out"'
 
 # A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
-# (lowercase, no :443). Another port stays: gh refuses it, and the round history can't be read.
+# (lowercase, no :443), and a backfilled record names the host as given, as the record a run writes does. Another
+# port stays: gh refuses it, and the round history can't be read.
 for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
 	: >"$stub/gh.log"
 	out=$(rounds "https://$host/o/r/pull/1") && rc=0 || rc=$?
 	expect "rounds $host: runs, every gh call on ghe.example.com" \
 		'[[ $rc == 0 && $(row 3) == "3 "* && $(gh_hosts "$stub/gh.log") == ghe.example.com ]]'
+	out=$(rounds "https://$host/o/r/pull/1" --json) && rc=0 || rc=$?
+	expect "rounds --json $host: a backfilled record's pr.host is $host, as given" \
+		'[[ $rc == 0 && $(jq -r ".records[0] | .source, .pr.host" <<<"$out" | paste -sd, -) == "backfill,$host" ]]'
 done
 : >"$stub/gh.log"
 out=$(rounds https://GHE.example.com:8443/o/r/pull/1) && rc=0 || rc=$?
@@ -495,7 +499,7 @@ S
 chmod +x "$stub/brokenjq/jq"
 out=$(PATH="$stub/brokenjq:$stub:$PATH" LIB_DIR="$root/lib" bash -c '
 	for f in "$LIB_DIR"/*.sh; do source "$f"; done
-	if records=$(fetch_round_records h o r 1); then echo "status 0: $records"; else echo "status $?: $records"; fi' 2>/dev/null)
+	if records=$(fetch_round_records h h o r 1); then echo "status 0: $records"; else echo "status $?: $records"; fi' 2>/dev/null)
 rc=0
 expect "fetch_round_records: a failing step fails the read, with no output" '[[ $out == "status 1: " ]]'
 

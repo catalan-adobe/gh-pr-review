@@ -15,9 +15,12 @@
 # from, one per round in round order. They stay in memory: no review body is written to a file.
 # Callers run it in conditions, where errexit is off: every step checks its own status, and the result is checked
 # (an array of records, each with a round number) before it is printed. Any failure prints nothing and returns 1.
-fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>]
-	local reviews
-	reviews=$(fetch_reviews "$1" "$2" "$3" "$4") || return 1
+# <api-host> is the host gh is given (GH_API_HOST, gh_api_host); <host> the one the records name (pr.host), the PR's
+# host as given (GH_HOST_NAME), as in the record a run writes.
+fetch_round_records() { # <api-host> <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>]
+	local reviews api=$1
+	shift
+	reviews=$(fetch_reviews "$api" "$2" "$3" "$4") || return 1
 	round_records "$@" <<<"$reviews"
 }
 
@@ -174,7 +177,8 @@ rounds_model() { # [<with-reviews>]
 	local me ignored_file ignored fetched records shape lifted=false decision model
 	me=$(operator_login "$GH_API_HOST") || return 1
 	ignored_file=$(mktemp) || return 1
-	if ! fetched=$(fetch_round_records "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
+	if ! fetched=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" \
+		"${1:-}"); then
 		rm -f "$ignored_file"
 		return 1
 	fi

@@ -219,12 +219,15 @@ expect "show 7 with GH_HOST=GHE.example.com:443: gh repo view gets GH_HOST=ghe.e
 	'[[ $rc == 0 && $(cat "$stub/repo-view.host") == ghe.example.com ]]'
 
 # A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
-# (lowercase, no :443), and so does the key.
+# (lowercase, no :443), and so does the key. A backfilled round names the host as given, as the record a run writes
+# does.
 for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
 	run show "https://$host/o/r/pull/1" --json
 	expect "show $host: the PR in full, every gh call on ghe.example.com" \
 		'[[ $rc == 0 && $(jq -r .key <<<"$out") == "ghe.example.com/O/r#1" && $(jq ".rounds | length" <<<"$out") == 3 &&
 			$(gh_hosts "$stub/gh.log") == ghe.example.com ]]'
+	expect "show $host: a backfilled round's pr.host is $host, as given" \
+		'[[ $(jq -r ".rounds[1] | .source, .pr.host" <<<"$out" | paste -sd, -) == "backfill,$host" ]]'
 done
 
 # A posted.md that can't be read changes nothing either.
