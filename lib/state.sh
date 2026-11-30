@@ -34,19 +34,27 @@ pr_state_dir() { # <host> <owner> <repo> <N>
 	echo "$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")/$4"
 }
 
+# Writes <text> to the file <marker>, readable by this user only, unless something is there at that path: it is left
+# as it is. Never an error: the run goes on without it.
+state_mark() { # <marker> <text>
+	[[ ! -e "$1" && ! -L "$1" ]] || return 0
+	(umask 077 && set -C && printf '%s\n' "$2" >"$1") 2>/dev/null || true
+}
+
 # Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
 # umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
-# when it was there. When the PR's folder is in the state folder (state_root), marks that as the tool's, once: the
-# file .gh-pr-review-state at its top, "gh-pr-review state folder", by which gc knows a state folder whatever its
-# caller's state folder is (it never removes a review worktree that holds one). One that is there is left as it is; one
-# that can't be written is no error: the run goes on without it.
+# when it was there. When the PR's folder is in the state folder (state_root), marks both as the tool's, once each
+# (state_mark), so folders made before the markers get them from the next run: the state folder with
+# .gh-pr-review-state at its top, "gh-pr-review state folder"; the PR's folder with .gh-pr-review-pr, the PR's
+# <host>/<owner>/<repo>/<N>. gc --purge removes a PR's folder only with such evidence in it (the marker, pr.json or a
+# run folder): the state folder's marker says the tool wrote somewhere in it, not that each folder there is the tool's.
 pr_state_mkdir() {
 	local root
 	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR" || return 1
 	root=$(state_root)
-	[[ "$PR_STATE_DIR" == "$root/"* && ! -e "$root/.gh-pr-review-state" && ! -L "$root/.gh-pr-review-state" ]] ||
-		return 0
-	(umask 077 && set -C && echo "gh-pr-review state folder" >"$root/.gh-pr-review-state") 2>/dev/null || true
+	[[ "$PR_STATE_DIR" == "$root/"* ]] || return 0
+	state_mark "$root/.gh-pr-review-state" "gh-pr-review state folder"
+	state_mark "$PR_STATE_DIR/.gh-pr-review-pr" "${PR_STATE_DIR#"$root/"}"
 }
 
 # Prints the PID in the lock folder <dir> (lock or lock.takeover). Fails (1), printing nothing, when <dir> has no pid

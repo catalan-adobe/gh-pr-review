@@ -195,6 +195,7 @@ pr_state o/r 8 CLOSED
 echo '{}' >"$states/clones.json"
 
 check "fixture: worktree 1 is there" "$(there "$wt1")" there
+check "fixture: the run marks the PR's folder with its key" "$(cat "$states/h/o/r/1/.gh-pr-review-pr" 2>&1)" h/o/r/1
 check "fixture: refs of PR 1" "$(refs_of "$clone" o/r 1)" "base head round-1 round-1-base "
 check "fixture: worktree 9 in the cache clone's .reviews" "$wt9" "$cache.reviews/h/o/s/feat-nine/9"
 check "fixture: 12 is still registered" "$(registered "$clone" "$wt12")" registered
@@ -350,6 +351,7 @@ check "purge: the open PRs' folders stay" \
 	"$(there "$states/h/o/r/2/round-1/review.md") $(there "$states/h/o/r/4/pr.json")" "there there"
 check "purge: a PR with a review running stays" \
 	"$(there "$states/h/o/r/6/round-1/review.md") $(cat "$states/h/o/r/6/lock/pid")" "there $$"
+check "purge: the PR's marker goes with its folder" "$(there "$states/h/o/r/1/.gh-pr-review-pr")" gone
 check "purge: a folder with a file of mine keeps it" "$(ls -A "$states/h/o/r/8")" notes.txt
 check "purge: and says so" "$(line 'h/o/r#8' | grep -c "kept the state folder $states/h/o/r/8: it holds other files")" 1
 check "purge: clones.json stays" "$(cat "$states/clones.json")" '{}'
@@ -484,7 +486,7 @@ fix() { # <worktree>: the end of the line of a worktree that is left
 }
 check "clean: another review's state folder: left, with what it holds" \
 	"$(line 'h/o/r#24' | sed 's/run-[0-9T]*/run-X/')" \
-	"h/o/r#24: failed (closed): the worktree $wt24 was left as it is: it is not clean (?? state/.gh-pr-review-state, ?? state/h/x/y/7/lock/pid, ?? state/h/x/y/7/run-X/review.md)$(fix "$wt24")"
+	"h/o/r#24: failed (closed): the worktree $wt24 was left as it is: it is not clean (?? state/.gh-pr-review-state, ?? state/h/x/y/7/.gh-pr-review-pr, ?? state/h/x/y/7/lock/pid and 1 more)$(fix "$wt24")"
 check "clean: the other state folder's history and lock stay" \
 	"$(there "$inner/h/x/y/7/run-"*/review.md) $(cat "$inner/h/x/y/7/lock/pid")" "there $$"
 check "clean: that worktree, its refs and pr.json stay" \
@@ -508,9 +510,9 @@ gc
 check "clean: removed by hand, a later gc finishes: its refs" "$(line 'h/o/r#28')" "h/o/r#28: removed (closed): 4 refs"
 unset GH_PR_REVIEW_STATE
 
-# --purge and a PR folder without pr.json (--fresh runs): taken as the tool's only with a run folder in it, or the
-# state folder's marker; its path is checked (no symlink) before its lock is taken. GH_PR_REVIEW_STATE=. can hold
-# folders that only look like PR folders.
+# --purge and a PR folder without pr.json (--fresh runs): taken as the tool's only with a run folder in it (or its
+# marker, below); its path is checked (no symlink) before its lock is taken. GH_PR_REVIEW_STATE=. can hold folders that
+# only look like PR folders.
 scenario s-nopr
 mkdir -p "$states/h/x/y/7" "$states/h/x/y/8/notes" "$states/h/x/y/9/run-20260101T000000" "$t/linked/7/run-20260101T000000"
 ln -s "$t/linked" "$states/h/x/z"
@@ -527,12 +529,27 @@ check "no pr.json, a run folder: removed" "$(line 'h/x/y#9')" "h/x/y#9: removed 
 check "no pr.json, behind a symlink: left, before its lock" "$(line 'h/x/z#7')" \
 	"h/x/z#7: failed (closed): the state folder was left as it is: $states/h/x/z is a symlink, or not a folder"
 check "no pr.json, behind a symlink: kept" "$(names "$t/linked/7")" "run-20260101T000000 "
+# The state folder's marker is no evidence that a folder in it is the tool's: with GH_PR_REVIEW_STATE=., one review
+# marks a folder that holds yours. --purge takes a PR folder as the tool's only by what is in it: its marker
+# .gh-pr-review-pr, pr.json, or a run folder. A folder of mine beside a real PR, and one that holds only a loop-check.md
+# (a run made before the markers can leave that), are left, and gh is not asked about them.
 scenario s-nopr-marked
 echo "gh-pr-review state folder" >"$states/.gh-pr-review-state"
-mkdir -p "$states/h/x/y/7"
+fresh_pr o/r 61 CLOSED
+mkdir -p "$states/h/x/y/7" "$states/h/x/y/8" "$states/h/x/y/9"
+echo mine >"$states/h/x/y/8/loop-check.md"
+echo h/x/y/9 >"$states/h/x/y/9/.gh-pr-review-pr"
+for n in 7 8 9; do pr_state x/y "$n" CLOSED; done
 gc --purge
-check "control: no pr.json, in a marked state folder: removed" "$(line 'h/x/y#7') $(there "$states/h")" \
-	"h/x/y#7: removed (closed): the state folder $states/h/x/y/7 gone"
+check "marked: exit 0" "$rc" 0
+check "marked: a folder of mine beside a PR: no line, gh not asked, left" \
+	"$(line 'h/x/y#7')|$(grep -c 'pr view 7 --repo h/x/y' "$t/gh.log")|$(there "$states/h/x/y/7")" "|0|there"
+check "marked: a folder with only a loop-check.md: no line, gh not asked, left" \
+	"$(line 'h/x/y#8')|$(grep -c 'pr view 8 --repo h/x/y' "$t/gh.log")|$(cat "$states/h/x/y/8/loop-check.md")" "|0|mine"
+check "marked: a folder with the PR's marker: removed" "$(line 'h/x/y#9')" \
+	"h/x/y#9: removed (closed): the state folder $states/h/x/y/9"
+check "marked: the real PR: removed" "$(line 'h/o/r#61') $(there "$states/h/o")" \
+	"h/o/r#61: removed (closed): the state folder $states/h/o/r/61 gone"
 unset GH_PR_REVIEW_STATE
 
 # A worktree whose folder is gone: its registration is removed only when its recorded path is still where the run puts
