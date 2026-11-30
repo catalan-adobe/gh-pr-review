@@ -410,7 +410,8 @@ picks the gh account, as for a review.
 
 `gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
 and those you reviewed, each once. It reads one account (`-u <login>`, else the active one) on github.com, or on the
-host `GH_HOST` names. It only reads: no lock, clone or write.
+host `GH_HOST` names. It only reads: no lock, clone or write. A review requested from a team you are in, and not from
+you, does not list the PR yet.
 
 ```
 TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE

@@ -62,8 +62,8 @@ status_worktree() { # <host> <owner> <repo> <N>
 }
 
 # Prints one account's part of the status as one JSON object, {account: {host, user, ok, error}, hidden, prs}: the open
-# PRs that <user> authored, was asked to review or reviewed on <host>, each with its roles (author, reviewer: review
-# requested, reviewed). A step that fails is the account's error (ok false), and what could be read is still printed.
+# PRs that <user> authored, was asked to review (directly, not through a team) or reviewed on <host>, each with its
+# roles (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what could be read is still printed.
 # Runs in a subshell: the account's token stays in it. API calls: one for the login (none with <user>), one per role
 # and 100 PRs found, one per STATUS_BATCH PRs, and one per PR with more than 100 reviews.
 status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
@@ -86,7 +86,8 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 		for role in author reviewer reviewed; do
 			case "$role" in
 			author) q="author:$me" ;;
-			reviewer) q="review-requested:$me" ;;
+			# Requests made to <user> directly: review-requested: also matches those made to a team they are in.
+			reviewer) q="user-review-requested:$me" ;;
 			*) q="reviewed-by:$me" ;;
 			esac
 			rc=0

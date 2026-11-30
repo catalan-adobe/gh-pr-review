@@ -33,11 +33,19 @@ case "$*" in
 *"auth token"*) [[ -e "$stub/token.fail" ]] && exit 1; echo "tok-${*: -1}" ;;
 *" user --jq"*) [[ -e "$stub/user.fail" ]] && exit 1; echo me ;;
 *graphql*--paginate*)
-	case "$q" in *review-requested:*) role=reviewer ;; *reviewed-by:*) role=reviewed ;; *author:*) role=author ;; esac
+	# review-requested: also matches the requests of my teams (search.json's "team"), user-review-requested: does not.
+	teams=false
+	case "$q" in
+	*user-review-requested:*) role=reviewer ;;
+	*review-requested:*) role=reviewer teams=true ;;
+	*reviewed-by:*) role=reviewed ;;
+	*author:*) role=author ;;
+	esac
 	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
-	respond "$(jq -c --arg r "$role" --arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" '
+	respond "$(jq -c --arg r "$role" --argjson teams "$teams" \
+		--arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" '
 		{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
-			nodes: ((.[$r] // []) | map({id: .}) + [{}])}}}
+			nodes: ((.[$r] // []) + (if $teams then .team // [] else [] end) | map({id: .}) + [{}])}}}
 		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$stub/search.json")" ;;
 *graphql*--input*)
 	respond "$(jq -c --slurpfile p "$stub/prs.json" '[.variables.ids | to_entries[] | .value as $i
@@ -110,8 +118,23 @@ expect "selection: each PR once, with its roles" \
 	'[[ $(jq -c "[.prs[] | [(.key | sub(\".*#\"; \"\")), .roles]] | sort" <<<"$out") == "$want" ]]'
 expect "selection: one search per role, open PRs only" \
 	'[[ $(grep -c "is:pr is:open archived:false author:me " "$stub/calls.log") == 1 &&
-		$(grep -c "review-requested:me " "$stub/calls.log") == 1 && $(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
+		$(grep -c "user-review-requested:me " "$stub/calls.log") == 1 && $(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
 expect "selection: API calls: the login, 3 searches, 1 batch" '[[ $(wc -l <"$stub/calls.log") -eq 5 ]]'
+
+# ── Review requests: only the direct ones; one asked of a team I am in is not mine ──
+setup '[pr(43; bob + {roles: ["team"], reviewRequests: {nodes: [{requestedReviewer: {slug: "core"}}]}}),
+	pr(44; bob + {roles: ["team", "reviewed"], reviewRequests: {nodes: [{requestedReviewer: {slug: "core"}}]},
+		reviews: {nodes: [rv("me"; "COMMENTED"; 60)]}}),
+	pr(45; bob + {roles: ["reviewer"]})]'
+status --json
+expect "team request: the search asks for direct requests only" \
+	'[[ $(grep -c "is:pr is:open archived:false user-review-requested:me " "$stub/calls.log") == 1 &&
+		$(grep -c " review-requested:" "$stub/calls.log") == 0 ]]'
+expect "team request: a PR asked of my team only is not listed" '[[ $rc == 0 && -z $(field 43 .key) ]]'
+expect "team request: one I reviewed is listed as reviewed, and not my turn" \
+	'[[ $(field 44 .roles) == "[\"reviewed\"]" && $(turn 44) == "others: waiting on a review from core" ]]'
+expect "team request (control): a direct request is mine" \
+	'[[ $(field 45 .roles) == "[\"reviewer\"]" && $(turn 45) == "me: review requested" ]]'
 
 # ── Batching ──
 setup '[range(1; 46) | pr(100 + .; {})]'
