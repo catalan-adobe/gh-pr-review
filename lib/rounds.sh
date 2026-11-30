@@ -11,9 +11,10 @@
 # Only trusted reviews are rounds (trusted_review in lib/records.jq): by an owner, member or collaborator of the repo,
 # or by <me>, the account running the tool (empty when unknown). The other generated reviews are left out, and listed
 # in <ignored-out> when given: a JSON array of {login, association} (ignored_line prints it for a person).
+# <reviews-out>, when given, gets the trusted reviews, one JSON object per line and per round, in round order.
 # Callers run it in conditions, where errexit is off: every step checks its own status, and the result is checked
 # (an array of records, each with a round number) before it is printed. Any failure prints nothing and returns 1.
-fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>]
+fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-out>]
 	local me="${5:-}" generated reviews pr records='[]' previous=null round=0 review record body facts marker complete
 	generated=$(gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/reviews" | jq -cs -L "${LIB_DIR:?}" '
 		include "records";
@@ -29,6 +30,9 @@ fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>]
 		jq -c -L "${LIB_DIR:?}" --arg me "$me" 'include "records";
 			map(select(trusted_review($me) | not) | {login: .user.login, association: .author_association})' \
 			<<<"$generated" >"$6" || return 1
+	fi
+	if [[ -n "${7:-}" ]]; then
+		printf '%s\n' "$reviews" >"$7" || return 1
 	fi
 	pr=$(jq -cn --arg host "$1" --arg owner "$2" --arg repo "$3" --argjson number "$4" \
 		'{host: $host, owner: $owner, repo: $repo, number: $number}') || return 1
@@ -149,8 +153,36 @@ operator_login() { # <host>
 	return 1
 }
 
+# Prints what `rounds --json` prints, {records, decision, ignored}, on one line, for the PR resolve_target set. Your own
+# rounds count even where you are only a contributor (fetch_round_records), which writes its trusted reviews to
+# <reviews-out> when given. Callers run it in conditions, where errexit is off: every step checks its own status, and
+# any failure prints nothing and returns 1.
+rounds_model() { # [<reviews-out>]
+	local me ignored_file ignored records shape lifted=false decision
+	me=$(operator_login "$GH_HOST_NAME") || return 1
+	ignored_file=$(mktemp) || return 1
+	if ! records=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
+		rm -f "$ignored_file"
+		return 1
+	fi
+	ignored=$(cat "$ignored_file")
+	rm -f "$ignored_file"
+	[[ -n "$ignored" ]] || ignored='[]'
+	shape=$(fetch_pr_shape "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || {
+		echo "Error: could not read the size and head of $OWNER/$REPO#$PR_NUM (check gh auth and network)." >&2
+		return 1
+	}
+	if [[ $(jq 'length' <<<"$records") -gt 0 ]]; then
+		lifted=$(lifted_since "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" \
+			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
+	fi
+	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted") || return 1
+	jq -c --argjson decision "$decision" --argjson ignored "$ignored" \
+		'{records: ., decision: $decision, ignored: $ignored}' <<<"$records"
+}
+
 cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
-	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" records shape commits decision lifted me ignored_file ignored
+	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" model records commits decision ignored
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
@@ -192,29 +224,14 @@ cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
 	use_gh_user "$user"
 	resolve_target "$target"
 
-	# Your own rounds count even where you are only a contributor (fetch_round_records).
-	me=$(operator_login "$GH_HOST_NAME") || return 1
-	ignored_file=$(mktemp)
-	if ! records=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file"); then
-		rm -f "$ignored_file"
-		return 1
-	fi
-	ignored=$(cat "$ignored_file")
-	rm -f "$ignored_file"
-	[[ -n "$ignored" ]] || ignored='[]'
-	shape=$(fetch_pr_shape "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM")
-	lifted=false
-	if [[ $(jq 'length' <<<"$records") -gt 0 ]]; then
-		lifted=$(lifted_since "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" \
-			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
-	fi
-	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted")
-
+	model=$(rounds_model) || return 1
 	if [[ "$as_json" == true ]]; then
-		jq --argjson decision "$decision" --argjson ignored "$ignored" \
-			'{records: ., decision: $decision, ignored: $ignored}' <<<"$records"
+		jq . <<<"$model"
 		return 0
 	fi
+	records=$(jq -c '.records' <<<"$model")
+	decision=$(jq -c '.decision' <<<"$model")
+	ignored=$(jq -c '.ignored' <<<"$model")
 
 	commits=$(gh api --hostname "$GH_HOST_NAME" --paginate "repos/$OWNER/$REPO/pulls/$PR_NUM/commits" |
 		jq -cs '[add // [] | .[].commit.committer.date]')
