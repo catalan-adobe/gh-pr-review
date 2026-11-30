@@ -376,7 +376,7 @@ gc_report() { # <label> <status> <state> [<reason>]
 	esac
 }
 
-# Cleans up the PR whose state folder is <dir>, one of <state_root>/*/*/*/*, and prints its line (gc_report). A folder
+# Cleans up the PR whose state folder is <dir>, <state_root>/<host>/<owner>/<repo>/<N> (gc_walk), and prints its line (gc_report). A folder
 # whose names are not a PR's is passed over; so is one without pr.json, except with --purge when it is the tool's
 # (gc_runs_left), and is then refused, before its lock is taken, when a folder on its path is a symlink. The PR's state comes from
 # gh, with the account that -u names, else pr.json's `user` (the run's -u or GH_PR_REVIEW_USER), else
@@ -472,6 +472,21 @@ gc_pr() { # <dir>
 	fi
 }
 
+# Cleans up each folder <depth> levels below <dir> (gc_pr): with <state_root> and 4, each <host>/<owner>/<repo>/<N>,
+# names that start with a dot included (a repo named .github), never . or ..; gc_pr checks they are a PR's.
+gc_walk() { # <dir> <depth>
+	local e
+	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+		[[ -d "$e" ]] || continue
+		if [[ $2 == 1 ]]; then
+			gc_pr "$e" || true
+		else
+			gc_walk "$e" $(($2 - 1))
+		fi
+	done
+	return 0
+}
+
 # Releases the locks gc holds, on exit, and removes its temporary files.
 gc_exit() {
 	[[ -z "${GC_CLONE_LOCK:-}" ]] || lock_release "$GC_CLONE_LOCK" || true
@@ -485,7 +500,7 @@ gc_exit() {
 # could not be read; 0 otherwise, also when PRs were skipped because a review of them is running or their clone is not
 # there.
 cmd_gc() {
-	local dir total prs
+	local total prs
 	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_TMP="" GC_RC=0
 	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0
 	while [[ $# -gt 0 ]]; do
@@ -516,10 +531,7 @@ cmd_gc() {
 	trap gc_exit EXIT
 	GC_ERR=$(mktemp)
 	GC_TMP=$(mktemp)
-	for dir in "$GC_ROOT"/*/*/*/*; do
-		[[ -d "$dir" ]] || continue
-		gc_pr "$dir" || true
-	done
+	gc_walk "$GC_ROOT" 4
 	total=$((GC_REMOVED + GC_KEPT + GC_SKIPPED + GC_FAILED))
 	if [[ $total == 0 ]]; then
 		echo "No PRs in $GC_ROOT."

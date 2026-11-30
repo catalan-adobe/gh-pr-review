@@ -262,7 +262,8 @@ state folder, the config file and the roots.
 gh pr-review gc [--dry-run] [--purge] [-u <login>]
 ```
 
-For each PR in the state folder with a `pr.json`, `gc` asks GitHub the PR's state, with the `gh` account that `-u`
+For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot,
+such as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u`
 names, else the one in `pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it
 (a github.com account). An open
 PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:

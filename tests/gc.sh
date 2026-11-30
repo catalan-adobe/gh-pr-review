@@ -23,6 +23,7 @@ export GIT_CONFIG_GLOBAL="$t/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
 export GIT_CONFIG_KEY_1="url.file://$t/remote-s.git.insteadOf" GIT_CONFIG_VALUE_1=https://h/o/s.git
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_2="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_2=https://h/o/.github.git
 unset GH_PR_REVIEW_STATE GH_USER GH_TOKEN GITHUB_TOKEN GH_PR_REVIEW_USER DELTA_REMOTE
 mkdir -p "$HOME" "$t/bin" "$t/gh"
 fail=0
@@ -100,7 +101,7 @@ make_pr() { # <clone> <owner/repo> <N> <head-branch> [<user>]: a PR as a review 
 	# shellcheck disable=SC2034 # read by review_worktree, which saves it in pr.json
 	GH_USER=${5:-}
 	fetch_pr "$1" "https://h/$2.git" "$key" main
-	sha=$(git -C "$1" rev-parse "refs/pr-review/$key/head")
+	sha=$(git -C "$1" rev-parse "$(pr_refs "$key")/head")
 	review_worktree "$1" "$key" "$4" "$sha" 2>/dev/null
 	mark_round "$1" "$key" 1 "$sha"
 	mkdir -p "$PR_STATE_DIR/round-1"
@@ -161,6 +162,10 @@ pr_state o/r 12 CLOSED
 make_pr "$cache" o/s 9 feat/nine
 wt9=$WORKTREE_DIR
 pr_state o/s 9 MERGED
+# h/o/.github/1: merged, a repo whose name starts with a dot.
+make_pr "$clone" o/.github 1 feat/dot
+wtdot=$WORKTREE_DIR
+pr_state o/.github 1 MERGED
 # 13: merged, its pr.json naming a worktree of my clone that is not the tool's: mine, on my branch feature.
 mkdir -p "$states/h/o/r/13"
 jq -n --arg c "$clone" --arg w "$t/repos/r-feature" '{clone: $c, worktree: $w, user: ""}' >"$states/h/o/r/13/pr.json"
@@ -187,6 +192,7 @@ check "fixture: worktree 1 is there" "$(there "$wt1")" there
 check "fixture: refs of PR 1" "$(refs_of "$clone" o/r 1)" "base head round-1 round-1-base "
 check "fixture: worktree 9 in the cache clone's .reviews" "$wt9" "$cache.reviews/h/o/s/feat-nine/9"
 check "fixture: 12 is still registered" "$(registered "$clone" "$wt12")" registered
+check "fixture: the refs of h/o/.github/1" "$(refs_of "$clone" o/%2Egithub 1)" "base head round-1 round-1-base "
 
 snapshot() { # my clone: what gc must never change
 	git -C "$clone" for-each-ref --format='%(refname) %(objectname)' | grep -v '^refs/pr-review/' || true
@@ -226,11 +232,13 @@ check "dry-run: exit 1 (a state that can't be read, a worktree that is not the t
 check "dry-run: nothing changed" "$(everything)" "$all"
 check "dry-run: would remove 1's worktree and refs" "$(line 'h/o/r#1')" \
 	"h/o/r#1: would remove (merged): the worktree $wt1, 4 refs"
+check "dry-run: finds a repo whose name starts with a dot" "$(line 'h/o/.github#1')" \
+	"h/o/.github#1: would remove (merged): the worktree $wtdot, 4 refs"
 check "dry-run: keeps the open PR" "$(line 'h/o/r#2')" "h/o/r#2: kept (open)"
 check "dry-run: says what it would leave" "$(line 'h/o/r#5')" \
 	"h/o/r#5: failed (merged): the worktree $wt5 was left as it is: it is not a worktree of $clone; would remove 4 refs"
 check "dry-run: the total" "$(tail -1 "$t/out")" \
-	"Dry run, nothing was changed. 12 PRs: 5 would be removed, 1 kept, 3 skipped, 3 failed."
+	"Dry run, nothing was changed. 13 PRs: 6 would be removed, 1 kept, 3 skipped, 3 failed."
 check "dry-run: pr.json's account for 1" "$(grep -c '^token-alice|pr view 1 --repo h/o/r --json state' "$t/gh.log")" 1
 check "dry-run: GH_PR_REVIEW_USER without one in pr.json" \
 	"$(grep -c '^token-carol|pr view 2 --repo h/o/r' "$t/gh.log")" 1
@@ -239,7 +247,7 @@ check "dry-run: no line for a PR folder without pr.json" "$(line 'h/x/y#7')" ""
 # ── -u overrides pr.json's account ──
 gc --dry-run -u bob
 check "-u: every state read as bob" "$(grep '|pr view' "$t/gh.log" | grep -vc '^token-bob|' || true)" 0
-check "-u: 1 too" "$(grep -c '^token-bob|pr view 1 ' "$t/gh.log")" 1
+check "-u: 1 too" "$(grep -c '^token-bob|pr view 1 --repo h/o/r ' "$t/gh.log")" 1
 gc --dry-run -u nobody
 check "-u with an unknown login: exit 1" "$rc" 1
 check "-u with an unknown login: skipped, with the reason" \
@@ -283,6 +291,8 @@ check "clone lock held: the PR lock is released" "$(there "$states/h/o/r/11/lock
 check "folder deleted outside git: its registration removed" "$(line 'h/o/r#12')" \
 	"h/o/r#12: removed (closed): the worktree $wt12 (its folder was already gone), 4 refs"
 check "folder deleted outside git: no longer registered" "$(registered "$clone" "$wt12")" none
+check "a repo whose name starts with a dot: removed" "$(line 'h/o/.github#1') $(refs_of "$clone" o/%2Egithub 1)" \
+	"h/o/.github#1: removed (merged): the worktree $wtdot, 4 refs "
 check "cache clone: its PR removed" "$(line 'h/o/s#9')" "h/o/s#9: removed (merged): the worktree $wt9, 4 refs"
 check "cache clone: its .reviews folder, emptied, is gone" "$(there "$cache.reviews")" gone
 check "cache clone: the cache clone stays" "$(git -C "$cache" rev-parse --is-bare-repository)" true
@@ -298,7 +308,7 @@ check ".reviews a symlink: the worktree and refs stay" \
 	"$(there "$t/elsewhere/h/o/r/feat-fourteen/14/f") $(refs_of "$clone2" o/r 14)" \
 	"there base head round-1 round-1-base "
 check ".reviews a symlink: no lock made through it" "$(there "$t/elsewhere/.locks")" gone
-check "gc: the total" "$(tail -1 "$t/out")" "12 PRs: 5 removed, 1 kept, 3 skipped, 3 failed."
+check "gc: the total" "$(tail -1 "$t/out")" "13 PRs: 6 removed, 1 kept, 3 skipped, 3 failed."
 
 # ── the failures resolved: exit 0 ──
 pr_state o/r 4 OPEN
@@ -327,6 +337,7 @@ for n in 1 3 5 12 14; do
 	check "purge: state folder $n is gone" "$(there "$states/h/o/r/$n")" gone
 done
 check "purge: the cache clone's PR's state folder is gone, and its emptied parents" "$(there "$states/h/o/s")" gone
+check "purge: a repo whose name starts with a dot: its state folder is gone" "$(there "$states/h/o/.github")" gone
 check "purge: a folder without pr.json is gone, and its emptied parents" "$(there "$states/h/x")" gone
 check "purge: the open PRs' folders stay" \
 	"$(there "$states/h/o/r/2/round-1/review.md") $(there "$states/h/o/r/4/pr.json")" "there there"
