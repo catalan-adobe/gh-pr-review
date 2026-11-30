@@ -71,19 +71,34 @@ gc_entries() { # <status>
 
 # Prints the status of the checkout <dir> as gc needs it to be empty: every change, every untracked and every ignored
 # file, every submodule change, whatever the config says; the index is never written (--no-optional-locks), hooks and
-# fsmonitor are off (rgit). <git> is the options that place the repository, if any. Fails when git can't tell.
+# fsmonitor are off (rgit), and so is the untracked cache. A file's stat data is checked in full, its ctime too: with
+# core.checkStat=minimal or core.trustctime=false, an edit that keeps a file's size and mtime is not seen. <git> is the
+# options that place the repository, if any. Fails when git can't tell.
 gc_status() { # <dir> [<git>...]
 	local dir=$1
 	shift
-	rgit --no-optional-locks -C "$dir" "$@" status --porcelain --untracked-files=all --ignored --ignore-submodules=none
+	rgit --no-optional-locks -c core.checkStat=default -c core.trustctime=true -c core.untrackedCache=false -C "$dir" \
+		"$@" status --porcelain --untracked-files=all --ignored --ignore-submodules=none
 }
 
-# Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, or holds
-# another checkout), 2 when that can't be told. Succeeds, printing nothing, when all it holds is its files as git has
-# them: git status prints nothing (gc_status), and no .git is below it but its own at its top, found by find, without
-# following symlinks. git status never lists a .git: a clone or a worktree of yours checked out over files the checkout
-# tracks adds nothing else that it sees, and its history would go with the folder. <git> is the options that place the
-# repository, if any.
+# Prints the files of the checkout <dir> whose index entry tells git status not to look at them, one per line, each
+# with its flag: assume-unchanged (git update-index --assume-unchanged, or a checkout made with core.ignoreStat=true)
+# or skip-worktree (sparse checkout, or git update-index --skip-worktree). An edit to one is not in the status. Read as
+# gc_status reads the index. Fails when git can't tell.
+gc_flagged() { # <dir> [<git>...]
+	local dir=$1 list
+	shift
+	list=$(rgit --no-optional-locks -C "$dir" "$@" ls-files -v) || return 1
+	sed -n -e 's/^[Ss] /skip-worktree /p' -e 's/^[a-z] /assume-unchanged /p' <<<"$list"
+}
+
+# Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, git status
+# does not look at some of its files, or it holds another checkout), 2 when that can't be told. Succeeds, printing
+# nothing, when all it holds is its files as git has them: git status prints nothing (gc_status), no file is flagged
+# so that git status does not look at it (gc_flagged), and no .git is below it but its own at its top, found by find,
+# without following symlinks. git status never lists a .git: a clone or a worktree of yours checked out over files the
+# checkout tracks adds nothing else that it sees, and its history would go with the folder. <git> is the options that
+# place the repository, if any.
 gc_disposable() { # <dir> [<git>...]
 	local dir=$1 out
 	shift
@@ -93,6 +108,14 @@ gc_disposable() { # <dir> [<git>...]
 	fi
 	if [[ -n "$out" ]]; then
 		printf 'it is not clean (%s)\n' "$(gc_entries "$out")"
+		return 1
+	fi
+	if ! out=$(gc_flagged "$dir" "$@" 2>&1); then
+		printf 'git could not list its files: %s\n' "$(gc_why "$out")"
+		return 2
+	fi
+	if [[ -n "$out" ]]; then
+		printf 'it has files that git status does not look at (%s)\n' "$(gc_entries "$out")"
 		return 1
 	fi
 	if ! out=$( (cd "$dir" && find . -path ./.git -prune -o -name .git -print) 2>"$GC_ERR"); then
@@ -113,16 +136,17 @@ gc_disposable() { # <dir> [<git>...]
 # (owned_worktree); its physical path is where the run puts it, in the checked <reviews> (gc_shape), with no .git and no
 # working tree on the way (reviews_check); it holds neither the state folder nor the PR's folder, nor is in the PR's
 # folder; and all it holds is the PR's files (gc_disposable): `git status`, with untracked and ignored files and
-# submodule changes, prints nothing, and no .git is below it but its own. So nothing that is not the tool's goes with
-# it: another run's state folder, a checkout or a file of yours in it is untracked or ignored, or a .git, a change to
-# the PR's files is a change. git's own check without --force is a second net (it does not look at ignored files, and
-# refuses a worktree that holds submodules). Otherwise it is left as it is, and GC_LEFT says why: for one that holds
-# what may not be the tool's, what it is and the command that removes it anyway. A worktree whose folder
-# is confirmed gone (path_absent) and that the clone does not list is done: nothing to remove. One that the clone still
-# lists (deleted outside git) has that one registration removed, only when its path, symlinks resolved, is the one
-# recorded, where the run puts it, with no .git and no working tree on the way (the same checks); else it is left. Never
-# `git worktree prune`: it would drop the registrations of the clone's other worktrees whose folders are missing (on a
-# volume that is not mounted). Sets GC_WT to the worktree's physical path when it is the tool's, for gc_tidy.
+# submodule changes, prints nothing, no file is flagged so that it does not look at it, and no .git is below it but its
+# own. So nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of yours in it
+# is untracked or ignored, or a .git; a change to the PR's files is a change, or a flagged file. git's own check
+# without --force is a second net (it does not look at ignored files, and refuses a worktree that holds submodules).
+# Otherwise it is left as it is, and GC_LEFT says why: for one that holds what may not be the tool's, what it is and the
+# command that removes it anyway. A worktree whose folder is confirmed gone (path_absent) and that the clone does not
+# list is done: nothing to remove. One that the clone still lists (deleted outside git) has that one registration
+# removed, only when its path, symlinks resolved, is the one recorded, where the run puts it, with no .git and no
+# working tree on the way (the same checks); else it is left. Never `git worktree prune`: it would drop the
+# registrations of the clone's other worktrees whose folders are missing (on a volume that is not mounted). Sets GC_WT
+# to the worktree's physical path when it is the tool's, for gc_tidy.
 gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 	local saved=$4 real list err why="" gone=false root rc
 	GC_WT=""

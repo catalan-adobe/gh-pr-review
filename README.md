@@ -265,12 +265,14 @@ as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account 
 open PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:
 
 - removes the review worktree, only when it is clean: `git status`, with untracked and ignored files and submodule
-  changes, prints nothing, and no `.git` is below it but its own, at any depth, symlinks not followed (`git status`
-  never lists one, so a clone or worktree of yours checked out over files the PR tracks shows only there). Anything
-  else in it may not be the tool's (a change of yours, a file the repo ignores, another run's state folder, a checkout
-  of yours), so a worktree that is not clean is left as it is, with a line that names its first entries, or the
-  `.git` found, and the command that removes it anyway (`git -C <clone> worktree remove --force <path>`); so is one
-  that can't be searched for a `.git`. It
+  changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,
+  whatever `core.checkStat` and `core.trustctime` say); no file is flagged assume-unchanged or skip-worktree (`git
+  status` does not look at those, nor at any file of a checkout made with `core.ignoreStat=true`); and no `.git` is
+  below it but its own, at any depth, symlinks not followed (`git status` never lists one, so a clone or worktree of
+  yours checked out over files the PR tracks shows only there). Anything else in it may not be the tool's (a change of
+  yours, a file the repo ignores, another run's state folder, a checkout of yours), so a worktree that is not clean is
+  left as it is, with a line that names its first entries, flagged files or `.git` found, and the command that removes
+  it anyway (`git -C <clone> worktree remove --force <path>`); so is one that can't be searched for a `.git`. It
   is removed with `git worktree remove`, without `--force`, and only when it is also a worktree of the clone that git,
   run in it, agrees on, at `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's
   folder, with no `.git` on the way, holding neither the state folder nor the PR's folder. Otherwise it is left as it

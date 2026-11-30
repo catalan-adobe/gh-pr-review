@@ -86,7 +86,7 @@ echo build/ >"$seed/.gitignore"
 git -C "$seed" add fixtures/pid .gitignore
 git -C "$seed" commit -q -m "pr 48"
 git -C "$seed" push -q "$t/remote.git" b48:refs/pull/48/head b48:refs/pull/49/head
-# 59 to 66: a head that tracks vendor/g, as the other repo below has it (theirs), and vendor/linked, a symlink to a
+# 59 to 68: a head that tracks vendor/g, as the other repo below has it (theirs), and vendor/linked, a symlink to a
 # folder elsewhere that holds a .git: gc's search for a .git must not follow it.
 git -C "$seed" checkout -q -b b59 main
 mkdir -p "$seed/vendor" "$t/elsewhere-git/.git"
@@ -94,7 +94,7 @@ echo theirs >"$seed/vendor/g"
 ln -s "$t/elsewhere-git" "$seed/vendor/linked"
 git -C "$seed" add vendor/g vendor/linked
 git -C "$seed" commit -q -m "pr 59"
-for n in 59 60 61 62 63 64 65 66; do
+for n in 59 60 61 62 63 64 65 66 67 68; do
 	git -C "$seed" push -q "$t/remote.git" "b59:refs/pull/$n/head"
 done
 git -C "$seed" checkout -q main
@@ -511,15 +511,24 @@ unset GH_PR_REVIEW_STATE
 # registration stays; so do the PR's refs and pr.json. A folder that find can't search, which git can't list either
 # (61, vendor/ not readable: git warns), is left. Control (66): a worktree the run made, nothing added: removed. The
 # preview says the same.
+# Edits git status does not look at, each left with the file named, the edit kept: a file flagged assume-unchanged
+# (62) or skip-worktree (63), a checkout made with core.ignoreStat=true, which flags every file assume-unchanged (68);
+# an edit that keeps the file's size and mtime, with core.trustctime=false and core.checkStat=minimal in the clone's
+# config (64). Control (67): an edit an fsmonitor hook of the clone's config does not report (rgit turns it off).
 scenario s-hidden
-for n in 59 60 61 66; do
+for n in 59 60 61 62 63 64 66 67; do
 	make_pr "$clone" o/r "$n" "feat/hidden-$n"
 	pr_state o/r "$n" CLOSED
 done
-wt59="$clone.reviews/h/o/r/feat-hidden-59/59"
-wt60="$clone.reviews/h/o/r/feat-hidden-60/60"
-wt61="$clone.reviews/h/o/r/feat-hidden-61/61"
-wt66="$clone.reviews/h/o/r/feat-hidden-66/66"
+git -C "$clone" config core.ignoreStat true
+make_pr "$clone" o/r 68 feat/hidden-68
+git -C "$clone" config --unset core.ignoreStat
+pr_state o/r 68 CLOSED
+hidden_wt() { # <N>: the worktree the run made for PR <N>
+	echo "$clone.reviews/h/o/r/feat-hidden-$1/$1"
+}
+wt59=$(hidden_wt 59) wt60=$(hidden_wt 60) wt61=$(hidden_wt 61) wt62=$(hidden_wt 62) wt63=$(hidden_wt 63)
+wt64=$(hidden_wt 64) wt66=$(hidden_wt 66) wt67=$(hidden_wt 67) wt68=$(hidden_wt 68)
 git clone -q "$other" "$t/nested59"
 git -C "$t/nested59" commit -q --allow-empty -m "mine, unpublished"
 mv "$t/nested59/.git" "$wt59/vendor/.git"
@@ -529,13 +538,35 @@ mv "$t/linked60/.git" "$wt60/vendor/.git"
 rm -rf "$t/linked60"
 git -C "$wt60/vendor" worktree repair 2>/dev/null
 chmod 300 "$wt61/vendor"
+git -C "$wt62" update-index --assume-unchanged vendor/g
+echo mine >>"$wt62/vendor/g"
+git -C "$wt63" update-index --skip-worktree vendor/g
+echo mine >>"$wt63/vendor/g"
+echo mine >>"$wt68/f"
+# 64: f's stat data in the index is an old mtime; then, a second later (a new ctime), f's 4 bytes are changed to 4
+# others, and its mtime set back.
+touch -t 200001010000 "$wt64/f"
+git -C "$wt64" update-index -q --refresh
+sleep 1
+echo two >"$wt64/f"
+touch -t 200001010000 "$wt64/f"
+# 67: an fsmonitor hook that reports no change, its answer saved in the index, then an edit.
+printf '#!/bin/sh\nexit 0\n' >"$t/fsmonitor-hook"
+chmod +x "$t/fsmonitor-hook"
+git -C "$clone" config core.fsmonitor "$t/fsmonitor-hook"
+git -C "$clone" config core.fsmonitorHookVersion 1
+git -C "$wt67" status --porcelain >/dev/null
+echo mine >>"$wt67/f"
+git -C "$clone" config core.trustctime false
+git -C "$clone" config core.checkStat minimal
 hidden_status() { # <worktree>: git status as gc reads it
 	git -C "$1" status --porcelain --untracked-files=all --ignored --ignore-submodules=none 2>/dev/null
 }
 check "hidden: fixture: the run made the worktrees there, vendor/linked leading to a .git" \
 	"$(there "$wt59/vendor/g") $(there "$wt66/vendor/linked/.git")" "there there"
-check "hidden: fixture: git status sees nothing in 59, 60 and 61" \
-	"$(hidden_status "$wt59")$(hidden_status "$wt60")$(hidden_status "$wt61")" ""
+check "hidden: fixture: git status sees nothing in 59 to 64, 67 and 68" \
+	"$(for n in 59 60 61 62 63 64 67 68; do hidden_status "$(hidden_wt "$n")"; done)" ""
+check "hidden: fixture: 68's files are flagged assume-unchanged" "$(git -C "$wt68" ls-files -v | cut -c1 | sort -u)" h
 check "hidden: fixture: 60's vendor/ is a worktree of the other repo" "$(registered "$other" "$wt60/vendor")" registered
 before=$(everything)
 gc --dry-run
@@ -544,6 +575,10 @@ preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/r
 check "hidden: the preview changes nothing" "$(everything)" "$before"
 gc
 chmod 700 "$wt61/vendor"
+git -C "$clone" config --unset core.trustctime
+git -C "$clone" config --unset core.checkStat
+git -C "$clone" config --unset core.fsmonitor
+git -C "$clone" config --unset core.fsmonitorHookVersion
 check "hidden: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
 check "hidden: exit 1" "$rc" 1
 check "hidden: a clone of mine over tracked files: left, named" "$(line 'h/o/r#59')" \
@@ -560,6 +595,21 @@ check "hidden: control: a folder that can't be listed: left, git's warning named
 	"h/o/r#61: failed (closed): the worktree $wt61 was left as it is: it is not clean (warning: could not open directory 'vendor/': Permission denied)$(fix "$wt61")"
 check "hidden: control: that folder's file and the worktree stay" "$(cat "$wt61/vendor/g") $(registered "$clone" "$wt61")" \
 	"theirs registered"
+check "hidden: an edited file flagged assume-unchanged: left, named" "$(line 'h/o/r#62')" \
+	"h/o/r#62: failed (closed): the worktree $wt62 was left as it is: it has files that git status does not look at (assume-unchanged vendor/g)$(fix "$wt62")"
+check "hidden: an edited file flagged skip-worktree: left, named" "$(line 'h/o/r#63')" \
+	"h/o/r#63: failed (closed): the worktree $wt63 was left as it is: it has files that git status does not look at (skip-worktree vendor/g)$(fix "$wt63")"
+check "hidden: a checkout made with core.ignoreStat=true: left, named" "$(line 'h/o/r#68')" \
+	"h/o/r#68: failed (closed): the worktree $wt68 was left as it is: it has files that git status does not look at (assume-unchanged f, assume-unchanged vendor/g, assume-unchanged vendor/linked)$(fix "$wt68")"
+check "hidden: the flagged edits stay, and the worktrees, refs and pr.json" \
+	"$(tail -1 "$wt62/vendor/g") $(tail -1 "$wt63/vendor/g") $(tail -1 "$wt68/f") $(registered "$clone" "$wt62") $(registered "$clone" "$wt63") $(registered "$clone" "$wt68") $(refs_of "$clone" o/r 63) $(there "$states/h/o/r/68/pr.json")" \
+	"mine mine mine registered registered registered base head round-1 round-1-base  there"
+check "hidden: an edit that keeps the size and mtime, core.trustctime=false and core.checkStat=minimal: left" \
+	"$(line 'h/o/r#64')" "h/o/r#64: failed (closed): the worktree $wt64 was left as it is: it is not clean ( M f)$(fix "$wt64")"
+check "hidden: that edit stays" "$(cat "$wt64/f") $(registered "$clone" "$wt64")" "two registered"
+check "hidden: control: an edit an fsmonitor hook does not report: left" "$(line 'h/o/r#67')" \
+	"h/o/r#67: failed (closed): the worktree $wt67 was left as it is: it is not clean ( M f)$(fix "$wt67")"
+check "hidden: control: that edit stays" "$(tail -1 "$wt67/f") $(registered "$clone" "$wt67")" "mine registered"
 check "hidden: control: a worktree the run made: removed" "$(line 'h/o/r#66') $(there "$wt66")" \
 	"h/o/r#66: removed (closed): the worktree $wt66, 4 refs gone"
 unset GH_PR_REVIEW_STATE
