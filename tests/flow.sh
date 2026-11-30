@@ -1651,7 +1651,7 @@ done
 touch -t 200001010000 "$offline_admin/index"
 run_local --no-post --force-round
 expect "local clone: no automatic maintenance; an offline worktree of mine keeps its registration" \
-	'[[ $rc == 0 && -d "$offline_admin" ]] && git -C "$clone" worktree list --porcelain | grep -qxF "worktree $offline"'
+	'[[ $rc == 0 && -d "$offline_admin" ]] && grep -qxF "worktree $offline" <<<"$(git -C "$clone" worktree list --porcelain)"'
 git -C "$clone" worktree prune --expire=now
 git -C "$clone" config --unset gc.autoPackLimit
 git -C "$clone" config --unset gc.autoDetach

@@ -903,7 +903,7 @@ over_threshold() { # two more packs, and the offline worktree's index old again
 	touch -t 200001010000 "$offline_admin/index"
 }
 offline() { # registered or pruned
-	if [[ -d "$offline_admin" ]] && git -C "$gcc" worktree list --porcelain | grep -qxF "worktree $t/gc/offline"; then
+	if [[ -d "$offline_admin" ]] && grep -qxF "worktree $t/gc/offline" <<<"$(git -C "$gcc" worktree list --porcelain)"; then
 		echo registered
 	else
 		echo pruned

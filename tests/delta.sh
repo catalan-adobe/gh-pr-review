@@ -154,9 +154,9 @@ expect "base merged in with conflicts: full, and it says why" \
 # What the reviewer gets: the whole PR (git diff base..head), where the resolution is. A range-diff of the two
 # versions skips the merge commit, and would have shown only f1, unchanged.
 expect "base merged in with conflicts: the whole PR shows the resolution" \
-	'git -C "$repo" diff "$base" "$head" | grep -qx "+both 8"'
+	'grep -qx "+both 8" <<<"$(git -C "$repo" diff "$base" "$head")"'
 expect "base merged in with conflicts: a range-diff would not" \
-	'! git -C "$repo" range-diff "$prev_base..$prev_head" "$base..$head" | grep -q "both 8"'
+	'! grep -q "both 8" <<<"$(git -C "$repo" range-diff "$prev_base..$prev_head" "$base..$head")"'
 files=$(changed_files "$repo" "$out")
 expect "base merged in with conflicts: no delta files" '[[ -z $files ]]'
 
@@ -267,7 +267,7 @@ head=$(git -C "$repo" rev-parse pr-branch)
 base=$(git -C "$repo" merge-base pr-branch origin/main)
 out=$(pick_delta "$repo" "$prev_head" "$prev_base" "$head" "$base")
 expect "binary: setup, rebased and git sees binary files" \
-	'[[ $(jq -r .mode <<<"$out") == rebased ]] && git -C "$repo" diff "$base" "$head" -- logo.gif | grep -q "^Binary files "'
+	'[[ $(jq -r .mode <<<"$out") == rebased ]] && grep -q "^Binary files " <<<"$(git -C "$repo" diff "$base" "$head" -- logo.gif)"'
 files=$(changed_files "$repo" "$out")
 expect "binary: changed_files lists the changed binary, not the same one" '[[ $files == logo.gif ]]'
 
