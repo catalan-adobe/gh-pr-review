@@ -53,10 +53,12 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
+gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 ```
 
-`rounds` shows a PR's round history (see [Round history](#round-history)). `gc` removes the review worktrees and
+`rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
+the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `gc` removes the review worktrees and
 private refs of merged and closed PRs (see [Cleaning up](#cleaning-up)).
 
 | Option | Default | Purpose |
@@ -403,6 +405,31 @@ back) or `churning`; `unknown` when a round's record has no blocking count and
 its Markdown has no severity section to rebuild one from (never read as 0, so
 never `ready`). `--json` prints the records and the decision; `-u <login>`
 picks the gh account, as for a review.
+
+### One PR as JSON
+
+`gh pr-review show <PR> --json` prints what `rounds --json` prints, with the
+records named `rounds` and two fields added to each, plus the PR's
+description and review threads. It is what the terminal dashboard reads
+([its design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md)).
+It only reads: no lock, no clone, no file written. Without `--json` it is a
+usage error: `rounds` is the view for a person.
+
+| Field | Holds |
+| --- | --- |
+| `schema` | `1` |
+| `key` | `host/owner/repo#N`, the repository as GitHub spells it |
+| `description` | the PR's body, or `null` |
+| `rounds[]` | the records of `rounds --json`, oldest first, each with `body` and `commits_since` |
+| `rounds[].body` | the posted review without the tool's HTML comment lines: the round's `round-K/posted.md` in the state folder when it is that review (same first two lines), else GitHub's |
+| `rounds[].commits_since` | the commits from the previous round's head to this one's (GitHub's compare); `null` for round 1, and when it can't be told (a force-push made the heads diverge, a commit GitHub no longer has) |
+| `decision`, `ignored` | as `rounds --json` has them |
+| `threads[]` | `{path, line, state, author, comments, body}`: `state` is `open`, `outdated` or `resolved`; `author` and `body` are the first comment's, `comments` the count |
+
+A PR with K rounds costs K + 6 GitHub calls (the account, the reviews, the
+PR's size, three for the loop check, one GraphQL query for description and
+threads, one compare per later round whose head moved), 4 without rounds;
+paginated lists take one call per page.
 
 ## Round 2 and later
 
