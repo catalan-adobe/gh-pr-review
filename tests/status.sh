@@ -12,27 +12,46 @@ trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }
 fail=0
 unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
-# The stub logs each call with the token it got. search.json: role → PR IDs; prs.json: ID → GraphQL PR; rest.json:
-# number → REST reviews. fail.<role> fails that search, token.fail the token, user.fail the login.
-cat >"$stub/gh" <<S
+# The stub logs each call with the token it got. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
+# for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks is NOT_FOUND). rest.json:
+# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, token.fail the
+# token, user.fail the login. A response with GraphQL errors prints them on stderr and exits 1, as gh does.
+cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
-echo "\$(tr '\n' ' ' <<<"\$*") token=\${GH_TOKEN:-}" >>"$stub/calls.log"
+stub=$(dirname "$0")
+echo "$(tr '\n' ' ' <<<"$*") token=${GH_TOKEN:-}" >>"$stub/calls.log"
 q=""
-for a in "\$@"; do case "\$a" in q=*) q=\${a#q=} ;; esac; done
-case "\$*" in
-*"auth token"*) [[ -e "$stub/token.fail" ]] && exit 1; echo "tok-\${@: -1}" ;;
+for a in "$@"; do case "$a" in q=*) q=${a#q=} ;; esac; done
+# Prints the response, and its errors as gh does: on stderr, exit 1.
+respond() {
+	printf '%s\n' "$1"
+	jq -e '.errors | length > 0' <<<"$1" >/dev/null || exit 0
+	jq -r '"gh: " + (.errors | map(.message) | join("\n"))' <<<"$1" >&2
+	exit 1
+}
+case "$*" in
+*"auth token"*) [[ -e "$stub/token.fail" ]] && exit 1; echo "tok-${*: -1}" ;;
 *" user --jq"*) [[ -e "$stub/user.fail" ]] && exit 1; echo me ;;
 *graphql*--paginate*)
-	case "\$q" in *review-requested:*) role=reviewer ;; *reviewed-by:*) role=reviewed ;; *author:*) role=author ;; esac
-	[[ -e "$stub/fail.\$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
-	jq -c --arg r "\$role" '{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
-		nodes: ((.[\$r] // []) | map({id: .}) + [{}])}}}' "$stub/search.json" ;;
-*graphql*--input*) jq -c --slurpfile p "$stub/prs.json" '{data: {nodes: [.variables.ids[] as \$i | \$p[0][\$i]]}}' ;;
-*/reviews*) jq --arg n "\$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"\$*")" '.[\$n]' "$stub/rest.json" ;;
+	case "$q" in *review-requested:*) role=reviewer ;; *reviewed-by:*) role=reviewed ;; *author:*) role=author ;; esac
+	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+	respond "$(jq -c --arg r "$role" --arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" '
+		{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
+			nodes: ((.[$r] // []) | map({id: .}) + [{}])}}}
+		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$stub/search.json")" ;;
+*graphql*--input*)
+	respond "$(jq -c --slurpfile p "$stub/prs.json" '[.variables.ids | to_entries[] | .value as $i
+		| {i: .key, id: $i, v: $p[0][$i]}] as $r
+		| {data: {nodes: [$r[] | .v | objects // null]}}
+		+ ([$r[] | select(.v | type != "object") | {path: ["nodes", .i]} + if .v == null
+			then {type: "NOT_FOUND", message: "Could not resolve to a node with the global id of '\''\(.id)'\''"}
+			else {type: "FORBIDDEN", message: "Resource not accessible by personal access token"} end]
+			| if . == [] then {} else {errors: .} end)')" ;;
+*/reviews*) jq --arg n "$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" '.[$n]' "$stub/rest.json" ;;
 *comments*) echo '[]' ;;
-*"pr view"*) jq --arg n "\$3" '.[] | select(.number == (\$n | tonumber))
+*"pr view"*) jq --arg n "$3" '.[] | select(.number == ($n | tonumber))
 	| {additions, deletions, changedFiles, headRefOid, author: {login: .author.login}}' "$stub/prs.json" ;;
-*) echo "unexpected gh call: \$*" >&2; exit 9 ;;
+*) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 S
 chmod +x "$stub/gh"
@@ -58,11 +77,12 @@ def bob: {author: {__typename: "User", login: "bob"}};
 J
 setup() { # jq expression: the PRs, each with its roles
 	jq -n -L "$stub" "include \"t\"; $1" >"$stub/all.json"
-	jq 'map({key: .id, value: del(.roles)}) | from_entries' "$stub/all.json" >"$stub/prs.json"
+	jq 'map({key: .id, value: (if .forbidden then "forbidden" else del(.roles) end)}) | from_entries' "$stub/all.json" \
+		>"$stub/prs.json"
 	jq '[.[] | .id as $i | .roles[] | {r: ., i: $i}] | group_by(.r) | map({key: .[0].r, value: map(.i)})
 		| from_entries' "$stub/all.json" >"$stub/search.json"
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
-	rm -f "$stub"/fail.* "$stub/token.fail" "$stub/user.fail"
+	rm -f "$stub"/fail.* "$stub"/errors.* "$stub/token.fail" "$stub/user.fail"
 }
 status() { # args → out, rc; stderr in $stub/err
 	: >"$stub/calls.log"
@@ -287,6 +307,27 @@ expect "failure: the PRs it could read are still listed" '[[ $(jq -c "[.prs[].ke
 touch "$stub/fail.reviewer"
 status
 expect "failure: the table is printed too" '[[ $rc == 1 && $(grep -c "o/r#60 " <<<"$out") == 1 ]]'
+# A batch with data and errors: the PR it could read survives, the account carries gh's error, exit 1.
+setup '[pr(62; {}), {id: "P63", forbidden: true, roles: ["reviewer"]}]'
+status --json
+expect "partial batch: the readable PR, the account not ok with the GraphQL error, exit 1" \
+	'[[ $rc == 1 && $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#62\"]" &&
+		$(jq -c ".accounts[0] | [.ok, (.error | test(\"Resource not accessible by personal access token\"))]" <<<"$out") \
+		== "[false,true]" ]]'
+# A PR gone since the search is an error too: no exception for NOT_FOUND.
+setup '[pr(64; {})]'
+echo '{"author": ["P64", "P65"]}' >"$stub/search.json"
+status --json
+expect "partial batch: a node not found is an error too" \
+	'[[ $rc == 1 && $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#64\"]" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == *"Could not resolve to a node with the global id of '"'"'P65'"'"'"* ]]'
+# A search with data and errors: what it found counts, the account carries the error.
+setup '[pr(66; {}), pr(67; bob + {roles: ["reviewer"]})]'
+echo "Something went wrong while executing your query." >"$stub/errors.reviewer"
+status --json
+expect "partial search: what it found, the account not ok with the GraphQL error, exit 1" \
+	'[[ $rc == 1 && $(jq -c "[.prs[].key] | sort" <<<"$out") == "[\"github.com/o/r#66\",\"github.com/o/r#67\"]" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == *"review-requested:me"*"Something went wrong while executing"* ]]'
 touch "$stub/user.fail"
 status --json
 expect "failure: no login, no search" \

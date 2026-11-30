@@ -32,6 +32,27 @@ status_error() { # <message>
 	echo "Error: $1" >&2
 }
 
+# Prints why a `gh api graphql` call failed, from its stdout, stderr and status, or fails (1) when it did not: the
+# response's GraphQL errors (gh still prints the data it got, and exits 1), else what gh printed, else a response
+# without data. Any error counts, a PR gone since the search (NOT_FOUND) too: the account is then incomplete.
+status_gh_failure() { # <stdout-file> <stderr-file> <gh status>
+	local errors nodata msg
+	if ! errors=$(jq -r -s '[.[] | .errors? // [] | .[] | .message? // empty | tostring] | unique | join("; ")' "$1" \
+		2>/dev/null) || ! nodata=$(jq -s 'length == 0 or any(.[]; .data? == null)' "$1" 2>/dev/null); then
+		errors="" nodata=unreadable
+	fi
+	[[ -z "$errors" && "$nodata" == false && "$3" == 0 ]] && return 1
+	msg=$errors
+	[[ -n "$msg" || "$3" == 0 ]] || msg=$(sed -e 's/^gh: //' "$2" | tr -s '\n' ' ' | sed -e 's/ *$//')
+	if [[ -z "$msg" ]]; then
+		case "$nodata" in
+		true) msg="no data in the response" ;;
+		unreadable) msg="the response could not be read" ;;
+		esac
+	fi
+	printf '%s\n' "${msg:-gh exited with status $3}"
+}
+
 # Prints the review worktree that the PR's pr.json names, or nothing when it names none or there is no pr.json. Read
 # without the PR's lock: a run may be changing it.
 status_worktree() { # <host> <owner> <repo> <N>
@@ -46,7 +67,7 @@ status_worktree() { # <host> <owner> <repo> <N>
 # Runs in a subshell: the account's token stays in it. API calls: one for the login (none with <user>), one per role
 # and 100 PRs found, one per STATUS_BATCH PRs, and one per PR with more than 100 reviews.
 status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
-	local host=$1 me=$2 tmp token role q out batch node info h o r n more reviews records worktree
+	local host=$1 me=$2 tmp token role q rc failure batch node info h o r n more reviews records worktree
 	STATUS_ERROR=""
 	tmp=$(mktemp -d) || exit 1
 	: >"$tmp/roles.jsonl"
@@ -68,20 +89,28 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 			reviewer) q="review-requested:$me" ;;
 			*) q="reviewed-by:$me" ;;
 			esac
+			rc=0
 			gh api graphql --hostname "$host" --paginate -f query="$STATUS_SEARCH_QUERY" \
-				-f q="is:pr is:open archived:false $q" |
-				jq -c -s --arg role "$role" '.[].data.search.nodes[] | select(.id != null) | {id, role: $role}' \
-					>>"$tmp/roles.jsonl" || status_error "could not search the PRs of $me on $host ($q)"
+				-f q="is:pr is:open archived:false $q" >"$tmp/out" 2>"$tmp/err" || rc=$?
+			# What the pages that came back found counts, even when gh failed on a later page or with GraphQL errors.
+			jq -c -s --arg role "$role" '.[] | .data?.search?.nodes? // [] | .[] | select(.id? != null)
+				| {id, role: $role}' "$tmp/out" >>"$tmp/roles.jsonl" 2>/dev/null || true
+			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
+				status_error "could not search the PRs of $me on $host ($q): $failure"
+			fi
 		done
 	fi
 	while IFS= read -r batch; do
 		[[ -n "$batch" ]] || continue
-		# A PR gone since the search is a null node, and gh fails on it: the other nodes still count.
-		out=$(jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
-			gh api graphql --hostname "$host" --input - 2>/dev/null) || true
-		jq -c -s 'if length == 1 and (.[0].data.nodes | type) == "array" then .[0].data.nodes[] | select(. != null)
-			else error("no data") end' <<<"$out" >>"$tmp/nodes.jsonl" 2>/dev/null ||
-			status_error "could not read the data of $(jq -r length <<<"$batch") PRs on $host"
+		rc=0
+		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
+			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
+		# count, and the error makes the account incomplete.
+		jq -c '.data?.nodes? // [] | .[] | select(. != null)' "$tmp/out" >>"$tmp/nodes.jsonl" 2>/dev/null || true
+		if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
+			status_error "could not read the data of $(jq -r length <<<"$batch") PRs on $host: $failure"
+		fi
 	done < <(jq -c -s --argjson n "$STATUS_BATCH" 'map(.id) | unique | range(0; length; $n) as $i | .[$i:$i + $n]' \
 		"$tmp/roles.jsonl")
 	while IFS= read -r node <&3; do
