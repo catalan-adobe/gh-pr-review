@@ -79,7 +79,8 @@ case "\$*" in
 *graphql*) cat "$stub/graphql.json" ;;
 "auth token --user alice") echo token-alice ;;
 "auth token --user "*) exit 1 ;;
-*pulls/1/reviews*) jq 'map(.author_association //= "MEMBER")' "$stub/reviews.json" ;;
+"repo view --json owner,name,url") echo '{"owner":{"login":"o"},"name":"r","url":"https://h/o/r"}' ;;
+*/pulls/*/reviews*) jq 'map(.author_association //= "MEMBER")' "$stub/reviews.json" ;;
 *" user --jq"*) echo me ;;
 *comments*) echo '[]' ;;
 *"pr view"*) echo '{"additions":10,"deletions":2,"changedFiles":3,"headRefOid":"ccccccc3","author":{"login":"bob"}}' ;;
@@ -152,6 +153,11 @@ expect "show: read only: the state folder is as it was" '[[ $(find "$stub/state"
 # API calls for 3 rounds: login, reviews, PR shape, 3 for lifted_since, GraphQL, and k-1 = 2 compares.
 expect "show: 9 gh calls for 3 rounds" '[[ $(calls) == 9 && $(calls compare/) == 2 ]]'
 show="$out"
+
+# A bare PR number costs one more call: resolve_target reads the repository of the clone (gh repo view).
+run show 7 --json
+expect "show 7: 10 gh calls for 3 rounds (K + 7), one of them gh repo view" \
+	'[[ $rc == 0 && $(jq -r .key <<<"$out") == "h/O/r#7" && $(calls) == 10 && $(calls "repo view") == 1 ]]'
 
 # A posted.md that can't be read changes nothing either.
 chmod 000 "$stub/state/h/o/r/1/round-1/posted.md"

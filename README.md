@@ -426,10 +426,11 @@ usage error: `rounds` is the view for a person.
 | `decision`, `ignored` | as `rounds --json` has them |
 | `threads[]` | `{path, line, state, author, comments, body}`: `state` is `open`, `outdated` or `resolved`; `author` and `body` are the first comment's, `comments` the count |
 
-A PR with K rounds costs K + 6 GitHub calls (the account, the reviews, the
-PR's size, three for the loop check, one GraphQL query for description and
-threads, one compare per later round whose head moved), 4 without rounds;
-paginated lists take one call per page.
+A PR with K rounds costs up to K + 6 GitHub calls (the account, the reviews,
+the PR's size, three for the loop check, one GraphQL query for description and
+threads, one compare per later round whose head moved), 4 without rounds. A
+bare PR number adds one, `gh repo view` for the clone's repository: up to
+K + 7, or 5 without rounds. Paginated lists take one call per page.
 
 ## Round 2 and later
 
