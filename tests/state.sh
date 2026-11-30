@@ -171,6 +171,17 @@ eq "lock_release: a lock that holds another file: a warning that names it" "rc=$
 	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel/lock"
 eq "lock_release: its pid file is gone, the other file kept" "$(ls -A "$tmp/rel/lock") $(cat "$tmp/rel/lock/extra")" \
 	"extra data"
+# A file whose name is a newline is a file too: the release removes the pid file only, and says so.
+mkdir -p "$tmp/rel-nl"
+lock_take "$tmp/rel-nl/lock" "test"
+echo data >"$tmp/rel-nl/lock/"$'\n'
+lock_release "$tmp/rel-nl/lock" >"$tmp/out" 2>&1 && rc=0 || rc=$?
+eq "lock_release: a lock that holds a file named newline: a warning that names it" "rc=$rc $(cat "$tmp/out")" \
+	"rc=0 Warning: not a lock folder (it holds other files than this run's pid file): that pid file was removed, and the other files were left as they are: $tmp/rel-nl/lock"
+eq "lock_release: its pid file is gone, the file named newline kept at its path" \
+	"$([[ -e "$tmp/rel-nl/lock/pid" ]] && echo there || echo gone) $(cat "$tmp/rel-nl/lock/"$'\n')" \
+	"gone data"
+rm -rf "$tmp/rel-nl"
 # Control (passes before and after): a lock that holds its pid file alone is removed, folder and all, by a release and
 # by a takeover.
 mkdir -p "$tmp/plain"
@@ -434,6 +445,85 @@ pr_unlock
 eq "pr_unlock: leaves a lock it does not hold" "$(cat "$PR_STATE_DIR/lock/pid")" 999999
 rm -rf "$PR_STATE_DIR/lock"
 
+# ── lock_probe ──
+# One read-only check of a lock, the one lock_take decides by: what it finds, then what lock_take would do. Each kind
+# of lock is made twice from scratch: lock_probe on one (and lock_check, the preview gc --dry-run prints), lock_take
+# on the other. lock_probe changes nothing; lock_check fails, with lock_take's first error, exactly when lock_take
+# does. Read-only folders: not as root. A dead run's lock whose folder can't be changed (mode 0500, its parent
+# writable) can't be taken over: its pid file can't be deleted (dead-ro, with other files too, or an empty
+# lock.takeover); controls: a live lock, a read-only lock.takeover (empty, or a dead run's), a read-only pid file. A
+# file whose name is a newline, or pid and a newline, is a file: a lock folder without a pid file that holds one is not
+# a lock (notlock-nl; notlock-pidnl, a control), and neither is a dead run's that holds one beside its pid file
+# (dead-notlock-nl, dead-notlock-pidnl): its takeover refuses it as lock_check says.
+probe_fixture() { # <dir> <kind>: <dir>/lock as <kind>
+	rm -rf "$1"
+	mkdir -p "$1"
+	case "$2" in
+	free) ;;
+	parent-ro) chmod 500 "$1" ;;
+	file) echo mine >"$1/lock" ;;
+	empty) mkdir "$1/lock" ;;
+	empty-ro) mkdir -m 500 "$1/lock" ;;
+	notlock) mkdir "$1/lock" && echo mine >"$1/lock/notes" ;;
+	notlock-nl) mkdir "$1/lock" && echo mine >"$1/lock/"$'\n' ;;
+	notlock-pidnl) mkdir "$1/lock" && echo mine >"$1/lock/pid"$'\n' ;;
+	nopid) mkdir "$1/lock" && : >"$1/lock/pid" ;;
+	live) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" ;;
+	live-ro) mkdir "$1/lock" && echo "$$" >"$1/lock/pid" && chmod 500 "$1/lock" ;;
+	pid-dangling) mkdir "$1/lock" && ln -s "$1/nowhere" "$1/lock/pid" ;;
+	*)
+		mkdir "$1/lock"
+		echo "$dead" >"$1/lock/pid"
+		case "$2" in
+		dead-empty-takeover) mkdir "$1/lock.takeover" ;;
+		taking) mkdir "$1/lock.takeover" && echo "$$" >"$1/lock.takeover/pid" ;;
+		takeover-dead) mkdir "$1/lock.takeover" && echo "$dead" >"$1/lock.takeover/pid" ;;
+		takeover-nopid) mkdir "$1/lock.takeover" && : >"$1/lock.takeover/pid" ;;
+		takeover-notlock) mkdir "$1/lock.takeover" && echo mine >"$1/lock.takeover/notes" ;;
+		takeover-file) echo mine >"$1/lock.takeover" ;;
+		dead-notlock) echo mine >"$1/lock/notes" ;;
+		dead-notlock-nl) echo mine >"$1/lock/"$'\n' ;;
+		dead-notlock-pidnl) echo mine >"$1/lock/pid"$'\n' ;;
+		cannot-remove) mkdir "$1/lock.takeover" && chmod 500 "$1" ;;
+		dead-ro) chmod 500 "$1/lock" ;;
+		dead-notlock-ro) echo mine >"$1/lock/notes" && chmod 500 "$1/lock" ;;
+		dead-empty-takeover-ro) mkdir "$1/lock.takeover" && chmod 500 "$1/lock" ;;
+		takeover-ro) mkdir -m 500 "$1/lock.takeover" ;;
+		takeover-dead-ro) mkdir "$1/lock.takeover" && echo "$dead" >"$1/lock.takeover/pid" && chmod 500 "$1/lock.takeover" ;;
+		pid-ro) chmod 400 "$1/lock/pid" ;;
+		esac
+		;;
+	esac
+}
+probe_cases="free:free parent-ro:cannot file:cannot empty:empty empty-ro:cannot notlock:notlock nopid:nopid pid-dangling:cannot
+	live:live_$$ dead:takeover_$dead dead-empty-takeover:takeover_$dead taking:taking_$$ takeover-dead:takeover-dead_$dead
+	takeover-nopid:takeover-nopid takeover-notlock:takeover-notlock takeover-file:cannot dead-notlock:dead-notlock_$dead
+	cannot-remove:cannot-remove dead-ro:cannot-remove dead-notlock-ro:cannot-remove dead-empty-takeover-ro:cannot-remove
+	live-ro:live_$$ takeover-ro:cannot takeover-dead-ro:takeover-dead_$dead pid-ro:takeover_$dead notlock-nl:notlock
+	notlock-pidnl:notlock dead-notlock-nl:dead-notlock_$dead dead-notlock-pidnl:dead-notlock_$dead"
+for c in $probe_cases; do
+	kind=${c%%:*}
+	if [[ $(id -u) == 0 && ($kind == *-ro || $kind == cannot-remove) ]]; then
+		echo "skip lock_probe $kind: running as root"
+		continue
+	fi
+	probe_fixture "$tmp/probe" "$kind"
+	before=$(cd "$tmp/probe" && find . -exec ls -ld {} + | sed 's/  */ /g' | cut -d' ' -f1,5,9- | LC_ALL=C sort)
+	got=$(lock_probe "$tmp/probe/lock")
+	check_err=$(lock_check "$tmp/probe/lock" "review of this PR" 2>&1) && check_rc=0 || check_rc=$?
+	eq "lock_probe: $kind" "${got// /_}" "${c#*:}"
+	eq "lock_probe: $kind, nothing changed" \
+		"$(cd "$tmp/probe" && find . -exec ls -ld {} + | sed 's/  */ /g' | cut -d' ' -f1,5,9- | LC_ALL=C sort)" "$before"
+	chmod -R u+rwx "$tmp/probe"
+	probe_fixture "$tmp/probe" "$kind"
+	take_err=$(bash -c 'source "$1/lib/state.sh"; lock_take "$2" "review of this PR"' _ "$root" "$tmp/probe/lock" 2>&1) &&
+		take_rc=0 || take_rc=$?
+	eq "lock_check: $kind, as lock_take: its exit code and first error" \
+		"$check_rc $(grep -m1 '^Error' <<<"$check_err" || true)" "$take_rc $(grep -m1 '^Error' <<<"$take_err" || true)"
+	chmod -R u+rwx "$tmp/probe"
+done
+rm -rf "$tmp/probe"
+
 # ── pr.json ──
 eq "pr_json_get: no file, nothing" "$(pr_json_get clone)" ""
 pr_json_set clone "/repos/r"
@@ -530,6 +620,30 @@ eq "loop_check_save: a failed diagnosis is a warning" "$got" "Warning: could not
 eq "loop_check_save: a failed diagnosis keeps the last one" "$(sed -n 1p "$PR_STATE_DIR/loop-check.md")" \
 	"Loop check for round 1: run"
 eq "loop_check_save: no temporary file left" "$(cd "$PR_STATE_DIR" && echo loop-check*)" loop-check.md
+
+# The temporary files are the tool's by their names, which no file of yours has: .pr.json.tmp.<pid> and
+# .loop-check.md.tmp.XXXXXX, next to the file they replace, so the move is one rename. Seen while they are written.
+PR_STATE_DIR=$(pr_state_dir github.com o r 43)
+tmps() { # the temporary files in the PR's folder, one per line
+	local f
+	for f in "$PR_STATE_DIR"/.*tmp* "$PR_STATE_DIR"/*tmp*; do
+		[[ ! -e "$f" ]] || echo "${f##*/}"
+	done
+}
+loop_text() { tmps; }
+loop_check_save '{}'
+eq "loop_check_save: its temporary file is .loop-check.md.tmp.XXXXXX" \
+	"$(grep -cE '^\.loop-check\.md\.tmp\.[A-Za-z0-9]{6}$' "$PR_STATE_DIR/loop-check.md") [$(tmps)]" "1 []"
+seen="$tmp/seen"
+: >"$seen"
+jq() {
+	tmps >>"$seen"
+	command jq "$@"
+}
+pr_json_set clone y
+unset -f jq
+eq "pr_json_set: its temporary file is .pr.json.tmp.<pid>" "$(cat "$seen") $(pr_json_get clone)" ".pr.json.tmp.$$ y"
+eq "pr_json_set: no temporary file left" "[$(tmps)]" "[]"
 
 rm -rf "$tmp"
 finished=true
