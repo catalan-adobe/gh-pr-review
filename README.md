@@ -262,40 +262,38 @@ state folder, the config file and the roots.
 gh pr-review gc [--dry-run] [--purge] [-u <login>]
 ```
 
-For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot,
-such as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u`
-names, else the one in `pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it
-(a github.com account). An open
-PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:
+For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot, such
+as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u` names, else the one in
+`pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it (a github.com account). An
+open PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:
 
-- removes the review worktree with `git worktree remove --force` (it is the tool's checkout, maybe dirty from a
-  review), only when it is a worktree of the clone that git, run in it, agrees on, at
-  `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no `.git` on
-  the way, and holding no state folder (yours or another run's, known by its `.gh-pr-review-state`, or, made before
-  that marker, by a PR folder `<N>` with a `pr.json`, a `lock/pid` or a run folder) and no lock a running process
-  holds. Otherwise it is left as it is, with a line that says why. A worktree whose
-  folder was deleted outside git has that one registration removed, when its recorded path still leads where the run
-  puts it, with no symlink and no `.git` on the way; otherwise it is left, and so is `pr.json`. `gc` never runs `git worktree prune`, which would
-  drop the registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
+- removes the review worktree with `git worktree remove --force` (it is the tool's checkout, maybe dirty from a review),
+  only when it is a worktree of the clone that git, run in it, agrees on, at
+  `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no `.git` on the
+  way, and holding no state folder (yours or another run's, known by its `.gh-pr-review-state`, or, made before that
+  marker, by a PR folder `<N>` with a `pr.json`, a `lock/pid` or a run folder) and no lock a running process holds.
+  Otherwise it is left as it is, with a line that says why. A worktree whose folder was deleted outside git has that one
+  registration removed, when its recorded path still leads where the run puts it, with no symlink and no `.git` on the
+  way; otherwise it is left, and so is `pr.json`. `gc` never runs `git worktree prune`, which would drop the
+  registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
 - deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
   deleted itself, never the branch it points at.
-- removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself
-  when it is empty.
+- removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself when it
+  is empty.
 
 With `--purge`, it then removes the PR's state folder: what runs put there, matched by name and type (the files
 `pr.json` and `loop-check.md` and their temporary files `pr.json.<pid>` and `loop-check.md.XXXXXX`, the folders
-`run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), `pr.json` last, then the lock, then the folder only when it is empty,
-so a file of yours, or a look-alike such as `round-notes.md`, keeps it (`gc` says so). It also
-handles PR folders without a `pr.json` (left by `--fresh` runs) the same way, when they hold a run folder or the
-state folder has its `.gh-pr-review-state` (a folder of yours that only has the shape, with `GH_PR_REVIEW_STATE=.`, is
-not one); one with a symlink on its path is left, before its lock is taken. A state folder that can't be read,
-changed and searched, or that would be left empty in a folder that can't be changed, is left as it is. A PR that was
-not fully cleaned up keeps its state folder, so a later `gc` can finish.
+`run-<time>`, `preview-<time>` and `round-<K>`; never a symlink), `pr.json` last, then the lock, then the folder only
+when it is empty, so a file of yours, or a look-alike such as `round-notes.md`, keeps it (`gc` says so). It also handles
+PR folders without a `pr.json` (left by `--fresh` runs) the same way, when they hold a run folder or the state folder
+has its `.gh-pr-review-state` (a folder of yours that only has the shape, with `GH_PR_REVIEW_STATE=.`, is not one); one
+with a symlink on its path is left, before its lock is taken. A state folder that can't be read, changed and searched,
+or that would be left empty in a folder that can't be changed, is left as it is. A PR that was not fully cleaned up
+keeps its state folder, so a later `gc` can finish.
 
 `--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
-that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of
-a removal it does not try (a run folder that `rm` can't delete, a folder emptied in `.reviews` that `rmdir` can't
-remove).
+that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of a
+removal it does not try (a run folder that `rm` can't delete, a folder emptied in `.reviews` that `rmdir` can't remove).
 
 `gc` never changes your clone's branches, `HEAD`, index, stash, config or other worktrees, and it leaves cache clones
 in place (other PRs of the repo use them; remove `${XDG_CACHE_HOME:-~/.cache}/gh-pr-review` yourself to drop them,
@@ -303,10 +301,10 @@ while no review runs). It only knows the clone named in each `pr.json`: refs and
 before are not found.
 
 It prints one line per PR (kept, removed, skipped or failed, and why) and a total. A PR a review is running on (either
-lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. `gc` exits with
-code 1 when a PR failed (something was left: a check refused it, git or a file removal failed, or `rmdir` could not
-remove a folder it emptied, other than for holding files) or its state could not
-be read (a `gh` error, no network, an unknown repo), and 0 otherwise.
+lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. `gc` exits with code
+1 when a PR failed (something was left: a check refused it, git or a file removal failed, or `rmdir` could not remove a
+folder it emptied, other than for holding files) or its state could not be read (a `gh` error, no network, an unknown
+repo), and 0 otherwise.
 
 ## Round history
 
