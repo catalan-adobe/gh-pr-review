@@ -163,9 +163,15 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(17; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 1; "no") + {state: "CHANGES_REQUESTED"}]}}),
 	pr(18; {reviews: {nodes: [rv("copilot"; "COMMENTED"; 24) + {author: {__typename: "Bot", login: "copilot"}}]}}),
 	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
-	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}})]'
+	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}}),
+	pr(21; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24)]}}),
+	pr(22; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "APPROVED"; 24)]}}),
+	pr(23; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "DISMISSED"; 30), rv("me"; "COMMENTED"; 24)]}}),
+	pr(24; bob + {roles: ["reviewed"],
+		reviews: {nodes: [round(30; 1; "no") + {state: "CHANGES_REQUESTED"}, rv("me"; "COMMENTED"; 24)]}}),
+	pr(25; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24)]}})]'
 status --json
-expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 20 ]]'
+expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 25 ]]'
 while IFS='~' read -r n want; do
 	expect "turn: #$n is $want" '[[ $(turn "$n") == "$want" ]]'
 done <<'T'
@@ -189,6 +195,11 @@ done <<'T'
 18~others: waiting on others
 19~others: waiting on others
 20~others: waiting on others
+21~author: you asked for changes
+22~others: waiting on others
+23~others: waiting on others
+24~author: you asked for changes in round 1
+25~author: you asked for changes
 T
 while IFS='~' read -r n want; do
 	expect "label: #$n is $want" '[[ $(field "$n" "[.label, (.rounds | length), (.loop_check != null)]") == "$want" ]]'

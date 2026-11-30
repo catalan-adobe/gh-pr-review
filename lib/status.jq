@@ -37,8 +37,10 @@ def status_plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)"
 
 # Whose turn it is, {who, reason}, from the facts status_pr gathers. The first rule that holds wins: my PR's failing
 # checks; Ready and approved; my requested review not given since the last push; a review or comment by someone else
-# on my PR since my last push; my review since the last push that asked for changes or left open blockers. A
-# gh-pr-review round is a review, whoever posted it. The last push is the last commit's date.
+# on my PR since my last push; my review since the last push, when my change request stands or my round since the push
+# left open blockers. "My review" is my latest one, whatever its state; my change request stands while it is my latest
+# approval or change request (a comment after it leaves it, a dismissal clears it), as GitHub counts it. A gh-pr-review
+# round is a review, whoever posted it. The last push is the last commit's date.
 def status_turn:
   . as $f
   | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
@@ -50,9 +52,9 @@ def status_turn:
   elif $f.requested and ($reviewed | not) then
     {who: "me", reason: (if $f.my == null then "review requested" else "review requested again after a push" end)}
   elif $f.mine and $f.activity != null then {who: "me", reason: "\($f.activity.what) after your last push"}
-  elif $reviewed and $f.my.state == "CHANGES_REQUESTED" then
+  elif $reviewed and $f.opinion.state == "CHANGES_REQUESTED" then
     {who: "author", reason: ("you asked for changes"
-      + (if $myround != null and $myround.review_id == $f.my.id then " in round \($myround.round)" else "" end))}
+      + (if $myround != null and $myround.review_id == $f.opinion.id then " in round \($myround.round)" else "" end))}
   elif $reviewed and $myround != null and ($myround.posted_at // "") > $f.push
     and ($myround.counts.open_blocking // 0) > 0 then
     {who: "author",
@@ -90,6 +92,9 @@ def status_pr($keyhost; $me; $time; $stale):
         label: $label, decision: $n.reviewDecision, push: $push, draft: $n.isDraft, rounds: $records,
         approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
         my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),
+        opinion: ([$reviews[] | select((.user.login // "") == $me and
+            (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+          | sort_by(.submitted_at // "") | last | if .state? == "DISMISSED" then null else . end),
         activity: ([(($reviews[], $comments[]) | select(.user | status_other($me))
             | {at: (.submitted_at // .created_at),
               what: (.user.login + if .submitted_at then " reviewed" else " commented" end)}),
