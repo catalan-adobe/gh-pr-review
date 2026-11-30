@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 92 93; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -802,6 +802,59 @@ check "commits: control: three rounds of the run, force-pushed, each pinned: rem
 	"$(line 'h/o/r#78') $(there "$wt78")" "h/o/r#78: removed (closed): the worktree $wt78, 8 refs gone"
 check "commits: control: two --no-post runs' heads, force-pushed away, then a posted round: removed" \
 	"$(line 'h/o/r#80') $(there "$wt80")" "h/o/r#80: removed (closed): the worktree $wt80, 4 refs gone"
+unset GH_PR_REVIEW_STATE
+
+# The run records in pr.json the commit it made the review worktree at (worktree_sha): that one, and the PR heads its
+# reflog says the run checked out (REVIEW_REFLOG), are the run's; any other commit the worktree names must be in a ref
+# that stays. A worktree of mine made at the saved path, from a temporary branch of mine, detached, the branch then
+# deleted (92): its first reflog entry is as git worktree add writes it, but at a commit of mine; left, the commit
+# named, still its HEAD, readable; its refs and pr.json stay. A worktree an earlier version made (93: pr.json without
+# worktree_sha, reused without a label), whose heads were merged into main with a merge commit: removed. The worktrees
+# the run made and moved across rounds (78, 80, above) are the controls. The preview says the same.
+scenario s-created
+for n in 92 93; do
+	make_pr "$clone" o/r "$n" "feat/created-$n"
+	pr_state o/r "$n" CLOSED
+done
+wt92="$clone.reviews/h/o/r/feat-created-92/92" wt93="$clone.reviews/h/o/r/feat-created-93/93"
+check "created: fixture: pr.json has the commit the run made the worktree at, its HEAD" \
+	"$(jq -r .worktree_sha "$states/h/o/r/92/pr.json")" "$(git -C "$wt92" rev-parse HEAD)"
+git -C "$clone" worktree remove "$wt92"
+c92=$(git -C "$clone" commit-tree -p refs/pr-review/h/o/r/92/head -m "mine, on a temporary branch" \
+	"refs/pr-review/h/o/r/92/head^{tree}")
+git -C "$clone" branch -q tmp92 "$c92"
+git -C "$clone" worktree add -q --detach "$wt92" tmp92
+git -C "$clone" branch -q -D tmp92
+check "created: fixture: 92's first reflog entry is git worktree add's, at my commit" \
+	"$(head -1 "$(git -C "$wt92" rev-parse --absolute-git-dir)/logs/HEAD" | cut -d' ' -f1-2)" \
+	"$(printf '%040d' 0) $c92"
+# 93 as an earlier version leaves it: no worktree_sha, and the next round's head checked out without a label.
+PR_STATE_DIR="$states/h/o/r/93"
+jq 'del(.worktree_sha)' "$PR_STATE_DIR/pr.json" >"$t/pr.json" && mv "$t/pr.json" "$PR_STATE_DIR/pr.json"
+push_head 93 "pr 93, on top"
+fetch_pr "$clone" https://h/o/r.git h/o/r/93 main
+git -C "$wt93" checkout -q --detach refs/pr-review/h/o/r/93/head
+git -C "$seed" checkout -q main
+git -C "$seed" merge -q --no-ff -m "merge 93" b93
+git -C "$seed" push -q "$t/remote.git" main
+git -C "$clone" fetch -q origin
+check "created: fixture: 93's heads are in origin/main, and pr.json has no worktree_sha" \
+	"$(git -C "$wt93" reflog --format=%H HEAD | while read -r c; do git -C "$clone" merge-base --is-ancestor "$c" origin/main && echo in; done | paste -sd' ' -) $(jq -r '.worktree_sha // "none"' "$PR_STATE_DIR/pr.json")" \
+	"in in none"
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "created: the preview changes nothing" "$(everything)" "$before"
+gc
+check "created: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "created: a worktree of mine at the saved path, made at a commit of mine: left, named" "$(line 'h/o/r#92')" \
+	"$(printf 'h/o/r#92: failed (closed): the worktree %s was left as it is: it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)%s' "$wt92" "$c92" "$(fix "$wt92")")"
+check "created: that commit is still its HEAD, readable by its ID; its refs and pr.json stay" \
+	"$(git -C "$wt92" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c92") $(refs_of "$clone" o/r 92) $(there "$states/h/o/r/92/pr.json")" \
+	"$c92 mine, on a temporary branch base head round-1 round-1-base  there"
+check "created: an earlier version's worktree, its heads merged into main: removed" "$(line 'h/o/r#93') $(there "$wt93")" \
+	"h/o/r#93: removed (closed): the worktree $wt93, 4 refs gone"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when

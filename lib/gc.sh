@@ -145,25 +145,31 @@ gc_operations() { # <gitdir>
 # them. Each commit those name, in an entry's old and new value, must be in the history of a ref that stays, or of the
 # PR's refs (GitHub's commits): any ref of the repository, read from its common git folder <common> (so the
 # worktree's own refs are not among them), or another worktree's HEAD (worktrees/<id>/HEAD, main-worktree/HEAD). Not
-# asked about: the PR heads the run checked out there (review_worktree), the new value of an entry with its message
-# (REVIEW_REFLOG) or of the first entry, with none, that git worktree add made (a --no-post run's head, force-pushed
-# away since, is in no ref). An object that is gone is not asked about either (git cat-file says it is missing): there
-# is nothing left to lose. One that is not a commit (a tag, a tree, a blob on a ref of the worktree) is printed too.
-# The reflogs are read from their files. Fails, saying why on stderr, when git can't tell, or the repository keeps its
-# refs in another format than files (reftable).
-gc_commits() { # <dir> <gitdir> <common>
-	local dir=$1 gitdir=$2 common=$3 format named out list commits="" other=() e
+# asked about: the PR heads the run checked out there (review_worktree), which are the commit it made the worktree at,
+# <made> (pr.json's worktree_sha: git worktree add writes no message, nor any entry in a bare clone), and the new value
+# of an entry with the run's message (REVIEW_REFLOG): a --no-post run's head, force-pushed away since, is in no ref. Any
+# other entry's commit, the first one's too, may be one of yours, even one that git worktree add made (a worktree
+# made again at that path, from a branch of yours since deleted): a worktree an earlier version made, with no <made>,
+# is removed only when each such commit is in a ref that stays. An object that is gone is not asked about either (git
+# cat-file says it is missing): there is nothing left to lose. One that is not a commit (a tag, a tree, a blob on a ref
+# of the worktree) is printed too. The reflogs are read from their files. Fails, saying why on stderr, when git can't
+# tell, or the repository keeps its refs in another format than files (reftable).
+gc_commits() { # <dir> <gitdir> <common> <made>
+	local dir=$1 gitdir=$2 common=$3 format named="" out list commits="" other=() e
 	# shellcheck disable=SC2016 # expanded by awk
 	local read_log='{ t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
 		if ($1 ~ /^[0-9a-f]+$/ && $1 !~ /^0+$/) print "n " $1
 		if ($2 !~ /^[0-9a-f]+$/ || $2 ~ /^0+$/) next
-		if (head && (msg == mark || (FNR == 1 && $1 ~ /^0+$/ && msg == ""))) print "x " $2; else print "n " $2 }'
+		if (head && msg == mark) print "x " $2; else print "n " $2 }'
 	format=$(rgit -C "$dir" config --get extensions.refstorage) || format=files
 	if [[ "$format" != files ]]; then
 		echo "its refs are kept as $format, whose reflogs gc does not read" >&2
 		return 1
 	fi
-	named=$(rgit -C "$dir" rev-parse --verify --quiet HEAD | sed 's/^/n /') || named=""
+	# Only an object ID: pr.json is a file of the run's, but may have been edited.
+	[[ ! "$4" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || named="x $4"$'\n'
+	out=$(rgit -C "$dir" rev-parse --verify --quiet HEAD | sed 's/^/n /') || out=""
+	named+=$out
 	if [[ -e "$gitdir/logs/HEAD" ]]; then
 		out=$(awk -v head=1 -v mark="$REVIEW_REFLOG" "$read_log" "$gitdir/logs/HEAD") || return 1
 		named+=$'\n'$out
@@ -212,10 +218,11 @@ gc_commits() { # <dir> <gitdir> <common>
 # bisect is in progress (gc_operations), and every commit that it alone names is one of those heads (gc_commits). git
 # status never lists a .git: a clone or a worktree of yours checked out over files the checkout tracks adds nothing
 # else that it sees, and its history would go with the folder; nor does it look in such a submodule's folder. <dir> is
-# a linked worktree. <git> is the options that place the repository, if any.
-gc_disposable() { # <dir> [<git>...]
-	local dir=$1 out gitdir common
-	shift
+# a linked worktree. <made> is the commit the run made it at (pr.json's worktree_sha), if known. <git> is the options
+# that place the repository, if any.
+gc_disposable() { # <dir> <made> [<git>...]
+	local dir=$1 made=$2 out gitdir common
+	shift 2
 	if ! out=$(gc_status "$dir" "$@" 2>&1); then
 		printf 'git could not read its status: %s\n' "$(gc_why "$out")"
 		return 2
@@ -260,7 +267,7 @@ gc_disposable() { # <dir> [<git>...]
 		printf 'an operation is in progress in it (%s)\n' "$(gc_entries "$out")"
 		return 1
 	fi
-	if ! out=$(gc_commits "$dir" "$gitdir" "$common" 2>&1 >"$GC_ERR"); then
+	if ! out=$(gc_commits "$dir" "$gitdir" "$common" "$made" 2>&1 >"$GC_ERR"); then
 		printf 'git could not tell which commits only it names: %s\n' "$(gc_why "$out")"
 		return 2
 	fi
@@ -290,8 +297,8 @@ gc_disposable() { # <dir> [<git>...]
 # symlinks resolved, is the one recorded, where the run puts it, with no .git and no working tree on the way (the same
 # checks); else it is left. Never `git worktree prune`: it would drop the registrations of the clone's other worktrees
 # whose folders are missing (on a volume that is not mounted). Sets GC_WT to the worktree's physical path when it is the
-# tool's, for gc_tidy.
-gc_worktree() { # <clone> <reviews> <pr-key> <saved>
+# tool's, for gc_tidy. <made> is pr.json's worktree_sha (gc_disposable).
+gc_worktree() { # <clone> <reviews> <pr-key> <saved> <made>
 	local saved=$4 real list err why="" gone=false root rc
 	GC_WT=""
 	[[ -n "$saved" ]] || return 0
@@ -336,7 +343,7 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
 		else
 			rc=0
-			why=$(gc_disposable "$real") || rc=$?
+			why=$(gc_disposable "$real" "$5") || rc=$?
 			if [[ $rc == 0 ]]; then
 				GC_WT=$real
 			elif [[ $rc == 1 ]]; then
@@ -428,8 +435,8 @@ gc_clone_lock() { # <clone> <pr-key>
 # checks <clone>.reviews first; with --dry-run, that it could be taken), removes its review worktree <saved>
 # (gc_worktree) and then, unless the worktree was left, its refs (gc_refs), releases the lock, then removes the folders
 # left empty (gc_tidy). A clone that is not there (deleted, or on a volume that is not mounted) is a skip; a path that
-# is not a clone's top folder, or a .reviews that is not the tool's, leaves all.
-gc_clone() { # <clone> <pr-key> <saved>
+# is not a clone's top folder, or a .reviews that is not the tool's, leaves all. <made> is pr.json's worktree_sha.
+gc_clone() { # <clone> <pr-key> <saved> <made>
 	local clone reviews lock pid err
 	if [[ "$1" != /* ]]; then
 		GC_LEFT="pr.json's clone is not an absolute path, so nothing was removed: $1"
@@ -461,7 +468,7 @@ gc_clone() { # <clone> <pr-key> <saved>
 	fi
 	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
 	[[ $GC_DRY == true ]] || GC_CLONE_LOCK=$lock
-	gc_worktree "$clone" "$reviews" "$2" "$3"
+	gc_worktree "$clone" "$reviews" "$2" "$3" "$4"
 	# A worktree left leaves the PR as it is: its refs stay with it, so a later gc can finish both.
 	[[ -n "$GC_LEFT" ]] || gc_refs "$clone" "$2"
 	[[ $GC_DRY == false ]] || return 0
@@ -512,7 +519,7 @@ gc_report() { # <label> <status> <state> [<reason>]
 # PR holds), and then the clone's lock for it (gc_clone): a PR either lock of which a live run holds is skipped. A
 # state that can't be read is a skip, and an error (exit 1).
 gc_pr() { # <dir>
-	local dir=$1 rel host owner repo n key label user="" state pid err clone="" saved=""
+	local dir=$1 rel host owner repo n key label user="" state pid err clone="" saved="" made=""
 	rel=${dir#"$GC_ROOT/"}
 	IFS=/ read -r host owner repo n <<<"$rel"
 	key=$(pr_key "$host" "$owner" "$repo" "$n" 2>/dev/null) && [[ "$key" == "$rel" ]] || return 0
@@ -562,13 +569,14 @@ gc_pr() { # <dir>
 	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
 	[[ $GC_DRY == true ]] || GC_PR_LOCK="$dir/lock"
 	# Read under the lock: a run may have changed them since.
-	if ! clone=$(pr_json_get clone 2>&1) || ! saved=$(pr_json_get worktree 2>&1); then
-		GC_LEFT="$(gc_why "$clone$saved")"
+	if ! clone=$(pr_json_get clone 2>&1) || ! saved=$(pr_json_get worktree 2>&1) ||
+		! made=$(pr_json_get worktree_sha 2>&1); then
+		GC_LEFT="$(gc_why "$clone$saved$made")"
 	fi
 	if [[ -n "$GC_LEFT" ]]; then
 		:
 	elif [[ -n "$clone" ]]; then
-		gc_clone "$clone" "$key" "$saved"
+		gc_clone "$clone" "$key" "$saved" "$made"
 	elif [[ -n "$saved" ]]; then
 		GC_LEFT="the worktree $saved was left as it is: pr.json names no clone for it"
 	fi

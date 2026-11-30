@@ -313,7 +313,8 @@ run_warning() { # <file> <text>
 }
 
 # The message of the entries the run adds to a review worktree's HEAD reflog when it checks out a PR head there
-# (review_worktree); git worktree add, which makes it, adds the first one, with no message.
+# (review_worktree). git worktree add, which makes it, adds the first one, with no message (none at all from a bare
+# clone, whose reflogs are off): the commit the run made it at is in pr.json instead (worktree_sha).
 REVIEW_REFLOG="gh-pr-review: checkout of the PR head"
 
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
@@ -323,10 +324,12 @@ REVIEW_REFLOG="gh-pr-review: checkout of the PR head"
 # warnings.txt), so the run keeps a record of them. A folder in the way is never deleted. Nothing is made or changed
 # when <clone>.reviews is not the tool's folder (reviews_check), or when the worktree and the PR's state folder
 # (PR_STATE_DIR, when set) overlap. <clone>.reviews is made 0700, and the folders and files the run makes in it are
-# this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json.
+# this user's only (private_mkdir). Saves clone, worktree, head_branch and user (GH_USER) in pr.json, and
+# worktree_sha: the commit the run made the worktree at, <sha>, when it makes it; kept when it reuses the one pr.json
+# names; empty (not known) when it reuses another one. gc takes that commit for a PR head of the run's (lib/gc.sh).
 # shellcheck disable=SC2034 # the global is the result, read by the caller
 review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
-	local clone path="" saved reviews default force list real dirty msg
+	local clone path="" saved reviews default force list real dirty msg made
 	WORKTREE_DIR=""
 	pr_refs "$2" >/dev/null || return 1
 	delta_object_id "$4" || {
@@ -395,7 +398,11 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# and set extensions.relativeWorktrees in its config.
 		(umask 077 && rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
 			${force[@]+"${force[@]}"} --end-of-options "$path" "$4") || return 1
+		made=$4
 	else
+		# Reused: what pr.json says it was made at holds for the one it names only.
+		made=$(pr_json_get worktree_sha) || return 1
+		[[ "$path" == "$saved" ]] || made=""
 		# The folders on the way to it, as for a new one: one with a .git is a checkout's, even when git cannot read it.
 		reviews_check "$reviews" "$(dirname "$path")" || return 1
 		# Every untracked file and submodule change, whatever the config says (status.showUntrackedFiles=no would hide
@@ -414,8 +421,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		rgit -C "$path" clean -fdq || return 1
 	fi
 
-	pr_json_set clone "$clone" && pr_json_set worktree "$path" && pr_json_set head_branch "$3" &&
-		pr_json_set user "${GH_USER:-}" || return 1
+	pr_json_set clone "$clone" && pr_json_set worktree "$path" && pr_json_set worktree_sha "$made" &&
+		pr_json_set head_branch "$3" && pr_json_set user "${GH_USER:-}" || return 1
 	WORKTREE_DIR="$path"
 }
 

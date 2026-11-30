@@ -185,8 +185,8 @@ folder and its run folders are readable by you only (`0700`), whatever the umask
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))
-- `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch, and the `gh`
-  account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
+- `pr.json`: facts about the PR kept between runs: its clone, its review worktree and the commit the run made it at
+  (`worktree_sha`), its head branch, and the `gh` account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
 
 A run folder holds:
 
@@ -275,7 +275,10 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
   it: removing a worktree deletes its `HEAD`, its `HEAD`'s reflog and its own refs (`refs/worktree/*`, `refs/bisect/*`,
   `refs/rewritten/*`) with their reflogs, so each commit those name must be in the history of a ref of the clone (the
   PR's refs included: their commits are GitHub's) or of another worktree's `HEAD`, unless the run checked it out there
-  (a PR head, whose reflog entry says so: a force-push may have dropped it from every ref). Anything else in it may not
+  (a PR head: the one it made the worktree at, which it records in `pr.json` as `worktree_sha`, or one whose reflog
+  entry the run labelled; a force-push may have dropped it from every ref). A worktree an earlier version made (its
+  `pr.json` has no `worktree_sha`) is left, naming the commit IDs, unless every commit it was made or moved at is in
+  such a ref. Anything else in it may not
   be the tool's (a change of yours, a file the repo ignores, another run's state folder, a checkout of yours, a commit
   made there), so such a worktree is left as it is, with a line that names its first entries, flagged files, `.git`,
   submodule folders, operation or commit IDs found (so you can keep them: `git branch <name> <id>`), and the command

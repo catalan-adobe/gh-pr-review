@@ -105,6 +105,7 @@ check "round 1: no warning" "$(cat "$t/err")" ""
 check "round 1: my clone is unchanged" "$(snapshot)" "$before"
 check "round 1: pr.json" "$(jq -c '[.clone, .worktree, .head_branch, .user]' "$PR_STATE_DIR/pr.json")" \
 	"$(jq -nc --arg c "$clone" --arg w "$wt" '[$c, $w, "feat/x", ""]')"
+check "round 1: pr.json has the commit the run made the worktree at" "$(jq -r .worktree_sha "$PR_STATE_DIR/pr.json")" "$head1"
 check "review_base" "$(review_base "$wt" h/o/r/7)" "$base1"
 mark_round "$clone" h/o/r/7 1 "$head1"
 check "mark_round: refuses a name for a commit" "$(mark_round "$clone" h/o/r/7 2 HEAD 2>&1 >/dev/null | grep -c 'not a PR key')" 1
@@ -130,6 +131,16 @@ review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err"
 check "round 2: the same folder" "$WORKTREE_DIR" "$wt"
 check "round 2: moved to the new head" "$(git -C "$wt" rev-parse HEAD)" "$head2"
 check "round 2: no warning" "$(cat "$t/err")" ""
+check "round 2: pr.json keeps the commit the run made the worktree at" "$(jq -r .worktree_sha "$PR_STATE_DIR/pr.json")" "$head1"
+# A worktree reused that is not the one pr.json names (it names one that is gone): what it was made at is not known.
+PR_STATE_DIR="$t/state/h/o/r/7-other"
+jq -n --arg h "$head1" --arg w "$t/gone" '{worktree: $w, worktree_sha: $h}' >"$t/pr-other.json"
+mkdir -p "$PR_STATE_DIR" && mv "$t/pr-other.json" "$PR_STATE_DIR/pr.json"
+review_worktree "$clone" h/o/r/7 feat/x "$head2" 2>"$t/err"
+check "another worktree reused: pr.json names it, and no longer a commit it was made at" \
+	"$WORKTREE_DIR $(jq -r '.worktree + " [" + .worktree_sha + "]"' "$PR_STATE_DIR/pr.json")" "$wt $wt []"
+rm -rf "$PR_STATE_DIR"
+PR_STATE_DIR="$t/state/h/o/r/7"
 mkdir -p "$t/run"
 # A record without a base (read back from its Markdown) is full under #9's rule; the round refs make it rebased.
 check "force-push: without the refs, no base is full" "$(pick_delta "$wt" "$head1" "" "$head2" "$base2" | jq -r .mode)" full
@@ -751,6 +762,8 @@ review_worktree "$clone" h/o/r/17 old "$head2" "$t/run/warnings-17.txt" 2>"$t/er
 check "a saved worktree outside .reviews: a new one in .reviews, saved in pr.json" \
 	"$rc $WORKTREE_DIR $(pr_json_get worktree) $(git -C "$t/repos/r.reviews/h/o/r/old/17" rev-parse HEAD 2>&1)" \
 	"0 $t/repos/r.reviews/h/o/r/old/17 $t/repos/r.reviews/h/o/r/old/17 $head2"
+check "a saved worktree outside .reviews: the commit the new one was made at, in pr.json" \
+	"$(pr_json_get worktree_sha)" "$head2"
 check "a saved worktree outside .reviews: a warning that names it, here and in the run's file" \
 	"$(grep -c "^Warning: the saved review worktree $old_wt is outside $t/repos/r.reviews" "$t/err" \
 		"$t/run/warnings-17.txt" 2>&1 | sed 's/.*://' | paste -sd, -)" 1,1
