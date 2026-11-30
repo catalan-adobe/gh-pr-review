@@ -567,59 +567,6 @@ chmod 755 "$PR_STATE_DIR"
 run=$(run_dir_new)
 eq "permissions: a PR folder made before is made 0700" "$(mode "$PR_STATE_DIR") $(mode "$run")" "drwx------ drwx------"
 umask "$old_umask"
-
-# ── the state folder's marker ──
-# A run marks its state folder (gc knows it by that, whoever's it is): one made before the marker gets it from the next
-# run, which goes on as before; a marker that is there is left as it is; a PR folder outside the state folder marks
-# nothing; a state folder where it can't be written is no error.
-there() { if [[ -e "$1" || -L "$1" ]]; then echo there; else echo gone; fi; }
-GH_PR_REVIEW_STATE="$tmp/marked"
-PR_STATE_DIR=$(pr_state_dir h o r 1)
-mkdir -p "$PR_STATE_DIR/round-1"
-echo '{"clone":"c"}' >"$PR_STATE_DIR/pr.json"
-run=$(run_dir_new)
-eq "marker: a state folder made before it gets it at its top" "$(cat "$tmp/marked/.gh-pr-review-state")" \
-	"gh-pr-review state folder"
-eq "marker: this user's only" "$(mode "$tmp/marked/.gh-pr-review-state")" -rw-------
-eq "marker: the run goes on, with what was there" "$(pr_json_get clone) $(cd "$PR_STATE_DIR" && echo *)" \
-	"c pr.json round-1 ${run##*/}"
-echo mine >"$tmp/marked/.gh-pr-review-state"
-pr_json_set clone d
-eq "marker: one that is there is left as it is" "$(cat "$tmp/marked/.gh-pr-review-state")" mine
-PR_STATE_DIR="$tmp/elsewhere/h/o/r/1"
-pr_state_mkdir
-eq "marker: none for a PR folder outside the state folder" "$(there "$tmp/elsewhere/.gh-pr-review-state")" gone
-GH_PR_REVIEW_STATE="$tmp/ro-root"
-PR_STATE_DIR=$(pr_state_dir h o r 1)
-mkdir -p "$PR_STATE_DIR"
-chmod 500 "$tmp/ro-root"
-pr_state_mkdir && rc=0 || rc=$?
-chmod 700 "$tmp/ro-root"
-eq "marker: a state folder where it can't be written, no error" "$rc $(there "$tmp/ro-root/.gh-pr-review-state")" \
-	"0 gone"
-# The PR's folder is marked too, .gh-pr-review-pr with the PR's <host>/<owner>/<repo>/<N>: gc --purge takes a PR folder
-# as the tool's only by what is in it. One made before the marker gets it from the next run, which goes on as before;
-# one that is there is left as it is; one that can't be written is no error; none outside the state folder.
-GH_PR_REVIEW_STATE="$tmp/marked"
-PR_STATE_DIR=$(pr_state_dir GHE.local:8443 O R 2)
-mkdir -p "$PR_STATE_DIR/round-1"
-echo '{"clone":"c"}' >"$PR_STATE_DIR/pr.json"
-pr_json_set worktree w
-eq "PR marker: a PR folder made before it gets it, with its key" "$(cat "$PR_STATE_DIR/.gh-pr-review-pr")" \
-	"ghe.local:8443/o/r/2"
-eq "PR marker: this user's only" "$(mode "$PR_STATE_DIR/.gh-pr-review-pr")" -rw-------
-eq "PR marker: the run goes on, with what was there" "$(pr_json_get clone) $(pr_json_get worktree)" "c w"
-echo mine >"$PR_STATE_DIR/.gh-pr-review-pr"
-run=$(run_dir_new)
-eq "PR marker: one that is there is left as it is" "$(cat "$PR_STATE_DIR/.gh-pr-review-pr")" mine
-PR_STATE_DIR=$(pr_state_dir h o r 3)
-mkdir -p "$PR_STATE_DIR/.gh-pr-review-pr"
-pr_state_mkdir && rc=0 || rc=$?
-eq "PR marker: one that can't be written, no error" "$rc $(ls -A "$PR_STATE_DIR/.gh-pr-review-pr")" "0 "
-PR_STATE_DIR="$tmp/elsewhere/h/o/r/1"
-pr_state_mkdir
-eq "PR marker: none for a PR folder outside the state folder" "$(there "$PR_STATE_DIR/.gh-pr-review-pr")" gone
-unset GH_PR_REVIEW_STATE
 PR_STATE_DIR=$(pr_state_dir github.com o r 42)
 
 # ── loop-check.md ──

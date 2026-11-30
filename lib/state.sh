@@ -34,27 +34,11 @@ pr_state_dir() { # <host> <owner> <repo> <N>
 	echo "$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1/$2/$3")/$4"
 }
 
-# Writes <text> to the file <marker>, readable by this user only, unless something is there at that path: it is left
-# as it is. Never an error: the run goes on without it.
-state_mark() { # <marker> <text>
-	[[ ! -e "$1" && ! -L "$1" ]] || return 0
-	(umask 077 && set -C && printf '%s\n' "$2" >"$1") 2>/dev/null || true
-}
-
 # Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
 # umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
-# when it was there. When the PR's folder is in the state folder (state_root), marks both as the tool's, once each
-# (state_mark), so folders made before the markers get them from the next run: the state folder with
-# .gh-pr-review-state at its top, "gh-pr-review state folder"; the PR's folder with .gh-pr-review-pr, the PR's
-# <host>/<owner>/<repo>/<N>. gc --purge removes a PR's folder only with such evidence in it (the marker, pr.json or a
-# run folder): the state folder's marker says the tool wrote somewhere in it, not that each folder there is the tool's.
+# when it was there.
 pr_state_mkdir() {
-	local root
-	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR" || return 1
-	root=$(state_root)
-	[[ "$PR_STATE_DIR" == "$root/"* ]] || return 0
-	state_mark "$root/.gh-pr-review-state" "gh-pr-review state folder"
-	state_mark "$PR_STATE_DIR/.gh-pr-review-pr" "${PR_STATE_DIR#"$root/"}"
+	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
 }
 
 # Prints the PID in the lock folder <dir> (lock or lock.takeover). Fails (1), printing nothing, when <dir> has no pid
@@ -431,7 +415,7 @@ pr_json_get() { # <key>
 
 # Sets <key> to the string <value> in <PR_STATE_DIR>/pr.json, made when missing. A file that is not one JSON object
 # is an error that names it, and is left as it is. Written to .pr.json.tmp.<pid> next to it, then renamed: a name that
-# is the tool's (gc --purge deletes it), never one a file of yours may have. Removed when the write fails.
+# is the tool's, never one a file of yours may have. Removed when the write fails.
 pr_json_set() { # <key> <value>
 	local file="${PR_STATE_DIR:?}/pr.json" tmp="$PR_STATE_DIR/.pr.json.tmp.$$" json='{}'
 	pr_state_mkdir || return 1
@@ -479,8 +463,8 @@ run_dir_finish() { # <run-dir> <K | preview>
 }
 
 # Writes the loop check's diagnosis (loop_text) to <PR_STATE_DIR>/loop-check.md: to a temporary file next to it,
-# .loop-check.md.tmp.XXXXXX (a name that is the tool's, for gc --purge), moved in once complete, so a failed or
-# interrupted check keeps the last diagnosis, and two checks never mix their output.
+# .loop-check.md.tmp.XXXXXX (a name that is the tool's, never one a file of yours may have), moved in once complete,
+# so a failed or interrupted check keeps the last diagnosis, and two checks never mix their output.
 # A loop-check.md that is there and not a file (a folder, which mv would move the temporary file into) is not
 # replaced. A failure is a warning only.
 loop_check_save() { # <decision-json>

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # gh pr-review gc: removes the review worktrees and private refs of merged and closed PRs. Functions only.
-# Uses state_root, lock_state, lock_probe, lock_check, lock_take, lock_release, path_absent and pr_json_get
-# (lib/state.sh), rgit and clone_root (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock,
-# clone_lock_check, missing_path, path_within and paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
+# Uses state_root, lock_state, lock_check, lock_take, lock_release, path_absent and pr_json_get (lib/state.sh), rgit
+# and clone_root (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock, clone_lock_check,
+# missing_path, path_within and paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
 #
-# The run's settings and results are globals: GC_DRY, GC_PURGE, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK,
-# GC_CLONE_LOCK), released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was
-# removed), GC_LEFT (why something was left: a failure), GC_SKIP (why the PR was skipped, not an error) and GC_KEEP
-# (what --purge keeps in its state folder).
+# The run's settings and results are globals: GC_DRY, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK, GC_CLONE_LOCK),
+# released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was removed), GC_LEFT (why
+# something was left: a failure) and GC_SKIP (why the PR was skipped, not an error). The PR's state folder, its review
+# history, is never removed.
 
 gc_usage() {
-	echo "Usage: gh pr-review gc [--dry-run] [--purge] [-u <login>]"
-	echo "Removes the review worktree and the private refs of each merged or closed PR in the state folder."
+	echo "Usage: gh pr-review gc [--dry-run] [-u <login>]"
+	echo "Removes the review worktree and the private refs of each merged or closed PR in the state folder. The PR's"
+	echo "state folder (its review history) stays."
 	echo "  --dry-run   print what it would do, and change nothing"
-	echo "  --purge     also remove the PR's state folder: its runs, pr.json and the last loop check"
 	echo "  -u <login>  the gh account that reads the PRs' states (default: the one in the PR's pr.json, else"
 	echo "              GH_PR_REVIEW_USER, else the active one)"
 }
@@ -270,214 +270,6 @@ gc_clone() { # <clone> <pr-key> <saved>
 	gc_tidy "$reviews" "$2" "$GC_WT"
 }
 
-# True when <path>, in a PR's state folder, is what a run makes there, by its exact name and its type: the files
-# pr.json, loop-check.md and the PR's marker .gh-pr-review-pr (pr_state_mkdir), and the temporary files
-# .pr.json.tmp.<pid> (pr_json_set) and .loop-check.md.tmp.XXXXXX (loop_check_save); the folders run-<time> and
-# preview-<time>, <time> as run_dir_new writes it (20260131T235959, then -2, -3… when taken), and round-<K>, K a round.
-# Never a symlink, nor anything else: a look-alike is not deleted, nor are the temporary files of earlier versions,
-# pr.json.<pid> and loop-check.md.XXXXXX, which a file of yours may look like (loop-check.md.backup).
-gc_artifact() { # <path>
-	local name=${1##*/} re
-	[[ ! -L "$1" ]] || return 1
-	if [[ -f "$1" ]]; then
-		re='^(pr\.json|loop-check\.md|\.gh-pr-review-pr|\.pr\.json\.tmp\.[0-9]+|'
-		re+='\.loop-check\.md\.tmp\.[A-Za-z0-9]{6})$'
-	elif [[ -d "$1" ]]; then
-		re='^((run|preview)-[0-9]{8}T[0-9]{6}(-([2-9]|[1-9][0-9]+))?|round-[1-9][0-9]*)$'
-	else
-		return 1
-	fi
-	[[ "$name" =~ $re ]]
-}
-
-# Prints why the run folder <run> (run-, preview- or round-, which --purge deletes with all it holds) may hold what is
-# not the run's, and succeeds; fails when it holds only what a run writes there. A run writes no .git, no marker
-# (.gh-pr-review-state, .gh-pr-review-pr), no pr.json, no loop-check.md and no lock there: one of them, found without
-# following symlinks, is another checkout or another state folder, whoever made it. The one exception is a --fresh
-# run's checkout, <run>/repo with its .git folder: it must be clean (gc_status: then all it holds is the PR's files, and
-# names in it are the repo's), hold no other .git (a submodule, a checkout of yours), and have no linked worktree
-# elsewhere. A folder that can't be searched, or a status git can't give, is a refusal too.
-gc_run_foreign() { # <run>
-	local repo="$1/repo" status hit=""
-	if [[ -d "$repo" && ! -L "$repo" && -d "$repo/.git" && ! -L "$repo/.git" ]]; then
-		if ! status=$(gc_status "$repo" --git-dir=.git --work-tree=. 2>&1); then
-			printf 'git could not read the status of its --fresh checkout %s: %s\n' "$repo" "$(gc_why "$status")"
-			return 0
-		elif [[ -n "$status" ]]; then
-			printf 'its --fresh checkout %s is not clean (%s)\n' "$repo" "$(gc_entries "$status")"
-			return 0
-		elif [[ -e "$repo/.git/worktrees" && -n "$(ls -A "$repo/.git/worktrees" 2>&1)" ]]; then
-			printf 'its --fresh checkout %s has worktrees elsewhere (%s)\n' "$repo" "$repo/.git/worktrees"
-			return 0
-		fi
-		hit=$(cd "$1" && find . -path ./repo/.git -prune -o -path './repo/*' -name .git -print -o ! -path './repo/*' \
-			\( -name .git -o -name .gh-pr-review-state -o -name .gh-pr-review-pr -o -name pr.json -o -name loop-check.md \
-			-o -name lock \) -print 2>"$GC_ERR")
-	else
-		hit=$(cd "$1" && find . \( -name .git -o -name .gh-pr-review-state -o -name .gh-pr-review-pr -o -name pr.json \
-			-o -name loop-check.md -o -name lock \) -print 2>"$GC_ERR")
-	fi || {
-		printf '%s could not be searched: %s\n' "$1" "$(gc_why "$(cat "$GC_ERR")")"
-		return 0
-	}
-	[[ -n "$hit" ]] || return 1
-	hit=${hit%%$'\n'*}
-	printf '%s is not what a run writes there\n' "$1/${hit#./}"
-}
-
-# Prints why the PR's state folder <dir>, in <state_root> (GC_ROOT), is not one --purge may remove, and succeeds, when a
-# folder on its path below <state_root>, <dir> included, is a symlink or not a folder.
-gc_path_bad() { # <dir>
-	local d=$1
-	while [[ "$d" == "$GC_ROOT/"* ]]; do
-		if [[ -L "$d" || ! -d "$d" ]]; then
-			printf '%s\n' "$d is a symlink, or not a folder"
-			return 0
-		fi
-		d=${d%/*}
-	done
-	return 1
-}
-
-# True when the PR's folder <dir> shows it is the tool's, for --purge: it holds the PR's marker .gh-pr-review-pr or
-# pr.json, files and not symlinks, or a run-, preview- or round- folder (gc_artifact). Nothing else is: the state
-# folder's marker only says the tool wrote somewhere in it, and GH_PR_REVIEW_STATE=. may hold folders of yours of that
-# shape; a run made before the markers may have left only loop-check.md, which a file of yours may be too.
-gc_owned() { # <dir>
-	local e
-	for e in "$1/.gh-pr-review-pr" "$1/pr.json"; do
-		[[ ! -f "$e" || -L "$e" ]] || return 0
-	done
-	for e in "$1"/*; do
-		[[ ! -d "$e" ]] || ! gc_artifact "$e" || return 0
-	done
-	return 1
-}
-
-# True when taking the lock <lock> takes it over (lock_probe), and so claims and then removes a <lock>.takeover that is
-# there, empty.
-gc_takeover_ends() { # <lock>
-	[[ -d "$1.takeover" && "$(lock_probe "$1")" == "takeover "* ]]
-}
-
-# What --purge would do with the PR's state folder <dir>, the same for --dry-run and the run, read only. Fails, with why
-# in GC_LEFT, when it may not be removed: nothing in it shows it is the tool's (gc_owned), a folder on its path below
-# the state folder is a symlink (gc_path_bad), it overlaps the clone <clone> or its .reviews, it can't be read, changed
-# and searched, or, left empty, the folder it is in can't be changed. Else sets GC_KEEP to what would stay in it (names,
-# comma-separated): anything but what runs make (gc_artifact) and the PR's lock (released; with --dry-run, also a
-# lock.takeover that taking it over ends).
-gc_purge_plan() { # <dir> <clone>
-	local e why
-	GC_KEEP=""
-	if ! gc_owned "$1"; then
-		GC_LEFT="the state folder was left as it is: nothing in it shows it is the tool's (.gh-pr-review-pr, pr.json or a"
-		GC_LEFT+=" run folder)"
-		return 1
-	fi
-	if why=$(gc_path_bad "$1"); then
-		GC_LEFT="the state folder was left as it is: $why"
-		return 1
-	fi
-	if [[ -n "$2" ]] && { paths_overlap "$1" "$2" || paths_overlap "$1" "$2.reviews"; }; then
-		GC_LEFT="the state folder was left as it is: it overlaps the clone $2 or its .reviews"
-		return 1
-	fi
-	if [[ ! -r "$1" || ! -w "$1" || ! -x "$1" ]]; then
-		GC_LEFT="the state folder was left as it is: $1 can't be read, changed and searched"
-		return 1
-	fi
-	# Every run folder first, before anything is deleted: one that may hold what is not the run's leaves all.
-	for e in "$1"/*; do
-		[[ -d "$e" && ! -L "$e" ]] || continue
-		gc_artifact "$e" || continue
-		if why=$(gc_run_foreign "$e"); then
-			GC_LEFT="the state folder was left as it is: $why"
-			return 1
-		fi
-	done
-	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-		[[ -e "$e" || -L "$e" ]] || continue
-		! gc_artifact "$e" || continue
-		[[ "$e" != "$1/lock" ]] || continue
-		[[ $GC_DRY == false || "$e" != "$1/lock.takeover" ]] || ! gc_takeover_ends "$1/lock" || continue
-		GC_KEEP="${GC_KEEP:+$GC_KEEP, }${e##*/}"
-	done
-	if [[ -z "$GC_KEEP" ]] && [[ ! -w "${1%/*}" || ! -x "${1%/*}" ]]; then
-		GC_LEFT="the state folder was left as it is: ${1%/*} can't be changed, so it can't be removed from there"
-		return 1
-	fi
-}
-
-# Deletes <path>, a run's file or folder in the PR's state folder (rm -rf); fails, saying so in GC_LEFT, when rm can't.
-gc_rm() { # <path>
-	rm -rf -- "$1" && return 0
-	GC_LEFT="could not remove $1, so the rest of the state folder was left"
-	return 1
-}
-
-# --purge: removes the PR's state folder <dir>. gc_pr found it as <state_root>/<host>/<owner>/<repo>/<N>, its names
-# those of a PR (pr_key), N a number; the checks of gc_purge_plan pass, else nothing in it is removed. With --dry-run,
-# says what the run would do, from that plan. While the PR's lock is held, it deletes what runs put there (gc_artifact):
-# pr.json, loop-check.md (and their temporary files), the run-, round- and preview- folders, and the PR's marker;
-# pr.json and the marker last, so a failure before keeps what a retry needs. Then it releases the lock, and removes the
-# folder with rmdir, so it stays when it holds anything else (a file of yours, a lock a run took since), and so does
-# that; then the <repo>, <owner> and <host> folders, when empty. Never the state folder itself. A folder that rmdir
-# can't remove otherwise is a failure (gc_rmdir).
-gc_purge() { # <dir> <clone>
-	local d e left="" rc child
-	gc_purge_plan "$1" "$2" || return 0
-	if [[ $GC_DRY == true ]]; then
-		if [[ -n "$GC_KEEP" ]]; then
-			gc_done "the state folder's runs and pr.json"
-			GC_DONE="$GC_DONE; would keep the state folder $1: it holds other files ($GC_KEEP)"
-			return 0
-		fi
-		gc_done "the state folder $1"
-		# The folders above it, each when it is all it would hold, as gc_rmdir would find them.
-		child=$1
-		d=${1%/*}
-		while [[ "$d" == "$GC_ROOT/"* && "$(ls -A "$d" 2>/dev/null)" == "${child##*/}" ]]; do
-			if [[ ! -w "${d%/*}" || ! -x "${d%/*}" ]]; then
-				GC_LEFT="could not remove the folder $d: Permission denied"
-				return 0
-			fi
-			child=$d
-			d=${d%/*}
-		done
-		return 0
-	fi
-	# pr.json and the PR's marker last: a failure before keeps what a retry needs.
-	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-		[[ "$e" != "$1/pr.json" && "$e" != "$1/.gh-pr-review-pr" ]] || continue
-		gc_artifact "$e" || continue
-		gc_rm "$e" || return 0
-	done
-	! gc_artifact "$1/pr.json" || gc_rm "$1/pr.json" || return 0
-	! gc_artifact "$1/.gh-pr-review-pr" || gc_rm "$1/.gh-pr-review-pr" || return 0
-	GC_PR_LOCK=""
-	lock_release "$1/lock" || {
-		GC_LEFT="the state folder's runs and pr.json were removed, but not its lock: $1/lock"
-		return 0
-	}
-	rc=0
-	gc_rmdir "$1" || rc=$?
-	if [[ $rc != 0 ]]; then
-		gc_done "the state folder's runs and pr.json"
-		[[ $rc == 1 ]] || return 0
-		for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-			[[ ! -e "$e" && ! -L "$e" ]] || left="${left:+$left, }${e##*/}"
-		done
-		GC_DONE="$GC_DONE; kept the state folder $1: it holds other files ($left)"
-		return 0
-	fi
-	gc_done "the state folder $1"
-	d=${1%/*}
-	while [[ "$d" == "$GC_ROOT/"* ]]; do
-		gc_rmdir "$d" || break
-		d=${d%/*}
-	done
-}
-
 # Prints the PR's line and counts it: kept (open), removed (or would remove), skipped (GC_SKIP), or failed (GC_LEFT).
 gc_report() { # <label> <status> <state> [<reason>]
 	local state=${3:+ ($3)}
@@ -513,13 +305,12 @@ gc_report() { # <label> <status> <state> [<reason>]
 }
 
 # Cleans up the PR whose state folder is <dir>, <state_root>/<host>/<owner>/<repo>/<N> (gc_walk), and prints its line
-# (gc_report). A folder whose names are not a PR's is passed over; so is one without pr.json, except with --purge when
-# it is the tool's (gc_owned), and is then refused, before its lock is taken, when a folder on its path is a
-# symlink. The PR's state comes from gh, with the account that -u names, else pr.json's `user` (the run's -u or
-# GH_PR_REVIEW_USER), else GH_PR_REVIEW_USER, selected as the run does (use_gh_user). An open PR is kept. A merged or
-# closed one is cleaned up under its lock (the one a review of the PR holds), and then the clone's lock for it
-# (gc_clone): a PR either lock of which a live run holds is skipped. A state that can't be read is a skip, and an error
-# (exit 1).
+# (gc_report). A folder whose names are not a PR's is passed over, and so is one without a pr.json that is a file, gh
+# not asked: --fresh runs write none, as they leave nothing but history. The PR's state comes from gh, with the account
+# that -u names, else pr.json's `user` (the run's -u or GH_PR_REVIEW_USER), else GH_PR_REVIEW_USER, selected as the run
+# does (use_gh_user). An open PR is kept. A merged or closed one is cleaned up under its lock (the one a review of the
+# PR holds), and then the clone's lock for it (gc_clone): a PR either lock of which a live run holds is skipped. A
+# state that can't be read is a skip, and an error (exit 1).
 gc_pr() { # <dir>
 	local dir=$1 rel host owner repo n key label user="" state pid err clone="" saved=""
 	rel=${dir#"$GC_ROOT/"}
@@ -528,12 +319,9 @@ gc_pr() { # <dir>
 	label="$host/$owner/$repo#$n"
 	GC_DONE="" GC_LEFT="" GC_SKIP="" GC_WT=""
 	PR_STATE_DIR=$dir
-	if [[ -e "$dir/pr.json" || -L "$dir/pr.json" ]]; then
-		if ! user=$(pr_json_get user 2>&1); then
-			gc_report "$label" failed "" "$(gc_why "$user")"
-			return 0
-		fi
-	elif [[ $GC_PURGE == false ]] || ! gc_owned "$dir"; then
+	[[ -f "$dir/pr.json" ]] || return 0
+	if ! user=$(pr_json_get user 2>&1); then
+		gc_report "$label" failed "" "$(gc_why "$user")"
 		return 0
 	fi
 	[[ -z "$GC_USER" ]] || user=$GC_USER
@@ -562,11 +350,6 @@ gc_pr() { # <dir>
 		gc_report "$label" skipped "$state" "a review of it is running (pid $pid)"
 		return 0
 	fi
-	# Without pr.json, there is nothing but the state folder to remove: its path is checked before its lock is taken.
-	if [[ ! -e "$dir/pr.json" && ! -L "$dir/pr.json" ]] && err=$(gc_path_bad "$dir"); then
-		gc_report "$label" failed "$state" "the state folder was left as it is: $err"
-		return 0
-	fi
 	if ! err=$(gc_lock "$dir/lock" 2>&1); then
 		[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
 		if pid=$(gc_holder "$dir/lock"); then
@@ -579,10 +362,8 @@ gc_pr() { # <dir>
 	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
 	[[ $GC_DRY == true ]] || GC_PR_LOCK="$dir/lock"
 	# Read under the lock: a run may have changed them since.
-	if [[ -e "$dir/pr.json" || -L "$dir/pr.json" ]]; then
-		if ! clone=$(pr_json_get clone 2>&1) || ! saved=$(pr_json_get worktree 2>&1); then
-			GC_LEFT="$(gc_why "$clone$saved")"
-		fi
+	if ! clone=$(pr_json_get clone 2>&1) || ! saved=$(pr_json_get worktree 2>&1); then
+		GC_LEFT="$(gc_why "$clone$saved")"
 	fi
 	if [[ -n "$GC_LEFT" ]]; then
 		:
@@ -590,9 +371,6 @@ gc_pr() { # <dir>
 		gc_clone "$clone" "$key" "$saved"
 	elif [[ -n "$saved" ]]; then
 		GC_LEFT="the worktree $saved was left as it is: pr.json names no clone for it"
-	fi
-	if [[ -z "$GC_LEFT" && -z "$GC_SKIP" && $GC_PURGE == true ]]; then
-		gc_purge "$dir" "$clone"
 	fi
 	if [[ -n "$GC_PR_LOCK" ]]; then
 		GC_PR_LOCK=""
@@ -647,18 +425,17 @@ gc_exit() {
 	[[ -z "${GC_ERR:-}" ]] || rm -f "$GC_ERR"
 }
 
-# gh pr-review gc [--dry-run] [--purge] [-u <login>]: one line per PR folder in the state folder, then a total. Exits
-# 1 when a PR failed (something was left that should have gone: a check refused it, or git or rm failed) or its state
-# could not be read; 0 otherwise, also when PRs were skipped because a review of them is running or their clone is not
+# gh pr-review gc [--dry-run] [-u <login>]: one line per PR folder in the state folder, then a total. Exits 1 when a
+# PR failed (something was left that should have gone: a check refused it, or git or rmdir failed) or its state could
+# not be read; 0 otherwise, also when PRs were skipped because a review of them is running or their clone is not
 # there.
 cmd_gc() {
 	local total prs folders
-	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_RC=0
+	GC_DRY=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_RC=0
 	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0 GC_UNLISTED=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--dry-run) GC_DRY=true ;;
-		--purge) GC_PURGE=true ;;
 		-u | --user)
 			[[ $# -ge 2 && -n "$2" ]] || {
 				echo "Error: --user requires a gh login" >&2

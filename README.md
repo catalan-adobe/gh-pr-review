@@ -53,7 +53,7 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
-gh pr-review gc [--dry-run] [--purge] [-u <login>]
+gh pr-review gc [--dry-run] [-u <login>]
 ```
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `gc` removes the review worktrees and
@@ -187,12 +187,6 @@ folder and its run folders are readable by you only (`0700`), whatever the umask
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch, and the `gh`
   account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
-- `.gh-pr-review-pr`: marks the folder as this PR's, with its `<host>/<owner>/<repo>/<N>`
-
-A run writes two markers, each once, when it is missing (so folders made before them get them from the next run):
-`<state>/.gh-pr-review-state` at the top of the state folder, and `.gh-pr-review-pr` in the PR's folder. `gc --purge`
-removes a PR's folder only by what is in it (see [Cleaning up](#cleaning-up)): the state folder's marker says the tool
-wrote somewhere in it, not that every folder there is the tool's.
 
 A run folder holds:
 
@@ -262,7 +256,7 @@ state folder, the config file and the roots.
 ### Cleaning up
 
 ```
-gh pr-review gc [--dry-run] [--purge] [-u <login>]
+gh pr-review gc [--dry-run] [-u <login>]
 ```
 
 For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot, such
@@ -287,29 +281,14 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
 - removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself when it
   is empty.
 
-With `--purge`, it then removes the PR's state folder, when something in it shows it is the tool's: its
-`.gh-pr-review-pr`, a `pr.json` or a run folder (a folder of yours of that shape, with `GH_PR_REVIEW_STATE=.`, is not
-one, even in a marked state folder; nor is one that only holds a `loop-check.md`, which a run made before the markers
-can leave: remove it yourself). It removes what runs put there, matched by exact name and type (the files `pr.json`,
-`loop-check.md` and `.gh-pr-review-pr` and the temporary files `.pr.json.tmp.<pid>` and `.loop-check.md.tmp.XXXXXX`, the
-folders `run-<time>`, `preview-<time>` and `round-<K>`, `<time>` as a run writes it, `20260131T235959` then `-2`, `-3`…;
-never a symlink), `pr.json` and `.gh-pr-review-pr` last, then the lock, then the folder only when it is empty, so a file
-of yours, or a look-alike such as `round-notes.md` or `run-20260131T235959-1`, keeps it (`gc` names what it holds). So
-do the temporary files of earlier versions, `pr.json.<pid>` and `loop-check.md.XXXXXX`, which a file of yours such as
-`loop-check.md.backup` may look like: remove them yourself. Run folders are deleted with all they hold, so before it
-deletes anything in a PR's folder, it checks every run folder it would delete: none may hold a `.git`, a
-`.gh-pr-review-state` or `.gh-pr-review-pr`, a `pr.json`, a `loop-check.md` or a `lock` (another checkout, or another
-state folder, such as one made with `GH_PR_REVIEW_STATE=./state` in a `--fresh` checkout), except a `--fresh` run's
-checkout, `repo/` with its `.git` folder, which must be clean as a review worktree must be, hold no other `.git`, and
-have no worktree elsewhere. Otherwise nothing in the PR's folder is deleted, `pr.json` included, and the line names what
-is there. It also handles PR folders without a `pr.json` (left by `--fresh` runs) the same way; one with a symlink on
-its path is left, before its lock is taken. A state folder that can't be read, changed and searched, or that would be
-left empty in a folder that can't be changed, is left as it is. A PR that was not fully cleaned up keeps its state
-folder, so a later `gc` can finish.
+`gc` keeps the review history: the PR's state folder, with its run folders, `pr.json` and `loop-check.md`, stays. A
+PR folder without a `pr.json` (a `--fresh` run writes none) is passed over, without asking GitHub. To delete a closed
+PR's history, remove its folder, `<state>/<host>/<owner>/<repo>/<N>`, yourself, once you know no review of it is
+running (its `lock/` is not held).
 
 `--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
 that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of a
-removal it does not try (a run folder that `rm` can't delete, a folder emptied in `.reviews` that `rmdir` can't remove).
+removal it does not try (a folder emptied in `.reviews` that `rmdir` can't remove).
 
 `gc` never changes your clone's branches, `HEAD`, index, stash, config or other worktrees, and it leaves cache clones
 in place (other PRs of the repo use them; remove `${XDG_CACHE_HOME:-~/.cache}/gh-pr-review` yourself to drop them,
@@ -321,9 +300,9 @@ lock held), or whose clone is not there (deleted, or on a volume that is not mou
 folder that can't be read and searched while `gc` looks for PRs (the state folder itself, a `<host>`, `<owner>`,
 `<repo>` or `<N>` folder) is not taken for an empty one: its line names it, and the folders beside it are still looked
 at. A state folder that is not there holds no PR. `gc` exits with code 1 when a PR failed (something was left: a check
-refused it, git or a file removal failed, or `rmdir` could not remove a folder it emptied, other than for holding
-files), its state could not be read (a `gh` error, no network, an unknown repo), or a folder could not be listed (even
-when no PR was found), and 0 otherwise.
+refused it, git failed, or `rmdir` could not remove a folder it emptied, other than for holding files), its state could
+not be read (a `gh` error, no network, an unknown repo), or a folder could not be listed (even when no PR was found),
+and 0 otherwise.
 
 ## Round history
 
