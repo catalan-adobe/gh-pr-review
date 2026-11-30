@@ -2126,7 +2126,26 @@ chmod 500 "$stub/home/.local"
 run --doctor
 chmod 700 "$stub/home/.local"
 expect "doctor: a state folder that can't be made, with a note" \
-	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: $stub/home/.local is not writable, so it can'"'"'t be made)" "$stub/out.log"'
+	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: $stub/home/.local is not writable and searchable, so it can'"'"'t be made)" "$stub/out.log"'
+# Writable but not searchable (0600): nothing can be made in it either. Run as run does, without its fresh (which
+# would remove the state folder).
+doctor_only() {
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		"$ext_bash" "$root/gh-pr-review" --doctor >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+}
+rm -rf "$stub/home/.local/state"
+mkdir -p "$stub/home/.local/state/gh-pr-review"
+chmod 600 "$stub/home/.local/state/gh-pr-review"
+doctor_only
+chmod 700 "$stub/home/.local/state/gh-pr-review"
+expect "doctor: a state folder that can't be searched, with a note" \
+	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: not writable and searchable, so a review can'"'"'t keep its runs or take its lock)" "$stub/out.log"'
+rm -rf "$stub/home/.local/state"
+chmod 600 "$stub/home/.local"
+doctor_only
+chmod 700 "$stub/home/.local"
+expect "doctor: a state folder in a folder that can't be searched, with a note" \
+	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: $stub/home/.local is not writable and searchable, so it can'"'"'t be made)" "$stub/out.log"'
 
 # A before-snapshot the run can't save: no baseline to compare with, so no model call.
 real_mkdir=$(command -v mkdir)

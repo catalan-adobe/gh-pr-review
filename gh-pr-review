@@ -401,20 +401,21 @@ run_preflight() {
 	fi
 }
 
-# --doctor: where the tool keeps its files, without a scan: the state folder (with a note when it is not writable),
-# the config file, and the folders a clone lookup scans. A config file that is not one JSON object fails the check: a
-# run that looks up a clone stops on it.
+# --doctor: where the tool keeps its files, without a scan: the state folder (with a note when it, or the folder it
+# would be made in, is not writable and searchable), the config file, and the folders a clone lookup scans. A config
+# file that is not one JSON object fails the check: a run that looks up a clone stops on it.
 doctor_paths() {
 	local state dir file roots
 	state=$(state_root)
 	dir=$state
 	while [[ ! -e "$dir" && "$dir" == */* ]]; do dir=${dir%/*}; done
-	if [[ -d "$state" && -w "$state" ]] || [[ ! -e "$state" && -d "${dir:-/}" && -w "${dir:-/}" ]]; then
+	if [[ -d "$state" && -w "$state" && -x "$state" ]] ||
+		[[ ! -e "$state" && -d "${dir:-/}" && -w "${dir:-/}" && -x "${dir:-/}" ]]; then
 		echo "  state folder: $state"
 	elif [[ -e "$state" ]]; then
-		echo "  state folder: $state (note: not writable, so a review can't keep its runs or take its lock)"
+		echo "  state folder: $state (note: not writable and searchable, so a review can't keep its runs or take its lock)"
 	else
-		echo "  state folder: $state (note: ${dir:-/} is not writable, so it can't be made)"
+		echo "  state folder: $state (note: ${dir:-/} is not writable and searchable, so it can't be made)"
 	fi
 	file=$(config_file)
 	if [[ -e "$file" ]]; then
