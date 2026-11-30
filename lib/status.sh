@@ -96,9 +96,12 @@ status_worktree() { # <host> <owner> <repo> <N>
 # (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
 # and one per 100 older comments a PR's answer needs (STATUS_OLDER).
 status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
-	local host=$1 me=$2 tmp token role q rc failure batch node info h o r n more reviews records worktree pr cursor
+	local given=$1 me=$2 host tmp token role q rc failure batch node info h o r n more reviews records worktree pr cursor
 	local merged
 	STATUS_ERROR=""
+	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
+	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
+	host=$(host_key "$given") || host=$given
 	tmp=$(mktemp -d) || exit 1
 	: >"$tmp/roles.jsonl"
 	: >"$tmp/nodes.jsonl"
@@ -194,7 +197,7 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 	done 3<"$tmp/nodes.jsonl"
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	jq -n -c -L "${LIB_DIR:?}" --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" \
-		--arg host "$host" --arg keyhost "$(host_key "$host" || printf '%s' "$host")" --arg me "$me" \
+		--arg host "$given" --arg keyhost "$host" --arg me "$me" \
 		--arg failure "$STATUS_ERROR" --argjson all "$3" --argjson days "$4" '
 		include "loop"; include "records"; include "status";
 		[$prs[] | . as $p | status_author as $login

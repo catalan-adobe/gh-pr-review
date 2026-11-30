@@ -22,7 +22,18 @@ cat >"$stub/gh" <<'S'
 stub=$(dirname "$0")
 echo "$(tr '\n' ' ' <<<"$*") token=${GH_TOKEN:-}" >>"$stub/calls.log"
 q=""
-for a in "$@"; do case "$a" in q=*) q=${a#q=} ;; esac; done
+host=""
+for a in "$@"; do
+	case "$a" in q=*) q=${a#q=} ;; esac
+	[[ "$host" != next ]] || host=$a
+	[[ "$a" != --hostname ]] || host=next
+done
+# What gh's own check refuses: a host with a port or a path.
+case "$host" in *:* | */*)
+	echo "error parsing --hostname: invalid hostname" >&2
+	exit 1
+	;;
+esac
 # Prints the response, and its errors as gh does: on stderr, exit 1.
 respond() {
 	printf '%s\n' "$1"
@@ -418,11 +429,11 @@ expect "failure: no login, no search" \
 # ── -u and the host ──
 setup '[pr(70; {author: {__typename: "User", login: "alt"}, repository: {nameWithOwner: "Acme/Widgets"}})]'
 host=GHE.example.com:443 status --json -u alt
-expect "-u: its token, its login, the GH_HOST host" \
+expect "-u: its token, its login, the GH_HOST host, without its default port and lowercase for gh" \
 	'[[ $rc == 0 &&
 		$(jq -c ".accounts" <<<"$out") == "[{\"host\":\"GHE.example.com:443\",\"user\":\"alt\",\"ok\":true,\"error\":null}]" &&
-		$(grep -c "auth token --hostname GHE.example.com:443 --user alt" "$stub/calls.log") == 1 &&
-		$(grep -c "graphql --hostname GHE.example.com:443.*token=tok-alt" "$stub/calls.log") == 4 &&
+		$(grep -c "auth token --hostname ghe.example.com --user alt" "$stub/calls.log") == 1 &&
+		$(grep -c "graphql --hostname ghe.example.com .*token=tok-alt" "$stub/calls.log") == 4 &&
 		$(grep -c " user --jq" "$stub/calls.log") == 0 && $(grep -c "author:alt" "$stub/calls.log") == 1 ]]'
 expect "-u: the account is the author" \
 	'[[ $(jq -c ".prs[0] | [.account, .roles]" <<<"$out") == "[\"alt\",[\"author\"]]" ]]'
