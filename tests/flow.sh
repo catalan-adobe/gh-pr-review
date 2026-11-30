@@ -8,18 +8,22 @@
 # shellcheck disable=SC2016,SC2034,SC2329 # SC2329: helpers such as no_session run inside expect's eval
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stubs, nor a real gh by mistake.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 ext_bash=${GH_PR_REVIEW_TEST_BASH:-bash}
 # A relative path is the launch folder's: each run changes folder before it starts the extension.
 [[ "$ext_bash" != */* || "$ext_bash" == /* ]] || ext_bash="$PWD/$ext_bash"
+# Every setup's stub folder is in one folder, removed on exit.
+stubs=$(mktemp -d)
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stubs"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 # The state folder is $stub/home/.local/state/gh-pr-review (HOME is $stub/home in every run): never the real one.
 unset XDG_STATE_HOME XDG_CONFIG_HOME GH_PR_REVIEW_STATE
 
 setup() { # approach-output code-review-output [discussion-exit-code] [failing-pass: owner|code]
-	stub=$(mktemp -d)
+	stub=$(mktemp -d "$stubs/stub.XXXXXX")
 	mkdir -p "$stub/bin" "$stub/home/.pi/agent" "$stub/work"
 	: >"$stub/pi.calls"
 	echo '{"github-copilot":{}}' >"$stub/home/.pi/agent/auth.json"

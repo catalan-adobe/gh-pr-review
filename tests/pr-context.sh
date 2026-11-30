@@ -2,12 +2,14 @@
 # Runs write_pr_context against a stub gh and checks the files it writes.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stubs, nor a real gh by mistake.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 stub=$(mktemp -d)
 sed -n '/^# ── pr context/,/^}/p' "$root/gh-pr-review" >"$stub/lib.sh"
 no_threads='{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}'
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
 run() { # pr-json [threads-json] [graphql-exit-code] -> writes into $stub/ctx, sets out and rc
