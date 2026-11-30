@@ -182,8 +182,9 @@ relative path is taken from the folder the command runs in), else `${XDG_STATE_H
 relative `XDG_STATE_HOME` is ignored, as the XDG spec says). `<host>`, here and in the PR's refs, review worktree and
 clone lock, is the PR URL's host in lowercase, with its port but not `:443`: a run given
 `https://ghe.local:443/o/r/pull/7` and one given `https://GHE.local/o/r/pull/7` share the PR's folder, lock, worktree
-and round pins, while `ghe.local:8443` is another host. Calls to GitHub use the host as the URL gives it. The PR's
-folder and its run folders are readable by you only (`0700`), whatever the umask. It holds:
+and round pins, while `ghe.local:8443` is another host. `gh` gets the host in this form too (it refuses a `--hostname`
+with a port, `:443` included, and `ghe.local:8443` with it); git fetches from the URL as given, and the links the run
+prints keep it. The PR's folder and its run folders are readable by you only (`0700`), whatever the umask. It holds:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.

@@ -22,6 +22,19 @@ fail=0
 # The state folder is $stub/home/.local/state/gh-pr-review (HOME is $stub/home in every run): never the real one.
 unset XDG_STATE_HOME XDG_CONFIG_HOME GH_PR_REVIEW_STATE
 
+# What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
+# default one included ("error parsing `--hostname`: invalid hostname"). It takes capitals, and a --repo host with a
+# port (it drops the port).
+gh_refuses='prev=""
+for a in "$@"; do
+	[[ "$prev" != --hostname || "$a" != *:* ]] || { echo "error parsing \`--hostname\`: invalid hostname" >&2; exit 1; }
+	prev=$a
+done'
+# The hosts the gh calls in <log> name, with --hostname or in --repo, one line, without repeats.
+gh_hosts() { # <log>
+	sed -nE 's/.*--hostname ([^ ]+).*/\1/p; s/.*--repo ([^/ ]+)\/.*/\1/p' "$1" | sort -u | paste -sd' ' -
+}
+
 setup() { # approach-output code-review-output [discussion-exit-code] [failing-pass: owner|code]
 	stub=$(mktemp -d "$stubs/stub.XXXXXX")
 	mkdir -p "$stub/bin" "$stub/home/.pi/agent" "$stub/work"
@@ -37,6 +50,8 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	echo head1 >"$stub/heads"
 	cat >"$stub/bin/gh" <<S
 #!/usr/bin/env bash
+printf '%s\n' "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.calls"
+$gh_refuses
 case "\$*" in
 *"--method POST"*pulls/1/reviews*)
 	[[ -f "$stub/post.fail" ]] && exit 1
@@ -85,6 +100,7 @@ S
 	cat >"$stub/bin/git" <<'S'
 #!/usr/bin/env bash
 s=$(cd "$(dirname "$0")/.." && pwd)
+printf '%s\n' "$*" >>"$s/git.calls"
 H=$(head -1 "$s/heads" 2>/dev/null || echo aaaa) B=$(cat "$s/git.base" 2>/dev/null || echo bbbb)
 for a in "$@"; do [[ "$a" == clone ]] && mkdir -p "${@: -1}"; done
 case "$*" in
@@ -204,7 +220,7 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 
 fresh() { # each run starts with no model calls, nothing posted and no session
 	: >"$stub/pi.calls"
-	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state"
+	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/git.calls"
 	# lock.pid: a run of this PR holds the lock with that PID.
 	if [[ -f "$stub/lock.pid" ]]; then
 		mkdir -p "$(prdir)/lock"
@@ -247,6 +263,24 @@ expect "sound: code prompt points to the discussion" 'grep -q "context/pr-discus
 expect "sound: code prompt says not to re-raise settled points" 'grep -q "new evidence" "$stub/code-prompt.txt"'
 expect "sound: posts approach then review" '[[ $body == *"**Approach:** Sound"*"**Ready to merge?** Yes"* ]]'
 expect "sound: approves on bare yes" '[[ $flag == --approve ]]'
+
+# A GitHub Enterprise PR URL with https's default port, or capitals: every gh call (and the gh command the approach
+# prompt suggests) gets the host as gh takes it, as host_key gives it (lowercase, no :443); git clones and fetches
+# from the URL as given, and the link the run prints keeps it.
+for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
+	fresh
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		"$ext_bash" "$root/gh-pr-review" "https://$host/o/r/pull/1" --fresh -y >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+	collect
+	expect "$host: posted, every gh call on ghe.example.com" \
+		'[[ $rc == 0 && $flag == --approve && $(gh_hosts "$stub/gh.calls") == ghe.example.com ]] &&
+			grep -qF -- "--repo ghe.example.com/o/r" "$stub/owner-prompt.txt" &&
+			grep -qF "Posted → https://$host/o/r/pull/1" "$stub/out.log"'
+	expect "$host: git clones and fetches https://$host/o/r.git, the URL as given" \
+		'[[ $(grep -o "https://[^ ]*" "$stub/git.calls" | sort -u) == "https://$host/o/r.git" ]] &&
+			grep -qF "clone --quiet --depth 50 --end-of-options https://$host/o/r.git" "$stub/git.calls" &&
+			grep -qF -- "--end-of-options https://$host/o/r.git +refs/pull/1/head:" "$stub/git.calls"'
+done
 
 setup $'### Approach\n**Approach:** Rethink — use lib/http' 'never used'
 run

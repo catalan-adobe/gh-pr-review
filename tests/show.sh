@@ -67,10 +67,24 @@ mkdir -p "$stub/compare"
 echo '{"status":"ahead","ahead_by":2,"behind_by":0}' >"$stub/compare/aaaaaaa1...bbbbbbb2"
 echo '{"status":"diverged","ahead_by":3,"behind_by":1}' >"$stub/compare/bbbbbbb2...ccccccc3"
 
+# What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
+# default one included ("error parsing `--hostname`: invalid hostname"). It takes capitals, and a --repo host with a
+# port (it drops the port).
+gh_refuses='prev=""
+for a in "$@"; do
+	[[ "$prev" != --hostname || "$a" != *:* ]] || { echo "error parsing \`--hostname\`: invalid hostname" >&2; exit 1; }
+	prev=$a
+done'
+# The hosts the gh calls in <log> name, with --hostname or in --repo, one line, without repeats.
+gh_hosts() { # <log>
+	sed -nE 's/.*--hostname ([^ ]+).*/\1/p; s/.*--repo ([^/ ]+)\/.*/\1/p' "$1" | sort -u | paste -sd' ' -
+}
+
 # Every call is logged with its GH_TOKEN. The file fail holds a text: the calls whose arguments hold it fail.
 cat >"$stub/gh" <<S
 #!/usr/bin/env bash
 printf '%s|%s\n' "\${GH_TOKEN:--}" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.log"
+$gh_refuses
 if [[ -f "$stub/fail" && "\$*" == *"\$(cat "$stub/fail")"* ]]; then
 	echo "gh: HTTP 502" >&2
 	exit 1
@@ -84,7 +98,9 @@ case "\$*" in
 	cat "$stub/graphql.json" ;;
 "auth token --user alice") echo token-alice ;;
 "auth token --user "*) exit 1 ;;
-"repo view --json owner,name,url") echo '{"owner":{"login":"o"},"name":"r","url":"https://h/o/r"}' ;;
+"repo view --json owner,name,url")
+	echo "\${GH_HOST-unset}" >"$stub/repo-view.host"
+	echo '{"owner":{"login":"o"},"name":"r","url":"https://h/o/r"}' ;;
 */pulls/*/reviews*) jq 'map(.author_association //= "MEMBER")' "$stub/reviews.json" ;;
 *" user --jq"*) echo me ;;
 *comments*) echo '[]' ;;
@@ -186,6 +202,20 @@ expect "show stopped during the thread fetch: no review text left in TMPDIR" \
 run show 7 --json
 expect "show 7: 10 gh calls for 3 rounds (K + 7), one of them gh repo view" \
 	'[[ $rc == 0 && $(jq -r .key <<<"$out") == "h/O/r#7" && $(calls) == 10 && $(calls "repo view") == 1 ]]'
+
+# GH_HOST names the clone's host for a bare number: gh gets it as it takes it, as host_key gives it.
+GH_HOST=GHE.example.com:443 run show 7 --json
+expect "show 7 with GH_HOST=GHE.example.com:443: gh repo view gets GH_HOST=ghe.example.com" \
+	'[[ $rc == 0 && $(cat "$stub/repo-view.host") == ghe.example.com ]]'
+
+# A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
+# (lowercase, no :443), and so does the key.
+for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
+	run show "https://$host/o/r/pull/1" --json
+	expect "show $host: the PR in full, every gh call on ghe.example.com" \
+		'[[ $rc == 0 && $(jq -r .key <<<"$out") == "ghe.example.com/O/r#1" && $(jq ".rounds | length" <<<"$out") == 3 &&
+			$(gh_hosts "$stub/gh.log") == ghe.example.com ]]'
+done
 
 # A posted.md that can't be read changes nothing either.
 chmod 000 "$stub/state/h/o/r/1/round-1/posted.md"

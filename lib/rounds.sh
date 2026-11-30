@@ -172,9 +172,9 @@ operator_login() { # <host>
 # where errexit is off: every step checks its own status, and any failure prints nothing and returns 1.
 rounds_model() { # [<with-reviews>]
 	local me ignored_file ignored fetched records shape lifted=false decision model
-	me=$(operator_login "$GH_HOST_NAME") || return 1
+	me=$(operator_login "$GH_API_HOST") || return 1
 	ignored_file=$(mktemp) || return 1
-	if ! fetched=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
+	if ! fetched=$(fetch_round_records "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" "${1:-}"); then
 		rm -f "$ignored_file"
 		return 1
 	fi
@@ -185,12 +185,12 @@ rounds_model() { # [<with-reviews>]
 	if [[ "${1:-}" == true ]]; then
 		records=$(jq -c .records <<<"$fetched") || return 1
 	fi
-	shape=$(fetch_pr_shape "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM") || {
+	shape=$(fetch_pr_shape "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || {
 		echo "Error: could not read the size and head of $OWNER/$REPO#$PR_NUM (check gh auth and network)." >&2
 		return 1
 	}
 	if [[ $(jq 'length' <<<"$records") -gt 0 ]]; then
-		lifted=$(lifted_since "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" \
+		lifted=$(lifted_since "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" \
 			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
 	fi
 	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted") || return 1
@@ -255,7 +255,7 @@ cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
 	decision=$(jq -c '.decision' <<<"$model")
 	ignored=$(jq -c '.ignored' <<<"$model")
 
-	commits=$(gh api --hostname "$GH_HOST_NAME" --paginate "repos/$OWNER/$REPO/pulls/$PR_NUM/commits" |
+	commits=$(gh api --hostname "$GH_API_HOST" --paginate "repos/$OWNER/$REPO/pulls/$PR_NUM/commits" |
 		jq -cs '[add // [] | .[].commit.committer.date]')
 	echo "${OWNER}/${REPO}#${PR_NUM}"
 	if [[ $(jq 'length' <<<"$records") == 0 ]]; then
