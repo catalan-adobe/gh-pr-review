@@ -288,8 +288,14 @@ With `--purge`, it then removes the PR's state folder: what runs put there, matc
 so a file of yours, or a look-alike such as `round-notes.md`, keeps it (`gc` says so). It also
 handles PR folders without a `pr.json` (left by `--fresh` runs) the same way, when they hold a run folder or the
 state folder has its `.gh-pr-review-state` (a folder of yours that only has the shape, with `GH_PR_REVIEW_STATE=.`, is
-not one); one with a symlink on its path is left, before its lock is taken. A PR that was not fully cleaned up
-keeps its state folder, so a later `gc` can finish. `--dry-run` prints what `gc` would do, and changes nothing.
+not one); one with a symlink on its path is left, before its lock is taken. A state folder that can't be read,
+changed and searched, or that would be left empty in a folder that can't be changed, is left as it is. A PR that was
+not fully cleaned up keeps its state folder, so a later `gc` can finish.
+
+`--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
+that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of
+a removal it does not try (a run folder that `rm` can't delete, a folder emptied in `.reviews` that `rmdir` can't
+remove).
 
 `gc` never changes your clone's branches, `HEAD`, index, stash, config or other worktrees, and it leaves cache clones
 in place (other PRs of the repo use them; remove `${XDG_CACHE_HOME:-~/.cache}/gh-pr-review` yourself to drop them,

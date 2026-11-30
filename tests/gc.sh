@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -552,8 +552,9 @@ check "rmdir: exit 1" "$rc" 1
 check "rmdir: a run folder rm can't delete: failed, named" "$(line 'h/o/r#31')" \
 	"h/o/r#31: failed (closed): could not remove $d31/round-1, so the rest of the state folder was left"
 check "rmdir: pr.json stays for a retry" "$(there "$d31/pr.json")" there
-check "rmdir: the PR's folder, emptied, rmdir can't remove: failed, named" "$(line 'h/o/q#32')" \
-	"h/o/q#32: failed (closed): could not remove the folder $states/h/o/q/32: Permission denied; removed the state folder's runs and pr.json"
+check "rmdir: the PR's folder, in a folder that can't be changed: failed first, named, pr.json kept" \
+	"$(line 'h/o/q#32') $(there "$states/h/o/q/32/pr.json")" \
+	"h/o/q#32: failed (closed): the state folder was left as it is: $states/h/o/q can't be changed, so it can't be removed from there there"
 check "rmdir: an emptied folder in .reviews rmdir can't remove: failed, named" "$(line 'h/o/r#30')" \
 	"h/o/r#30: failed (closed): could not remove the folder $clone.reviews/h/o/r/feat-thirty: Permission denied; removed the worktree $wt30, 4 refs"
 scenario s-rmdir-root
@@ -564,5 +565,68 @@ chmod 700 "$states"
 check "rmdir: an emptied folder in the state folder rmdir can't remove: exit 1" "$rc" 1
 check "rmdir: an emptied folder in the state folder rmdir can't remove: failed, named" "$(line 'h/o/r#33')" \
 	"h/o/r#33: failed (closed): could not remove the folder $states/h: Permission denied; removed the state folder $states/h/o/r/33"
+unset GH_PR_REVIEW_STATE
+
+# --dry-run --purge and --purge on the same state: the preview says what the run then does (its lines, its total, its
+# exit code), what stays and what a retry needs. A file of mine; a lock folder that is not a lock (a file of mine in it,
+# or a dead run's with one); a clean folder; a folder in one that can't be changed; a dead run's lock with an empty
+# lock.takeover (taken over); a clone lock that is not a lock.
+scenario s-paired
+fresh_pr o/r 41 CLOSED
+mkdir "$states/h/o/r/41/round-1"
+echo mine >"$states/h/o/r/41/notes.txt"
+fresh_pr o/r 42 CLOSED
+mkdir "$states/h/o/r/42/lock"
+echo mine >"$states/h/o/r/42/lock/notes"
+fresh_pr o/r 43 CLOSED
+mkdir "$states/h/o/r/43/round-1" "$states/h/o/r/43/preview-20260101T000000"
+fresh_pr o/q 44 CLOSED
+mkdir "$states/h/o/q/44/round-1"
+sh -c 'exit 0' &
+dead=$!
+wait "$dead" || true
+fresh_pr o/r 45 CLOSED
+mkdir "$states/h/o/r/45/lock"
+echo "$dead" >"$states/h/o/r/45/lock/pid"
+echo mine >"$states/h/o/r/45/lock/notes"
+fresh_pr o/r 46 CLOSED
+mkdir "$states/h/o/r/46/lock" "$states/h/o/r/46/lock.takeover" "$states/h/o/r/46/round-2"
+echo "$dead" >"$states/h/o/r/46/lock/pid"
+make_pr "$clone" o/r 47 feat/fortyseven
+wt47=$WORKTREE_DIR
+pr_state o/r 47 CLOSED
+mkdir -p "$clone.reviews/.locks/h/o/r/47"
+echo mine >"$clone.reviews/.locks/h/o/r/47/notes"
+chmod 500 "$states/h/o/q"
+before=$(cd "$states" && find . | LC_ALL=C sort)
+gc --dry-run --purge
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' \
+	-e 's/would keep/kept/' "$t/out")
+check "paired: the preview changes nothing" "$(cd "$states" && find . | LC_ALL=C sort)" "$before"
+gc --purge
+chmod 700 "$states/h/o/q"
+check "paired: the preview's exit code is the run's" "$dry_rc" "$rc"
+check "paired: the preview's lines are the run's" "$preview" "$(cat "$t/out")"
+check "paired: exit 1" "$rc" 1
+check "paired: a file of mine stays, alone" "$(names "$states/h/o/r/41")" "notes.txt "
+check "paired: a lock folder with a file of mine: all stays" "$(names "$states/h/o/r/42") $(names "$states/h/o/r/42/lock")" \
+	"lock pr.json  notes "
+check "paired: a clean folder is gone" "$(there "$states/h/o/r/43")" gone
+check "paired: in a folder that can't be changed: all stays" "$(names "$states/h/o/q/44")" "pr.json round-1 "
+check "paired: a dead run's lock with a file of mine: the rest stays" "$(names "$states/h/o/r/45") $(names "$states/h/o/r/45/lock")" \
+	"lock pr.json  notes "
+check "paired: a dead run's lock and an empty lock.takeover: taken over, all gone" "$(there "$states/h/o/r/46")" gone
+check "paired: a clone lock that is not a lock: the worktree, refs and pr.json stay" \
+	"$(there "$wt47/f") $(refs_of "$clone" o/r 47) $(there "$states/h/o/r/47/pr.json")" \
+	"there base head round-1 round-1-base  there"
+check "paired: the lines" "$(cat "$t/out")" "h/o/q#44: failed (closed): the state folder was left as it is: $states/h/o/q can't be changed, so it can't be removed from there
+h/o/r#41: removed (closed): the state folder's runs and pr.json; kept the state folder $states/h/o/r/41: it holds other files (notes.txt)
+h/o/r#42: failed (closed): could not take its lock: not a lock folder (it has no pid file, and holds other files); it was left as it is: $states/h/o/r/42/lock
+h/o/r#43: removed (closed): the state folder $states/h/o/r/43
+h/o/r#45: failed (closed): could not take its lock: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was removed, and the other files were left as they are: $states/h/o/r/45/lock
+h/o/r#46: removed (closed): the state folder $states/h/o/r/46
+h/o/r#47: failed (closed): nothing was removed: not a lock folder (it has no pid file, and holds other files); it was left as it is: $clone.reviews/.locks/h/o/r/47
+7 PRs: 3 removed, 0 kept, 0 skipped, 4 failed."
 unset GH_PR_REVIEW_STATE
 exit "$fail"

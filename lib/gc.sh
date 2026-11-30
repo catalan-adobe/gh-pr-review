@@ -17,9 +17,11 @@ gc_usage() {
 	echo "              GH_PR_REVIEW_USER, else the active one)"
 }
 
-# The first line of an error message, without its "Error: ".
+# The first error line of a message (else its first line), without its "Error: ": a lock taken over prints a note
+# first.
 gc_why() { # <text>
-	local line=${1%%$'\n'*}
+	local line
+	line=$(grep -m1 '^Error: ' <<<"$1") || line=${1%%$'\n'*}
 	printf '%s\n' "${line#Error: }"
 }
 
@@ -29,6 +31,73 @@ gc_holder() { # <lock>
 	local pid
 	[[ -e "$1/pid" ]] && pid=$(lock_pid "$1") && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null &&
 		printf '%s\n' "$pid"
+}
+
+# For --dry-run: fails, printing the error lock_take would print, when the lock folder <lock>, which no live process
+# holds (gc_holder), could not be taken as things are. Changes nothing. A lock that is not there is made, unless the
+# folder it goes in can't be changed; an empty lock folder is claimed; a lock whose run is gone is taken over, under
+# <lock>.takeover. Refused: a lock that is not a folder; one without a pid file that holds other files; one whose pid
+# file holds no PID; a takeover lock that is not an empty folder; the lock of a run that is gone when it holds other
+# files, or its folder can't be changed (lock_remove).
+gc_lock_check() { # <lock>
+	local take="$1.takeover" pid
+	if [[ ! -e "$1" && ! -L "$1" ]]; then
+		[[ ! -w "${1%/*}" || ! -x "${1%/*}" ]] || return 0
+		echo "Error: could not take the lock: $1" >&2
+		return 1
+	fi
+	if [[ ! -d "$1" ]]; then
+		echo "Error: could not take the lock: $1" >&2
+		return 1
+	fi
+	if [[ ! -e "$1/pid" ]]; then
+		[[ -n "$(ls -A "$1" 2>/dev/null)" ]] || return 0
+		echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $1" >&2
+		return 1
+	fi
+	pid=$(cat "$1/pid" 2>/dev/null || true)
+	if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+		echo "Error: the lock has no PID, so whether its run is still going can't be checked: $1" >&2
+		return 1
+	fi
+	if [[ -e "$take" || -L "$take" ]]; then
+		if [[ ! -d "$take" ]]; then
+			echo "Error: could not take the lock: $1" >&2
+			return 1
+		elif [[ -e "$take/pid" ]]; then
+			pid=$(cat "$take/pid" 2>/dev/null || true)
+			if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+				echo "Error: the takeover lock has no PID, so whether its run is still going can't be checked: $take" >&2
+			elif kill -0 "$pid" 2>/dev/null; then
+				echo "Error: another run is taking over the lock (pid $pid). Lock: $1" >&2
+			else
+				echo "Error: a run (pid $pid) was stopped while taking over the lock, and left its takeover lock: $take" >&2
+			fi
+			return 1
+		elif [[ -n "$(ls -A "$take" 2>/dev/null)" ]]; then
+			echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $take" >&2
+			return 1
+		fi
+	fi
+	if [[ ! -w "${1%/*}" ]]; then
+		echo "Error: could not remove the lock: $1" >&2
+		return 1
+	fi
+	if [[ "$(ls -A "$1" 2>/dev/null)" != pid ]]; then
+		echo "Error: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was" \
+			"removed, and the other files were left as they are: $1" >&2
+		return 1
+	fi
+}
+
+# Takes the lock folder <lock> for gc (lock_take), or, with --dry-run, checks that it could (gc_lock_check). Fails,
+# printing why, as they do.
+gc_lock() { # <lock>
+	if [[ $GC_DRY == true ]]; then
+		gc_lock_check "$1"
+	else
+		lock_take "$1" "review of this PR"
+	fi
 }
 
 # Adds <item> to GC_DONE, the list of what was removed (or would be, with --dry-run).
@@ -213,8 +282,26 @@ gc_tidy() { # <reviews> <pr-key> [<path>]
 	gc_rmdir "$1" || true
 }
 
-# Cleans up the PR in the clone that pr.json names, <clone>: under the clone's lock for the PR (clone_lock, which
-# checks <clone>.reviews first), removes its review worktree <saved> (gc_worktree) and its refs (gc_refs), releases
+# Takes the clone's lock for the PR (clone_lock), or, with --dry-run, checks what it checks, and that the lock could be
+# taken (gc_lock_check). Fails, printing why, as it does.
+gc_clone_lock() { # <clone> <pr-key>
+	local reviews
+	[[ $GC_DRY == true ]] || {
+		clone_lock "$1" "$2"
+		return
+	}
+	reviews="$1.reviews"
+	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
+		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
+			"overlap; nothing was made." >&2
+		return 1
+	fi
+	[[ ! -e "$reviews/.locks/$2" && ! -L "$reviews/.locks/$2" ]] || gc_lock_check "$reviews/.locks/$2"
+}
+
+# Cleans up the PR in the clone that pr.json names, <clone>: under the clone's lock for the PR (gc_clone_lock, which
+# checks <clone>.reviews first; with --dry-run, that it could be taken), removes its review worktree <saved> (gc_worktree) and its refs (gc_refs), releases
 # the lock, then removes the folders left empty (gc_tidy). A clone that is not there (deleted, or on a volume that is
 # not mounted) is a skip; a path that is not a clone's top folder, or a .reviews that is not the tool's, leaves all.
 gc_clone() { # <clone> <pr-key> <saved>
@@ -237,25 +324,18 @@ gc_clone() { # <clone> <pr-key> <saved>
 		GC_SKIP="a review of it is running (pid $pid)"
 		return 0
 	fi
-	if [[ $GC_DRY == true ]]; then
-		err=$(reviews_check "$reviews" "$lock" 2>&1) || {
+	# In a subshell, so its messages can be read: the lock's pid file still holds this process's PID ($$).
+	if ! err=$(gc_clone_lock "$clone" "$2" 2>&1); then
+		[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
+		if pid=$(gc_holder "$lock"); then
+			GC_SKIP="a review of it is running (pid $pid)"
+		else
 			GC_LEFT="nothing was removed: $(gc_why "$err")"
-			return 0
-		}
-	else
-		# In a subshell, so its messages can be read: the lock's pid file still holds this process's PID ($$).
-		if ! err=$(clone_lock "$clone" "$2" 2>&1); then
-			[[ -z "$err" ]] || printf '%s\n' "$err" >&2
-			if pid=$(gc_holder "$lock"); then
-				GC_SKIP="a review of it is running (pid $pid)"
-			else
-				GC_LEFT="nothing was removed: $(gc_why "$err")"
-			fi
-			return 0
 		fi
-		[[ -z "$err" ]] || printf '%s\n' "$err" >&2
-		GC_CLONE_LOCK=$lock
+		return 0
 	fi
+	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
+	[[ $GC_DRY == true ]] || GC_CLONE_LOCK=$lock
 	gc_worktree "$clone" "$reviews" "$2" "$3"
 	gc_refs "$clone" "$2"
 	[[ $GC_DRY == false ]] || return 0
@@ -307,6 +387,46 @@ gc_runs_left() { # <dir>
 	return 1
 }
 
+# True when taking the lock <lock> (checked by gc_lock_check) takes it over, and so claims and then removes the empty
+# <lock>.takeover that is there: the lock holds a PID (of a run that is gone).
+gc_takeover_ends() { # <lock>
+	[[ -d "$1.takeover" && ! -L "$1.takeover" && -z "$(ls -A "$1.takeover" 2>/dev/null)" ]] &&
+		[[ "$(cat "$1/pid" 2>/dev/null || true)" =~ ^[0-9]+$ ]]
+}
+
+# What --purge would do with the PR's state folder <dir>, the same for --dry-run and the run, read only. Fails, with why
+# in GC_LEFT, when it may not be removed: a folder on its path below the state folder is a symlink (gc_path_bad), it
+# overlaps the clone <clone> or its .reviews, it can't be read, changed and searched, or, left empty, the folder it is
+# in can't be changed. Else sets GC_KEEP to what would stay in it (names, comma-separated): anything but what runs make
+# (gc_artifact) and the PR's lock (released; with --dry-run, also a lock.takeover that taking it over ends).
+gc_purge_plan() { # <dir> <clone>
+	local e why
+	GC_KEEP=""
+	if why=$(gc_path_bad "$1"); then
+		GC_LEFT="the state folder was left as it is: $why"
+		return 1
+	fi
+	if [[ -n "$2" ]] && { paths_overlap "$1" "$2" || paths_overlap "$1" "$2.reviews"; }; then
+		GC_LEFT="the state folder was left as it is: it overlaps the clone $2 or its .reviews"
+		return 1
+	fi
+	if [[ ! -r "$1" || ! -w "$1" || ! -x "$1" ]]; then
+		GC_LEFT="the state folder was left as it is: $1 can't be read, changed and searched"
+		return 1
+	fi
+	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+		[[ -e "$e" || -L "$e" ]] || continue
+		! gc_artifact "$e" || continue
+		[[ "$e" != "$1/lock" ]] || continue
+		[[ $GC_DRY == false || "$e" != "$1/lock.takeover" ]] || ! gc_takeover_ends "$1/lock" || continue
+		GC_KEEP="${GC_KEEP:+$GC_KEEP, }${e##*/}"
+	done
+	if [[ -z "$GC_KEEP" ]] && [[ ! -w "${1%/*}" || ! -x "${1%/*}" ]]; then
+		GC_LEFT="the state folder was left as it is: ${1%/*} can't be changed, so it can't be removed from there"
+		return 1
+	fi
+}
+
 # Deletes <path>, a run's file or folder in the PR's state folder (rm -rf); fails, saying so in GC_LEFT, when rm can't.
 gc_rm() { # <path>
 	rm -rf -- "$1" && return 0
@@ -315,25 +435,34 @@ gc_rm() { # <path>
 }
 
 # --purge: removes the PR's state folder <dir>. gc_pr found it as <state_root>/<host>/<owner>/<repo>/<N>, its names
-# those of a PR (pr_key), N a number; none of its folders below the state folder may be a symlink, and it must not
-# overlap the clone or its .reviews. While the PR's lock is held, it deletes what runs put there (gc_artifact): pr.json,
+# those of a PR (pr_key), N a number; the checks of gc_purge_plan pass, else nothing in it is removed. With --dry-run,
+# says what the run would do, from that plan. While the PR's lock is held, it deletes what runs put there (gc_artifact): pr.json,
 # loop-check.md (and their temporary files), and the run-, round- and preview- folders; pr.json last, so a failure
 # before keeps what a retry needs. Then it releases the lock, and removes the folder with rmdir, so it stays when it
 # holds anything else (a file of yours, a lock a run took since), and so does that; then the <repo>, <owner> and <host>
 # folders, when empty. Never the state folder itself. A folder that rmdir can't remove otherwise is a failure
 # (gc_rmdir).
 gc_purge() { # <dir> <clone>
-	local d e left="" why rc
-	if why=$(gc_path_bad "$1"); then
-		GC_LEFT="the state folder was left as it is: $why"
-		return 0
-	fi
-	if [[ -n "$2" ]] && { paths_overlap "$1" "$2" || paths_overlap "$1" "$2.reviews"; }; then
-		GC_LEFT="the state folder was left as it is: it overlaps the clone $2 or its .reviews"
-		return 0
-	fi
+	local d e left="" rc child
+	gc_purge_plan "$1" "$2" || return 0
 	if [[ $GC_DRY == true ]]; then
+		if [[ -n "$GC_KEEP" ]]; then
+			gc_done "the state folder's runs and pr.json"
+			GC_DONE="$GC_DONE; would keep the state folder $1: it holds other files ($GC_KEEP)"
+			return 0
+		fi
 		gc_done "the state folder $1"
+		# The folders above it, each when it is all it would hold, as gc_rmdir would find them.
+		child=$1
+		d=${1%/*}
+		while [[ "$d" == "$GC_ROOT/"* && "$(ls -A "$d" 2>/dev/null)" == "${child##*/}" ]]; do
+			if [[ ! -w "${d%/*}" || ! -x "${d%/*}" ]]; then
+				GC_LEFT="could not remove the folder $d: Permission denied"
+				return 0
+			fi
+			child=$d
+			d=${d%/*}
+		done
 		return 0
 	fi
 	# pr.json last: a failure before keeps what a retry needs.
@@ -455,19 +584,17 @@ gc_pr() { # <dir>
 		gc_report "$label" failed "$state" "the state folder was left as it is: $err"
 		return 0
 	fi
-	if [[ $GC_DRY == false ]]; then
-		if ! err=$(lock_take "$dir/lock" "review of this PR" 2>&1); then
-			[[ -z "$err" ]] || printf '%s\n' "$err" >&2
-			if pid=$(gc_holder "$dir/lock"); then
-				gc_report "$label" skipped "$state" "a review of it is running (pid $pid)"
-			else
-				gc_report "$label" failed "$state" "could not take its lock: $(gc_why "$err")"
-			fi
-			return 0
+	if ! err=$(gc_lock "$dir/lock" 2>&1); then
+		[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
+		if pid=$(gc_holder "$dir/lock"); then
+			gc_report "$label" skipped "$state" "a review of it is running (pid $pid)"
+		else
+			gc_report "$label" failed "$state" "could not take its lock: $(gc_why "$err")"
 		fi
-		[[ -z "$err" ]] || printf '%s\n' "$err" >&2
-		GC_PR_LOCK="$dir/lock"
+		return 0
 	fi
+	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
+	[[ $GC_DRY == true ]] || GC_PR_LOCK="$dir/lock"
 	# Read under the lock: a run may have changed them since.
 	if [[ -e "$dir/pr.json" || -L "$dir/pr.json" ]]; then
 		if ! clone=$(pr_json_get clone 2>&1) || ! saved=$(pr_json_get worktree 2>&1); then
