@@ -78,6 +78,14 @@ for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47; do
 	git -C "$seed" push -q "$t/remote.git" "b$n:refs/pull/$n/head"
 	git -C "$seed" push -q "$t/remote-s.git" "b$n:refs/pull/$n/head"
 done
+# 48 and 49: a head that tracks a file named pid holding a live PID (this test's), and ignores build/.
+git -C "$seed" checkout -q -b b48 main
+mkdir "$seed/fixtures"
+echo "$$" >"$seed/fixtures/pid"
+echo build/ >"$seed/.gitignore"
+git -C "$seed" add fixtures/pid .gitignore
+git -C "$seed" commit -q -m "pr 48"
+git -C "$seed" push -q "$t/remote.git" b48:refs/pull/48/head b48:refs/pull/49/head
 git -C "$seed" checkout -q main
 git -C "$seed" push -q "$t/remote.git" main
 git -C "$seed" push -q "$t/remote-s.git" main
@@ -117,11 +125,9 @@ there() { # <path>
 	if [[ -e "$1" || -L "$1" ]]; then echo there; else echo gone; fi
 }
 
-# 1: merged, its worktree dirty (the review's checkout), pr.json's account alice.
+# 1: merged, pr.json's account alice.
 make_pr "$clone" o/r 1 feat/one alice
 wt1=$WORKTREE_DIR
-echo changed >>"$wt1/f"
-echo new >"$wt1/untracked"
 pr_state o/r 1 MERGED
 # 2: open.
 make_pr "$clone" o/r 2 feat/two
@@ -236,7 +242,7 @@ check "dry-run: finds a repo whose name starts with a dot" "$(line 'h/o/.github#
 	"h/o/.github#1: would remove (merged): the worktree $wtdot, 4 refs"
 check "dry-run: keeps the open PR" "$(line 'h/o/r#2')" "h/o/r#2: kept (open)"
 check "dry-run: says what it would leave" "$(line 'h/o/r#5')" \
-	"h/o/r#5: failed (merged): the worktree $wt5 was left as it is: it is not a worktree of $clone; would remove 4 refs"
+	"h/o/r#5: failed (merged): the worktree $wt5 was left as it is: it is not a worktree of $clone"
 check "dry-run: the total" "$(tail -1 "$t/out")" \
 	"Dry run, nothing was changed. 13 PRs: 6 would be removed, 1 kept, 3 skipped, 3 failed."
 check "dry-run: pr.json's account for 1" "$(grep -c '^token-alice|pr view 1 --repo h/o/r --json state' "$t/gh.log")" 1
@@ -277,7 +283,8 @@ check "state can't be read: skipped, with the reason" "$(line 'h/o/r#4')" \
 check "state can't be read: its worktree stays" "$(there "$wt4/f")" there
 check "state can't be read: its refs stay" "$(refs_of "$clone" o/r 4)" "base head round-1 round-1-base "
 check "not owned: left, with why" "$(line 'h/o/r#5')" \
-	"h/o/r#5: failed (merged): the worktree $wt5 was left as it is: it is not a worktree of $clone; removed 4 refs"
+	"h/o/r#5: failed (merged): the worktree $wt5 was left as it is: it is not a worktree of $clone"
+check "not owned: its refs stay, for a later gc" "$(refs_of "$clone" o/r 5)" "base head round-1 round-1-base "
 check "not owned: my folder is untouched" "$(ls -A "$wt5") $(cat "$wt5/mine.txt")" "mine.txt mine"
 check "PR lock held: skipped" "$(line 'h/o/r#6')" "h/o/r#6: skipped (merged): a review of it is running (pid $$)"
 check "PR lock held: its worktree and refs stay" "$(there "$wt6/f") $(refs_of "$clone" o/r 6)" \
@@ -318,7 +325,7 @@ rm "$clone2.reviews"
 mv "$t/elsewhere" "$clone2.reviews"
 gc
 check "resolved: exit 0 (kept, removed, and skipped while a review runs)" "$rc" 0
-check "resolved: 5 has nothing left" "$(line 'h/o/r#5')" "h/o/r#5: removed (merged): nothing to remove"
+check "resolved: 5's refs go" "$(line 'h/o/r#5')" "h/o/r#5: removed (merged): 4 refs"
 check "resolved: 4 kept" "$(line 'h/o/r#4')" "h/o/r#4: kept (open)"
 check "resolved: 14 removed" "$(line 'h/o/r#14')" "h/o/r#14: removed (merged): the worktree $wt14, 4 refs"
 check "resolved: 14's .reviews, emptied, is gone" "$(there "$clone2.reviews")" gone
@@ -422,10 +429,13 @@ check "symref: the symbolic ref itself is gone" \
 	"$(git -C "$clone" symbolic-ref -q refs/pr-review/h/o/r/23/extra || echo gone)" gone
 unset GH_PR_REVIEW_STATE
 
-# Another review's state folder in a review worktree: a --fresh run with GH_PR_REVIEW_STATE=./state from inside it,
-# its lock held. gc, with its own state folder, leaves that worktree; so it does for a state folder made before the
-# marker (a PR folder with pr.json), and for a worktree that holds a lock a live process holds.
-scenario s-nested
+# gc removes a review worktree only when it is clean: git status, with untracked, ignored and submodule changes, says
+# nothing. Anything else in it may not be the tool's: another review's state folder (a --fresh run with
+# GH_PR_REVIEW_STATE=./state from inside it, its lock held); a checkout of mine (a worktree of another repo, a file of
+# mine changed in it); a file the repo ignores; a change to a file of the PR. Each is left, with what it holds and the
+# command that removes it anyway, and so are the PR's refs and pr.json. The preview says the same, from the same state.
+# Control: a file the PR tracks, named pid and holding a live PID, is no lock: removed.
+scenario s-clean
 make_pr "$clone" o/r 24 feat/twentyfour
 wt24=$WORKTREE_DIR
 pr_state o/r 24 CLOSED
@@ -441,37 +451,61 @@ inner="$wt24/state"
 make_pr "$clone" o/r 27 feat/twentyseven
 wt27=$WORKTREE_DIR
 pr_state o/r 27 CLOSED
-mkdir -p "$wt27/old-state/h/x/y/8"
-echo '{}' >"$wt27/old-state/h/x/y/8/pr.json"
+other="$t/other-repo"
+git init -q -b main "$other"
+echo theirs >"$other/g"
+git -C "$other" add g
+git -C "$other" commit -q -m g
+git -C "$other" worktree add -q --detach "$wt27/dep"
+echo "my work" >>"$wt27/dep/g"
+make_pr "$clone" o/r 49 feat/fortynine
+wt49=$WORKTREE_DIR
+pr_state o/r 49 CLOSED
+mkdir "$wt49/build"
+echo mine >"$wt49/build/out"
 make_pr "$clone" o/r 28 feat/twentyeight
 wt28=$WORKTREE_DIR
 pr_state o/r 28 CLOSED
-mkdir -p "$wt28/x/lock"
-echo "$$" >"$wt28/x/lock/pid"
-# Control: files of the PR's own repo that look like a run's, but less than 4 folders deep: not a state folder.
-make_pr "$clone" o/r 26 feat/twentysix
-wt26=$WORKTREE_DIR
-pr_state o/r 26 CLOSED
-mkdir -p "$wt26/1/round-1" "$wt26/a/b/7"
-echo '{}' >"$wt26/pr.json"
-echo '{}' >"$wt26/a/b/7/pr.json"
-check "nested: the run marks its state folder" "$(cat "$inner/.gh-pr-review-state")" "gh-pr-review state folder"
-gc --purge
-check "nested: exit 1" "$rc" 1
-check "nested: the worktree is left, with why" "$(line 'h/o/r#24')" \
-	"h/o/r#24: failed (closed): the worktree $wt24 was left as it is: it holds a state folder of gh-pr-review, $inner; removed 4 refs"
-check "nested: the other state folder's history and lock stay" \
+echo mine >>"$wt28/f"
+make_pr "$clone" o/r 48 feat/fortyeight
+wt48=$WORKTREE_DIR
+pr_state o/r 48 CLOSED
+check "clean: the PR tracks a pid file with a live PID" "$(cat "$wt48/fixtures/pid")" "$$"
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "clean: the preview changes nothing" "$(everything)" "$before"
+gc
+check "clean: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "clean: exit 1" "$rc" 1
+fix() { # <worktree>: the end of the line of a worktree that is left
+	printf '; to remove it with them: git -C %q worktree remove --force %q' "$clone" "$1"
+}
+check "clean: another review's state folder: left, with what it holds" \
+	"$(line 'h/o/r#24' | sed 's/run-[0-9T]*/run-X/')" \
+	"h/o/r#24: failed (closed): the worktree $wt24 was left as it is: it is not clean (?? state/.gh-pr-review-state, ?? state/h/x/y/7/lock/pid, ?? state/h/x/y/7/run-X/review.md)$(fix "$wt24")"
+check "clean: the other state folder's history and lock stay" \
 	"$(there "$inner/h/x/y/7/run-"*/review.md) $(cat "$inner/h/x/y/7/lock/pid")" "there $$"
-check "nested: the worktree stays registered" "$(registered "$clone" "$wt24")" registered
-check "nested: the PR's state folder stays, to retry" "$(there "$states/h/o/r/24/pr.json")" there
-check "nested, made before the marker: left" "$(line 'h/o/r#27')" \
-	"h/o/r#27: failed (closed): the worktree $wt27 was left as it is: it holds a state folder of gh-pr-review, $wt27/old-state/h/x/y/8; removed 4 refs"
-check "nested, made before the marker: kept" "$(there "$wt27/old-state/h/x/y/8/pr.json")" there
-check "a live lock in the worktree: left" "$(line 'h/o/r#28')" \
-	"h/o/r#28: failed (closed): the worktree $wt28 was left as it is: a running process (pid $$) holds a lock in it, $wt28/x/lock; removed 4 refs"
-check "a live lock in the worktree: kept" "$(cat "$wt28/x/lock/pid")" "$$"
-check "control: look-alikes less than 4 folders deep don't keep a worktree" "$(line 'h/o/r#26')" \
-	"h/o/r#26: removed (closed): the worktree $wt26, 4 refs, the state folder $states/h/o/r/26"
+check "clean: that worktree, its refs and pr.json stay" \
+	"$(registered "$clone" "$wt24") $(refs_of "$clone" o/r 24) $(there "$states/h/o/r/24/pr.json")" \
+	"registered base head round-1 round-1-base  there"
+check "clean: a worktree of another repo in it: left" "$(line 'h/o/r#27')" \
+	"h/o/r#27: failed (closed): the worktree $wt27 was left as it is: it is not clean (?? dep/)$(fix "$wt27")"
+check "clean: that worktree's change and its registration stay" \
+	"$(cat "$wt27/dep/g" | paste -sd ' ' -) $(registered "$other" "$wt27/dep") $(refs_of "$clone" o/r 27)" \
+	"theirs my work registered base head round-1 round-1-base "
+check "clean: an ignored file: left" "$(line 'h/o/r#49')" \
+	"h/o/r#49: failed (closed): the worktree $wt49 was left as it is: it is not clean (!! build/out)$(fix "$wt49")"
+check "clean: the ignored file stays" "$(cat "$wt49/build/out") $(registered "$clone" "$wt49")" "mine registered"
+check "clean: a file of the PR changed: left" "$(line 'h/o/r#28')" \
+	"h/o/r#28: failed (closed): the worktree $wt28 was left as it is: it is not clean ( M f)$(fix "$wt28")"
+check "clean: the change stays" "$(tail -1 "$wt28/f")" mine
+check "clean: control: a tracked pid file is no lock: removed" "$(line 'h/o/r#48')" \
+	"h/o/r#48: removed (closed): the worktree $wt48, 4 refs"
+git -C "$clone" worktree remove --force "$wt28" 2>/dev/null || true
+gc
+check "clean: removed by hand, a later gc finishes: its refs" "$(line 'h/o/r#28')" "h/o/r#28: removed (closed): 4 refs"
 unset GH_PR_REVIEW_STATE
 
 # --purge and a PR folder without pr.json (--fresh runs): taken as the tool's only with a run folder in it, or the
@@ -518,18 +552,18 @@ echo "gitdir: /nowhere" >"$(dirname "$wt29")/.git"
 gc --purge
 check "missing: exit 1" "$rc" 1
 check "missing, a symlink on the way: left, with why" "$(line 'h/o/r#25')" \
-	"h/o/r#25: failed (closed): the worktree $wt25 was left as it is: it leads to $t/moved25/25 now (a symlink on the way), and $clone still lists it; removed 4 refs"
+	"h/o/r#25: failed (closed): the worktree $wt25 was left as it is: it leads to $t/moved25/25 now (a symlink on the way), and $clone still lists it"
 check "missing, a symlink on the way: still registered, pr.json kept" \
 	"$(registered "$clone" "$wt25") $(there "$states/h/o/r/25/pr.json")" "registered there"
 check "missing, a .git on the way: left, with why" "$(line 'h/o/r#29')" \
-	"h/o/r#29: failed (closed): the worktree $wt29 was left as it is: $wt29 is inside $clone.reviews/h/o/r/feat-twentynine, which has a .git, a checkout's even when git cannot read it. Nothing was made or changed there.; removed 4 refs"
+	"h/o/r#29: failed (closed): the worktree $wt29 was left as it is: $wt29 is inside $clone.reviews/h/o/r/feat-twentynine, which has a .git, a checkout's even when git cannot read it. Nothing was made or changed there."
 check "missing, a .git on the way: still registered, pr.json kept" \
 	"$(registered "$clone" "$wt29") $(there "$states/h/o/r/29/pr.json")" "registered there"
 rm "$(dirname "$wt25")" "$(dirname "$wt29")/.git"
 gc --purge
 check "missing, resolved: exit 0" "$rc" 0
 check "missing, resolved: the registrations removed" "$(line 'h/o/r#25')|$(line 'h/o/r#29')" \
-	"h/o/r#25: removed (closed): the worktree $wt25 (its folder was already gone), the state folder $states/h/o/r/25|h/o/r#29: removed (closed): the worktree $wt29 (its folder was already gone), the state folder $states/h/o/r/29"
+	"h/o/r#25: removed (closed): the worktree $wt25 (its folder was already gone), 4 refs, the state folder $states/h/o/r/25|h/o/r#29: removed (closed): the worktree $wt29 (its folder was already gone), 4 refs, the state folder $states/h/o/r/29"
 unset GH_PR_REVIEW_STATE
 
 # A removal that fails is a failure (exit 1), named: a run folder rm can't delete (pr.json, deleted last, stays for a

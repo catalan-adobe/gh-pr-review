@@ -5,7 +5,7 @@
 # paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
 #
 # The run's settings and results are globals: GC_DRY, GC_PURGE, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK,
-# GC_CLONE_LOCK), released on exit; its temporary files (GC_ERR, GC_TMP); and, for the PR at hand, GC_DONE (what was
+# GC_CLONE_LOCK), released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was
 # removed), GC_LEFT (why something was left: a failure), GC_SKIP (why the PR was skipped, not an error) and GC_KEEP
 # (what --purge keeps in its state folder).
 
@@ -115,58 +115,34 @@ gc_shape() { # <path> <reviews> <pr-key>
 	[[ -n "$rest" && "$rest" != */* && "$rest" != . && "$rest" != .. ]]
 }
 
-# Prints why the folder <dir> must not be removed, and succeeds, when it holds a state folder of this tool, any:
-# another run's, whose GH_PR_REVIEW_STATE was in it (a --fresh run started there with GH_PR_REVIEW_STATE=./state), with
-# its history and maybe its lock. Found without following symlinks, ignored and untracked files included: the marker
-# .gh-pr-review-state at a state folder's top (pr_state_mkdir); for one made before the marker, a PR's folder <N>
-# holding pr.json, lock/pid, or a run-, preview- or round- folder (gc_artifact); and a lock that a live process holds
-# (a pid file with its PID), whoever made it. Also succeeds when <dir> can't be searched. Fails when it holds none.
-gc_state_in() { # <dir>
-	local p up state="" lock="" pid
-	if ! find "$1" \( -name .gh-pr-review-state -o -name pr.json -o -name pid -o -name 'run-*' -o -name 'preview-*' \
-		-o -name 'round-*' \) -print0 >"$GC_TMP" 2>"$GC_ERR"; then
-		printf 'it could not be searched for state folders: %s\n' "$(gc_why "$(cat "$GC_ERR")")"
-		return 0
-	fi
-	while IFS= read -r -d '' p; do
-		up=${p%/*}
-		case "${p##*/}" in
-		.gh-pr-review-state)
-			printf 'it holds a state folder of gh-pr-review, %s\n' "$up"
-			return 0
-			;;
-		pid)
-			if [[ -z "$lock" && -f "$p" && ! -L "$p" ]] && pid=$(cat "$p" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] &&
-				kill -0 "$pid" 2>/dev/null; then
-				lock="a running process (pid $pid) holds a lock in it, $up"
-			fi
-			[[ "${up##*/}" == lock ]] || continue
-			up=${up%/*}
-			;;
-		pr.json) [[ -f "$p" ]] || continue ;;
-		*) gc_artifact "$p" || continue ;;
-		esac
-		# <N>, 4 folders below its state folder's top, so in <dir> at that depth at least.
-		[[ -n "$state" || ! "${up##*/}" =~ ^[0-9]+$ || "$up" != "$1"/*/*/*/* ]] ||
-			state="it holds a state folder of gh-pr-review, $up"
-	done <"$GC_TMP"
-	[[ -n "$state$lock" ]] || return 1
-	printf '%s\n' "${state:-$lock}"
+# Prints why the review worktree <path> of <clone> is not clean: the first entries of its status <status> (three, then
+# how many more), and the command that removes it anyway.
+gc_unclean() { # <clone> <path> <status>
+	local line list="" n=0
+	while IFS= read -r line; do
+		n=$((n + 1))
+		[[ $n -gt 3 ]] || list="${list:+$list, }$line"
+	done <<<"$3"
+	[[ $n -le 3 ]] || list="$list and $((n - 3)) more"
+	printf 'it is not clean (%s); to remove it with them: git -C %q worktree remove --force %q\n' "$list" "$1" "$2"
 }
 
-# Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove
-# --force`: the tool's checkout, maybe dirty from a review. Only when every check passes: it is a worktree of the clone
-# and git, run in it, agrees (owned_worktree); its physical path is where the run puts it, in the checked <reviews>
-# (gc_shape), with no .git and no working tree on the way (reviews_check); it holds neither the state folder nor the
-# PR's folder, nor is in the PR's folder, and holds no other state folder nor a live lock (gc_state_in). Otherwise it is
-# left as it is, and GC_LEFT says why. A worktree whose folder is confirmed gone (path_absent) and that the clone does
-# not list is done: nothing to remove. One that the clone still lists (deleted outside git) has that one registration
-# removed, only when its path, symlinks resolved, is the one recorded, where the run puts it, with no .git and no
-# working tree on the way (the same checks); else it is left. Never `git worktree prune`: it would drop the
-# registrations of the clone's other worktrees whose folders are missing (on a volume that is not mounted). Sets GC_WT
-# to the worktree's physical path when it is the tool's, for gc_tidy.
+# Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove`,
+# without --force. Only when every check passes: it is a worktree of the clone and git, run in it, agrees
+# (owned_worktree); its physical path is where the run puts it, in the checked <reviews> (gc_shape), with no .git and no
+# working tree on the way (reviews_check); it holds neither the state folder nor the PR's folder, nor is in the PR's
+# folder; and it is clean: `git status`, with untracked and ignored files and submodule changes, prints nothing. So
+# nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of yours in it is
+# untracked or ignored, a change to the PR's files is a change. git's own check without --force is a second net (it does
+# not look at ignored files, and refuses a worktree that holds submodules). Otherwise it is left as it is, and GC_LEFT
+# says why: for one that is not clean, its first entries and the command that removes it anyway. A worktree whose folder
+# is confirmed gone (path_absent) and that the clone does not list is done: nothing to remove. One that the clone still
+# lists (deleted outside git) has that one registration removed, only when its path, symlinks resolved, is the one
+# recorded, where the run puts it, with no .git and no working tree on the way (the same checks); else it is left. Never
+# `git worktree prune`: it would drop the registrations of the clone's other worktrees whose folders are missing (on a
+# volume that is not mounted). Sets GC_WT to the worktree's physical path when it is the tool's, for gc_tidy.
 gc_worktree() { # <clone> <reviews> <pr-key> <saved>
-	local saved=$4 real list err why="" gone=false root
+	local saved=$4 real list err why="" gone=false root status
 	GC_WT=""
 	[[ -n "$saved" ]] || return 0
 	if [[ "$saved" != /* ]]; then
@@ -208,8 +184,11 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 			why="it holds the state folder $(state_root)"
 		elif paths_overlap "$real" "${PR_STATE_DIR:?}"; then
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
-		elif why=$(gc_state_in "$real"); then
-			:
+		elif ! status=$(rgit --no-optional-locks -C "$real" status --porcelain --untracked-files=all --ignored \
+			--ignore-submodules=none 2>&1); then
+			why="git could not read its status: $(gc_why "$status")"
+		elif [[ -n "$status" ]]; then
+			why=$(gc_unclean "$1" "$real" "$status")
 		else
 			GC_WT=$real
 		fi
@@ -219,7 +198,7 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 		return 0
 	fi
 	if [[ $GC_DRY == false ]] &&
-		! err=$(rgit -C "$1" worktree remove --force --end-of-options "$real" 2>&1); then
+		! err=$(rgit -C "$1" worktree remove --end-of-options "$real" 2>&1); then
 		GC_LEFT="git could not remove the worktree $saved: $(gc_why "$err")"
 		return 0
 	fi
@@ -303,9 +282,9 @@ gc_clone_lock() { # <clone> <pr-key>
 
 # Cleans up the PR in the clone that pr.json names, <clone>: under the clone's lock for the PR (gc_clone_lock, which
 # checks <clone>.reviews first; with --dry-run, that it could be taken), removes its review worktree <saved>
-# (gc_worktree) and its refs (gc_refs), releases the lock, then removes the folders left empty (gc_tidy). A clone that
-# is not there (deleted, or on a volume that is not mounted) is a skip; a path that is not a clone's top folder, or a
-# .reviews that is not the tool's, leaves all.
+# (gc_worktree) and then, unless the worktree was left, its refs (gc_refs), releases the lock, then removes the folders
+# left empty (gc_tidy). A clone that is not there (deleted, or on a volume that is not mounted) is a skip; a path that
+# is not a clone's top folder, or a .reviews that is not the tool's, leaves all.
 gc_clone() { # <clone> <pr-key> <saved>
 	local clone reviews lock pid err
 	if [[ "$1" != /* ]]; then
@@ -339,7 +318,8 @@ gc_clone() { # <clone> <pr-key> <saved>
 	[[ $GC_DRY == true || -z "$err" ]] || printf '%s\n' "$err" >&2
 	[[ $GC_DRY == true ]] || GC_CLONE_LOCK=$lock
 	gc_worktree "$clone" "$reviews" "$2" "$3"
-	gc_refs "$clone" "$2"
+	# A worktree left leaves the PR as it is: its refs stay with it, so a later gc can finish both.
+	[[ -n "$GC_LEFT" ]] || gc_refs "$clone" "$2"
 	[[ $GC_DRY == false ]] || return 0
 	GC_CLONE_LOCK=""
 	lock_release "$lock" || GC_LEFT="${GC_LEFT:+$GC_LEFT; }could not release the clone's lock $lock"
@@ -647,7 +627,6 @@ gc_exit() {
 	[[ -z "${GC_CLONE_LOCK:-}" ]] || lock_release "$GC_CLONE_LOCK" || true
 	[[ -z "${GC_PR_LOCK:-}" ]] || lock_release "$GC_PR_LOCK" || true
 	[[ -z "${GC_ERR:-}" ]] || rm -f "$GC_ERR"
-	[[ -z "${GC_TMP:-}" ]] || rm -f "$GC_TMP"
 }
 
 # gh pr-review gc [--dry-run] [--purge] [-u <login>]: one line per PR folder in the state folder, then a total. Exits
@@ -656,7 +635,7 @@ gc_exit() {
 # there.
 cmd_gc() {
 	local total prs
-	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_TMP="" GC_RC=0
+	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_RC=0
 	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -685,7 +664,6 @@ cmd_gc() {
 	GC_ROOT=$(state_root)
 	trap gc_exit EXIT
 	GC_ERR=$(mktemp)
-	GC_TMP=$(mktemp)
 	gc_walk "$GC_ROOT" 4
 	total=$((GC_REMOVED + GC_KEPT + GC_SKIPPED + GC_FAILED))
 	if [[ $total == 0 ]]; then
