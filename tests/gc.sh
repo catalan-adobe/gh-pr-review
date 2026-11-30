@@ -263,7 +263,7 @@ check "dry-run: pr.json's account for 1" "$(grep -c '^token-alice|pr view 1 --re
 check "dry-run: GH_PR_REVIEW_USER without one in pr.json" \
 	"$(grep -c '^token-carol|pr view 2 --repo h/o/r' "$t/gh.log")" 1
 check "dry-run: no line for a PR folder without pr.json, or whose pr.json is not a file, and gh not asked" \
-	"$(line 'h/x/y#')|$(grep -c 'pr view [78] --repo h/x/y' "$t/gh.log")" "|0"
+	"$(line 'h/x/y#7')|$(line 'h/x/y#8')|$(grep -c 'pr view [78] --repo h/x/y' "$t/gh.log")" "||0"
 
 # ── -u overrides pr.json's account ──
 gc --dry-run -u bob
