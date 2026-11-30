@@ -97,6 +97,13 @@ git -C "$seed" commit -q -m "pr 59"
 for n in 59 60 61 62 63 64 65 66 67 68 71; do
 	git -C "$seed" push -q "$t/remote.git" "b59:refs/pull/$n/head"
 done
+# 72 and 73: a head with a submodule, deps/sdk, that a checkout leaves as an empty folder (it is not initialized).
+git -C "$seed" checkout -q -b b72 main
+printf '[submodule "sdk"]\n\tpath = deps/sdk\n\turl = https://h/o/sdk.git\n' >"$seed/.gitmodules"
+git -C "$seed" add .gitmodules
+git -C "$seed" update-index --add --cacheinfo "160000,$(git -C "$seed" rev-parse main),deps/sdk"
+git -C "$seed" commit -q -m "pr 72"
+git -C "$seed" push -q "$t/remote.git" b72:refs/pull/72/head b72:refs/pull/73/head
 git -C "$seed" checkout -q main
 git -C "$seed" push -q "$t/remote.git" main
 git -C "$seed" push -q "$t/remote-s.git" main
@@ -635,6 +642,36 @@ check "hidden: control: an edit an fsmonitor hook does not report: left" "$(line
 check "hidden: control: that edit stays" "$(tail -1 "$wt67/f") $(registered "$clone" "$wt67")" "mine registered"
 check "hidden: control: a worktree the run made: removed" "$(line 'h/o/r#66') $(there "$wt66")" \
 	"h/o/r#66: removed (closed): the worktree $wt66, 4 refs gone"
+unset GH_PR_REVIEW_STATE
+
+# A submodule that is not initialized: its folder is empty, and git status does not look in it, nor does git worktree
+# remove. A file of mine put in it (72) is left, named, and stays at its path; so do the worktree, its refs and
+# pr.json. Control (73): its folder empty, as the run made it: removed. The preview says the same.
+scenario s-gitlink
+make_pr "$clone" o/r 72 feat/gitlink-72
+wt72=$WORKTREE_DIR
+pr_state o/r 72 CLOSED
+make_pr "$clone" o/r 73 feat/gitlink-73
+wt73=$WORKTREE_DIR
+pr_state o/r 73 CLOSED
+echo mine >"$wt72/deps/sdk/notes.txt"
+check "gitlink: fixture: the submodule's folder, empty in 73, and git status sees nothing in 72" \
+	"$(git -C "$wt73" ls-files -s deps/sdk | cut -c1-6) [$(names "$wt73/deps/sdk")] [$(hidden_status "$wt72")]" \
+	"160000 [] []"
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "gitlink: the preview changes nothing" "$(everything)" "$before"
+gc
+check "gitlink: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "gitlink: a file in the folder of a submodule that is not checked out: left, named" "$(line 'h/o/r#72')" \
+	"h/o/r#72: failed (closed): the worktree $wt72 was left as it is: it holds files where a submodule is not checked out, which git status does not show (deps/sdk)$(fix "$wt72")"
+check "gitlink: that file is still at its path, and the worktree, its refs and pr.json stay" \
+	"$(cat "$wt72/deps/sdk/notes.txt") $(registered "$clone" "$wt72") $(refs_of "$clone" o/r 72) $(there "$states/h/o/r/72/pr.json")" \
+	"mine registered base head round-1 round-1-base  there"
+check "gitlink: control: the submodule's folder empty, as the run made it: removed" "$(line 'h/o/r#73') $(there "$wt73")" \
+	"h/o/r#73: removed (closed): the worktree $wt73, 4 refs gone"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when

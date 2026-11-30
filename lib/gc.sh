@@ -105,13 +105,38 @@ gc_nested() { # <dir>
 		done' sh {} +)
 }
 
+# Prints the path of each submodule of the checkout <dir> (a gitlink, mode 160000, in its index) whose folder holds
+# anything, or is not a folder (a file, a symlink), one per line. A submodule that is not checked out is an empty
+# folder: git status does not look in it, and neither does git worktree remove, so a file put there would go with the
+# worktree. One that is checked out has a .git (gc_nested). Its index read as gc_flagged reads it. Fails, saying why on
+# stderr, when git can't list the index or a folder can't be listed.
+gc_gitlinks() { # <dir> [<git>...]
+	local dir=$1 e path names
+	shift
+	rgit --no-optional-locks -C "$dir" "$@" ls-files -s -z | while IFS= read -r -d '' e; do
+		[[ "$e" == "160000 "* ]] || continue
+		e=${e#*$'\t'}
+		path="$dir/$e"
+		if [[ -L "$path" ]] || [[ -e "$path" && ! -d "$path" ]]; then
+			printf '%s\n' "$e"
+		elif [[ -d "$path" ]]; then
+			names=$(ls -A "$path" 2>&1) || {
+				printf '%s\n' "$names" >&2
+				exit 1
+			}
+			[[ -z "$names" ]] || printf '%s\n' "$e"
+		fi
+	done
+}
+
 # Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, git status
 # does not look at some of its files, or it holds another checkout), 2 when that can't be told. Succeeds, printing
 # nothing, when all it holds is its files as git has them: git status prints nothing (gc_status), no file is flagged
-# so that git status does not look at it (gc_flagged), and no folder below it has a .git that git would find but its
-# own at its top (gc_nested). git status never lists a .git: a clone or a worktree of yours checked out over files the
-# checkout tracks adds nothing else that it sees, and its history would go with the folder. <git> is the options that
-# place the repository, if any.
+# so that git status does not look at it (gc_flagged), no folder below it has a .git that git would find but its own
+# at its top (gc_nested), and the folder of each submodule that is not checked out is empty (gc_gitlinks). git status
+# never lists a .git: a clone or a worktree of yours checked out over files the checkout tracks adds nothing else that
+# it sees, and its history would go with the folder; nor does it look in such a submodule's folder. <git> is the
+# options that place the repository, if any.
 gc_disposable() { # <dir> [<git>...]
 	local dir=$1 out
 	shift
@@ -138,6 +163,16 @@ gc_disposable() { # <dir> [<git>...]
 	fi
 	if [[ -n "$out" ]]; then
 		printf "it holds another checkout's .git, which git status does not show (%s)\n" "$(gc_entries "$out")"
+		return 1
+	fi
+	if ! out=$(gc_gitlinks "$dir" "$@" 2>&1 >"$GC_ERR"); then
+		printf 'the folders of its submodules could not be listed: %s\n' "$(gc_why "$out")"
+		return 2
+	fi
+	out=$(cat "$GC_ERR")
+	if [[ -n "$out" ]]; then
+		printf 'it holds files where a submodule is not checked out, which git status does not show (%s)\n' \
+			"$(gc_entries "$out")"
 		return 1
 	fi
 }
