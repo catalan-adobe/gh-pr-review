@@ -442,9 +442,11 @@ a review, whoever posted it):
 PRs by bots and PRs without an update for `--stale-days` days (default 30) are hidden and counted on the last line;
 `--all` lists them. `--json` prints the whole model, for scripts and the dashboard: its fields are described in
 [the dashboard's README](dash/README.md#status---json). It makes one API call for your login (none with `-u`), one
-search per role, one query per 20 PRs, and one more per PR with over 100 reviews. If a call fails, or GitHub answers
-part of it with an error (a PR the account can't read, or one gone since the search), it prints what it could read,
-marks the account `ok: false` with the error, and exits 1.
+search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older comments when a
+PR has over 100 and the answer depends on the older ones (whether someone commented on your PR since your last push,
+or lifted a loop-check stop since the last round). If a call fails, or GitHub answers part of it with an error (a PR
+the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false`
+with the error, and exits 1.
 
 ## Round 2 and later
 

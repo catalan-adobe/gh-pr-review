@@ -24,7 +24,35 @@ STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
   reviews(first: 100) { totalCount nodes {
     fullDatabaseId state submittedAt authorAssociation body commit { oid } author { __typename login } } }
   reviewThreads(first: 100) { nodes { isResolved isOutdated } }
-  comments(last: 100) { nodes { createdAt body author { __typename login } } } } } }'
+  comments(last: 100) { pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } } }
+} } }'
+
+# The 100 comments of a PR before a cursor, for a PR whose answer needs the comments before its last 100 (STATUS_OLDER).
+# shellcheck disable=SC2016 # $id and $before are GraphQL variables
+STATUS_COMMENTS_QUERY='query($id: ID!, $before: String) { node(id: $id) { ... on PullRequest {
+  comments(last: 100, before: $before) {
+    pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } } } } } }'
+
+# Prints the cursor of the comments to read before the ones a PR has, or nothing. In: status_pr's input without the
+# loop check. Older comments are read only for a question they can answer: on my PR whose checks don't fail, whether
+# someone commented since the last push (whose turn), and on a PR whose loop check stops, whether someone commented
+# since the last round (lifts_stop). Each stops at its first answer: a comment that counts, or the oldest comment read
+# being from before its time. Comments come oldest first.
+# shellcheck disable=SC2016 # $me etc. are jq variables
+STATUS_OLDER='include "loop"; include "records"; include "status";
+	. as $p | status_author as $login | status_comments as $comments
+	| ($p.node.commits.nodes[0].commit // {}) as $commit
+	| ($commit.committedDate // "") as $push
+	| ($p.records[-1].posted_at // "") as $round
+	| [(select($login == $me and $push != "" and ($commit.statusCheckRollup.state | IN("FAILURE", "ERROR") | not)
+			and (any($comments[]; (.user | status_other($me)) and .created_at > $push) | not)) | $push),
+		(select($p.records != [] and $round != ""
+			and ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; false)).decision == "stop"
+			and (any(status_reviews[], $comments[]; lifts_stop($round; $login)) | not)) | $round)]
+	| min as $since
+	| $p.node.comments.pageInfo
+	| select($since != null and .hasPreviousPage == true and ($comments[0].created_at // "") > $since)
+	| .startCursor // empty'
 
 # Notes the account's first error (status_account prints it in the account's entry) and prints it.
 status_error() { # <message>
@@ -63,11 +91,13 @@ status_worktree() { # <host> <owner> <repo> <N>
 
 # Prints one account's part of the status as one JSON object, {account: {host, user, ok, error}, hidden, prs}: the open
 # PRs that <user> authored, was asked to review (directly, not through a team) or reviewed on <host>, each with its
-# roles (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what could be read is still printed.
-# Runs in a subshell: the account's token stays in it. API calls: one for the login (none with <user>), one per role
-# and 100 PRs found, one per STATUS_BATCH PRs, and one per PR with more than 100 reviews.
+# roles (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what
+# could be read is still printed. Runs in a subshell: the account's token stays in it. API calls: one for the login
+# (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
+# and one per 100 older comments a PR's answer needs (STATUS_OLDER).
 status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
-	local host=$1 me=$2 tmp token role q rc failure batch node info h o r n more reviews records worktree
+	local host=$1 me=$2 tmp token role q rc failure batch node info h o r n more reviews records worktree pr cursor
+	local merged
 	STATUS_ERROR=""
 	tmp=$(mktemp -d) || exit 1
 	: >"$tmp/roles.jsonl"
@@ -134,9 +164,33 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 			continue
 		}
 		worktree=$(status_worktree "$h" "$o" "$r" "$n")
-		printf '%s\n%s\n%s\n' "$node" "$reviews" "$records" |
+		pr=$(printf '%s\n%s\n%s\n' "$node" "$reviews" "$records" |
 			jq -c -s --arg wt "$worktree" '{node: .[0], reviews: .[1], records: .[2],
-				worktree: (if $wt == "" then null else $wt end)}' >>"$tmp/prs.jsonl"
+				worktree: (if $wt == "" then null else $wt end)}') || {
+			status_error "could not read the data of $o/$r#$n"
+			continue
+		}
+		# The comments before the last 100, a page at a time, while the PR's answer needs them (STATUS_OLDER). A page
+		# that fails is the account's error, and the PR is listed with the comments read so far.
+		while cursor=$(jq -r -L "${LIB_DIR:?}" --arg me "$me" "$STATUS_OLDER" <<<"$pr") && [[ -n "$cursor" ]]; do
+			rc=0
+			jq -cn --arg q "$STATUS_COMMENTS_QUERY" --arg id "$(jq -r .node.id <<<"$pr")" --arg before "$cursor" \
+				'{query: $q, variables: {id: $id, before: $before}}' |
+				gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
+				status_error "could not read the older comments of $o/$r#$n: $failure"
+				break
+			fi
+			# shellcheck disable=SC2016 # $p and $c are jq variables
+			if ! merged=$(jq -c -s '.[0] as $p | .[1].data.node.comments as $c | select($c.nodes | type == "array")
+				| $p | .node.comments = {pageInfo: $c.pageInfo, nodes: ($c.nodes + .node.comments.nodes)}' \
+				- "$tmp/out" <<<"$pr") || [[ -z "$merged" ]]; then
+				status_error "could not read the older comments of $o/$r#$n: no comments in the response"
+				break
+			fi
+			pr=$merged
+		done
+		printf '%s\n' "$pr" >>"$tmp/prs.jsonl"
 	done 3<"$tmp/nodes.jsonl"
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	jq -n -c -L "${LIB_DIR:?}" --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" \

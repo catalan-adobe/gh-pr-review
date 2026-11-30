@@ -14,8 +14,9 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
 # The stub logs each call with the token it got. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
 # for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks is NOT_FOUND). rest.json:
-# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, token.fail the
-# token, user.fail the login. A response with GraphQL errors prints them on stderr and exits 1, as gh does.
+# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, fail.pages the
+# older comments, token.fail the token, user.fail the login. pages.log logs each read of older comments. A response
+# with GraphQL errors prints them on stderr and exits 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
@@ -48,13 +49,24 @@ case "$*" in
 			nodes: ((.[$r] // []) + (if $teams then .team // [] else [] end) | map({id: .}) + [{}])}}}
 		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$stub/search.json")" ;;
 *graphql*--input*)
-	respond "$(jq -c --slurpfile p "$stub/prs.json" '[.variables.ids | to_entries[] | .value as $i
+	in=$(cat)
+	# A PR's comments are its whole list in prs.json: a query gets the last 100 before the cursor (an index).
+	page='def page($before): (.comments.nodes // []) as $c | ($before // ($c | length) | tonumber) as $end
+		| ([$end - 100, 0] | max) as $start
+		| {pageInfo: {hasPreviousPage: ($start > 0), startCursor: "\($start)"}, nodes: $c[$start:$end]};'
+	if jq -e '.variables.id' <<<"$in" >/dev/null; then
+		jq -r '"\(.variables.id) \(.variables.before)"' <<<"$in" >>"$stub/pages.log"
+		[[ -e "$stub/fail.pages" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+		respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'
+			.variables as $v | {data: {node: {comments: ($p[0][$v.id] | page($v.before))}}}' <<<"$in")"
+	fi
+	respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'[.variables.ids | to_entries[] | .value as $i
 		| {i: .key, id: $i, v: $p[0][$i]}] as $r
-		| {data: {nodes: [$r[] | .v | objects // null]}}
+		| {data: {nodes: [$r[] | .v | if type == "object" then .comments = page(null) else null end]}}
 		+ ([$r[] | select(.v | type != "object") | {path: ["nodes", .i]} + if .v == null
 			then {type: "NOT_FOUND", message: "Could not resolve to a node with the global id of '\''\(.id)'\''"}
 			else {type: "FORBIDDEN", message: "Resource not accessible by personal access token"} end]
-			| if . == [] then {} else {errors: .} end)')" ;;
+			| if . == [] then {} else {errors: .} end)' <<<"$in")" ;;
 */reviews*) jq --arg n "$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" '.[$n]' "$stub/rest.json" ;;
 *comments*) echo '[]' ;;
 *"pr view"*) jq --arg n "$3" '.[] | select(.number == ($n | tonumber))
@@ -94,6 +106,7 @@ setup() { # jq expression: the PRs, each with its roles
 }
 status() { # args → out, rc; stderr in $stub/err
 	: >"$stub/calls.log"
+	: >"$stub/pages.log"
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
 		bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
 }
@@ -118,7 +131,8 @@ expect "selection: each PR once, with its roles" \
 	'[[ $(jq -c "[.prs[] | [(.key | sub(\".*#\"; \"\")), .roles]] | sort" <<<"$out") == "$want" ]]'
 expect "selection: one search per role, open PRs only" \
 	'[[ $(grep -c "is:pr is:open archived:false author:me " "$stub/calls.log") == 1 &&
-		$(grep -c "user-review-requested:me " "$stub/calls.log") == 1 && $(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
+		$(grep -c "user-review-requested:me " "$stub/calls.log") == 1 &&
+		$(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
 expect "selection: API calls: the login, 3 searches, 1 batch" '[[ $(wc -l <"$stub/calls.log") -eq 5 ]]'
 
 # ── Review requests: only the direct ones; one asked of a team I am in is not mine ──
@@ -164,12 +178,14 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(18; {reviews: {nodes: [rv("copilot"; "COMMENTED"; 24) + {author: {__typename: "Bot", login: "copilot"}}]}}),
 	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
 	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}}),
-	pr(21; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24)]}}),
+	pr(21; bob + {roles: ["reviewed"],
+		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24)]}}),
 	pr(22; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "APPROVED"; 24)]}}),
 	pr(23; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "DISMISSED"; 30), rv("me"; "COMMENTED"; 24)]}}),
 	pr(24; bob + {roles: ["reviewed"],
 		reviews: {nodes: [round(30; 1; "no") + {state: "CHANGES_REQUESTED"}, rv("me"; "COMMENTED"; 24)]}}),
-	pr(25; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24)]}})]'
+	pr(25; bob + {roles: ["reviewed"],
+		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24)]}})]'
 status --json
 expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 25 ]]'
 while IFS='~' read -r n want; do
@@ -261,6 +277,37 @@ expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "me o/r#12 
 expect "table: flags on a ↳ line under their row" '[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big" ]]'
 expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
 
+# ── Comments past the last 100: read back to the push or the last round, only for a PR whose answer needs them ──
+setup '
+	def say($login; $h): {createdAt: ago($h), body: "hm", author: {__typename: "User", login: $login}};
+	def bots($n; $h): [range($n) | {createdAt: ago($h), body: "ci", author: {__typename: "Bot", login: "ci"}}];
+	def churning: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")];
+	[pr(80; {comments: {nodes: ([say("carol"; 30)] + [range(100) | say("me"; 10)])}}),
+	pr(81; bob + {roles: ["reviewed"], reviews: {nodes: churning},
+		comments: {nodes: ([say("carol"; 20)] + bots(100; 10))}}),
+	pr(82; bob + {roles: ["reviewed"], comments: {nodes: bots(101; 10)}}),
+	pr(83; {comments: {nodes: ([say("dave"; 60), say("carol"; 30)] + [range(99) | say("me"; 10)])}}),
+	pr(84; {comments: {nodes: [range(101) | say("me"; 60)]}}),
+	pr(85; bob + {roles: ["reviewed"], reviews: {nodes: churning}, comments: {nodes: bots(101; 10)}})]'
+status --json
+expect "comments: a comment before the last 100 is my turn" \
+	'[[ $rc == 0 && $(turn 80) == "me: carol commented after your last push" ]]'
+expect "comments: a comment before the last 100 lifts the stop" \
+	'[[ $(field 81 "[.label, .loop_check.decision]") == "[\"churning\",\"warn\"]" ]]'
+expect "comments: nothing before the last 100 that lifts it, still a stop" \
+	'[[ $(field 85 .loop_check.decision) == "\"stop\"" ]]'
+expect "comments: one more page for #80, #81 and #85 each, none for the others" \
+	'[[ $(cut -d" " -f1 "$stub/pages.log" | sort | paste -sd, -) == "P80,P81,P85" ]]'
+expect "comments (control): no more page, the same answer: no stop, an answer in the page, all before the push" \
+	'[[ $(turn 82) == "others: waiting on others" && $(turn 83) == "me: carol commented after your last push" &&
+		$(turn 84) == "others: waiting on others" ]]'
+touch "$stub/fail.pages"
+status --json
+expect "comments: a page that fails is the account's error, the PR still listed with what was read" \
+	'[[ $rc == 1 &&
+		$(jq -r ".accounts[0].error" <<<"$out") == "could not read the older comments of o/r#80: HTTP 502"* &&
+		$(turn 80) == "others: waiting on others" && $(jq ".prs | length" <<<"$out") == 6 ]]'
+
 # ── Hidden: bots and stale ──
 setup '[pr(30; {author: {__typename: "Bot", login: "dependabot"}}), pr(31; {updatedAt: ago(40 * 24)}), pr(32; {})]'
 status --json
@@ -346,15 +393,15 @@ setup '[pr(62; {}), {id: "P63", forbidden: true, roles: ["reviewer"]}]'
 status --json
 expect "partial batch: the readable PR, the account not ok with the GraphQL error, exit 1" \
 	'[[ $rc == 1 && $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#62\"]" &&
-		$(jq -c ".accounts[0] | [.ok, (.error | test(\"Resource not accessible by personal access token\"))]" <<<"$out") \
-		== "[false,true]" ]]'
+		$(jq -c ".accounts[0] | [.ok, (.error | test(\"Resource not accessible by personal access token\"))]" \
+			<<<"$out") == "[false,true]" ]]'
 # A PR gone since the search is an error too: no exception for NOT_FOUND.
 setup '[pr(64; {})]'
 echo '{"author": ["P64", "P65"]}' >"$stub/search.json"
 status --json
 expect "partial batch: a node not found is an error too" \
 	'[[ $rc == 1 && $(jq -c "[.prs[].key]" <<<"$out") == "[\"github.com/o/r#64\"]" &&
-		$(jq -r ".accounts[0].error" <<<"$out") == *"Could not resolve to a node with the global id of '"'"'P65'"'"'"* ]]'
+		$(jq -r ".accounts[0].error" <<<"$out") == *"Could not resolve to a node with the global id of"*P65* ]]'
 # A search with data and errors: what it found counts, the account carries the error.
 setup '[pr(66; {}), pr(67; bob + {roles: ["reviewer"]})]'
 echo "Something went wrong while executing your query." >"$stub/errors.reviewer"
