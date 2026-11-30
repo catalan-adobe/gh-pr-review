@@ -47,13 +47,12 @@ commits_between() { # <host> <owner> <repo> <previous-head> <head>
 }
 
 # Prints a round's review as a JSON string: the GitHub review's body (a REST review object on stdin), what reviewers
-# see, without gh-pr-review's marker lines (the generated header and the round marker).
+# see, without the marker lines gh-pr-review writes into it, wherever they are: every line that is only an HTML
+# comment starting "<!-- gh-pr-review" and a space or colon (the generated header, the round marker, the code-review
+# boundary). A line that only quotes one, among other text, stays.
 round_review_body() { # < review-json
-	jq -c -L "${LIB_DIR:?}" 'include "records";
-		.body // "" | sub("\n+$"; "") | split("\n")
-		| if (.[0] // "" | sub("\\s+$"; "")) == generated_header then .[1:] else . end
-		| if (.[0] // "" | startswith("<!-- gh-pr-review:round ")) then .[1:] else . end
-		| join("\n")'
+	jq -c '.body // "" | sub("\n+$"; "") | split("\n")
+		| map(select(sub("\\s+$"; "") | test("^<!-- gh-pr-review[ :].*-->$") | not)) | join("\n")'
 }
 
 cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
