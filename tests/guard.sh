@@ -6,12 +6,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=lib/guard.sh
 source "$root/lib/guard.sh"
+t=$(mktemp -d)
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$t"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
-t=$(mktemp -d)
 t=$(cd "$t" && pwd -P)
 # The test repos use this test's git config only: no signing, hooks or other settings of mine, from files or the
 # environment.

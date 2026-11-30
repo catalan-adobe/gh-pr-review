@@ -54,12 +54,14 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
+gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 ```
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
-the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `gc` removes the review worktrees and
-private refs of merged and closed PRs (see [Cleaning up](#cleaning-up)).
+the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `status` lists your open PRs and whose
+turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
+(see [Cleaning up](#cleaning-up)).
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -431,6 +433,49 @@ the PR's size, three for the loop check, one GraphQL query for description and
 threads, one compare per later round whose head moved), 4 without rounds. A
 bare PR number adds one, `gh repo view` for the clone's repository: up to
 K + 7, or 5 without rounds. Paginated lists take one call per page.
+
+## Status
+
+`gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
+and those you reviewed, each once. It reads one account (`-u <login>`, else the active one) on github.com, or on the
+host `GH_HOST` names. It only reads: no lock, clone or write. A review requested from a team you are in, and not from
+you, does not list the PR yet.
+
+```
+TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
+me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
+        ↳ approach-stuck · too-big
+author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
+
+53 hidden: 41 bots · 12 stale  (--all shows them)
+```
+
+Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside
+a label. BLOCKING is the blocking count of the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳`
+line. A PR with gh-pr-review rounds gets the loop label of its rounds (the same rounds and label as `rounds`); one
+without gets `new` (no review yet) or `in-review` (reviews by people only).
+
+Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
+a review, whoever posted it):
+
+| Turn | When |
+| --- | --- |
+| `me` | your PR's checks fail |
+| `merge` | the label is Ready and the PR is approved |
+| `me` | your review is requested and you have not reviewed since the last push |
+| `me` | your PR got a review or a comment from someone else, or a gh-pr-review round, since the last push |
+| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers |
+| `others` | anything else: waiting on a requested reviewer, a draft, … |
+
+PRs by bots and PRs without an update for `--stale-days` days (default 30) are hidden and counted on the last line;
+`--all` lists them. `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the
+dashboard's design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). It makes one API
+call for your login (none with `-u`), one search per role, one query per 20 PRs, one more per PR with over 100 reviews,
+and one per 100 older comments when a PR has over 100 and the answer depends on the older ones (whether someone
+commented on your PR since your last push, or lifted a loop-check stop since the last round). If a call fails, or GitHub
+answers part of it with an error (a PR the account can't read, or one gone since the search), it prints what it could
+read, marks the account `ok: false` with the error, and exits 1, as it does when a role matches more PRs than a search
+can read (1,000). A PR merged or closed since the search is left out.
 
 ## Round 2 and later
 

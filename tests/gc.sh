@@ -24,7 +24,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_0=https://h/o/r.git
 export GIT_CONFIG_KEY_1="url.file://$t/remote-s.git.insteadOf" GIT_CONFIG_VALUE_1=https://h/o/s.git
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_2="url.file://$t/remote.git.insteadOf" GIT_CONFIG_VALUE_2=https://h/o/.github.git
-unset GH_PR_REVIEW_STATE GH_USER GH_TOKEN GITHUB_TOKEN GH_PR_REVIEW_USER DELTA_REMOTE
+unset GH_PR_REVIEW_STATE GH_USER GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_PR_REVIEW_USER \
+	DELTA_REMOTE
 mkdir -p "$HOME" "$t/bin" "$t/gh"
 fail=0
 states="$XDG_STATE_HOME/gh-pr-review"

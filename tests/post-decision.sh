@@ -4,6 +4,8 @@
 # empty by the time the post block runs).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stubs, nor a real gh by mistake.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 stub=$(mktemp -d)
 {
 	cat "$root"/lib/*.sh
@@ -11,7 +13,7 @@ stub=$(mktemp -d)
 } >"$stub/post.sh"
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
 check() { # name review author me decision approach-verdict expected-flag [code-review, default: review] [record: none]
