@@ -188,6 +188,9 @@ folder and its run folders are readable by you only (`0700`), whatever the umask
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree, its head branch, and the `gh`
   account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
 
+`<state>/.gh-pr-review-state` marks the state folder as this tool's (a run writes it once, when it is missing): `gc`
+never removes a review worktree that holds a state folder, whichever it is.
+
 A run folder holds:
 
 - `owner-prompt.md` and `approach.md`: the approach pass
@@ -267,7 +270,9 @@ PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's
 - removes the review worktree with `git worktree remove --force` (it is the tool's checkout, maybe dirty from a
   review), only when it is a worktree of the clone that git, run in it, agrees on, at
   `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no `.git` on
-  the way, and holding no state folder. Otherwise it is left as it is, with a line that says why. A worktree whose
+  the way, and holding no state folder (yours or another run's, known by its `.gh-pr-review-state`, or, made before
+  that marker, by a PR folder `<N>` with a `pr.json`, a `lock/pid` or a run folder) and no lock a running process
+  holds. Otherwise it is left as it is, with a line that says why. A worktree whose
   folder was deleted outside git has that one registration removed. `gc` never runs `git worktree prune`, which would
   drop the registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
 - deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is

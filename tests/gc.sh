@@ -70,7 +70,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -409,5 +409,57 @@ check "symref: my branch stays" "$(git -C "$clone" rev-parse --verify --quiet re
 check "symref: the PR's refs, the symbolic one too, are gone" "$(refs_of "$clone" o/r 23)" ""
 check "symref: the symbolic ref itself is gone" \
 	"$(git -C "$clone" symbolic-ref -q refs/pr-review/h/o/r/23/extra || echo gone)" gone
+unset GH_PR_REVIEW_STATE
+
+# Another review's state folder in a review worktree: a --fresh run with GH_PR_REVIEW_STATE=./state from inside it,
+# its lock held. gc, with its own state folder, leaves that worktree; so it does for a state folder made before the
+# marker (a PR folder with pr.json), and for a worktree that holds a lock a live process holds.
+scenario s-nested
+make_pr "$clone" o/r 24 feat/twentyfour
+wt24=$WORKTREE_DIR
+pr_state o/r 24 CLOSED
+inner="$wt24/state"
+(
+	export GH_PR_REVIEW_STATE="$inner"
+	PR_STATE_DIR=$(pr_state_dir h x y 7)
+	pr_state_mkdir
+	lock_take "$PR_STATE_DIR/lock" "review of this PR"
+	run=$(run_dir_new)
+	echo review >"$run/review.md"
+)
+make_pr "$clone" o/r 27 feat/twentyseven
+wt27=$WORKTREE_DIR
+pr_state o/r 27 CLOSED
+mkdir -p "$wt27/old-state/h/x/y/8"
+echo '{}' >"$wt27/old-state/h/x/y/8/pr.json"
+make_pr "$clone" o/r 28 feat/twentyeight
+wt28=$WORKTREE_DIR
+pr_state o/r 28 CLOSED
+mkdir -p "$wt28/x/lock"
+echo "$$" >"$wt28/x/lock/pid"
+# Control: files of the PR's own repo that look like a run's, but less than 4 folders deep: not a state folder.
+make_pr "$clone" o/r 26 feat/twentysix
+wt26=$WORKTREE_DIR
+pr_state o/r 26 CLOSED
+mkdir -p "$wt26/1/round-1" "$wt26/a/b/7"
+echo '{}' >"$wt26/pr.json"
+echo '{}' >"$wt26/a/b/7/pr.json"
+check "nested: the run marks its state folder" "$(cat "$inner/.gh-pr-review-state")" "gh-pr-review state folder"
+gc --purge
+check "nested: exit 1" "$rc" 1
+check "nested: the worktree is left, with why" "$(line 'h/o/r#24')" \
+	"h/o/r#24: failed (closed): the worktree $wt24 was left as it is: it holds a state folder of gh-pr-review, $inner; removed 4 refs"
+check "nested: the other state folder's history and lock stay" \
+	"$(there "$inner/h/x/y/7/run-"*/review.md) $(cat "$inner/h/x/y/7/lock/pid")" "there $$"
+check "nested: the worktree stays registered" "$(registered "$clone" "$wt24")" registered
+check "nested: the PR's state folder stays, to retry" "$(there "$states/h/o/r/24/pr.json")" there
+check "nested, made before the marker: left" "$(line 'h/o/r#27')" \
+	"h/o/r#27: failed (closed): the worktree $wt27 was left as it is: it holds a state folder of gh-pr-review, $wt27/old-state/h/x/y/8; removed 4 refs"
+check "nested, made before the marker: kept" "$(there "$wt27/old-state/h/x/y/8/pr.json")" there
+check "a live lock in the worktree: left" "$(line 'h/o/r#28')" \
+	"h/o/r#28: failed (closed): the worktree $wt28 was left as it is: a running process (pid $$) holds a lock in it, $wt28/x/lock; removed 4 refs"
+check "a live lock in the worktree: kept" "$(cat "$wt28/x/lock/pid")" "$$"
+check "control: look-alikes less than 4 folders deep don't keep a worktree" "$(line 'h/o/r#26')" \
+	"h/o/r#26: removed (closed): the worktree $wt26, 4 refs, the state folder $states/h/o/r/26"
 unset GH_PR_REVIEW_STATE
 exit "$fail"

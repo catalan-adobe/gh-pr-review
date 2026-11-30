@@ -45,11 +45,51 @@ gc_shape() { # <path> <reviews> <pr-key>
 	[[ -n "$rest" && "$rest" != */* && "$rest" != . && "$rest" != .. ]]
 }
 
+# Prints why the folder <dir> must not be removed, and succeeds, when it holds a state folder of this tool, any:
+# another run's, whose GH_PR_REVIEW_STATE was in it (a --fresh run started there with GH_PR_REVIEW_STATE=./state), with
+# its history and maybe its lock. Found without following symlinks, ignored and untracked files included: the marker
+# .gh-pr-review-state at a state folder's top (pr_state_mkdir); for one made before the marker, a PR's folder <N>
+# holding pr.json, lock/pid, or a run-, preview- or round- folder (gc_artifact); and a lock that a live process holds
+# (a pid file with its PID), whoever made it. Also succeeds when <dir> can't be searched. Fails when it holds none.
+gc_state_in() { # <dir>
+	local p up state="" lock="" pid
+	if ! find "$1" \( -name .gh-pr-review-state -o -name pr.json -o -name pid -o -name 'run-*' -o -name 'preview-*' \
+		-o -name 'round-*' \) -print0 >"$GC_TMP" 2>"$GC_ERR"; then
+		printf 'it could not be searched for state folders: %s\n' "$(gc_why "$(cat "$GC_ERR")")"
+		return 0
+	fi
+	while IFS= read -r -d '' p; do
+		up=${p%/*}
+		case "${p##*/}" in
+		.gh-pr-review-state)
+			printf 'it holds a state folder of gh-pr-review, %s\n' "$up"
+			return 0
+			;;
+		pid)
+			if [[ -z "$lock" && -f "$p" && ! -L "$p" ]] && pid=$(cat "$p" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] &&
+				kill -0 "$pid" 2>/dev/null; then
+				lock="a running process (pid $pid) holds a lock in it, $up"
+			fi
+			[[ "${up##*/}" == lock ]] || continue
+			up=${up%/*}
+			;;
+		pr.json) [[ -f "$p" ]] || continue ;;
+		*) gc_artifact "$p" || continue ;;
+		esac
+		# <N>, 4 folders below its state folder's top, so in <dir> at that depth at least.
+		[[ -n "$state" || ! "${up##*/}" =~ ^[0-9]+$ || "$up" != "$1"/*/*/*/* ]] ||
+			state="it holds a state folder of gh-pr-review, $up"
+	done <"$GC_TMP"
+	[[ -n "$state$lock" ]] || return 1
+	printf '%s\n' "${state:-$lock}"
+}
+
 # Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove
 # --force`: the tool's checkout, maybe dirty from a review. Only when every check passes: it is a worktree of the
 # clone and git, run in it, agrees (owned_worktree); its physical path is where the run puts it, in the checked
 # <reviews> (gc_shape), with no .git and no working tree on the way (reviews_check); it holds neither the state
-# folder nor the PR's folder, nor is in the PR's folder. Otherwise it is left as it is, and GC_LEFT says why. A
+# folder nor the PR's folder, nor is in the PR's folder, and holds no other state folder nor a live lock
+# (gc_state_in). Otherwise it is left as it is, and GC_LEFT says why. A
 # worktree whose folder is gone, but that the clone still lists at that very path (deleted outside git), has that one
 # registration removed, the same way. Never `git worktree prune`: it would drop the registrations of the clone's other
 # worktrees whose folders are missing (on a volume that is not mounted). Sets GC_WT to the worktree's physical path
@@ -84,6 +124,8 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 			why="it holds the state folder $(state_root)"
 		elif paths_overlap "$real" "${PR_STATE_DIR:?}"; then
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
+		elif why=$(gc_state_in "$real"); then
+			:
 		else
 			GC_WT=$real
 		fi
@@ -388,11 +430,12 @@ gc_pr() { # <dir>
 	fi
 }
 
-# Releases the locks gc holds, on exit, and removes its temporary file.
+# Releases the locks gc holds, on exit, and removes its temporary files.
 gc_exit() {
 	[[ -z "${GC_CLONE_LOCK:-}" ]] || lock_release "$GC_CLONE_LOCK" || true
 	[[ -z "${GC_PR_LOCK:-}" ]] || lock_release "$GC_PR_LOCK" || true
 	[[ -z "${GC_ERR:-}" ]] || rm -f "$GC_ERR"
+	[[ -z "${GC_TMP:-}" ]] || rm -f "$GC_TMP"
 }
 
 # gh pr-review gc [--dry-run] [--purge] [-u <login>]: one line per PR folder in the state folder, then a total. Exits
@@ -401,7 +444,7 @@ gc_exit() {
 # there.
 cmd_gc() {
 	local dir total prs
-	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_RC=0
+	GC_DRY=false GC_PURGE=false GC_USER="" GC_PR_LOCK="" GC_CLONE_LOCK="" GC_ERR="" GC_TMP="" GC_RC=0
 	GC_REMOVED=0 GC_KEPT=0 GC_SKIPPED=0 GC_FAILED=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -428,8 +471,9 @@ cmd_gc() {
 		shift
 	done
 	GC_ROOT=$(state_root)
-	GC_ERR=$(mktemp)
 	trap gc_exit EXIT
+	GC_ERR=$(mktemp)
+	GC_TMP=$(mktemp)
 	for dir in "$GC_ROOT"/*/*/*/*; do
 		[[ -d "$dir" ]] || continue
 		gc_pr "$dir" || true

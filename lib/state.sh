@@ -36,9 +36,17 @@ pr_state_dir() { # <host> <owner> <repo> <N>
 
 # Makes <PR_STATE_DIR>, and the folders above it that are missing, readable by this user only (0700) whatever the
 # umask: they hold the checkout, the PR's discussion and the reviewer's instructions. The PR's folder is made 0700 even
-# when it was there.
+# when it was there. When the PR's folder is in the state folder (state_root), marks that as the tool's, once: the
+# file .gh-pr-review-state at its top, "gh-pr-review state folder", by which gc knows a state folder whatever its
+# caller's state folder is (it never removes a review worktree that holds one). One that is there is left as it is; one
+# that can't be written is no error: the run goes on without it.
 pr_state_mkdir() {
-	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR"
+	local root
+	(umask 077 && mkdir -p "${PR_STATE_DIR:?}") && chmod 700 "$PR_STATE_DIR" || return 1
+	root=$(state_root)
+	[[ "$PR_STATE_DIR" == "$root/"* && ! -e "$root/.gh-pr-review-state" && ! -L "$root/.gh-pr-review-state" ]] ||
+		return 0
+	(umask 077 && set -C && echo "gh-pr-review state folder" >"$root/.gh-pr-review-state") 2>/dev/null || true
 }
 
 # Prints the PID in the lock folder <dir> (lock or lock.takeover). Fails (1), printing nothing, when <dir> has no pid
