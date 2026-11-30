@@ -8,8 +8,15 @@ gh_api_host() { # <host>
 	host_key "$1" || printf '%s\n' "$1"
 }
 
+# The host of the URL git fetches from: as given, but without https's default port. Git asks its credential helper
+# (gh auth git-credential, GIT_AUTH) for the host as the URL spells it, port included, and gh has no login for
+# GHE.example.com:443; it finds ghe.example.com's for GHE.example.com, so capitals stay. Another port stays as given.
+git_url_host() { # <host>
+	printf '%s\n' "${1%:443}"
+}
+
 # Sets GH_HOST_NAME, GH_API_HOST, OWNER, REPO and PR_NUM from a PR URL, or from a bare number inside a repo clone.
-# GH_HOST_NAME is the host as given, for git (the URL it fetches from, its credential helper) and the links the tool
+# GH_HOST_NAME is the host as given, for git (the URL it fetches from, as git_url_host gives it) and the links the tool
 # prints; GH_API_HOST is the same host as gh takes it (gh_api_host), for every gh call.
 # shellcheck disable=SC2034 # the globals are the result, read by the caller
 resolve_target() { # <URL | number>

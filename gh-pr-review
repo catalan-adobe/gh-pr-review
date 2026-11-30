@@ -461,7 +461,8 @@ resolve_target "$TARGET"
 # The host's one name for everything kept about the PR on disk (host_key, lib/clones.sh): its state folder and lock,
 # PR_KEY (the clone's lock, refs and review worktree) and its clone. ghe.local:443 and ghe.local are one PR's host, so
 # a run given either spelling finds the other's lock, worktree and round pins. GH_HOST_NAME, the host as the PR's URL
-# gives it, stays for the URL git fetches from and the links the run prints; gh gets GH_API_HOST (resolve_target).
+# gives it, stays for the links the run prints and, without :443 (git_url_host), the URL git fetches from; gh gets
+# GH_API_HOST (resolve_target).
 PR_HOST=$(host_key "$GH_HOST_NAME") || {
 	echo "Error: not a usable host: '$GH_HOST_NAME'" >&2
 	exit 1
@@ -610,10 +611,10 @@ OWNER_PROMPT_FILE="${SESSION_DIR}/owner-prompt.md"
 APPROACH_FILE="${SESSION_DIR}/approach.md"
 
 # Per-command credential helper: the token never lands in a clone's .git/config. GIT_AUTH and DELTA_REMOTE are read
-# by lib/clones.sh and lib/delta.sh.
+# by lib/clones.sh and lib/delta.sh. The URL's host is git_url_host's: without :443, for gh to find the host's login.
 # shellcheck disable=SC2034
 GIT_AUTH=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
-CLONE_URL="https://${GH_HOST_NAME}/${OWNER}/${REPO}.git"
+CLONE_URL="https://$(git_url_host "$GH_HOST_NAME")/${OWNER}/${REPO}.git"
 # The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
 PR_KEY=$(pr_key "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 PR_REFS=$(pr_refs "$PR_KEY") || exit 1
