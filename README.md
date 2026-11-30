@@ -53,11 +53,13 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
+gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 ```
 
-`rounds` shows a PR's round history (see [Round history](#round-history)). `gc` removes the review worktrees and
-private refs of merged and closed PRs (see [Cleaning up](#cleaning-up)).
+`rounds` shows a PR's round history (see [Round history](#round-history)). `status` lists your open PRs and whose
+turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
+(see [Cleaning up](#cleaning-up)).
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -403,6 +405,44 @@ back) or `churning`; `unknown` when a round's record has no blocking count and
 its Markdown has no severity section to rebuild one from (never read as 0, so
 never `ready`). `--json` prints the records and the decision; `-u <login>`
 picks the gh account, as for a review.
+
+## Status
+
+`gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
+and those you reviewed, each once. It reads one account (`-u <login>`, else the active one) on github.com, or on the
+host `GH_HOST` names. It only reads: no lock, clone or write.
+
+```
+TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
+me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
+        ↳ approach-stuck · too-big
+author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
+
+53 hidden: 41 bots · 12 stale  (--all shows them)
+```
+
+Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside
+a label. BLOCKING is the blocking count of the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳`
+line. A PR with gh-pr-review rounds gets the loop label of its rounds (the same rounds and label as `rounds`); one
+without gets `new` (no review yet) or `in-review` (reviews by people only).
+
+Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
+a review, whoever posted it):
+
+| Turn | When |
+| --- | --- |
+| `me` | your PR's checks fail |
+| `merge` | the label is Ready and the PR is approved |
+| `me` | your review is requested and you have not reviewed since the last push |
+| `me` | your PR got a review or a comment from someone else, or a gh-pr-review round, since the last push |
+| `author` | you reviewed since the last push and asked for changes, or your round left open blockers |
+| `others` | anything else: waiting on a requested reviewer, a draft, … |
+
+PRs by bots and PRs without an update for `--stale-days` days (default 30) are hidden and counted on the last line;
+`--all` lists them. `--json` prints the whole model, for scripts and the dashboard: its fields are described in
+[the dashboard's README](dash/README.md#status---json). It makes one API call for your login (none with `-u`), one
+search per role, one query per 20 PRs, and one more per PR with over 100 reviews. If a call fails, it prints what it
+could read, marks the account `ok: false` with the error, and exits 1.
 
 ## Round 2 and later
 
