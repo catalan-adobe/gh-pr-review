@@ -467,13 +467,14 @@ me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 
         ↳ approach-stuck · too-big
 author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
 
-53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees can be removed (gh pr-review gc)
+53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes
 ```
 
-Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside
-a label. BLOCKING is the blocking count of the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳`
-line. A PR with gh-pr-review rounds gets the loop label of its rounds (the same rounds and label as `rounds`); one
-without gets `new` (no review yet) or `in-review` (reviews by people only).
+Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside a
+label. PR is `owner/repo#N`, with the host before it for a host other than github.com. BLOCKING is the blocking count of
+the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳` line. A PR with gh-pr-review rounds
+gets the loop label of its rounds (the same rounds and label as `rounds`); one without gets `new` (no review yet) or
+`in-review` (reviews by people only).
 
 Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
 a review, whoever posted it):
@@ -492,12 +493,14 @@ are hidden and counted on the last line; `--all` lists them, an ignored one with
 is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared
 in lowercase.
 
-The last line also counts the review worktrees [`gc`](#cleaning-up) would remove: the PR folders in the state folder
-whose `pr.json` names a review worktree that is still there, and whose PR is merged or closed (`gc_candidates` in
-`--json`). A PR an account listed as open is not asked about; the others are asked in one GraphQL query per host, with
-the host's first account that worked, and the ones it can't see (a private repo of another account) again with the
-next. One no account can see is not counted: `gc` can't read its state either. When the state folder can't be searched
-or a query fails, `gc_candidates` is `null`, with a warning on stderr; the accounts stay `ok`.
+The last line also counts the review worktrees of merged or closed PRs, the ones [`gc`](#cleaning-up) looks at: the PR
+folders in the state folder whose `pr.json` names a review worktree that is still there, and whose PR is merged or
+closed (`gc_candidates` in `--json`). It does not say which ones `gc` removes: `gc` decides that, and leaves a dirty
+worktree or one whose PR a run holds the lock of; `gh pr-review gc --dry-run` lists them. A PR an account listed as open
+is not asked about; the others are asked in one GraphQL query per host, with the host's first account that worked, and
+the ones it can't see (a private repo of another account) again with the next. One no account can see is not counted:
+`gc` can't read its state either. When the state folder can't be searched or a query fails, `gc_candidates` is `null`,
+with a warning on stderr; the accounts stay `ok`.
 
 `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the
 dashboard's design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one

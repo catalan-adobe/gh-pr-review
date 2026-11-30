@@ -169,15 +169,16 @@ def status_age($time):
 def status_label_name:
   if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
 
-# The table for a person: one row per PR, its flags on a ↳ line below it, and on the last line the hidden PRs and the
-# review worktrees gc can remove.
+# The table for a person: one row per PR (its key without the host when that is github.com), its flags on a ↳ line
+# below it, and on the last line the hidden PRs and the review worktrees of merged or closed PRs, which gc looks at.
 def status_table:
   def dash: if . == null or . == "" then "–" else tostring end;
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
   now as $time
   | . as $s
   | ([["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"]]
-    + [$s.prs[] | [.turn.who, (.key | sub("^[^/]*/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+    + [$s.prs[] | [.turn.who, (.key | sub("^github\\.com/"; "")), (.label | status_label_name),
+      (.rounds | length | tostring),
       ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
         | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
       (.rounds | last | .approach | dash),
@@ -193,6 +194,6 @@ def status_table:
   ([($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
     | "\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
       (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)"),
-    ($s.gc_candidates | numbers | select(. > 0)
-      | "\(status_plural(.; "review worktree")) can be removed (gh pr-review gc)")]
+    ($s.gc_candidates | numbers | select(. > 0) | status_plural(.; "review worktree")
+      + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
   | select(length > 0) | "\n" + join(" · "));

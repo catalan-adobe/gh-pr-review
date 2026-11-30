@@ -242,13 +242,14 @@ status_accounts() { # <login from -u>
 	printf '%s\n' "$list"
 }
 
-# Prints how many review worktrees gc would remove, or null when it can't tell: the PR folders in the state folder
-# whose pr.json names a review worktree that is there, and whose PR is merged or closed. A PR an account read as open
-# (the open list of each of <parts>) is not asked about. The others are asked in one GraphQL query per host, with the
-# token of the host's first account that is ok (else gh's own login there); the ones it can't see (NOT_FOUND: a private
-# repo of another account) are asked again with the next account. One that no account can see is not counted: gc can't
-# read its state either. A state folder that can't be searched, or a query that fails, is a warning, and null; the
-# accounts stay ok. Read-only: no lock.
+# Prints how many review worktrees of merged or closed PRs gc looks at, or null when it can't tell: the PR folders in
+# the state folder whose pr.json names a review worktree that is there, and whose PR is merged or closed. Which of them
+# gc removes is gc's to decide (a dirty worktree, a held lock). A PR an account read as open (the open list of each of
+# <parts>) is not asked about. The others are asked in one GraphQL query per host, with the token of the host's first
+# account that is ok (else gh's own login there); the ones it can't see (NOT_FOUND: a private repo of another account)
+# are asked again with the next account. One that no account can see is not counted: gc can't read its state either. A
+# state folder that can't be searched, or a query that fails, is a warning, and null; the accounts stay ok. Read-only:
+# no lock.
 status_gc() { # <parts: one account part per line>
 	local parts=$1 root found f rel h o r n wt open cands host users user pending query rc result token tmp count=0
 	root=$(state_root)
@@ -257,7 +258,7 @@ status_gc() { # <parts: one account part per line>
 		return 0
 	fi
 	if ! found=$(find "$root" -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
-		echo "Warning: could not tell which review worktrees gc can remove: $root could not be searched" >&2
+		echo "Warning: could not count the review worktrees of merged or closed PRs: $root could not be searched" >&2
 		echo null
 		return 0
 	fi
@@ -301,7 +302,7 @@ status_gc() { # <parts: one account part per line>
 				| {n: [$r.data[] | .pullRequest.state? | select(. == "MERGED" or . == "CLOSED")] | length,
 					left: [$p | to_entries[] | select($r.data["p\(.key)"].pullRequest? == null) | .value]}' \
 				"$tmp/out" 2>/dev/null) || [[ -z "$result" ]]; then
-				echo "Warning: could not tell which review worktrees gc can remove: the states of PRs on $host:" \
+				echo "Warning: could not count the review worktrees of merged or closed PRs: the states of PRs on $host:" \
 					"$(status_gh_failure "$tmp/out" "$tmp/err" "$rc" || echo "no data in the response")" >&2
 				count=null
 				break 2

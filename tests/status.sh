@@ -324,7 +324,7 @@ json=$out
 status
 header=$(head -1 <<<"$out" | tr -s ' ')
 expect "table: the columns" '[[ $header == "TURN PR LABEL ROUNDS BLOCKING APPROACH SIZE AGE TITLE" ]]'
-want="$(jq -r "[.prs[].key | sub(\"^[^/]*/\"; \"\")] | join(\",\")" <<<"$json")"
+want="$(jq -r "[.prs[].key | sub(\"^github\\\\.com/\"; \"\")] | join(\",\")" <<<"$json")"
 expect "table: the rows in the JSON order" \
 	'[[ $(awk "NR > 1 && \$1 != \"↳\" {print \$2}" <<<"$out" | paste -sd, -) == "$want" ]]'
 expect "table: my turn first, then Churning, Nit loop, Converging, Early, Ready and the rest" \
@@ -529,6 +529,10 @@ expect "accounts: each with its own token on its own host" \
 want="github.com#2 alt author+reviewer,github.com#3 me reviewed,github.com#4 alt author"
 expect "accounts: a PR seen by two accounts is one row, roles merged, under the account whose turn it is" \
 	'[[ $(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 me author,$want" ]]'
+status
+want="ghe.example.com/o/r#5,o/r#1,o/r#2,o/r#3,o/r#4"
+expect "table: a PR's host before owner/repo#N, but github.com's" \
+	'[[ $(awk "NR > 1 && NF > 0 && \$1 != \"↳\" {print \$2}" <<<"$out" | sort | paste -sd, -) == "$want" ]]'
 touch "$stub/notoken.alt"
 status --json
 expect "accounts: one that fails is listed with its error, the others still are, exit 1" \
@@ -642,9 +646,10 @@ github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#12,gi
 github.com token=tok-alt github.com/o/r#18" ]]'
 expect "gc_candidates: read-only" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
 status
-expect "table: the gc line" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · 5 review worktrees can be removed (gh pr-review gc)" ]]'
+gcline="5 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes"
+expect "table: the gc line, which leaves gc to decide" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · $gcline" ]]'
 status --all
-expect "table: the gc line alone" '[[ $(tail -1 <<<"$out") == "5 review worktrees can be removed (gh pr-review gc)" ]]'
+expect "table: the gc line alone" '[[ $(tail -1 <<<"$out") == "$gcline" ]]'
 touch "$stub/fail.gc"
 status --json
 expect "gc_candidates: null when a query fails, with a warning; the accounts are still ok" \
