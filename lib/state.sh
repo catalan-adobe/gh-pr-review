@@ -88,7 +88,7 @@ lock_claim() { # <dir>
 	(set -C && echo "$$" >"$1/pid") 2>/dev/null || return 1
 	[[ "$(ls -A "$1" 2>/dev/null)" != pid ]] || return 0
 	rm -f "$1/pid"
-	echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $1" >&2
+	lock_why "$1" "" notlock || true
 	return 2
 }
 
@@ -129,9 +129,128 @@ lock_refuse() { # <dir> <what> <reason> [<note>]
 	return 1
 }
 
+# What the lock folder <dir> is, as lock_take finds it when its claim fails, read only: the one place its decisions
+# are made. Prints one of: free (not there, and the folder it goes in can be changed and searched: mkdir makes it);
+# empty (a folder without a pid file, holding nothing, whose pid file can be made: claimed; also one whose pid file
+# just went); cannot (it can't be made or claimed: the folder it goes in, or the empty lock folder, can't be changed or
+# searched, it is not a folder, or its pid file is a symlink that leads nowhere);
+# notlock (a folder without a pid file that holds other files: not a lock); nopid (a pid file without a PID, once
+# lock_pid has waited for it); live <pid> (held by a process that is alive); dead <pid> (its run is gone: taken over).
+lock_state() { # <dir>
+	local pid
+	if [[ ! -e "$1" && ! -L "$1" ]]; then
+		if [[ -d "${1%/*}" && -w "${1%/*}" && -x "${1%/*}" ]]; then echo free; else echo cannot; fi
+		return 0
+	fi
+	if [[ ! -d "$1" || ! -r "$1" || ! -x "$1" ]]; then
+		echo cannot
+		return 0
+	fi
+	# A pid file that is a symlink leading nowhere can't be read, nor made: no claim ever gets it.
+	if [[ -L "$1/pid" && ! -e "$1/pid" ]]; then
+		echo cannot
+		return 0
+	fi
+	if [[ ! -e "$1/pid" ]]; then
+		if [[ -n "$(ls -A "$1" 2>/dev/null)" ]]; then
+			echo notlock
+		elif [[ -w "$1" ]]; then
+			echo empty
+		else
+			echo cannot
+		fi
+		return 0
+	fi
+	# Released meanwhile: claimed again.
+	pid=$(lock_pid "$1") || {
+		echo empty
+		return 0
+	}
+	if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+		echo nopid
+	elif kill -0 "$pid" 2>/dev/null; then
+		echo "live $pid"
+	else
+		echo "dead $pid"
+	fi
+}
+
+# What lock_take would do with the lock folder <lock> as it is, read only (lock_state of the lock, and of
+# <lock>.takeover for a lock whose run is gone). Prints one of: free, empty, or takeover <pid> (a lock whose run is
+# gone, that the run takes over), which lock_take takes; else why it would refuse it: cannot, notlock, nopid or live
+# <pid>, as lock_state; taking <pid> (another run is taking it over), takeover-dead <pid> (a run stopped while taking it
+# over), takeover-nopid or takeover-notlock (<lock>.takeover is so); cannot-remove (the dead run's lock can't be
+# removed, its folder is read-only); dead-notlock <pid> (the dead run's lock holds other files than its pid file).
+lock_probe() { # <lock>
+	local state take
+	state=$(lock_state "$1")
+	[[ "$state" == "dead "* ]] || {
+		echo "$state"
+		return 0
+	}
+	take=$(lock_state "$1.takeover")
+	case "$take" in
+	"live "*) echo "taking ${take#live }" ;;
+	"dead "*) echo "takeover-dead ${take#dead }" ;;
+	nopid | notlock) echo "takeover-$take" ;;
+	cannot) echo cannot ;;
+	*)
+		if [[ ! -w "${1%/*}" ]]; then
+			echo cannot-remove
+		elif [[ "$(ls -A "$1" 2>/dev/null)" != pid ]]; then
+			echo "dead-notlock ${state#dead }"
+		else
+			echo "takeover ${state#dead }"
+		fi
+		;;
+	esac
+}
+
+# Prints the error lock_take prints when it refuses the lock folder <lock> for <verdict> (lock_probe's, with its <pid>),
+# and fails. <what> names the run that holds it ("review of this PR").
+lock_why() { # <lock> <what> <verdict> [<pid>]
+	local take="$1.takeover" nolock="not a lock folder (it has no pid file, and holds other files); it was left as it is"
+	case "$3" in
+	cannot) echo "Error: could not take the lock: $1" >&2 ;;
+	notlock) echo "Error: $nolock: $1" >&2 ;;
+	nopid)
+		lock_refuse "$1" "$2" "the lock has no PID, so whether its run is still going can't be checked" \
+			"A run killed while taking it leaves it so"
+		;;
+	live) echo "Error: another $2 is running (pid ${4:-}). Lock: $1" >&2 ;;
+	taking) echo "Error: another run is taking over the lock (pid ${4:-}). Lock: $1" >&2 ;;
+	takeover-nopid)
+		lock_refuse "$take" "$2" "the takeover lock has no PID, so whether its run is still going can't be checked" \
+			"A run killed while taking it leaves it so"
+		;;
+	takeover-dead)
+		lock_refuse "$take" "$2" "a run (pid ${4:-}) was stopped while taking over the lock, and left its takeover lock"
+		;;
+	takeover-notlock) echo "Error: $nolock: $take" >&2 ;;
+	cannot-remove) echo "Error: could not remove the lock: $1" >&2 ;;
+	dead-notlock)
+		echo "Error: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file" \
+			"was removed, and the other files were left as they are: $1" >&2
+		;;
+	esac
+	return 1
+}
+
+# Fails, printing the error lock_take would print, when lock_take could not take the lock folder <lock> as it is
+# (lock_probe); changes nothing. For a preview (gc --dry-run): races and failures of the file system are not foreseen.
+lock_check() { # <lock> <what>
+	local verdict
+	verdict=$(lock_probe "$1")
+	case "$verdict" in
+	free | empty | "takeover "*) return 0 ;;
+	esac
+	lock_why "$1" "$2" "${verdict%% *}" "${verdict#* }"
+}
+
 # Takes the lock folder <lock>, whose parent is there, with this process's PID in <lock>/pid. <what> names the run
 # that holds it, in the messages ("review of this PR"). The run that makes the pid file holds the lock (lock_claim);
-# only a PID says who owns a lock, never its age. An empty lock folder without a pid file is no one's: claimed. One
+# only a PID says who owns a lock, never its age. Each claim is atomic; when it fails, what the lock is decides
+# (lock_state), and the messages are lock_why's. An empty lock folder without a pid file is no one's: claimed. One
 # without a pid file that holds other files is not a lock: refused at once, and left as it is (lock_claim). While the
 # PID in the lock is alive, another run is refused, or with <wait> waits for it, that many seconds at most. A lock whose
 # PID is gone (a killed run) is taken over, unless its folder holds other files than the pid file: then it is not a
@@ -142,9 +261,9 @@ lock_refuse() { # <dir> <what> <reason> [<note>]
 # replaced only when it still holds the same dead PID, so a run that saw that PID never removes the lock another run
 # just took. Nothing else removes a <lock>.takeover: while its PID is alive, another run waits (~10 s at most, then is
 # refused); one whose PID is gone, or whose pid file stays empty ~2 s, was left by a run killed while taking over:
-# refused, with the command that removes it.
+# refused, with the command that removes it. A lock that can't be made or claimed is tried 100 times, then refused.
 lock_take() { # <lock> <what> [<wait>]
-	local lock="$1" take="$1.takeover" pid tpid n rc tries=0 waited=0 taking=false
+	local lock="$1" take="$1.takeover" state pid tpid n rc tries=0 waited=0 taking=false
 	while :; do
 		rc=0
 		lock_claim "$lock" || rc=$?
@@ -152,17 +271,19 @@ lock_take() { # <lock> <what> [<wait>]
 		[[ $rc != 2 ]] || return 1
 		tries=$((tries + 1))
 		if [[ $tries -gt 100 ]]; then
-			echo "Error: could not take the lock: $lock" >&2
+			lock_why "$lock" "$2" cannot
 			return 1
 		fi
-		# Released meanwhile: try again.
-		pid=$(lock_pid "$lock") || continue
-		[[ -d "$lock" ]] || continue
-		if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-			lock_refuse "$lock" "$2" "the lock has no PID, so whether its run is still going can't be checked" \
-				"A run killed while taking it leaves it so" || return 1
-		fi
-		if kill -0 "$pid" 2>/dev/null; then
+		state=$(lock_state "$lock")
+		pid=${state#* }
+		case "$state" in
+		# Released or made meanwhile, or not claimable now: claim again (lock_claim refuses one that is not a lock).
+		free | empty | cannot | notlock) continue ;;
+		nopid)
+			lock_why "$lock" "$2" nopid
+			return 1
+			;;
+		"live "*)
 			# Waiting, 0.2 s at a time: each turn is a fresh try.
 			if [[ $waited -lt $((${3:-0} * 5)) ]]; then
 				[[ $waited -gt 0 ]] || echo "Waiting for another $2 (pid $pid). Lock: $lock" >&2
@@ -171,30 +292,38 @@ lock_take() { # <lock> <what> [<wait>]
 				sleep 0.2
 				continue
 			fi
-			echo "Error: another $2 is running (pid $pid). Lock: $lock" >&2
+			lock_why "$lock" "$2" live "$pid"
 			return 1
-		fi
+			;;
+		esac
+		# Its run is gone (dead): take it over, under lock.takeover.
 		rc=0
 		lock_claim "$take" || rc=$?
 		[[ $rc != 2 ]] || return 1
 		if [[ $rc != 0 ]]; then
 			# Another run is taking over: wait while its PID lives, until it releases lock.takeover.
 			n=0
-			while tpid=$(lock_pid "$take") && [[ -d "$take" ]]; do
-				n=$((n + 1))
-				if [[ $n -gt 100 ]]; then
-					echo "Error: another run is taking over the lock (pid $tpid). Lock: $lock" >&2
+			while :; do
+				state=$(lock_state "$take")
+				tpid=${state#* }
+				case "$state" in
+				"live "*) ;;
+				nopid)
+					lock_why "$lock" "$2" takeover-nopid
 					return 1
-				fi
-				if [[ ! "$tpid" =~ ^[0-9]+$ ]]; then
-					lock_refuse "$take" "$2" "the takeover lock has no PID, so whether its run is still going can't be checked" \
-						"A run killed while taking it leaves it so" || return 1
-				fi
-				if ! kill -0 "$tpid" 2>/dev/null; then
+					;;
+				"dead "*)
 					# Gone, and lock.takeover still its: its run never released it.
 					[[ "$(cat "$take/pid" 2>/dev/null || true)" == "$tpid" ]] || continue
-					lock_refuse "$take" "$2" "a run (pid $tpid) was stopped while taking over the lock, and left its takeover lock" ||
-						return 1
+					lock_why "$lock" "$2" takeover-dead "$tpid"
+					return 1
+					;;
+				*) break ;;
+				esac
+				n=$((n + 1))
+				if [[ $n -gt 100 ]]; then
+					lock_why "$lock" "$2" taking "$tpid"
+					return 1
 				fi
 				sleep 0.1
 			done
@@ -206,8 +335,7 @@ lock_take() { # <lock> <what> [<wait>]
 			rc=0
 			lock_remove "$lock" || rc=$?
 			if [[ $rc != 0 ]]; then
-				[[ $rc != 2 ]] || echo "Error: not a lock folder (it holds other files than the pid file of a run that is" \
-					"gone): that pid file was removed, and the other files were left as they are: $lock" >&2
+				[[ $rc != 2 ]] || lock_why "$lock" "$2" dead-notlock || true
 				lock_release "$take" || true
 				return 1
 			fi

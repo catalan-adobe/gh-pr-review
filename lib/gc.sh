@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # gh pr-review gc: removes the review worktrees and private refs of merged and closed PRs. Functions only.
-# Uses state_root, lock_pid, lock_take, lock_release, path_absent and pr_json_get (lib/state.sh), rgit and clone_root
-# (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock, missing_path, path_within and
-# paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
+# Uses state_root, lock_state, lock_probe, lock_check, lock_take, lock_release, path_absent and pr_json_get
+# (lib/state.sh), rgit and clone_root (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock,
+# clone_lock_check, missing_path, path_within and paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
 #
 # The run's settings and results are globals: GC_DRY, GC_PURGE, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK,
 # GC_CLONE_LOCK), released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was
@@ -26,76 +26,19 @@ gc_why() { # <text>
 	printf '%s\n' "${line#Error: }"
 }
 
-# Prints the PID of the live process that holds the lock folder <lock>; fails when none does (no lock, no PID, or a
-# PID that is gone).
+# Prints the PID of the live process that holds the lock folder <lock> (lock_state); fails when none does (no lock, no
+# PID, or a PID that is gone).
 gc_holder() { # <lock>
-	local pid
-	[[ -e "$1/pid" ]] && pid=$(lock_pid "$1") && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null &&
-		printf '%s\n' "$pid"
+	local state
+	state=$(lock_state "$1")
+	[[ "$state" == "live "* ]] && printf '%s\n' "${state#live }"
 }
 
-# For --dry-run: fails, printing the error lock_take would print, when the lock folder <lock>, which no live process
-# holds (gc_holder), could not be taken as things are. Changes nothing. A lock that is not there is made, unless the
-# folder it goes in can't be changed; an empty lock folder is claimed; a lock whose run is gone is taken over, under
-# <lock>.takeover. Refused: a lock that is not a folder; one without a pid file that holds other files; one whose pid
-# file holds no PID; a takeover lock that is not an empty folder; the lock of a run that is gone when it holds other
-# files, or its folder can't be changed (lock_remove).
-gc_lock_check() { # <lock>
-	local take="$1.takeover" pid
-	if [[ ! -e "$1" && ! -L "$1" ]]; then
-		[[ ! -w "${1%/*}" || ! -x "${1%/*}" ]] || return 0
-		echo "Error: could not take the lock: $1" >&2
-		return 1
-	fi
-	if [[ ! -d "$1" ]]; then
-		echo "Error: could not take the lock: $1" >&2
-		return 1
-	fi
-	if [[ ! -e "$1/pid" ]]; then
-		[[ -n "$(ls -A "$1" 2>/dev/null)" ]] || return 0
-		echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $1" >&2
-		return 1
-	fi
-	pid=$(cat "$1/pid" 2>/dev/null || true)
-	if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-		echo "Error: the lock has no PID, so whether its run is still going can't be checked: $1" >&2
-		return 1
-	fi
-	if [[ -e "$take" || -L "$take" ]]; then
-		if [[ ! -d "$take" ]]; then
-			echo "Error: could not take the lock: $1" >&2
-			return 1
-		elif [[ -e "$take/pid" ]]; then
-			pid=$(cat "$take/pid" 2>/dev/null || true)
-			if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-				echo "Error: the takeover lock has no PID, so whether its run is still going can't be checked: $take" >&2
-			elif kill -0 "$pid" 2>/dev/null; then
-				echo "Error: another run is taking over the lock (pid $pid). Lock: $1" >&2
-			else
-				echo "Error: a run (pid $pid) was stopped while taking over the lock, and left its takeover lock: $take" >&2
-			fi
-			return 1
-		elif [[ -n "$(ls -A "$take" 2>/dev/null)" ]]; then
-			echo "Error: not a lock folder (it has no pid file, and holds other files); it was left as it is: $take" >&2
-			return 1
-		fi
-	fi
-	if [[ ! -w "${1%/*}" ]]; then
-		echo "Error: could not remove the lock: $1" >&2
-		return 1
-	fi
-	if [[ "$(ls -A "$1" 2>/dev/null)" != pid ]]; then
-		echo "Error: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was" \
-			"removed, and the other files were left as they are: $1" >&2
-		return 1
-	fi
-}
-
-# Takes the lock folder <lock> for gc (lock_take), or, with --dry-run, checks that it could (gc_lock_check). Fails,
-# printing why, as they do.
+# Takes the lock folder <lock> for gc (lock_take), or, with --dry-run, checks that it could, changing nothing
+# (lock_check). Fails, printing why, as they do.
 gc_lock() { # <lock>
 	if [[ $GC_DRY == true ]]; then
-		gc_lock_check "$1"
+		lock_check "$1" "review of this PR"
 	else
 		lock_take "$1" "review of this PR"
 	fi
@@ -270,22 +213,14 @@ gc_tidy() { # <reviews> <pr-key> [<path>]
 	gc_rmdir "$1" || true
 }
 
-# Takes the clone's lock for the PR (clone_lock), or, with --dry-run, checks what it checks, and that the lock could be
-# taken (gc_lock_check). Fails, printing why, as it does.
+# Takes the clone's lock for the PR (clone_lock), or, with --dry-run, checks that it could, changing nothing
+# (clone_lock_check). Fails, printing why, as they do.
 gc_clone_lock() { # <clone> <pr-key>
-	local reviews
-	[[ $GC_DRY == true ]] || {
+	if [[ $GC_DRY == true ]]; then
+		clone_lock_check "$1" "$2"
+	else
 		clone_lock "$1" "$2"
-		return
-	}
-	reviews="$1.reviews"
-	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
-	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
-		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
-			"overlap; nothing was made." >&2
-		return 1
 	fi
-	[[ ! -e "$reviews/.locks/$2" && ! -L "$reviews/.locks/$2" ]] || gc_lock_check "$reviews/.locks/$2"
 }
 
 # Cleans up the PR in the clone that pr.json names, <clone>: under the clone's lock for the PR (gc_clone_lock, which
@@ -418,11 +353,10 @@ gc_owned() { # <dir>
 	return 1
 }
 
-# True when taking the lock <lock> (checked by gc_lock_check) takes it over, and so claims and then removes the empty
-# <lock>.takeover that is there: the lock holds a PID (of a run that is gone).
+# True when taking the lock <lock> takes it over (lock_probe), and so claims and then removes a <lock>.takeover that is
+# there, empty.
 gc_takeover_ends() { # <lock>
-	[[ -d "$1.takeover" && ! -L "$1.takeover" && -z "$(ls -A "$1.takeover" 2>/dev/null)" ]] &&
-		[[ "$(cat "$1/pid" 2>/dev/null || true)" =~ ^[0-9]+$ ]]
+	[[ -d "$1.takeover" && "$(lock_probe "$1")" == "takeover "* ]]
 }
 
 # What --purge would do with the PR's state folder <dir>, the same for --dry-run and the run, read only. Fails, with why

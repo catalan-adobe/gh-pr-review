@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -722,6 +722,16 @@ wt47=$WORKTREE_DIR
 pr_state o/r 47 CLOSED
 mkdir -p "$clone.reviews/.locks/h/o/r/47"
 echo mine >"$clone.reviews/.locks/h/o/r/47/notes"
+# 55: an empty PR lock that can't be changed (mode 0500): its pid file can't be made. 56: a clone without a clone lock
+# yet, whose .reviews, the nearest folder there on the lock's path, can't be changed.
+fresh_pr o/r 55 CLOSED
+mkdir -m 500 "$states/h/o/r/55/lock"
+clone3="$t/repos/p"
+git clone -q https://h/o/r.git "$clone3"
+make_pr "$clone3" o/r 56 feat/fiftysix
+wt56=$WORKTREE_DIR
+pr_state o/r 56 CLOSED
+chmod 500 "$clone3.reviews"
 chmod 500 "$states/h/o/q"
 before=$(cd "$states" && find . | LC_ALL=C sort)
 gc --dry-run --purge
@@ -730,7 +740,7 @@ preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/r
 	-e 's/would keep/kept/' "$t/out")
 check "paired: the preview changes nothing" "$(cd "$states" && find . | LC_ALL=C sort)" "$before"
 gc --purge
-chmod 700 "$states/h/o/q"
+chmod 700 "$states/h/o/q" "$states/h/o/r/55/lock" "$clone3.reviews"
 check "paired: the preview's exit code is the run's" "$dry_rc" "$rc"
 check "paired: the preview's lines are the run's" "$preview" "$(cat "$t/out")"
 check "paired: exit 1" "$rc" 1
@@ -752,6 +762,14 @@ h/o/r#43: removed (closed): the state folder $states/h/o/r/43
 h/o/r#45: failed (closed): could not take its lock: not a lock folder (it holds other files than the pid file of a run that is gone): that pid file was removed, and the other files were left as they are: $states/h/o/r/45/lock
 h/o/r#46: removed (closed): the state folder $states/h/o/r/46
 h/o/r#47: failed (closed): nothing was removed: not a lock folder (it has no pid file, and holds other files); it was left as it is: $clone.reviews/.locks/h/o/r/47
-7 PRs: 3 removed, 0 kept, 0 skipped, 4 failed."
+h/o/r#55: failed (closed): could not take its lock: could not take the lock: $states/h/o/r/55/lock
+h/o/r#56: failed (closed): nothing was removed: could not take the lock, as $clone3.reviews can't be changed: $clone3.reviews/.locks/h/o/r/56
+9 PRs: 3 removed, 0 kept, 0 skipped, 6 failed."
+check "paired: an empty lock that can't be changed: all stays" "$(names "$states/h/o/r/55") [$(names "$states/h/o/r/55/lock")]" \
+	"lock pr.json  []"
+check "paired: a clone lock that can't be made: the worktree, refs and pr.json stay, no lock made" \
+	"$(there "$wt56/f") $(refs_of "$clone3" o/r 56) $(there "$states/h/o/r/56/pr.json") $(there "$clone3.reviews/.locks")" \
+	"there base head round-1 round-1-base  there gone"
 unset GH_PR_REVIEW_STATE
+
 exit "$fail"

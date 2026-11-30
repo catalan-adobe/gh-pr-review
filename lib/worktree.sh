@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private refs per PR and the review worktree next to the clone. Functions only.
 # Uses rgit, rgit_net, clone_root, git_dir_of, toplevel_of, private_mkdir, has_dotgit and dotgit_above (lib/clones.sh),
-# pr_json_get, pr_json_set and lock_take (lib/state.sh) and delta_object_id (lib/delta.sh).
+# pr_json_get, pr_json_set, lock_take and lock_check (lib/state.sh) and delta_object_id (lib/delta.sh).
 #
 # A PR is named by its key, <host>/<owner>/<repo>/<N> (pr_key): one clone can serve a repo and its forks, whose PR
 # numbers overlap, so refs and worktree paths carry the whole key, as the state folder and its lock do.
@@ -249,30 +249,57 @@ reviews_check() { # <reviews> [<path>]
 	done
 }
 
-# Takes the clone's lock for the PR, <clone>.reviews/.locks/<pr-key> (lock_take), and sets CLONE_LOCK to it; the
-# caller releases it (lock_release). The PR's own lock is in the state folder, so two runs with different state
-# folders would both hold one; this lock is keyed by the clone (its physical path) and the PR, so one run at a time
-# fetches the PR's refs, resets its review worktree, reviews in it and pins its rounds. It is the tool's folder, not
-# the clone's or its .git. Nothing is made or changed when <clone>.reviews is not the tool's folder (reviews_check),
-# or when the lock and the PR's state folder (PR_STATE_DIR, when set) overlap.
-# shellcheck disable=SC2034 # the global is the result, read by the caller
-clone_lock() { # <clone> <pr-key>
-	local reviews
-	CLONE_LOCK=""
+# Prints the clone's lock for the PR, <clone>.reviews/.locks/<pr-key>, after the checks made before it is taken,
+# read only. The PR's own lock is in the state folder, so two runs with different state folders would both hold one;
+# this lock is keyed by the clone (its physical path) and the PR, so one run at a time fetches the PR's refs, resets
+# its review worktree, reviews in it and pins its rounds. It is the tool's folder, not the clone's or its .git. Fails,
+# saying why, when <clone>.reviews is not the tool's folder (reviews_check), when the lock and the PR's state folder
+# (PR_STATE_DIR, when set) overlap, or when the folders it goes in are not there and the nearest one that is can't be
+# changed and searched (private_mkdir could not make them).
+clone_lock_path() { # <clone> <pr-key>
+	local reviews lock dir
 	pr_refs "$2" >/dev/null || return 1
 	reviews="$(cd -P "$1" && pwd -P).reviews" || return 1
-	reviews_check "$reviews" "$reviews/.locks/$2" || return 1
+	lock="$reviews/.locks/$2"
+	reviews_check "$reviews" "$lock" || return 1
 	# The PR's state folder (GH_PR_REVIEW_STATE=<clone>.reviews/.locks) must not be the lock or hold it, nor be in it:
 	# the lock and the PR's history would share one folder, which no run can take as a lock (lock_claim, lock_remove).
-	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$reviews/.locks/$2" "$PR_STATE_DIR"; then
-		echo "Error: the clone's lock for the PR, $reviews/.locks/$2, and the PR's state folder, $PR_STATE_DIR," \
-			"overlap; nothing was made." >&2
+	if [[ -n "${PR_STATE_DIR:-}" ]] && paths_overlap "$lock" "$PR_STATE_DIR"; then
+		echo "Error: the clone's lock for the PR, $lock, and the PR's state folder, $PR_STATE_DIR, overlap;" \
+			"nothing was made." >&2
 		echo "    Use a state folder (GH_PR_REVIEW_STATE) outside $reviews." >&2
 		return 1
 	fi
-	private_mkdir "$reviews" "$reviews/.locks/${2%/*}" || return 1
-	lock_take "$reviews/.locks/$2" "review of this PR" || return 1
-	CLONE_LOCK="$reviews/.locks/$2"
+	dir=${lock%/*}
+	if [[ ! -d "$dir" ]]; then
+		while [[ ! -e "$dir" && ! -L "$dir" && "$dir" == */* ]]; do dir=${dir%/*}; done
+		if [[ ! -d "${dir:-/}" || ! -w "${dir:-/}" || ! -x "${dir:-/}" ]]; then
+			echo "Error: could not take the lock, as ${dir:-/} can't be changed: $lock" >&2
+			return 1
+		fi
+	fi
+	printf '%s\n' "$lock"
+}
+
+# Fails, saying why, when clone_lock could not take the clone's lock for the PR as things are: its checks
+# (clone_lock_path), then the lock itself (lock_check). Read only: for a preview (gc --dry-run).
+clone_lock_check() { # <clone> <pr-key>
+	local lock
+	lock=$(clone_lock_path "$1" "$2") || return 1
+	# Its folder not made yet: nothing is there, so it is made, then taken.
+	[[ ! -d "${lock%/*}" ]] || lock_check "$lock" "review of this PR"
+}
+
+# Takes the clone's lock for the PR (lock_take), after its checks (clone_lock_path), and sets CLONE_LOCK to it; the
+# caller releases it (lock_release). Nothing is made or changed when a check fails.
+# shellcheck disable=SC2034 # the global is the result, read by the caller
+clone_lock() { # <clone> <pr-key>
+	local lock
+	CLONE_LOCK=""
+	lock=$(clone_lock_path "$1" "$2") || return 1
+	private_mkdir "${lock%/.locks/*}" "${lock%/*}" || return 1
+	lock_take "$lock" "review of this PR" || return 1
+	CLONE_LOCK=$lock
 }
 
 # Prints the warning <text> on stderr, and adds it to <file> when given (the run folder's warnings.txt), so the run
