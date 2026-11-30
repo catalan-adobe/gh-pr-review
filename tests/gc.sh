@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 83 84 85 86 87 88 92 93 94; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80 83 84 85 86 87 88 89 90 91 92 93 94; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -932,6 +932,51 @@ check "roots: that head is still its HEAD; its refs and pr.json stay" \
 check "roots: control: a commit that a worktree of mine has as its HEAD: removed, my worktree keeps it" \
 	"$(line 'h/o/r#88') $(git -C "$t/repos/r-mine88" rev-parse HEAD)" "h/o/r#88: removed (closed): the worktree $wt88, 4 refs $c88"
 git -C "$clone" worktree remove "$t/repos/r-mine88"
+unset GH_PR_REVIEW_STATE
+
+# A worktree whose folder was deleted outside git, which the clone still lists: its git folder,
+# <common>/worktrees/<id>, goes with its registration, and with it its HEAD, its reflogs and its own refs. A commit
+# made on its detached HEAD before the folder was deleted (89), or a rebase stopped there (90), leaves the
+# registration, named; the commit is still its HEAD, readable by its ID, the rebase still in progress, and the refs and
+# pr.json stay. Control (91): a worktree the run made, its folder deleted: its registration removed. The preview says
+# the same.
+scenario s-gone
+for n in 89 90 91; do
+	make_pr "$clone" o/r "$n" "feat/gone-$n"
+	pr_state o/r "$n" CLOSED
+done
+gone_wt() { # <N>
+	echo "$clone.reviews/h/o/r/feat-gone-$1/$1"
+}
+wt89=$(gone_wt 89) wt90=$(gone_wt 90) wt91=$(gone_wt 91)
+admin89=$(git -C "$wt89" rev-parse --absolute-git-dir) admin90=$(git -C "$wt90" rev-parse --absolute-git-dir)
+git -C "$wt89" commit -q --allow-empty -m "mine, on 89's HEAD, its folder then deleted"
+c89=$(git -C "$wt89" rev-parse HEAD)
+GIT_SEQUENCE_EDITOR="sed -i.bak s/^pick/edit/" git -C "$wt90" rebase -q -i HEAD~1 2>/dev/null
+rm -rf "$wt89" "$wt90" "$wt91"
+check "gone: fixture: the three folders are gone, still registered; 89's HEAD and 90's rebase in their git folders" \
+	"$(there "$wt89") $(registered "$clone" "$wt89") $(registered "$clone" "$wt90") $(registered "$clone" "$wt91") $(git --git-dir="$admin89" rev-parse HEAD) $(there "$admin90/rebase-merge")" \
+	"gone registered registered registered $c89 there"
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "gone: the preview changes nothing" "$(everything)" "$before"
+gc
+check "gone: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "gone: a commit made on its HEAD before its folder was deleted: left, named" "$(line 'h/o/r#89')" \
+	"$(printf 'h/o/r#89: failed (closed): the worktree %s was left as it is: it names commits that are in no ref that stays, in its HEAD, its reflog or its own refs (%s)%s' "$wt89" "$c89" "$(fix "$wt89")")"
+check "gone: that commit is still its HEAD, readable by its ID; its registration, refs and pr.json stay" \
+	"$(git --git-dir="$admin89" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c89") $(registered "$clone" "$wt89") $(refs_of "$clone" o/r 89) $(there "$states/h/o/r/89/pr.json")" \
+	"$c89 mine, on 89's HEAD, its folder then deleted registered base head round-1 round-1-base  there"
+check "gone: a rebase stopped there: left, named" "$(line 'h/o/r#90')" \
+	"h/o/r#90: failed (closed): the worktree $wt90 was left as it is: an operation is in progress in it (rebase-merge)$(fix "$wt90")"
+check "gone: that rebase is still in progress; its registration, refs and pr.json stay" \
+	"$(there "$admin90/rebase-merge") $(registered "$clone" "$wt90") $(refs_of "$clone" o/r 90) $(there "$states/h/o/r/90/pr.json")" \
+	"there registered base head round-1 round-1-base  there"
+check "gone: control: a worktree the run made, its folder deleted: its registration removed" \
+	"$(line 'h/o/r#91') $(registered "$clone" "$wt91")" \
+	"h/o/r#91: removed (closed): the worktree $wt91 (its folder was already gone), 4 refs none"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when

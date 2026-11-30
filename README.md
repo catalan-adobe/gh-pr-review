@@ -290,10 +290,11 @@ open PR is kept. For a merged or closed one, it takes the PR's lock, then the cl
   on, at `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no
   `.git` on the way, holding neither the state folder nor the PR's folder. Otherwise it is left as it is, with a line
   that says why. A worktree whose folder was deleted outside git has that one registration removed, when its recorded
-  path still leads where the run puts it, with no symlink and no `.git` on the way; otherwise it is left. A PR whose
-  worktree is left keeps its refs and `pr.json`, so a later `gc` can finish. `gc` never runs `git worktree prune`,
-  which would drop the registrations of your other worktrees whose folders are missing (on a volume that is not
-  mounted).
+  path still leads where the run puts it, with no symlink and no `.git` on the way, and its git folder in the clone
+  (`.git/worktrees/<id>`, which goes with the registration) has no operation in progress and names no commit that
+  would be lost, as above (its `HEAD`, reflogs and own refs); otherwise it is left. A PR whose worktree is left keeps
+  its refs and `pr.json`, so a later `gc` can finish. `gc` never runs `git worktree prune`, which would drop the
+  registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
 - deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
   deleted itself, never the branch it points at.
 - removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself when it
