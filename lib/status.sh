@@ -242,9 +242,9 @@ status_accounts() { # <login from -u>
 	printf '%s\n' "$list"
 }
 
-cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
-	local as_json=false all=false days=30 user="${GH_PR_REVIEW_USER:-}" accounts h u part parts="" status
-	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]"
+cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" status
+	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
@@ -253,6 +253,15 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		--all)
 			all=true
+			shift
+			;;
+		--mine | --reviewing)
+			[[ "$role" == null ]] || {
+				echo "Error: --mine and --reviewing can't be used together" >&2
+				return 1
+			}
+			role='"author"'
+			[[ "$1" == --mine ]] || role='"reviewer"'
 			shift
 			;;
 		--stale-days)
@@ -275,8 +284,9 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			echo "$usage"
 			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and"
 			echo "whose turn it is, for each gh account: the config's accounts, else every login gh auth status"
-			echo "lists; -u, one. Bots and PRs without an update for --stale-days (default 30) are hidden, and"
-			echo "counted on the last line; --all shows them."
+			echo "lists; -u, one. --mine: only the PRs you authored; --reviewing: only those you are asked to"
+			echo "review or reviewed. Bots, PRs without an update for --stale-days (default 30) and the config's"
+			echo "ignore list are hidden, and counted on the last line; --all shows them."
 			return 0
 			;;
 		*)
@@ -286,6 +296,12 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		esac
 	done
+	ignore=$(config_get .ignore '[]') || return 1
+	jq -e 'type == "array" and all(.[]; type == "string")' <<<"$ignore" >/dev/null 2>&1 || {
+		echo "Error: the config's ignore must be a list of strings (owner/repo, owner/* or owner/repo#N, each with an" \
+			"optional host/): $(config_file)" >&2
+		return 1
+	}
 	accounts=$(status_accounts "$user") || return 1
 	# One account after the other, in that order: the first that reads a PR lists it.
 	while IFS=$'\t' read -r h u; do
@@ -295,8 +311,9 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			prs: []}')
 		parts+=$part$'\n'
 	done <<<"$accounts"
-	status=$(jq -s -L "${LIB_DIR:?}" --argjson all "$all" \
-		'include "status"; status_merge(null; {all: $all})' <<<"$parts") || return 1
+	status=$(jq -s -L "${LIB_DIR:?}" --argjson all "$all" --argjson ignore "$ignore" \
+		--argjson role "$role" 'include "status"; status_merge(null; {all: $all, ignore: $ignore, role: $role})' \
+		<<<"$parts") || return 1
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
 	else

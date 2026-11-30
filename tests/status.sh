@@ -537,5 +537,41 @@ expect "-u: keeps that account only, gh auth status not asked" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
 		$(jq -r "$keys" <<<"$out") == "github.com#2 alt reviewer,github.com#4 alt author" ]]'
 
+# ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
+repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }
+setup "[pr(1; {}), pr(2; {}), pr(3; $(repo acme/x)), pr(4; $(repo Acme/Y)), pr(5; $(repo z/w)),
+	pr(6; $(repo z/w) + {login: \"gm\"}), pr(7; $(repo q/Q) + {login: \"gm\"}), pr(8; $(repo q/q)),
+	pr(9; $(repo k/k)), pr(10; $(repo k/k) + {login: \"gm\"}), pr(11; {author: {__typename: \"Bot\", login: \"ci\"}})]"
+jq '.hosts["github.com"] |= .[:1]' <<<"$auth" >"$stub/auth.json"
+config '{"ignore": ["o/r#2", "ACME/*", "github.com/z/w", "GHE.Example.com:443/q/Q", "K/k", "o/r#11", "x", "a/b/c/d"]}'
+status --json
+want="ghe.example.com/z/w#6,github.com/o/r#1,github.com/q/q#8"
+expect "ignore: each form, host prefix and case; counted as ignored, before bots" \
+	'[[ $rc == 0 && $(jq -r "[.prs[].key] | sort | join(\",\")" <<<"$out") == "$want" &&
+		$(jq -c .hidden <<<"$out") == "{\"bots\":0,\"stale\":0,\"ignored\":8}" ]]'
+status
+expect "ignore: the table's last line counts them" \
+	'[[ $(tail -1 <<<"$out") == "8 hidden: 8 ignored  (--all shows them)" ]]'
+status --json --all
+expect "--all: shows the ignored PRs, flagged ignored" \
+	'[[ $(jq ".prs | length" <<<"$out") == 11 && $(jq -c .hidden <<<"$out") == "{\"bots\":0,\"stale\":0,\"ignored\":0}" &&
+		$(jq -r "[.prs[] | select(.flags | index(\"ignored\")) | .key] | length" <<<"$out") == 8 &&
+		$(jq -c "[.prs[] | select(.key == \"github.com/o/r#1\") | .flags[]]" <<<"$out") == "[]" ]]'
+config '{"ignore": "o/r"}'
+status --json
+expect "ignore: a value that is not a list of strings is an error" '[[ $rc == 1 && $(cat "$stub/err") == *ignore* ]]'
+
+# ── --mine and --reviewing ──
+setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}), pr(3; bob + {roles: ["reviewed"]}),
+	pr(4; {roles: ["author", "reviewed"]}), pr(5; bob + {roles: ["reviewer", "reviewed"]})]'
+nums='[.prs[].key | sub(".*#"; "")] | sort | join(",")'
+status --json --mine
+expect "--mine: only the PRs I authored" '[[ $rc == 0 && $(jq -r "$nums" <<<"$out") == "1,4" ]]'
+status --json --reviewing
+expect "--reviewing: only the PRs I am asked to review or reviewed" \
+	'[[ $rc == 0 && $(jq -r "$nums" <<<"$out") == "2,3,4,5" ]]'
+status --json --mine --reviewing
+expect "--mine and --reviewing: not both" '[[ $rc == 1 && -z $out && $(cat "$stub/err") == *--mine* ]]'
+
 finished=true
 exit "$fail"
