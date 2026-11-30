@@ -89,9 +89,10 @@ gc_state_in() { # <dir>
 # clone and git, run in it, agrees (owned_worktree); its physical path is where the run puts it, in the checked
 # <reviews> (gc_shape), with no .git and no working tree on the way (reviews_check); it holds neither the state
 # folder nor the PR's folder, nor is in the PR's folder, and holds no other state folder nor a live lock
-# (gc_state_in). Otherwise it is left as it is, and GC_LEFT says why. A
-# worktree whose folder is gone, but that the clone still lists at that very path (deleted outside git), has that one
-# registration removed, the same way. Never `git worktree prune`: it would drop the registrations of the clone's other
+# (gc_state_in). Otherwise it is left as it is, and GC_LEFT says why. A worktree whose folder is confirmed gone
+# (path_absent) and that the clone does not list is done: nothing to remove. One that the clone still lists (deleted
+# outside git) has that one registration removed, only when its path, symlinks resolved, is the one recorded, where the
+# run puts it, with no .git and no working tree on the way (the same checks); else it is left. Never `git worktree prune`: it would drop the registrations of the clone's other
 # worktrees whose folders are missing (on a volume that is not mounted). Sets GC_WT to the worktree's physical path
 # when it is the tool's, for gc_tidy.
 gc_worktree() { # <clone> <reviews> <pr-key> <saved>
@@ -101,16 +102,29 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 	if [[ "$saved" != /* ]]; then
 		why="it is not an absolute path"
 	elif path_absent "$saved"; then
-		if ! real=$(missing_path "$saved") || ! gc_shape "$real" "$2" "$3"; then
-			return 0
+		if ! real=$(missing_path "$saved"); then
+			why="where it leads can't be told"
+		elif ! list=$(rgit -C "$1" worktree list --porcelain); then
+			why="could not list the worktrees of $1"
+		elif grep -qxF -e "worktree $real" -e "worktree $saved" <<<"$list"; then
+			gone=true
 		fi
-		GC_WT=$real
-		list=$(rgit -C "$1" worktree list --porcelain) || {
-			GC_LEFT="could not list the worktrees of $1"
-			return 0
-		}
-		grep -qxF "worktree $real" <<<"$list" || return 0
-		gone=true
+		if [[ -n "$why" ]]; then
+			:
+		elif [[ "$real" != "$saved" ]]; then
+			# Its folder gone, and not registered: nothing to remove. Else not the folder git knows.
+			[[ $gone == true ]] || return 0
+			why="it leads to $real now (a symlink on the way), and $1 still lists it"
+		elif ! gc_shape "$real" "$2" "$3"; then
+			[[ $gone == true ]] || return 0
+			why="it is not where the run puts it ($2/${3%/*}/<branch>/${3##*/})"
+		elif ! err=$(reviews_check "$2" "$real" 2>&1); then
+			[[ $gone == true ]] || return 0
+			why=$(gc_why "$err")
+		else
+			GC_WT=$real
+			[[ $gone == true ]] || return 0
+		fi
 	elif ! owned_worktree "$1" "$saved"; then
 		why="it is not a worktree of $1"
 	else

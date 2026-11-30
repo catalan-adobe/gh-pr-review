@@ -70,7 +70,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -488,5 +488,36 @@ mkdir -p "$states/h/x/y/7"
 gc --purge
 check "control: no pr.json, in a marked state folder: removed" "$(line 'h/x/y#7') $(there "$states/h")" \
 	"h/x/y#7: removed (closed): the state folder $states/h/x/y/7 gone"
+unset GH_PR_REVIEW_STATE
+
+# A worktree whose folder is gone: its registration is removed only when its recorded path is still where the run puts
+# it, and the folders on the way pass the checks; else it is left, and pr.json too (no --purge).
+scenario s-missing
+make_pr "$clone" o/r 25 feat/twentyfive
+wt25=$WORKTREE_DIR
+pr_state o/r 25 CLOSED
+mv "$(dirname "$wt25")" "$t/moved25"
+rm -rf "$t/moved25/25"
+ln -s "$t/moved25" "$(dirname "$wt25")"
+make_pr "$clone" o/r 29 feat/twentynine
+wt29=$WORKTREE_DIR
+pr_state o/r 29 CLOSED
+rm -rf "$wt29"
+echo "gitdir: /nowhere" >"$(dirname "$wt29")/.git"
+gc --purge
+check "missing: exit 1" "$rc" 1
+check "missing, a symlink on the way: left, with why" "$(line 'h/o/r#25')" \
+	"h/o/r#25: failed (closed): the worktree $wt25 was left as it is: it leads to $t/moved25/25 now (a symlink on the way), and $clone still lists it; removed 4 refs"
+check "missing, a symlink on the way: still registered, pr.json kept" \
+	"$(registered "$clone" "$wt25") $(there "$states/h/o/r/25/pr.json")" "registered there"
+check "missing, a .git on the way: left, with why" "$(line 'h/o/r#29')" \
+	"h/o/r#29: failed (closed): the worktree $wt29 was left as it is: $wt29 is inside $clone.reviews/h/o/r/feat-twentynine, which has a .git, a checkout's even when git cannot read it. Nothing was made or changed there.; removed 4 refs"
+check "missing, a .git on the way: still registered, pr.json kept" \
+	"$(registered "$clone" "$wt29") $(there "$states/h/o/r/29/pr.json")" "registered there"
+rm "$(dirname "$wt25")" "$(dirname "$wt29")/.git"
+gc --purge
+check "missing, resolved: exit 0" "$rc" 0
+check "missing, resolved: the registrations removed" "$(line 'h/o/r#25')|$(line 'h/o/r#29')" \
+	"h/o/r#25: removed (closed): the worktree $wt25 (its folder was already gone), the state folder $states/h/o/r/25|h/o/r#29: removed (closed): the worktree $wt29 (its folder was already gone), the state folder $states/h/o/r/29"
 unset GH_PR_REVIEW_STATE
 exit "$fail"

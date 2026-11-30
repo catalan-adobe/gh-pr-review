@@ -273,7 +273,8 @@ PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's
   the way, and holding no state folder (yours or another run's, known by its `.gh-pr-review-state`, or, made before
   that marker, by a PR folder `<N>` with a `pr.json`, a `lock/pid` or a run folder) and no lock a running process
   holds. Otherwise it is left as it is, with a line that says why. A worktree whose
-  folder was deleted outside git has that one registration removed. `gc` never runs `git worktree prune`, which would
+  folder was deleted outside git has that one registration removed, when its recorded path still leads where the run
+  puts it, with no symlink and no `.git` on the way; otherwise it is left, and so is `pr.json`. `gc` never runs `git worktree prune`, which would
   drop the registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
 - deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
   deleted itself, never the branch it points at.
