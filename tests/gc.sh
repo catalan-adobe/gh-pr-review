@@ -86,6 +86,17 @@ echo build/ >"$seed/.gitignore"
 git -C "$seed" add fixtures/pid .gitignore
 git -C "$seed" commit -q -m "pr 48"
 git -C "$seed" push -q "$t/remote.git" b48:refs/pull/48/head b48:refs/pull/49/head
+# 59 to 66: a head that tracks vendor/g, as the other repo below has it (theirs), and vendor/linked, a symlink to a
+# folder elsewhere that holds a .git: gc's search for a .git must not follow it.
+git -C "$seed" checkout -q -b b59 main
+mkdir -p "$seed/vendor" "$t/elsewhere-git/.git"
+echo theirs >"$seed/vendor/g"
+ln -s "$t/elsewhere-git" "$seed/vendor/linked"
+git -C "$seed" add vendor/g vendor/linked
+git -C "$seed" commit -q -m "pr 59"
+for n in 59 60 61 62 63 64 65 66; do
+	git -C "$seed" push -q "$t/remote.git" "b59:refs/pull/$n/head"
+done
 git -C "$seed" checkout -q main
 git -C "$seed" push -q "$t/remote.git" main
 git -C "$seed" push -q "$t/remote-s.git" main
@@ -492,6 +503,88 @@ chmod 700 "$clone.reviews/h/o/r"
 check "rmdir: exit 1" "$rc" 1
 check "rmdir: an emptied folder in .reviews rmdir can't remove: failed, named" "$(line 'h/o/r#30')" \
 	"h/o/r#30: failed (closed): could not remove the folder $clone.reviews/h/o/r/feat-thirty: Permission denied; removed the worktree $wt30, 4 refs"
+unset GH_PR_REVIEW_STATE
+
+# What git status can't see, and gc must: a checkout over files the PR tracks. Its .git is the only entry it adds, and
+# git never lists a .git: in the tracked vendor/, a clone of mine with a commit no one else has (59), a worktree of
+# another repo (60). Each is left, with the path and the command that removes it anyway, and its history or
+# registration stays; so do the PR's refs and pr.json. A folder that find can't search, which git can't list either
+# (61, vendor/ not readable: git warns), is left. Control (66): a worktree the run made, nothing added: removed. The
+# preview says the same.
+scenario s-hidden
+for n in 59 60 61 66; do
+	make_pr "$clone" o/r "$n" "feat/hidden-$n"
+	pr_state o/r "$n" CLOSED
+done
+wt59="$clone.reviews/h/o/r/feat-hidden-59/59"
+wt60="$clone.reviews/h/o/r/feat-hidden-60/60"
+wt61="$clone.reviews/h/o/r/feat-hidden-61/61"
+wt66="$clone.reviews/h/o/r/feat-hidden-66/66"
+git clone -q "$other" "$t/nested59"
+git -C "$t/nested59" commit -q --allow-empty -m "mine, unpublished"
+mv "$t/nested59/.git" "$wt59/vendor/.git"
+rm -rf "$t/nested59"
+git -C "$other" worktree add -q --detach "$t/linked60"
+mv "$t/linked60/.git" "$wt60/vendor/.git"
+rm -rf "$t/linked60"
+git -C "$wt60/vendor" worktree repair 2>/dev/null
+chmod 300 "$wt61/vendor"
+hidden_status() { # <worktree>: git status as gc reads it
+	git -C "$1" status --porcelain --untracked-files=all --ignored --ignore-submodules=none 2>/dev/null
+}
+check "hidden: fixture: the run made the worktrees there, vendor/linked leading to a .git" \
+	"$(there "$wt59/vendor/g") $(there "$wt66/vendor/linked/.git")" "there there"
+check "hidden: fixture: git status sees nothing in 59, 60 and 61" \
+	"$(hidden_status "$wt59")$(hidden_status "$wt60")$(hidden_status "$wt61")" ""
+check "hidden: fixture: 60's vendor/ is a worktree of the other repo" "$(registered "$other" "$wt60/vendor")" registered
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "hidden: the preview changes nothing" "$(everything)" "$before"
+gc
+chmod 700 "$wt61/vendor"
+check "hidden: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "hidden: exit 1" "$rc" 1
+check "hidden: a clone of mine over tracked files: left, named" "$(line 'h/o/r#59')" \
+	"h/o/r#59: failed (closed): the worktree $wt59 was left as it is: it holds another checkout's .git, which git status does not show (vendor/.git)$(fix "$wt59")"
+check "hidden: that clone's unpublished commit stays" "$(git -C "$wt59/vendor" log -1 --format=%s 2>&1)" "mine, unpublished"
+check "hidden: the worktree, its refs and pr.json stay" \
+	"$(registered "$clone" "$wt59") $(refs_of "$clone" o/r 59) $(there "$states/h/o/r/59/pr.json")" \
+	"registered base head round-1 round-1-base  there"
+check "hidden: a worktree of another repo over tracked files: left, named" "$(line 'h/o/r#60')" \
+	"h/o/r#60: failed (closed): the worktree $wt60 was left as it is: it holds another checkout's .git, which git status does not show (vendor/.git)$(fix "$wt60")"
+check "hidden: that worktree stays, registered" \
+	"$(registered "$other" "$wt60/vendor") $(git -C "$wt60/vendor" rev-parse --is-inside-work-tree 2>&1)" "registered true"
+check "hidden: control: a folder that can't be listed: left, git's warning named" "$(line 'h/o/r#61')" \
+	"h/o/r#61: failed (closed): the worktree $wt61 was left as it is: it is not clean (warning: could not open directory 'vendor/': Permission denied)$(fix "$wt61")"
+check "hidden: control: that folder's file and the worktree stay" "$(cat "$wt61/vendor/g") $(registered "$clone" "$wt61")" \
+	"theirs registered"
+check "hidden: control: a worktree the run made: removed" "$(line 'h/o/r#66') $(there "$wt66")" \
+	"h/o/r#66: removed (closed): the worktree $wt66, 4 refs gone"
+unset GH_PR_REVIEW_STATE
+
+# A search for another checkout's .git that fails (find exits non-zero: here a find that fails when
+# GC_TEST_FIND_FAIL is set) leaves the worktree, naming find's error, in the preview as in the run.
+scenario s-finderr
+mkdir -p "$t/findbin"
+cat >"$t/findbin/find" <<S
+#!/usr/bin/env bash
+[[ -z "\${GC_TEST_FIND_FAIL:-}" ]] || { echo "find: ./vendor: Input/output error" >&2; exit 1; }
+exec $(command -v find) "\$@"
+S
+chmod +x "$t/findbin/find"
+make_pr "$clone" o/r 65 feat/hidden-65
+wt65=$WORKTREE_DIR
+pr_state o/r 65 CLOSED
+GC_TEST_FIND_FAIL=1 PATH="$t/findbin:$PATH" gc --dry-run
+dry="$rc|$(line 'h/o/r#65')"
+GC_TEST_FIND_FAIL=1 PATH="$t/findbin:$PATH" gc
+check "find fails: left, named, in the preview as in the run" "$dry|$rc|$(line 'h/o/r#65')" \
+	"1|h/o/r#65: failed (closed): the worktree $wt65 was left as it is: it could not be searched for another checkout's .git: ./vendor: Input/output error|1|h/o/r#65: failed (closed): the worktree $wt65 was left as it is: it could not be searched for another checkout's .git: ./vendor: Input/output error"
+check "find fails: the worktree, its refs and pr.json stay" \
+	"$(there "$wt65/vendor/g") $(refs_of "$clone" o/r 65) $(there "$states/h/o/r/65/pr.json")" \
+	"there base head round-1 round-1-base  there"
 unset GH_PR_REVIEW_STATE
 
 # --dry-run and gc on the same state: the preview says what the run then does (its lines, its total, its exit code),

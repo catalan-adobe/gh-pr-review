@@ -78,22 +78,53 @@ gc_status() { # <dir> [<git>...]
 	rgit --no-optional-locks -C "$dir" "$@" status --porcelain --untracked-files=all --ignored --ignore-submodules=none
 }
 
+# Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, or holds
+# another checkout), 2 when that can't be told. Succeeds, printing nothing, when all it holds is its files as git has
+# them: git status prints nothing (gc_status), and no .git is below it but its own at its top, found by find, without
+# following symlinks. git status never lists a .git: a clone or a worktree of yours checked out over files the checkout
+# tracks adds nothing else that it sees, and its history would go with the folder. <git> is the options that place the
+# repository, if any.
+gc_disposable() { # <dir> [<git>...]
+	local dir=$1 out
+	shift
+	if ! out=$(gc_status "$dir" "$@" 2>&1); then
+		printf 'git could not read its status: %s\n' "$(gc_why "$out")"
+		return 2
+	fi
+	if [[ -n "$out" ]]; then
+		printf 'it is not clean (%s)\n' "$(gc_entries "$out")"
+		return 1
+	fi
+	if ! out=$( (cd "$dir" && find . -path ./.git -prune -o -name .git -print) 2>"$GC_ERR"); then
+		out=$(gc_why "$(cat "$GC_ERR")")
+		printf "it could not be searched for another checkout's .git: %s\n" "${out#find: }"
+		return 2
+	fi
+	if [[ -n "$out" ]]; then
+		out=${out#./}
+		printf "it holds another checkout's .git, which git status does not show (%s)\n" \
+			"$(gc_entries "${out//$'\n'.\//$'\n'}")"
+		return 1
+	fi
+}
+
 # Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove`,
 # without --force. Only when every check passes: it is a worktree of the clone and git, run in it, agrees
 # (owned_worktree); its physical path is where the run puts it, in the checked <reviews> (gc_shape), with no .git and no
 # working tree on the way (reviews_check); it holds neither the state folder nor the PR's folder, nor is in the PR's
-# folder; and it is clean: `git status`, with untracked and ignored files and submodule changes, prints nothing. So
-# nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of yours in it is
-# untracked or ignored, a change to the PR's files is a change. git's own check without --force is a second net (it does
-# not look at ignored files, and refuses a worktree that holds submodules). Otherwise it is left as it is, and GC_LEFT
-# says why: for one that is not clean, its first entries and the command that removes it anyway. A worktree whose folder
+# folder; and all it holds is the PR's files (gc_disposable): `git status`, with untracked and ignored files and
+# submodule changes, prints nothing, and no .git is below it but its own. So nothing that is not the tool's goes with
+# it: another run's state folder, a checkout or a file of yours in it is untracked or ignored, or a .git, a change to
+# the PR's files is a change. git's own check without --force is a second net (it does not look at ignored files, and
+# refuses a worktree that holds submodules). Otherwise it is left as it is, and GC_LEFT says why: for one that holds
+# what may not be the tool's, what it is and the command that removes it anyway. A worktree whose folder
 # is confirmed gone (path_absent) and that the clone does not list is done: nothing to remove. One that the clone still
 # lists (deleted outside git) has that one registration removed, only when its path, symlinks resolved, is the one
 # recorded, where the run puts it, with no .git and no working tree on the way (the same checks); else it is left. Never
 # `git worktree prune`: it would drop the registrations of the clone's other worktrees whose folders are missing (on a
 # volume that is not mounted). Sets GC_WT to the worktree's physical path when it is the tool's, for gc_tidy.
 gc_worktree() { # <clone> <reviews> <pr-key> <saved>
-	local saved=$4 real list err why="" gone=false root status
+	local saved=$4 real list err why="" gone=false root rc
 	GC_WT=""
 	[[ -n "$saved" ]] || return 0
 	if [[ "$saved" != /* ]]; then
@@ -135,13 +166,14 @@ gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 			why="it holds the state folder $(state_root)"
 		elif paths_overlap "$real" "${PR_STATE_DIR:?}"; then
 			why="it and the PR's state folder, $PR_STATE_DIR, overlap"
-		elif ! status=$(gc_status "$real" 2>&1); then
-			why="git could not read its status: $(gc_why "$status")"
-		elif [[ -n "$status" ]]; then
-			printf -v why 'it is not clean (%s); to remove it with them: git -C %q worktree remove --force %q' \
-				"$(gc_entries "$status")" "$1" "$real"
 		else
-			GC_WT=$real
+			rc=0
+			why=$(gc_disposable "$real") || rc=$?
+			if [[ $rc == 0 ]]; then
+				GC_WT=$real
+			elif [[ $rc == 1 ]]; then
+				printf -v why '%s; to remove it with them: git -C %q worktree remove --force %q' "$why" "$1" "$real"
+			fi
 		fi
 	fi
 	if [[ -n "$why" ]]; then
