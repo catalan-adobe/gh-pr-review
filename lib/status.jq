@@ -111,13 +111,16 @@ def status_pr($keyhost; $me; $time; $stale):
     restart_of: null, superseded_by: null, worktree: .worktree, shepherd_pending: 0,
     loop_check: (if $records == [] then null else $loop end)}};
 
-# One account's part: {account, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Each PR is
-# status_pr's {hide, pr}.
+# One account's part: {account, keyhost, open, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Each PR is
+# status_pr's {hide, pr}; open is the folder of each open PR read, hidden or not, as gc names it (host/owner/repo/N in
+# lowercase).
 def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days):
   now as $time
   | (reduce $roles[] as $r ({}; .[$r.id] += [$r.role])) as $rolemap
   | {account: {host: $host, user: (if $me == "" then null else $me end), ok: ($failure == ""),
       error: (if $failure == "" then null else $failure end)},
+    keyhost: $keyhost,
+    open: [$prs[].node | "\($keyhost)/\(.repository.nameWithOwner)/\(.number)" | ascii_downcase],
     prs: [$prs[] | ($rolemap[.node.id] // []) as $r
       | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
       | status_pr($keyhost; $me; $time; $stale_days * 86400)]};
@@ -161,7 +164,8 @@ def status_age($time):
 def status_label_name:
   if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
 
-# The table for a person: one row per PR, its flags on a ↳ line below it, and the hidden PRs on the last line.
+# The table for a person: one row per PR, its flags on a ↳ line below it, and on the last line the hidden PRs and the
+# review worktrees gc can remove.
 def status_table:
   def dash: if . == null or . == "" then "–" else tostring end;
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
@@ -181,6 +185,9 @@ def status_table:
     | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
     (select($i > 0) | $s.prs[$i - 1].flags | select(length > 0) | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
   (select($s.prs == []) | "No open PRs to show."),
-  ($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
-    | "\n\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
-      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)");
+  ([($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
+    | "\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
+      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)"),
+    ($s.gc_candidates | numbers | select(. > 0)
+      | "\(status_plural(.; "review worktree")) can be removed (gh pr-review gc)")]
+  | select(length > 0) | "\n" + join(" · "));

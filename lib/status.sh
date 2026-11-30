@@ -242,8 +242,82 @@ status_accounts() { # <login from -u>
 	printf '%s\n' "$list"
 }
 
+# Prints how many review worktrees gc would remove, or null when it can't tell: the PR folders in the state folder
+# whose pr.json names a review worktree that is there, and whose PR is merged or closed. A PR an account read as open
+# (the open list of each of <parts>) is not asked about. The others are asked in one GraphQL query per host, with the
+# token of the host's first account that is ok (else gh's own login there); the ones it can't see (NOT_FOUND: a private
+# repo of another account) are asked again with the next account. One that no account can see is not counted: gc can't
+# read its state either. A state folder that can't be searched, or a query that fails, is a warning, and null; the
+# accounts stay ok. Read-only: no lock.
+status_gc() { # <parts: one account part per line>
+	local parts=$1 root found f rel h o r n wt open cands host users user pending query rc result token tmp count=0
+	root=$(state_root)
+	if path_absent "$root"; then
+		echo 0
+		return 0
+	fi
+	if ! found=$(find "$root" -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
+		echo "Warning: could not tell which review worktrees gc can remove: $root could not be searched" >&2
+		echo null
+		return 0
+	fi
+	open=$(jq -s -c 'map(.open[]?)' <<<"$parts")
+	cands=$(while IFS= read -r f; do
+		rel=${f#"$root/"}
+		rel=${rel%/pr.json}
+		IFS=/ read -r h o r n <<<"$rel"
+		[[ "$(pr_key "$h" "$o" "$r" "$n" 2>/dev/null)" == "$rel" ]] || continue
+		wt=$(jq -r '.worktree | strings' "$f" 2>/dev/null) && [[ -n "$wt" && -d "$wt" ]] || continue
+		printf '%s\n' "$rel"
+	done <<<"$found" | jq -R -s -c --argjson open "$open" 'split("\n") - [""] - $open | sort')
+	tmp=$(mktemp -d) || {
+		echo null
+		return 0
+	}
+	for host in $(jq -r 'map(split("/")[0]) | unique[]' <<<"$cands"); do
+		pending=$(jq -c --arg h "$host" 'map(select(split("/")[0] == $h))' <<<"$cands")
+		users=$(jq -r --arg h "$host" 'select(.account.ok and .keyhost == $h) | .account.user // empty' <<<"$parts")
+		while IFS= read -r user; do
+			# The names are a PR key's (pr_key): letters, digits, ".", "_" and "-", safe in a GraphQL string.
+			query=$(jq -r 'to_entries | map(.key as $i | .value | split("/") as [$h, $o, $r, $n]
+				| "p\($i): repository(owner: \"\($o)\", name: \"\($r)\") { pullRequest(number: \($n)) { state } }")
+				| "query { \(join(" ")) }"' <<<"$pending")
+			rc=0
+			# The account's token for this call only; none: gh's own login on the host.
+			token=""
+			if [[ -n "$user" ]] && ! token=$(gh auth token --hostname "${host%%:*}" --user "$user" 2>"$tmp/err"); then
+				: >"$tmp/out"
+				rc=1
+			elif [[ -n "$token" ]]; then
+				jq -n -c --arg q "$query" '{query: $q}' | GH_TOKEN=$token GH_ENTERPRISE_TOKEN=$token \
+					gh api graphql --hostname "${host%%:*}" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			else
+				jq -n -c --arg q "$query" '{query: $q}' |
+					gh api graphql --hostname "${host%%:*}" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			fi
+			# shellcheck disable=SC2016 # $r and $p are jq variables
+			if ! result=$(jq -c -s --argjson p "$pending" '.[0] as $r
+				| select($r.data != null and all($r.errors[]?; .type == "NOT_FOUND"))
+				| {n: [$r.data[] | .pullRequest.state? | select(. == "MERGED" or . == "CLOSED")] | length,
+					left: [$p | to_entries[] | select($r.data["p\(.key)"].pullRequest? == null) | .value]}' \
+				"$tmp/out" 2>/dev/null) || [[ -z "$result" ]]; then
+				echo "Warning: could not tell which review worktrees gc can remove: the states of PRs on $host:" \
+					"$(status_gh_failure "$tmp/out" "$tmp/err" "$rc" || echo "no data in the response")" >&2
+				count=null
+				break 2
+			fi
+			count=$((count + $(jq .n <<<"$result")))
+			pending=$(jq -c .left <<<"$result")
+			[[ "$pending" != "[]" ]] || break
+		done <<<"$users"
+	done
+	rm -rf "$tmp"
+	echo "$count"
+}
+
 cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
-	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" status
+	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" gc
+	local status
 	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -308,11 +382,12 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 		part=$(status_account "$h" "$u" "$days" </dev/null)
 		[[ -n "$part" ]] || part=$(jq -n -c --arg h "$h" --arg u "$u" '{account: {host: $h,
 			user: (if $u == "" then null else $u end), ok: false, error: "the account could not be read"},
-			prs: []}')
+			keyhost: $h, open: [], prs: []}')
 		parts+=$part$'\n'
 	done <<<"$accounts"
-	status=$(jq -s -L "${LIB_DIR:?}" --argjson all "$all" --argjson ignore "$ignore" \
-		--argjson role "$role" 'include "status"; status_merge(null; {all: $all, ignore: $ignore, role: $role})' \
+	gc=$(status_gc "$parts")
+	status=$(jq -s -L "${LIB_DIR:?}" --argjson gc "$gc" --argjson all "$all" --argjson ignore "$ignore" \
+		--argjson role "$role" 'include "status"; status_merge($gc; {all: $all, ignore: $ignore, role: $role})' \
 		<<<"$parts") || return 1
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"

@@ -20,8 +20,10 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 # is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to
 # its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments, token.fail the token
 # (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments. auth.json is what gh
-# auth status --json hosts prints (default: me on github.com; auth.fail fails it). A response with GraphQL errors
-# prints them on stderr and exits 1, as gh does.
+# auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json: <host>/<owner>/<repo>#N
+# → the state of a PR that gc_candidates asks about, or {state, login} for one only that login can read; gc.log logs
+# each such query (host, token, PRs), fail.gc fails it. A response with GraphQL errors prints them on stderr and exits
+# 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
@@ -82,6 +84,19 @@ case "$*" in
 	page='def page($before): (.comments.nodes // []) as $c | ($before // ($c | length) | tonumber) as $end
 		| ([$end - 100, 0] | max) as $start
 		| {pageInfo: {hasPreviousPage: ($start > 0), startCursor: "\($start)"}, nodes: $c[$start:$end]};'
+	if jq -e '.query | test("repository\\(")' <<<"$in" >/dev/null; then
+		# The PRs it asks about, alias → <host>/<owner>/<repo>#N.
+		asked=$(jq -c --arg h "$host" '[.query | scan("(p[0-9]+): repository\\(owner: \"([^\"]+)\", name: \"([^\"]+)\"\\)"
+			+ " \\{ pullRequest\\(number: ([0-9]+)\\)") | {key: .[0], value: "\($h)/\(.[1])/\(.[2])#\(.[3])"}]
+			| from_entries' <<<"$in")
+		echo "$host token=$token $(jq -r '[.[]] | join(",")' <<<"$asked")" >>"$stub/gc.log"
+		[[ -e "$stub/fail.gc" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+		respond "$(jq -c --arg login "$login" --slurpfile s "$stub/states.json" '
+			map_values($s[0][.] | if type == "object" then (if .login == $login then .state else null end) else . end) as $st
+			| {data: ($st | map_values(if . == null then null else {pullRequest: {state: .}} end))}
+			+ ([$st | to_entries[] | select(.value == null) | {type: "NOT_FOUND", path: [.key],
+				message: "Could not resolve to a Repository"}] | if . == [] then {} else {errors: .} end)' <<<"$asked")"
+	fi
 	if jq -e '.variables.id' <<<"$in" >/dev/null; then
 		jq -r '"\(.variables.id) \(.variables.before)"' <<<"$in" >>"$stub/pages.log"
 		[[ -e "$stub/fail.pages" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
@@ -136,12 +151,14 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 			>"$stub/search$([[ $login == me ]] || echo ".$login").json"
 	done
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
+	echo '{}' >"$stub/states.json"
 	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
 		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
 status() { # args → out, rc; stderr in $stub/err
 	: >"$stub/calls.log"
 	: >"$stub/pages.log"
+	: >"$stub/gc.log"
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
 		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
 }
@@ -572,6 +589,52 @@ expect "--reviewing: only the PRs I am asked to review or reviewed" \
 	'[[ $rc == 0 && $(jq -r "$nums" <<<"$out") == "2,3,4,5" ]]'
 status --json --mine --reviewing
 expect "--mine and --reviewing: not both" '[[ $rc == 1 && -z $out && $(cat "$stub/err") == *--mine* ]]'
+
+# ── gc_candidates: the review worktrees of merged or closed PRs, whose state one query per host tells ──
+pr_state() { # <host/owner/repo/N> [worktree: yes (default), gone, none]
+	mkdir -p "$stub/state/$1"
+	case "${2:-yes}" in
+	yes) mkdir -p "$stub/wt/$1" && echo "{\"worktree\": \"$stub/wt/$1\"}" >"$stub/state/$1/pr.json" ;;
+	gone) echo "{\"worktree\": \"$stub/wt-gone/$1\"}" >"$stub/state/$1/pr.json" ;;
+	none) echo '{"clone": "/x"}' >"$stub/state/$1/pr.json" ;;
+	esac
+}
+rm -rf "$stub/state"
+setup '[pr(13; {author: {__typename: "Bot", login: "ci"}}), pr(19; {})]'
+echo "$auth" >"$stub/auth.json"
+status --json
+expect "gc_candidates: no state folder, none, no query" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 0 && ! -s "$stub/gc.log" ]]'
+for n in 10 11 12 13 18 19; do pr_state "github.com/o/r/$n"; done
+pr_state github.com/o/r/14 gone
+pr_state github.com/o/r/15 none
+mkdir -p "$stub/state/github.com/o/r/17"
+pr_state ghe.example.com/o/r/16
+pr_state ghe.example.com/o/r/20
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "CLOSED", "github.com/o/r#12": "OPEN",
+	"github.com/o/r#14": "MERGED", "github.com/o/r#18": {"state": "MERGED", "login": "alt"},
+	"ghe.example.com/o/r#16": "MERGED", "ghe.example.com/o/r#20": "CLOSED"}' >"$stub/states.json"
+before=$(find "$stub/state" -exec ls -ld {} + | sort)
+status --json
+expect "gc_candidates: merged and closed, with a worktree; open, listed open, gone or no worktree are not" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 5 ]]'
+expect "gc_candidates: one query per host for the PRs not listed open; one more for those the first account can't read" \
+	'[[ $(cat "$stub/gc.log") == "ghe.example.com token=tok-gm ghe.example.com/o/r#16,ghe.example.com/o/r#20
+github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#12,github.com/o/r#18
+github.com token=tok-alt github.com/o/r#18" ]]'
+expect "gc_candidates: read-only" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
+status
+expect "table: the gc line" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · 5 review worktrees can be removed (gh pr-review gc)" ]]'
+status --all
+expect "table: the gc line alone" '[[ $(tail -1 <<<"$out") == "5 review worktrees can be removed (gh pr-review gc)" ]]'
+touch "$stub/fail.gc"
+status --json
+expect "gc_candidates: null when a query fails, with a warning; the accounts are still ok" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"HTTP 502"* &&
+		$(jq "[.accounts[].ok] | all" <<<"$out") == true ]]'
+status
+expect "table: no gc line when it can't be told" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them)" ]]'
+rm -rf "$stub/state" "$stub/wt"
 
 finished=true
 exit "$fail"
