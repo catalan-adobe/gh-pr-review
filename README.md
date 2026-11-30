@@ -421,7 +421,7 @@ usage error: `rounds` is the view for a person.
 | `key` | `host/owner/repo#N`, the repository as GitHub spells it |
 | `description` | the PR's body, or `null` |
 | `rounds[]` | the records of `rounds --json`, oldest first, each with `body` and `commits_since` |
-| `rounds[].body` | the posted review without the tool's HTML comment lines: the round's `round-K/posted.md` in the state folder when it is that review (same first two lines), else GitHub's |
+| `rounds[].body` | the review as GitHub has it, what reviewers see (never a `posted.md` from the state folder), without the tool's HTML comment lines |
 | `rounds[].commits_since` | the commits from the previous round's head to this one's (GitHub's compare); `null` for round 1, and when it can't be told (a force-push made the heads diverge, a commit GitHub no longer has) |
 | `decision`, `ignored` | as `rounds --json` has them |
 | `threads[]` | `{path, line, state, author, comments, body}`: `state` is `open`, `outdated` or `resolved`; `author` and `body` are the first comment's, `comments` the count |

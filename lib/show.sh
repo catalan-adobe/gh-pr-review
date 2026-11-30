@@ -46,23 +46,19 @@ commits_between() { # <host> <owner> <repo> <previous-head> <head>
 	fi
 }
 
-# Prints a round's posted review as a JSON string, without gh-pr-review's marker lines (the generated header and the
-# round marker): <posted-file>, the review as this machine posted it, when its first two lines are the GitHub
-# review's (so it is that review, not another run's posted under the same round), else the GitHub review's body (a
-# REST review object on stdin).
-round_review_body() { # <posted-file | ""> < review-json
-	jq -c -L "${LIB_DIR:?}" --rawfile posted "${1:-/dev/null}" 'include "records";
-		def lines: sub("\n+$"; "") | split("\n");
-		(.body // "" | lines) as $github | ($posted | lines) as $local
-		| if ($local | length) > 0 and $local[0:2] == $github[0:2] then $local else $github end
+# Prints a round's review as a JSON string: the GitHub review's body (a REST review object on stdin), what reviewers
+# see, without gh-pr-review's marker lines (the generated header and the round marker).
+round_review_body() { # < review-json
+	jq -c -L "${LIB_DIR:?}" 'include "records";
+		.body // "" | sub("\n+$"; "") | split("\n")
 		| if (.[0] // "" | sub("\\s+$"; "")) == generated_header then .[1:] else . end
 		| if (.[0] // "" | startswith("<!-- gh-pr-review:round ")) then .[1:] else . end
 		| join("\n")'
 }
 
 cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
-	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" usage reviews_file model pr host dir extra
-	local extras='[]' n=0 previous="" round head review posted since
+	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" usage reviews_file model pr host extra
+	local extras='[]' n=0 previous="" round head review since
 	usage="Usage: gh pr-review show <PR-URL | PR-number> --json [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -112,19 +108,15 @@ cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
 		rm -f "$reviews_file"
 		return 1
 	fi
-	# The round folders of this machine's runs (lib/state.sh), only read: a PR never reviewed here has none.
 	host=$(host_key "$GH_HOST_NAME") || host=$(tr '[:upper:]' '[:lower:]' <<<"$GH_HOST_NAME")
-	dir=$(pr_state_dir "$host" "$OWNER" "$REPO" "$PR_NUM" 2>/dev/null) || dir=""
 	# Round n's review is line n of reviews_file (fetch_round_records): its body, and the commits since round n-1.
 	while IFS=$'\t' read -r round head; do
 		n=$((n + 1))
 		review=$(sed -n "${n}p" "$reviews_file")
-		posted=""
-		[[ -z "$dir" || ! -f "$dir/round-$round/posted.md" ]] || posted="$dir/round-$round/posted.md"
 		since=null
 		[[ "$n" == 1 ]] || since=$(commits_between "$GH_HOST_NAME" "$OWNER" "$REPO" "$previous" "$head")
 		previous="$head"
-		if ! extra=$(round_review_body "$posted" <<<"$review" |
+		if ! extra=$(round_review_body <<<"$review" |
 			jq -c --argjson since "$since" '{body: ., commits_since: $since}') ||
 			! extras=$(printf '%s\n%s\n' "$extras" "$extra" | jq -cs '.[0] + [.[1]]'); then
 			echo "Error: could not read the review of round $round." >&2

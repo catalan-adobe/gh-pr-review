@@ -98,7 +98,8 @@ expect() { # name condition
 }
 calls() { grep -c "${1:-.}" "$stub/gh.log" || true; }
 
-# Round 1 was posted from here: its posted.md, ending "(local)". Round 2's folder holds another run's review.
+# Stray posted.md files in the state folder, which show never reads: round 1's has the GitHub review's first two
+# lines and other text (another run's, posted under the same round), round 2's other text altogether.
 mkdir -p "$stub/state/h/o/r/1/round-1" "$stub/state/h/o/r/1/round-2"
 printf '%s\n' "$body1${nl}(local)" >"$stub/state/h/o/r/1/round-1/posted.md"
 printf '%s\n' "<!-- gh-pr-review generated -->${nl}another run" >"$stub/state/h/o/r/1/round-2/posted.md"
@@ -133,15 +134,20 @@ expect "show: threads in all three states, across both pages" \
 	'[[ $(jq -c ".threads[] | [.path, .line, .state, .author, .comments, .body]" <<<"$out") == "$threads" ]]'
 expect "show: commits since: none for round 1, 2 from GitHub compare, unknown after a force-push" \
 	'[[ $(jq -c "[.rounds[].commits_since]" <<<"$out") == "[null,2,null]" ]]'
-expect "show: round 1's review is its posted.md, without the markers" \
-	'[[ $(jq -r ".rounds[0].body" <<<"$out") == "${md}${nl}(local)" ]]'
-expect "show: round 2's folder holds another review: GitHub's body, without the header" \
-	'[[ $(jq -r ".rounds[1].body" <<<"$out") == "${body2#*$nl}" ]]'
+expect "show: the body is GitHub's review: a stray posted.md with the same first lines and other text is ignored" \
+	'[[ $(jq -r ".rounds[0].body" <<<"$out") == "$md" && $(jq -r ".rounds[1].body" <<<"$out") == "${body2#*$nl}" ]]'
 expect "show: no gh-pr-review marker in any body" '! jq -r ".rounds[].body" <<<"$out" | grep -q "<!-- gh-pr-review"'
 expect "show: read only: the state folder is as it was" '[[ $(find "$stub/state" -type f | sort) == "$(cat "$stub/state.before")" ]]'
 # API calls for 3 rounds: login, reviews, PR shape, 3 for lifted_since, GraphQL, and k-1 = 2 compares.
 expect "show: 9 gh calls for 3 rounds" '[[ $(calls) == 9 && $(calls compare/) == 2 ]]'
 show="$out"
+
+# A posted.md that can't be read changes nothing either.
+chmod 000 "$stub/state/h/o/r/1/round-1/posted.md"
+run show https://h/o/r/pull/1 --json
+chmod 644 "$stub/state/h/o/r/1/round-1/posted.md"
+expect "show: an unreadable posted.md: the PR in full, GitHub's body" \
+	'[[ $rc == 0 && $(jq -r ".rounds[0].body" <<<"$out") == "$md" ]]'
 
 run rounds https://h/o/r/pull/1 --json
 expect "show agrees with rounds --json: same records, decision and ignored" '[[ $rc == 0 &&
@@ -151,16 +157,15 @@ expect "show agrees with rounds --json: same rounds and blocking counts" '[[ $(j
 	$(jq -c "[.rounds[].round]" <<<"$show") == "[1,2,3]" &&
 	$(jq -c .ignored <<<"$show") == "[{\"login\":\"eve\",\"association\":\"NONE\"}]" ]]'
 
-# Without posted.md, round 1's review is GitHub's; a compare GitHub can't answer is unknown; the same head is 0.
+# Without a state folder: a compare GitHub can't answer is unknown; the same head is 0.
 rm -r "$stub/state"
 mv "$stub/compare/aaaaaaa1...bbbbbbb2" "$stub/compare/gone"
 jq '.[4].commit_id = "bbbbbbb2"' "$stub/reviews.json" >"$stub/r.json"
 cp "$stub/reviews.json" "$stub/reviews.saved"
 mv "$stub/r.json" "$stub/reviews.json"
 run show https://h/o/r/pull/1 --json
-expect "show: no posted.md: GitHub's body, without the markers" '[[ $rc == 0 && $(jq -r ".rounds[0].body" <<<"$out") == "$md" ]]'
 expect "show: a failed compare is unknown, an unchanged head is 0 without a call" \
-	'[[ $(jq -c "[.rounds[].commits_since]" <<<"$out") == "[null,null,0]" && $(calls compare/) == 1 ]]'
+	'[[ $rc == 0 && $(jq -c "[.rounds[].commits_since]" <<<"$out") == "[null,null,0]" && $(calls compare/) == 1 ]]'
 expect "show: no state folder made" '[[ ! -e "$stub/state" ]]'
 mv "$stub/compare/gone" "$stub/compare/aaaaaaa1...bbbbbbb2"
 cp "$stub/reviews.saved" "$stub/reviews.json"
