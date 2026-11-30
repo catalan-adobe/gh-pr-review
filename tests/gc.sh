@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -770,6 +770,23 @@ check "paired: an empty lock that can't be changed: all stays" "$(names "$states
 check "paired: a clone lock that can't be made: the worktree, refs and pr.json stay, no lock made" \
 	"$(there "$wt56/f") $(refs_of "$clone3" o/r 56) $(there "$states/h/o/r/56/pr.json") $(there "$clone3.reviews/.locks")" \
 	"there base head round-1 round-1-base  there gone"
+unset GH_PR_REVIEW_STATE
+
+# The folders left empty are removed on both paths, independently: a folder above the worktree that still holds another
+# PR's worktree ends that walk only, and the closed PR's emptied .locks folders still go.
+scenario s-tidy
+clone4="$t/repos/g"
+git clone -q https://h/o/r.git "$clone4"
+make_pr "$clone4" o/r 57 feat/fiftyseven
+wt57=$WORKTREE_DIR
+pr_state o/r 57 CLOSED
+make_pr "$clone4" o/r 58 feat/fiftyeight
+pr_state o/r 58 OPEN
+gc
+check "tidy: exit 0" "$rc" 0
+check "tidy: the closed PR removed" "$(line 'h/o/r#57')" "h/o/r#57: removed (closed): the worktree $wt57, 4 refs"
+check "tidy: the open PR's folders stay, the closed PR's branch folder and the emptied .locks go" \
+	"$(names "$clone4.reviews") $(names "$clone4.reviews/h/o/r") $(there "$(dirname "$wt57")")" "h  feat-fiftyeight  gone"
 unset GH_PR_REVIEW_STATE
 
 # A folder that can't be listed while looking for PRs is not an empty one: its line names it, the readable folders

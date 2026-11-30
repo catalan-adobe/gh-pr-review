@@ -200,8 +200,9 @@ gc_tidy() { # <reviews> <pr-key> [<path>]
 	local d
 	if [[ -n "${3:-}" ]]; then
 		d=${3%/*}
+		# One that holds anything (another PR's worktree) ends this walk only: the lock's path is another one.
 		while [[ "$d" == "$1/"* ]]; do
-			gc_rmdir "$d" || return 0
+			gc_rmdir "$d" || break
 			d=${d%/*}
 		done
 	fi
