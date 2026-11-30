@@ -312,6 +312,10 @@ run_warning() { # <file> <text>
 	fi
 }
 
+# The message of the entries the run adds to a review worktree's HEAD reflog when it checks out a PR head there
+# (review_worktree); git worktree add, which makes it, adds the first one, with no message.
+REVIEW_REFLOG="gh-pr-review: checkout of the PR head"
+
 # Sets WORKTREE_DIR: the PR's review worktree, detached at <sha>. Reused when pr.json names a worktree of the clone
 # (owned_worktree) in <clone>.reviews, else made at <clone>.reviews/<host>/<owner>/<repo>/<slug>/<N>. A saved worktree
 # elsewhere is left as it is, with a warning. A reused worktree is reset, with a warning when it was dirty (an error,
@@ -404,7 +408,9 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# The tool's folder is made owner-only again (it may predate that rule, or have been changed).
 		[[ ! -d "$reviews" ]] || chmod 700 "$reviews" || return 1
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
-		(umask 077 && rgit -C "$path" checkout --quiet --detach --force "$4") || return 1
+		# The entry it adds to the worktree's HEAD reflog says the run made it (REVIEW_REFLOG): gc tells the PR heads the
+		# run checked out from commits made there.
+		(umask 077 && GIT_REFLOG_ACTION=$REVIEW_REFLOG rgit -C "$path" checkout --quiet --detach --force "$4") || return 1
 		rgit -C "$path" clean -fdq || return 1
 	fi
 

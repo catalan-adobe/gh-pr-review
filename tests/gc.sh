@@ -71,7 +71,7 @@ git -C "$seed" add f
 git -C "$seed" commit -q -m one
 git init -q --bare -b main "$t/remote.git"
 git init -q --bare -b main "$t/remote-s.git"
-for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70; do
+for n in 1 2 4 5 6 9 11 12 14 23 24 25 26 27 28 29 30 47 56 57 58 70 74 75 76 77 78 79 80; do
 	git -C "$seed" checkout -q -b "b$n" main
 	echo "$n" >>"$seed/f"
 	git -C "$seed" commit -q -am "pr $n"
@@ -672,6 +672,111 @@ check "gitlink: that file is still at its path, and the worktree, its refs and p
 	"mine registered base head round-1 round-1-base  there"
 check "gitlink: control: the submodule's folder empty, as the run made it: removed" "$(line 'h/o/r#73') $(there "$wt73")" \
 	"h/o/r#73: removed (closed): the worktree $wt73, 4 refs gone"
+unset GH_PR_REVIEW_STATE
+
+# Commits that only the review worktree names go with it: its HEAD, its HEAD's reflog, and its own refs
+# (refs/worktree/*, refs/bisect/*, refs/rewritten/*). Each must be in a ref that stays, or in the PR's refs (GitHub's),
+# else the worktree is left, its line names the commits, and they are still there, at the ref that names them; so are
+# the PR's refs and pr.json. A commit on its detached HEAD (74, as a reviewer that commits past the wrapper leaves it), a
+# commit then reset away (75, only in the reflog), a commit on refs/worktree/x (76); a rebase stopped mid-way (79).
+# Controls: a commit that is on a branch of mine (77): removed, the branch keeps it. Worktrees the run moved across
+# rounds (its own code): a head pushed on top, then force-pushed, each round pinned (78); two --no-post runs, the first
+# making the worktree, each at a head that was then force-pushed away, so no ref has it, then a posted round (80):
+# removed, as the run checked those heads out. The preview says the same.
+scenario s-commits
+for n in 74 75 76 77 78 79; do
+	make_pr "$clone" o/r "$n" "feat/commits-$n"
+	pr_state o/r "$n" CLOSED
+done
+commits_wt() { # <N>
+	echo "$clone.reviews/h/o/r/feat-commits-$1/$1"
+}
+wt74=$(commits_wt 74) wt75=$(commits_wt 75) wt76=$(commits_wt 76) wt77=$(commits_wt 77) wt78=$(commits_wt 78)
+wt79=$(commits_wt 79) wt80=$(commits_wt 80)
+next_round() { # <N> <K or nothing>: a run on PR <N>'s head now, its round <K> pinned (posted), or none (--no-post)
+	local key="h/o/r/$1" sha
+	PR_STATE_DIR="$states/$key"
+	fetch_pr "$clone" https://h/o/r.git "$key" main
+	sha=$(git -C "$clone" rev-parse "$(pr_refs "$key")/head")
+	review_worktree "$clone" "$key" "feat/commits-$1" "$sha" 2>/dev/null
+	[[ -z "$2" ]] || mark_round "$clone" "$key" "$2" "$sha"
+}
+push_head() { # <N> <message> [--amend]: a new head for PR <N> on its branch in the seed, pushed with force
+	git -C "$seed" checkout -q "b$1"
+	echo "$2" >>"$seed/f"
+	git -C "$seed" commit -q -a ${3:+"$3"} -m "$2"
+	git -C "$seed" push -q -f "$t/remote.git" "b$1:refs/pull/$1/head"
+}
+git -C "$wt74" commit -q --allow-empty -m "mine, on the review worktree's HEAD"
+c74=$(git -C "$wt74" rev-parse HEAD)
+git -C "$wt75" commit -q --allow-empty -m "mine, reset away"
+c75=$(git -C "$wt75" rev-parse HEAD)
+git -C "$wt75" reset -q --hard HEAD~1
+c76=$(git -C "$wt76" commit-tree -p HEAD -m "mine, on refs/worktree/x" "HEAD^{tree}")
+git -C "$wt76" update-ref refs/worktree/x "$c76"
+git -C "$wt77" commit -q --allow-empty -m "mine, on my branch"
+c77=$(git -C "$wt77" rev-parse HEAD)
+git -C "$wt77" branch -q mine77
+push_head 78 "pr 78, on top"
+next_round 78 2
+push_head 78 "pr 78, force-pushed" --amend
+next_round 78 3
+pr_state o/r 80 CLOSED
+next_round 80 ""
+w80=$(git -C "$wt80" rev-parse HEAD)
+push_head 80 "pr 80, previewed" --amend
+next_round 80 ""
+x80=$(git -C "$wt80" rev-parse HEAD)
+push_head 80 "pr 80, force-pushed" --amend
+next_round 80 2
+GIT_SEQUENCE_EDITOR="sed -i.bak s/^pick/edit/" git -C "$wt79" rebase -q -i HEAD~1 2>/dev/null
+check "commits: fixture: git status sees nothing in 74 to 80" \
+	"$(for n in 74 75 76 77 78 79 80; do hidden_status "$(commits_wt "$n")"; done)" ""
+check "commits: fixture: 75's commit only in its reflog, 76's only on refs/worktree/x" \
+	"$(git -C "$wt75" rev-parse "HEAD@{1}") $(git -C "$wt76" rev-parse refs/worktree/x) $(git -C "$clone" for-each-ref --contains "$c75" --contains "$c76")" \
+	"$c75 $c76 "
+check "commits: fixture: 78's head moved by the run across three rounds, the last two force-pushed over" \
+	"$(git -C "$wt78" reflog --format=%H HEAD | wc -l | tr -d ' ') $(git -C "$wt78" rev-parse HEAD) $(refs_of "$clone" o/r 78)" \
+	"3 $(git -C "$clone" rev-parse refs/pr-review/h/o/r/78/round-3) base head round-1 round-1-base round-2 round-2-base round-3 round-3-base "
+check "commits: fixture: 80's two previewed heads, in its reflog, are in no ref" \
+	"$(git -C "$wt80" reflog --format=%H HEAD | grep -cx -e "$w80" -e "$x80") [$(git -C "$clone" for-each-ref --contains "$w80" --contains "$x80")]" \
+	"2 []"
+check "commits: fixture: 79's rebase stopped" "$(there "$(git -C "$wt79" rev-parse --absolute-git-dir)/rebase-merge")" there
+before=$(everything)
+gc --dry-run
+dry_rc=$rc
+preview=$(sed -e 's/^Dry run, nothing was changed\. //' -e 's/would be removed/removed/' -e 's/would remove/removed/' "$t/out")
+check "commits: the preview changes nothing" "$(everything)" "$before"
+gc
+check "commits: the preview's exit code and lines are the run's" "$dry_rc|$preview" "$rc|$(cat "$t/out")"
+check "commits: exit 1" "$rc" 1
+named() { # <N> <commit>: the line of a worktree left for the commit it names
+	printf 'h/o/r#%s: failed (closed): the worktree %s was left as it is: it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)%s' \
+		"$1" "$(commits_wt "$1")" "$2" "$(fix "$(commits_wt "$1")")"
+}
+check "commits: a commit on its detached HEAD: left, its ID named" "$(line 'h/o/r#74')" "$(named 74 "$c74")"
+check "commits: that commit is still its HEAD, readable by its ID; its refs and pr.json stay" \
+	"$(git -C "$wt74" rev-parse HEAD) $(git -C "$clone" log -1 --format=%s "$c74") $(refs_of "$clone" o/r 74) $(there "$states/h/o/r/74/pr.json")" \
+	"$c74 mine, on the review worktree's HEAD base head round-1 round-1-base  there"
+check "commits: a commit reset away, only in the reflog: left, its ID named" "$(line 'h/o/r#75')" "$(named 75 "$c75")"
+check "commits: that commit is still in its reflog, readable by its ID; its refs and pr.json stay" \
+	"$(git -C "$wt75" rev-parse "HEAD@{1}") $(git -C "$clone" log -1 --format=%s "$c75") $(refs_of "$clone" o/r 75) $(there "$states/h/o/r/75/pr.json")" \
+	"$c75 mine, reset away base head round-1 round-1-base  there"
+check "commits: a commit on refs/worktree/x: left, its ID named" "$(line 'h/o/r#76')" "$(named 76 "$c76")"
+check "commits: that commit is still on refs/worktree/x; its refs and pr.json stay" \
+	"$(git -C "$wt76" rev-parse refs/worktree/x) $(refs_of "$clone" o/r 76) $(there "$states/h/o/r/76/pr.json")" \
+	"$c76 base head round-1 round-1-base  there"
+check "commits: a rebase stopped mid-way: left, named" "$(line 'h/o/r#79')" \
+	"h/o/r#79: failed (closed): the worktree $wt79 was left as it is: an operation is in progress in it (rebase-merge)$(fix "$wt79")"
+check "commits: that rebase is still in progress; its refs and pr.json stay" \
+	"$(there "$(git -C "$wt79" rev-parse --absolute-git-dir)/rebase-merge") $(refs_of "$clone" o/r 79) $(there "$states/h/o/r/79/pr.json")" \
+	"there base head round-1 round-1-base  there"
+check "commits: control: a commit that is on a branch of mine: removed, the branch keeps it" \
+	"$(line 'h/o/r#77') $(git -C "$clone" rev-parse mine77)" "h/o/r#77: removed (closed): the worktree $wt77, 4 refs $c77"
+check "commits: control: three rounds of the run, force-pushed, each pinned: removed" \
+	"$(line 'h/o/r#78') $(there "$wt78")" "h/o/r#78: removed (closed): the worktree $wt78, 8 refs gone"
+check "commits: control: two --no-post runs' heads, force-pushed away, then a posted round: removed" \
+	"$(line 'h/o/r#80') $(there "$wt80")" "h/o/r#80: removed (closed): the worktree $wt80, 4 refs gone"
 unset GH_PR_REVIEW_STATE
 
 # A search for another checkout's .git that fails (find exits non-zero: here a find that fails when

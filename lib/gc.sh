@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # gh pr-review gc: removes the review worktrees and private refs of merged and closed PRs. Functions only.
-# Uses state_root, lock_state, lock_check, lock_take, lock_release, path_absent and pr_json_get (lib/state.sh), rgit
-# and clone_root (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock, clone_lock_check,
-# missing_path, path_within and paths_overlap (lib/worktree.sh), and use_gh_user (lib/common.sh).
+# Uses state_root, lock_state, lock_check, lock_take, lock_release, path_absent and pr_json_get (lib/state.sh), rgit,
+# clone_root and git_dir_of (lib/clones.sh), pr_key, pr_refs, owned_worktree, reviews_check, clone_lock,
+# clone_lock_check, missing_path, path_within, paths_overlap and REVIEW_REFLOG (lib/worktree.sh), and use_gh_user
+# (lib/common.sh).
 #
 # The run's settings and results are globals: GC_DRY, GC_USER and GC_ROOT; the locks held (GC_PR_LOCK, GC_CLONE_LOCK),
 # released on exit; its temporary file (GC_ERR); and, for the PR at hand, GC_DONE (what was removed), GC_LEFT (why
@@ -129,16 +130,91 @@ gc_gitlinks() { # <dir> [<git>...]
 	done
 }
 
+# Prints the operations in progress in the checkout <dir>, one per line, by the files git keeps for them in its own git
+# folder <gitdir>: a rebase (rebase-merge, rebase-apply, also git am's), a merge, cherry-pick or revert (MERGE_HEAD,
+# CHERRY_PICK_HEAD, REVERT_HEAD, sequencer), a bisect (BISECT_LOG). Their state would go with the worktree.
+gc_operations() { # <gitdir>
+	local f
+	for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer BISECT_LOG; do
+		[[ ! -e "$1/$f" && ! -L "$1/$f" ]] || printf '%s\n' "$f"
+	done
+}
+
+# Prints the commits that the linked worktree <dir> alone names, one per line: removing it deletes its HEAD, its HEAD's
+# reflog and its own refs (refs/worktree/*, refs/bisect/*, refs/rewritten/*) with their reflogs, and then nothing keeps
+# them. Each commit those name, in an entry's old and new value, must be in the history of a ref that stays, or of the
+# PR's refs (GitHub's commits): any ref of the repository, read from its common git folder <common> (so the
+# worktree's own refs are not among them), or another worktree's HEAD (worktrees/<id>/HEAD, main-worktree/HEAD). Not
+# asked about: the PR heads the run checked out there (review_worktree), the new value of an entry with its message
+# (REVIEW_REFLOG) or of the first entry, with none, that git worktree add made (a --no-post run's head, force-pushed
+# away since, is in no ref). An object that is gone is not asked about either (git cat-file says it is missing): there
+# is nothing left to lose. One that is not a commit (a tag, a tree, a blob on a ref of the worktree) is printed too.
+# The reflogs are read from their files. Fails, saying why on stderr, when git can't tell, or the repository keeps its
+# refs in another format than files (reftable).
+gc_commits() { # <dir> <gitdir> <common>
+	local dir=$1 gitdir=$2 common=$3 format named out list commits="" other=() e
+	# shellcheck disable=SC2016 # expanded by awk
+	local read_log='{ t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
+		if ($1 ~ /^[0-9a-f]+$/ && $1 !~ /^0+$/) print "n " $1
+		if ($2 !~ /^[0-9a-f]+$/ || $2 ~ /^0+$/) next
+		if (head && (msg == mark || (FNR == 1 && $1 ~ /^0+$/ && msg == ""))) print "x " $2; else print "n " $2 }'
+	format=$(rgit -C "$dir" config --get extensions.refstorage) || format=files
+	if [[ "$format" != files ]]; then
+		echo "its refs are kept as $format, whose reflogs gc does not read" >&2
+		return 1
+	fi
+	named=$(rgit -C "$dir" rev-parse --verify --quiet HEAD | sed 's/^/n /') || named=""
+	if [[ -e "$gitdir/logs/HEAD" ]]; then
+		out=$(awk -v head=1 -v mark="$REVIEW_REFLOG" "$read_log" "$gitdir/logs/HEAD") || return 1
+		named+=$'\n'$out
+	fi
+	if [[ -e "$gitdir/logs/refs" ]]; then
+		out=$(find "$gitdir/logs/refs" -type f -exec awk -v head=0 "$read_log" {} +) || return 1
+		named+=$'\n'$out
+	fi
+	out=$(rgit -C "$dir" for-each-ref --format='n %(objectname)' refs/worktree refs/bisect refs/rewritten) || return 1
+	named+=$'\n'$out
+	# Each once, in their order, but the PR heads the run checked out.
+	list=$(awk '$1 == "x" { x[$2] = 1; next } !($2 in n) { n[$2] = 1; o[++k] = $2 }
+		END { for (i = 1; i <= k; i++) if (!(o[i] in x)) print o[i] }' <<<"$named") || return 1
+	[[ -n "$list" ]] || return 0
+	list=$(rgit -C "$dir" cat-file --batch-check='%(objectname) %(objecttype)' <<<"$list") || return 1
+	while read -r e; do
+		case "$e" in
+		*" commit") commits+="${e%% *}"$'\n' ;;
+		*" missing") ;;
+		*) printf '%s\n' "${e%% *}" ;;
+		esac
+	done <<<"$list"
+	[[ -n "$commits" ]] || return 0
+	for e in "$common"/worktrees/*; do
+		[[ ! -d "$e" || "$e" == "$gitdir" ]] || other+=("^worktrees/${e##*/}/HEAD")
+	done
+	out=$(rgit --git-dir="$common" for-each-ref --format='^%(objectname)') || return 1
+	list=$(
+		printf '%s' "$commits"
+		echo "^main-worktree/HEAD"
+		[[ ${#other[@]} == 0 ]] || printf '%s\n' "${other[@]}"
+		printf '%s\n' "$out"
+	)
+	list=$(rgit --git-dir="$common" rev-list --ignore-missing --stdin <<<"$list") || return 1
+	[[ -n "$list" ]] || return 0
+	# The commits it names that are lost with it, in their order.
+	printf '%s\n--\n%s' "$list" "$commits" | awk '$0 == "--" { s = 1; next } !s { u[$0] = 1; next } $0 in u'
+}
+
 # Prints why the checkout <dir> may hold what is not the tool's, and fails: 1 when it does (it is not clean, git status
-# does not look at some of its files, or it holds another checkout), 2 when that can't be told. Succeeds, printing
-# nothing, when all it holds is its files as git has them: git status prints nothing (gc_status), no file is flagged
-# so that git status does not look at it (gc_flagged), no folder below it has a .git that git would find but its own
-# at its top (gc_nested), and the folder of each submodule that is not checked out is empty (gc_gitlinks). git status
-# never lists a .git: a clone or a worktree of yours checked out over files the checkout tracks adds nothing else that
-# it sees, and its history would go with the folder; nor does it look in such a submodule's folder. <git> is the
-# options that place the repository, if any.
+# does not look at some of its files, it holds another checkout, an operation is in progress, or it alone names
+# commits), 2 when that can't be told. Succeeds, printing nothing, when all it holds is its files as git has them and
+# the PR heads the run checked out: git status prints nothing (gc_status), no file is flagged so that git status does
+# not look at it (gc_flagged), no folder below it has a .git that git would find but its own at its top (gc_nested),
+# the folder of each submodule that is not checked out is empty (gc_gitlinks), no rebase, merge, cherry-pick, revert or
+# bisect is in progress (gc_operations), and every commit that it alone names is one of those heads (gc_commits). git
+# status never lists a .git: a clone or a worktree of yours checked out over files the checkout tracks adds nothing
+# else that it sees, and its history would go with the folder; nor does it look in such a submodule's folder. <dir> is
+# a linked worktree. <git> is the options that place the repository, if any.
 gc_disposable() { # <dir> [<git>...]
-	local dir=$1 out
+	local dir=$1 out gitdir common
 	shift
 	if ! out=$(gc_status "$dir" "$@" 2>&1); then
 		printf 'git could not read its status: %s\n' "$(gc_why "$out")"
@@ -175,25 +251,46 @@ gc_disposable() { # <dir> [<git>...]
 			"$(gc_entries "$out")"
 		return 1
 	fi
+	if ! gitdir=$(git_dir_of "$dir" --git-dir) || ! common=$(git_dir_of "$dir" --git-common-dir); then
+		echo "git could not find its git folders"
+		return 2
+	fi
+	out=$(gc_operations "$gitdir")
+	if [[ -n "$out" ]]; then
+		printf 'an operation is in progress in it (%s)\n' "$(gc_entries "$out")"
+		return 1
+	fi
+	if ! out=$(gc_commits "$dir" "$gitdir" "$common" 2>&1 >"$GC_ERR"); then
+		printf 'git could not tell which commits only it names: %s\n' "$(gc_why "$out")"
+		return 2
+	fi
+	out=$(cat "$GC_ERR")
+	if [[ -n "$out" ]]; then
+		printf 'it names commits that no other ref has, in its HEAD, its reflog or its own refs (%s)\n' \
+			"$(gc_entries "$out")"
+		return 1
+	fi
 }
 
 # Removes the PR's review worktree, <saved> in pr.json, from <clone> (a physical path) with `git worktree remove`,
 # without --force. Only when every check passes: it is a worktree of the clone and git, run in it, agrees
 # (owned_worktree); its physical path is where the run puts it, in the checked <reviews> (gc_shape), with no .git and no
 # working tree on the way (reviews_check); it holds neither the state folder nor the PR's folder, nor is in the PR's
-# folder; and all it holds is the PR's files (gc_disposable): `git status`, with untracked and ignored files and
-# submodule changes, prints nothing, no file is flagged so that it does not look at it, and no folder below it has a
-# .git but its own (gc_nested). So nothing that is not the tool's goes with it: another run's state folder, a checkout
-# or a file of yours in it is untracked or ignored, or a .git; a change to the PR's files is a change, or a flagged
-# file. git's own check without --force is a second net (it does not look at ignored files, and refuses a worktree that
-# holds submodules).
-# Otherwise it is left as it is, and GC_LEFT says why: for one that holds what may not be the tool's, what it is and the
-# command that removes it anyway. A worktree whose folder is confirmed gone (path_absent) and that the clone does not
-# list is done: nothing to remove. One that the clone still lists (deleted outside git) has that one registration
-# removed, only when its path, symlinks resolved, is the one recorded, where the run puts it, with no .git and no
-# working tree on the way (the same checks); else it is left. Never `git worktree prune`: it would drop the
-# registrations of the clone's other worktrees whose folders are missing (on a volume that is not mounted). Sets GC_WT
-# to the worktree's physical path when it is the tool's, for gc_tidy.
+# folder; and all it holds is the PR's files and the PR heads the run checked out (gc_disposable): `git status`, with
+# untracked and ignored files and submodule changes, prints nothing, no file is flagged so that it does not look at it,
+# no folder below it has a .git but its own (gc_nested), its submodules' folders that are not checked out are empty
+# (gc_gitlinks), no operation is in progress (gc_operations), and every commit that it alone names is one of those heads
+# (gc_commits). So nothing that is not the tool's goes with it: another run's state folder, a checkout or a file of
+# yours in it is untracked or ignored, a .git, or in a submodule's folder; a change to the PR's files is a change, or a
+# flagged file; a commit made there is named by its HEAD, its reflog or its refs. git's own check without --force is a
+# second net (it does not look at ignored files, and refuses a worktree that holds submodules). Otherwise it is left as
+# it is, and GC_LEFT says why: for one that holds what may not be the tool's, what it is and the command that removes it
+# anyway. A worktree whose folder is confirmed gone (path_absent) and that the clone does not list is done: nothing to
+# remove. One that the clone still lists (deleted outside git) has that one registration removed, only when its path,
+# symlinks resolved, is the one recorded, where the run puts it, with no .git and no working tree on the way (the same
+# checks); else it is left. Never `git worktree prune`: it would drop the registrations of the clone's other worktrees
+# whose folders are missing (on a volume that is not mounted). Sets GC_WT to the worktree's physical path when it is the
+# tool's, for gc_tidy.
 gc_worktree() { # <clone> <reviews> <pr-key> <saved>
 	local saved=$4 real list err why="" gone=false root rc
 	GC_WT=""
