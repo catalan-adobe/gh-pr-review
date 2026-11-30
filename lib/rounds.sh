@@ -15,13 +15,29 @@
 # Callers run it in conditions, where errexit is off: every step checks its own status, and the result is checked
 # (an array of records, each with a round number) before it is printed. Any failure prints nothing and returns 1.
 fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-out>]
+	local reviews
+	reviews=$(fetch_reviews "$1" "$2" "$3" "$4") || return 1
+	round_records "$@" <<<"$reviews"
+}
+
+# Prints the PR's reviews as one JSON array of GitHub's REST review objects, every page, or fails (1) with an error.
+fetch_reviews() { # <host> <owner> <repo> <N>
+	gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/reviews" | jq -cs 'add // []' || {
+		echo "Error: could not fetch the reviews of $2/$3#$4 (check gh auth and network)." >&2
+		return 1
+	}
+}
+
+# fetch_round_records without the fetch: the PR's reviews come on stdin, as fetch_reviews prints them (status reads
+# them from its GraphQL query in that shape), so both give the same records for the same reviews.
+round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<reviews-out>] <reviews-json on stdin>
 	local me="${5:-}" generated reviews pr records='[]' previous=null round=0 review record body facts marker complete
-	generated=$(gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/reviews" | jq -cs -L "${LIB_DIR:?}" '
+	generated=$(jq -c -L "${LIB_DIR:?}" '
 		include "records";
-		add // [] | map(select((.body | is_generated_review) and .state != "PENDING"))
+		map(select((.body | is_generated_review) and .state != "PENDING"))
 		| sort_by([.submitted_at // "", .id // 0])
 		| map({id, body, state, commit_id, submitted_at, author_association, user: {login: .user.login?}})') || {
-		echo "Error: could not fetch the reviews of $2/$3#$4 (check gh auth and network)." >&2
+		echo "Error: could not read the reviews of $2/$3#$4." >&2
 		return 1
 	}
 	reviews=$(jq -c -L "${LIB_DIR:?}" --arg me "$me" 'include "records"; .[] | select(trusted_review($me))' \
