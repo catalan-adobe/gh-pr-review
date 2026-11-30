@@ -142,7 +142,11 @@ refs_of() { # <clone> <owner/repo> <N>
 	git -C "$1" for-each-ref --format='%(refname)' "refs/pr-review/h/$2/$3" | sed 's|.*/||' | tr '\n' ' '
 }
 registered() { # <clone> <path>
-	if git -C "$1" worktree list --porcelain | grep -qxF "worktree $2"; then echo registered; else echo none; fi
+	local list
+	# The whole list first: grep -q stops at the first match, and git, still writing, would die of SIGPIPE, which
+	# pipefail turns into "none".
+	list=$(git -C "$1" worktree list --porcelain)
+	if grep -qxF "worktree $2" <<<"$list"; then echo registered; else echo none; fi
 }
 there() { # <path>
 	if [[ -e "$1" || -L "$1" ]]; then echo there; else echo gone; fi
@@ -904,7 +908,10 @@ roots_named() { # <N> <commit>: the line of a worktree left for the commit it na
 		"$1" "$(roots_wt "$1")" "$2" "$(fix "$(roots_wt "$1")")"
 }
 reachable() { # <commit>: whether git takes it for reachable (fsck: from a ref or a worktree's HEAD)
-	if git -C "$clone" fsck --unreachable --no-reflogs --no-progress 2>/dev/null | grep -q "$1"; then
+	local out
+	# Its whole output first (see registered).
+	out=$(git -C "$clone" fsck --unreachable --no-reflogs --no-progress 2>/dev/null)
+	if grep -q "$1" <<<"$out"; then
 		echo unreachable
 	else
 		echo reachable

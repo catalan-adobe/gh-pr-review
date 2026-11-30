@@ -88,7 +88,7 @@ printf '[credential]\n\thelper = store\n' >"$HOME/.gitconfig"
 echo "https://u:s3cret@example.com" >"$HOME/.git-credentials"
 cred=$'protocol=https\nhost=example.com\n'
 expect "pi_env: credentials are there outside it (control)" \
-	'git credential fill <<<"$cred" 2>/dev/null | grep -q password=s3cret'
+	'grep -q password=s3cret <<<"$(git credential fill <<<"$cred" 2>/dev/null)"'
 expect "pi_env: the real git's credential fill returns nothing" \
 	'[[ -z "$(pi_env "$t/bin" bash -c "\"\$GH_PR_REVIEW_REAL_GIT\" credential fill" <<<"$cred" 2>/dev/null)" ]]'
 rm "$HOME/.gitconfig" "$HOME/.git-credentials"
@@ -198,7 +198,7 @@ expect "pi_env: the inherited core.fsmonitor hook runs outside it (control)" '[[
 expect "pi_env: an inherited credential helper returns nothing" \
 	'[[ -z "$(GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c "\"\$GH_PR_REVIEW_REAL_GIT\" credential fill" <<<"$cred" 2>/dev/null)" ]]'
 expect "pi_env: the inherited credential helper returns the password outside it (control)" \
-	'GIT_CONFIG_PARAMETERS=$params git credential fill <<<"$cred" 2>/dev/null | grep -q password=s3cret'
+	'grep -q password=s3cret <<<"$(GIT_CONFIG_PARAMETERS=$params git credential fill <<<"$cred" 2>/dev/null)"'
 # shellcheck disable=SC2016 # expanded by the inner shell, where pi_env set it
 GIT_CONFIG_PARAMETERS=$params pi_env "$t/bin" bash -c 'cd "$1" && "$GH_PR_REVIEW_REAL_GIT" commit -q --allow-empty -m h' _ "$t/hooked"
 expect "pi_env: an inherited core.hooksPath hook does not run" '[[ ! -e "$t/phook.ran" ]]'
