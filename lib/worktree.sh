@@ -297,7 +297,8 @@ clone_lock() { # <clone> <pr-key>
 	local lock
 	CLONE_LOCK=""
 	lock=$(clone_lock_path "$1" "$2") || return 1
-	private_mkdir "${lock%/.locks/*}" "${lock%/*}" || return 1
+	# <clone>.reviews: the known /.locks/<pr-key> stripped, not the shortest /.locks/* (a repo may be named .locks).
+	private_mkdir "${lock%"/.locks/$2"}" "${lock%/*}" || return 1
 	lock_take "$lock" "review of this PR" || return 1
 	CLONE_LOCK=$lock
 }

@@ -373,6 +373,13 @@ refused ."
 check "clone lock: another PR of the clone is not" "$(bash -c 'for lib in clones state worktree; do source "$1/lib/$lib.sh"; done
 	clone_lock "$2" h/o/r/8 && lock_release "$CLONE_LOCK" && [[ ! -e "$CLONE_LOCK" ]] && echo ok' _ "$root" "$clone" 2>&1)" ok
 check "clone lock: nothing in the clone or its .git" "$(find "$clone" -name '.locks' | wc -l | tr -d ' ')" 0
+# A repo named .locks: its lock is <clone>.reviews/.locks/h/o/.locks/1, and the folder made 0700 is <clone>.reviews,
+# whose /.locks/<pr-key> is stripped as the known suffix it is, not as the shortest one that matches /.locks/*.
+chmod 755 "$t/repos/r.reviews"
+check "clone lock: a repo named .locks: its lock" "$(bash -c 'for lib in clones state worktree; do source "$1/lib/$lib.sh"; done
+	clone_lock "$2" h/o/.locks/1 && echo "$CLONE_LOCK" && lock_release "$CLONE_LOCK"' _ "$root" "$clone" 2>&1)" \
+	"$t/repos/r.reviews/.locks/h/o/.locks/1"
+check "clone lock: a repo named .locks: <clone>.reviews is made 0700" "$(mode "$t/repos/r.reviews")" drwx------
 rm "$t/clone-link"
 
 # ── a .reviews folder that is not the tool's: the clone lock refuses it before it makes or changes anything ──
