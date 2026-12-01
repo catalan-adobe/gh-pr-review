@@ -1,20 +1,27 @@
 //! Handing the terminal over to a program (`$EDITOR`, the pager, a shell, an agent) and taking it back.
 //!
 //! The dashboard leaves the alternate screen and raw mode, runs the program with the terminal, waits for it, then
-//! restores its screen and draws again: also when the program fails, can't start, or is killed.
+//! restores its screen and draws again: also when the program fails, can't start, is killed or stopped.
 //!
-//! The program inherits stdin, stdout and stderr, and runs in the dashboard's process group, which is the terminal's
-//! foreground group; the dashboard simply waits for it. That is what `system(3)` does, and the simplest way that is
-//! correct: no process group to hand the terminal to and take back (with SIGTTOU around it), no stopped program to
-//! notice. What it needs:
-//! - The terminal's ctrl+c and ctrl+backslash signal the whole foreground group: while the program runs, the dashboard
-//!   catches SIGINT and SIGQUIT with a handler that does nothing (`sys::catch_terminal_signals`), so the program alone
-//!   acts on them. A caught signal goes back to its default action in a program that starts; an ignored one would stay
-//!   ignored, in the program and in every command a worker starts meanwhile.
-//! - ctrl+z stops both, and the shell's `fg` resumes both.
+//! The program inherits stdin, stdout and stderr, and runs in a process group of its own, which is made the terminal's
+//! foreground group before it reads (in the program's process before exec, and by the dashboard after the spawn,
+//! whichever comes first; SIGTTOU, which that switch sends to a group in the background, is ignored meanwhile). So the
+//! terminal's ctrl+c, ctrl+\ and ctrl+z go to the program's group only: not to the dashboard, nor to another process of
+//! the dashboard's group (a `tee` its output goes through). What it needs:
+//! - The program ends, or is stopped: the dashboard's group takes the terminal back (`Terminal::reclaim`). Stopped
+//!   (ctrl+z): the dashboard stops its own group too, as ctrl+z would have, so the shell that started it gets the
+//!   terminal; once continued (`fg`), it gives the terminal back to the program's group, continues it, and waits again.
+//! - Its terminal modes: the program may die with any (a killed editor, echo off). The dashboard saves the cooked modes
+//!   before the handover and sets them again before raw mode, so the next program, and the shell after a quit, get
+//!   them (the event loop's `Screen`).
+//! - The dashboard catches SIGINT and SIGQUIT with a handler that does nothing while the program runs
+//!   (`sys::catch_terminal_signals`): without a terminal to switch, they would reach both. A caught signal goes back to
+//!   its default action in a program that starts; an ignored one would stay ignored, in the program and in every
+//!   command a worker starts meanwhile.
 //! - A program that takes the terminal for a process group of its own (a shell with job control) and dies before it
-//!   gives it back: the dashboard takes it back (`sys::reclaim_terminal`) before it draws.
-//! - The input thread reads no key meant for the program: it is paused first (`InputGate`).
+//!   gives it back: the dashboard takes it back too.
+//! - The input thread reads no key meant for the program: it is paused first, and the program starts only once it has
+//!   stopped at the gate, or ended (`InputGate`, `pause_input`).
 //!
 //! Meanwhile the workers go on (status, show, the jobs): their messages wait in the channel, and nothing draws.
 
@@ -70,24 +77,31 @@ pub trait Screen {
 /// can't be entered again.
 pub fn hand_over(screen: &mut impl Screen, program: &Program) -> io::Result<Outcome> {
     let signals = crate::sys::catch_terminal_signals();
+    // The switches of the foreground group, from here to the screen's return.
+    let ttou = crate::sys::ignore_ttou();
     let outcome = match screen.leave() {
         Ok(()) => run(program),
         Err(e) => Outcome::Failed(format!("could not leave the dashboard's screen: {e}")),
     };
     crate::sys::reclaim_terminal();
     let entered = screen.enter();
+    drop(ttou);
     // Raw mode is back: ctrl+c is a key again.
     drop(signals);
     entered.map(|()| outcome)
 }
 
-/// Runs `program` in the foreground and waits for it.
+/// Runs `program` in a process group of its own, the terminal's foreground group (when the dashboard's group is), and
+/// waits for it; ctrl+z on it stops the dashboard too, until `fg`. SIGTTOU is ignored meanwhile.
 pub fn run(program: &Program) -> Outcome {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     let Some((prog, args)) = program.argv.split_first() else {
         return Outcome::Failed("no command".into());
     };
+    let _ttou = crate::sys::ignore_ttou();
+    let terminal = crate::sys::Terminal::foreground();
     let mut cmd = Command::new(prog);
-    cmd.args(args);
+    cmd.args(args).process_group(0);
     if let Some(cwd) = &program.cwd {
         cmd.current_dir(cwd);
     }
@@ -97,10 +111,25 @@ pub fn run(program: &Program) -> Outcome {
     if program.stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
+    if let Some(t) = &terminal {
+        let fd = t.fd();
+        // SAFETY: take_terminal_in_child makes async-signal-safe calls only.
+        unsafe { cmd.pre_exec(move || crate::sys::take_terminal_in_child(fd)) };
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return Outcome::Failed(format!("cannot run {prog}: {e}")),
+        Err(e) => {
+            if let Some(t) = &terminal {
+                t.reclaim();
+            }
+            return Outcome::Failed(format!("cannot run {prog}: {e}"));
+        }
     };
+    let pid = child.id();
+    let pgid = i32::try_from(pid).unwrap_or(0);
+    if let Some(t) = &terminal {
+        t.give(pgid);
+    }
     // The text goes in from a thread: a pager reads it as it shows it, and may quit before the end (the write then
     // fails, quietly).
     let writer = match (program.stdin.clone(), child.stdin.take()) {
@@ -109,20 +138,65 @@ pub fn run(program: &Program) -> Outcome {
         })),
         _ => None,
     };
-    let status = child.wait();
+    // Waited for here, not with `child.wait`: a stop is seen too.
+    let status = loop {
+        match crate::sys::wait_child(pid) {
+            Ok(crate::sys::Waited::Ended(raw)) => break Ok(std::process::ExitStatus::from_raw(raw)),
+            Ok(crate::sys::Waited::Stopped) => {
+                if let Some(t) = &terminal {
+                    t.reclaim();
+                    // As ctrl+z would have: the shell that started the dashboard gets the terminal. Continued in the
+                    // background (`bg`), the dashboard stops again: the program reads the terminal only in front.
+                    loop {
+                        crate::sys::stop_own_group();
+                        if t.is_foreground() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    t.give(pgid);
+                }
+                crate::sys::signal_group(pid, crate::sys::SIGCONT);
+            }
+            Err(e) => break Err(e),
+        }
+    };
+    if let Some(t) = &terminal {
+        t.reclaim();
+    }
     if let Some(w) = writer {
         let _ = w.join();
     }
     match status {
-        Ok(s) => {
-            use std::os::unix::process::ExitStatusExt;
-            match (s.code(), s.signal()) {
-                (Some(code), _) => Outcome::Exited(code),
-                (None, Some(sig)) => Outcome::Signaled(sig),
-                (None, None) => Outcome::Failed("it ended without an exit status".into()),
-            }
-        }
+        Ok(s) => match (s.code(), s.signal()) {
+            (Some(code), _) => Outcome::Exited(code),
+            (None, Some(sig)) => Outcome::Signaled(sig),
+            (None, None) => Outcome::Failed("it ended without an exit status".into()),
+        },
         Err(e) => Outcome::Failed(e.to_string()),
+    }
+}
+
+/// How `InputGate::pause` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    /// The input thread waits at the gate.
+    Paused,
+    /// The input thread has ended: it reads nothing either.
+    Exited,
+    /// It did not come to the gate in time: it may still read.
+    TimedOut,
+}
+
+/// Pauses the input thread before a handover, for at most `timeout`. An error, with the gate open again, when it did
+/// not stop in time: the program does not start, so no key of its can go to the dashboard.
+pub fn pause_input(gate: &InputGate, timeout: Duration) -> io::Result<()> {
+    match gate.pause(timeout) {
+        Pause::Paused | Pause::Exited => Ok(()),
+        Pause::TimedOut => {
+            gate.resume();
+            Err(io::Error::other("the dashboard's input did not pause in time (try again)"))
+        }
     }
 }
 
@@ -139,6 +213,8 @@ struct GateState {
     paused: bool,
     /// The input thread waits at the gate.
     idle: bool,
+    /// The input thread has ended.
+    exited: bool,
 }
 
 impl InputGate {
@@ -156,20 +232,34 @@ impl InputGate {
         g.idle = false;
     }
 
-    /// Stops the input thread before its next read, and waits for it to stop (at most `timeout`: a thread that ended
-    /// reads nothing either).
-    pub fn pause(&self, timeout: Duration) {
-        let Ok(mut g) = self.state.lock() else { return };
+    /// For the input thread, when it ends: a pause no longer waits for it.
+    pub fn exited(&self) {
+        if let Ok(mut g) = self.state.lock() {
+            g.exited = true;
+        }
+        self.cv.notify_all();
+    }
+
+    /// Stops the input thread before its next read, and waits for it to stop, at most `timeout`: `Paused` once it waits
+    /// at the gate, `Exited` when it has ended, `TimedOut` else (it may still read).
+    pub fn pause(&self, timeout: Duration) -> Pause {
+        let Ok(mut g) = self.state.lock() else { return Pause::TimedOut };
         g.paused = true;
         let until = Instant::now() + timeout;
-        while !g.idle {
+        loop {
+            if g.idle {
+                return Pause::Paused;
+            }
+            if g.exited {
+                return Pause::Exited;
+            }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return;
+                return Pause::TimedOut;
             }
             g = match self.cv.wait_timeout(g, left) {
                 Ok((g, _)) => g,
-                Err(_) => return,
+                Err(_) => return Pause::TimedOut,
             };
         }
     }
@@ -305,17 +395,63 @@ mod tests {
             }
         });
         thread::sleep(Duration::from_millis(30));
-        gate.pause(Duration::from_secs(5));
+        assert_eq!(gate.pause(Duration::from_secs(5)), Pause::Paused);
         let n = reads.load(Ordering::SeqCst);
         thread::sleep(Duration::from_millis(50));
         assert_eq!(reads.load(Ordering::SeqCst), n, "read while paused");
         gate.resume();
         thread::sleep(Duration::from_millis(50));
         assert!(reads.load(Ordering::SeqCst) > n);
-        // No input thread: pause gives up at its timeout.
+        // No input thread: pause gives up at its timeout, and says so.
         let lone = InputGate::default();
         let start = Instant::now();
-        lone.pause(Duration::from_millis(100));
+        assert_eq!(lone.pause(Duration::from_millis(100)), Pause::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    /// An input thread that does not come to the gate in time (stuck in a read): the handover is refused, and the gate
+    /// is open again, so the thread is not left paused once it comes. One that has ended: nothing to wait for.
+    #[test]
+    fn an_input_thread_that_does_not_pause_stops_the_handover() {
+        let gate = Arc::new(InputGate::default());
+        let err = pause_input(&gate, Duration::from_millis(100)).unwrap_err();
+        assert!(err.to_string().contains("did not pause in time"), "{err}");
+        // The thread comes to the gate later: it is not held there.
+        let (g, passed) = (gate.clone(), Arc::new(AtomicUsize::new(0)));
+        let p = passed.clone();
+        let t = thread::spawn(move || {
+            g.wait_open();
+            p.fetch_add(1, Ordering::SeqCst);
+        });
+        t.join().unwrap();
+        assert_eq!(passed.load(Ordering::SeqCst), 1);
+        // An input thread that has ended reads nothing: the pause goes on at once.
+        let ended = InputGate::default();
+        ended.exited();
+        let start = Instant::now();
+        assert_eq!(ended.pause(Duration::from_secs(5)), Pause::Exited);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(pause_input(&ended, Duration::from_secs(5)).is_ok());
+    }
+
+    /// The program runs in a process group of its own, not the dashboard's (this test process's).
+    #[test]
+    fn the_program_gets_a_process_group_of_its_own() {
+        let _serial = SERIAL.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-handover-pgid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("pgid");
+        let program = sh(&format!("ps -o pgid= -p $$ >'{}'", out.display()));
+        let mut screen = FakeScreen::default();
+        assert_eq!(hand_over(&mut screen, &program).unwrap(), Outcome::Exited(0));
+        let pgid: u32 = std::fs::read_to_string(&out).unwrap().trim().parse().unwrap();
+        let own = std::process::Command::new("ps")
+            .args(["-o", "pgid=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        let own: u32 = String::from_utf8_lossy(&own.stdout).trim().parse().unwrap();
+        assert_ne!(pgid, own);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

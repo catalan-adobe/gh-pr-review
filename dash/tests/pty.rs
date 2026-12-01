@@ -143,12 +143,23 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
         let path = entry.unwrap().path();
         std::fs::copy(&path, d.join("fx/show").join(path.file_name().unwrap())).unwrap();
     }
-    // The shell: says where it runs and in which terminal mode, reads a line, exits 4.
+    // The shell, run n: says where it runs, in which terminal mode and process groups (its own, the terminal's
+    // foreground group, the dashboard's), reads a line, exits 4. Run 3 turns echo and line editing off and is killed.
     let shell = d.join("shell");
     std::fs::write(
         &shell,
         format!(
-            "#!/bin/sh\ncd_=$(pwd -P)\nstty -a >'{0}/stty'\necho \"$cd_\" >'{0}/cwd'\nread line\necho \"$line\" >'{0}/line'\nexit 4\n",
+            r#"#!/bin/sh
+d='{0}'
+n=$(cat "$d/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$d/n"
+if [ "$n" = 3 ]; then stty -echo -icanon; kill -KILL $$; fi
+stty -a >"$d/stty.$n"
+echo $(ps -o pgid= -p $$) $(ps -o tpgid= -p $$) $(ps -o pgid= -p $PPID) >"$d/pg.$n"
+pwd -P >"$d/cwd.$n"
+read line
+echo "$line" >"$d/line.$n"
+exit 4
+"#,
             d.display()
         ),
     )
@@ -161,9 +172,20 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
     let ws = Winsize { rows: 45, cols: 160, x: 0, y: 0 };
     // SAFETY: TIOCSWINSZ reads a winsize from a pointer that lives for the call.
     assert_eq!(unsafe { ioctl(std::os::fd::AsRawFd::as_raw_fd(&slave), TIOCSWINSZ, &ws as *const Winsize) }, 0);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gh-pr-review-dash"));
-    cmd.args(["--fixtures", &d.join("fx").display().to_string()])
-        .env("SHELL", &shell)
+    // The dashboard in a pipeline: its stderr goes through a sibling in its process group (as `2>&1 | tee` would),
+    // which the terminal's ctrl+c must not reach. Its exit status goes to `rc`.
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        r#"exec 3>&1; { "$@" 2>&1 1>&3 3>&-; echo $? >"$DASH_RC"; } | sh -c 'echo $$ >"$DASH_SIB"; exec cat >/dev/null'"#,
+        "sh",
+        env!("CARGO_BIN_EXE_gh-pr-review-dash"),
+        "--fixtures",
+        &d.join("fx").display().to_string(),
+    ])
+    .env("DASH_RC", d.join("rc"))
+    .env("DASH_SIB", d.join("sib"))
+    .env("SHELL", &shell)
         .env("HOME", &d)
         .env("XDG_CONFIG_HOME", d.join("config"))
         .env("GH_PR_REVIEW_STATE", d.join("state"))
@@ -199,27 +221,63 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
     let mut master = master;
     let mut send = |s: &[u8]| master.write_all(s).unwrap();
 
+    let alive = |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
+    let words = |n: u32| -> Vec<String> {
+        wait_file(&d.join(format!("stty.{n}"))).split_whitespace().map(String::from).collect()
+    };
+
     wait_for(&out, "widgets#813");
     send(b"Gkw");
     wait_for(&out, "the next round or preview of this PR resets it");
     send(b"\r");
-    assert_eq!(wait_file(&d.join("cwd")).trim(), d.join("worktree").display().to_string());
-    let stty = wait_file(&d.join("stty"));
-    let words: Vec<&str> = stty.split_whitespace().collect();
-    assert!(words.contains(&"icanon") && words.contains(&"isig"), "the shell runs in cooked mode: {stty}");
+    assert_eq!(wait_file(&d.join("cwd.1")).trim(), d.join("worktree").display().to_string());
+    let stty = words(1);
+    assert!(stty.iter().any(|w| w == "icanon") && stty.iter().any(|w| w == "isig"), "cooked mode: {stty:?}");
+    assert!(stty.iter().any(|w| w == "echo"), "{stty:?}");
+    // The shell's process group is the terminal's foreground group, and not the dashboard's.
+    let pg = wait_file(&d.join("pg.1"));
+    let pg: Vec<&str> = pg.split_whitespace().collect();
+    assert_eq!(pg.len(), 3, "{pg:?}");
+    assert_eq!(pg[1], pg[0], "the shell's group is the foreground group: {pg:?}");
+    assert_ne!(pg[0], pg[2], "the shell runs in a group of its own, not the dashboard's: {pg:?}");
     // A line typed now is the shell's.
     send(b"hello\r");
-    assert_eq!(wait_file(&d.join("line")), "hello\n");
+    assert_eq!(wait_file(&d.join("line.1")), "hello\n");
     wait_for(&out, "Back from the shell: it exited with code 4");
     assert!(String::from_utf8_lossy(&out.lock().unwrap()).matches("\x1b[?1049h").count() >= 2);
 
-    // ctrl+c while the shell runs: the shell ends, the dashboard stays.
-    std::fs::remove_file(d.join("cwd")).unwrap();
+    // ctrl+c while the shell runs: the shell ends; the dashboard stays, and so does the process next to it in its group.
+    let sib = wait_file(&d.join("sib")).trim().to_string();
     send(b"w\r");
-    wait_file(&d.join("cwd"));
+    wait_file(&d.join("cwd.2"));
     send(b"\x03");
     wait_for(&out, "Back from the shell: signal 2 ended it");
-    assert!(child.try_wait().unwrap().is_none(), "ctrl+c ended the dashboard");
+    assert!(!d.join("rc").exists(), "ctrl+c ended the dashboard");
+    assert!(alive(&sib), "ctrl+c reached {sib}, in the dashboard's process group");
+
+    // A shell that turns echo and line editing off and is killed: the next one gets the terminal as it was.
+    send(b"w\r");
+    wait_for(&out, "Back from the shell: signal 9 ended it");
+    send(b"w\r");
+    let stty = words(4);
+    assert!(
+        stty.iter().any(|w| w == "echo") && stty.iter().any(|w| w == "icanon"),
+        "the modes the killed shell left: {stty:?}"
+    );
+    send(b"again\r");
+    assert_eq!(wait_file(&d.join("line.4")), "again\n");
+    wait_for(&out, "Back from the shell: it exited with code 4");
+
+    // ctrl+z on the shell: it stops; the dashboard takes the terminal back, would stop too (it can't here: no shell
+    // controls its group), gives the terminal back and continues the shell, which reads the next line.
+    send(b"w\r");
+    wait_file(&d.join("cwd.5"));
+    send(b"\x1a");
+    std::thread::sleep(Duration::from_millis(300));
+    send(b"after\r");
+    assert_eq!(wait_file(&d.join("line.5")), "after\n");
+    wait_for(&out, "Back from the shell: it exited with code 4");
+    assert!(alive(&sib));
 
     send(b"q");
     let until = Instant::now() + Duration::from_secs(10);
@@ -231,4 +289,5 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(status.success(), "{status:?}");
+    assert_eq!(wait_file(&d.join("rc")).trim(), "0", "the dashboard's exit status");
 }

@@ -150,22 +150,34 @@ fn main() {
     }
 }
 
-/// The terminal, as the handover leaves it and takes it back (`handover.rs`): the input thread paused, raw mode and the
-/// alternate screen off, the cursor shown; then all back, and the next frame drawn whole.
+/// The terminal, as the handover leaves it and takes it back (`handover.rs`): the input thread paused (else no
+/// handover), raw mode and the alternate screen off, the cursor shown, the cooked modes saved; then the cooked modes set
+/// again (a program that died may have left any: echo off, no line editing), and only then raw mode (crossterm keeps
+/// the modes it finds for the quit), the alternate screen, the next frame drawn whole.
 struct Tty<'a> {
     terminal: &'a mut ratatui::DefaultTerminal,
     input: &'a InputGate,
+    cooked: Option<(gh_pr_review_dash::sys::Terminal, gh_pr_review_dash::sys::Termios)>,
 }
 
 impl Screen for Tty<'_> {
     fn leave(&mut self) -> std::io::Result<()> {
-        self.input.pause(Duration::from_secs(1));
-        ratatui::try_restore()?;
+        handover::pause_input(self.input, Duration::from_secs(1))?;
+        if let Err(e) = ratatui::try_restore() {
+            self.input.resume();
+            return Err(e);
+        }
+        // Raw mode is off: the modes the dashboard was started with.
+        self.cooked = gh_pr_review_dash::sys::Terminal::foreground().and_then(|t| t.modes().map(|m| (t, m)));
         crossterm::execute!(std::io::stdout(), crossterm::cursor::Show)
     }
 
     fn enter(&mut self) -> std::io::Result<()> {
         use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen};
+        // The terminal is the dashboard's again (hand_over took it back): its cooked modes, then raw mode.
+        if let Some((t, modes)) = self.cooked.take() {
+            t.set_modes(&modes);
+        }
         crossterm::terminal::enable_raw_mode()?;
         crossterm::execute!(std::io::stdout(), EnterAlternateScreen, Clear(ClearType::All))?;
         // Both buffers empty: the next frame is drawn whole. (Not `Terminal::clear`, which asks the terminal where its
@@ -203,6 +215,7 @@ fn run(
                 break;
             }
         }
+        gate.exited();
     });
     // The tick: clock, periodic refresh, debounced detail loads.
     let tick_tx = tx.clone();
@@ -256,7 +269,7 @@ fn run(
         }
         // `a`, `w`, `d`, `e`: the program has the terminal until it ends; the workers go on, nothing draws.
         if let Some(h) = app.handover.take() {
-            let outcome = handover::hand_over(&mut Tty { terminal, input: &input }, &h.program)?;
+            let outcome = handover::hand_over(&mut Tty { terminal, input: &input, cooked: None }, &h.program)?;
             app.handover_done(&h, &outcome);
         }
     }

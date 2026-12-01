@@ -190,14 +190,16 @@ take it back when it exits.
 **Handing the terminal over.** The dashboard leaves its screen (the alternate screen, raw mode), runs the program in
 the same terminal, waits for it, then restores its screen and draws it again, whole, with a line that says how the
 program ended (`Back from the shell`, `… it exited with code 3`, `… signal 2 ended it`, `Could not run …`): also when
-it fails, can't start, or is killed. The program inherits the terminal (stdin, stdout, stderr) and runs in the
-dashboard's process group, the terminal's foreground group, as `system(3)` runs one: the dashboard simply waits. The
-terminal's ctrl+c and ctrl+\ go to that whole group: meanwhile the dashboard catches them and does nothing, so they
-end the program only (it starts with their default action). ctrl+z stops both; `fg` resumes both. A program that
-takes the terminal for a group of its own (a shell with job control) and dies without giving it back: the dashboard
-takes it back. The thread that reads keys stops first, so every key typed meanwhile is the program's. The workers go
-on (refresh, `show`, the jobs: they start, end and are recorded), and their news shows once the dashboard is back;
-nothing draws meanwhile.
+it fails, can't start, or is killed. The program inherits the terminal (stdin, stdout, stderr) and runs in a process
+group of its own, which becomes the terminal's foreground group before it reads: the terminal's ctrl+c, ctrl+\ and
+ctrl+z go to the program only, not to the dashboard nor to anything else in its group (a `tee` its output goes
+through). When the program ends, the dashboard takes the terminal back, then sets the terminal modes it had before
+the program (a program killed with echo or line editing off leaves no trace), then raw mode. ctrl+z stops the
+program, and the dashboard with it, as the shell that started it sees: `fg` resumes both. A program that takes the
+terminal for a group of its own (a shell with job control) and dies without giving it back: the dashboard takes it
+back too. The thread that reads keys stops first, so every key typed meanwhile is the program's; when it does not stop
+within a second, the program does not run, and the message line says so. The workers go on (refresh, `show`, the
+jobs: they start, end and are recorded), and their news shows once the dashboard is back; nothing draws meanwhile.
 
 **The review worktree.** `a`, `w` and `e` run in the PR's review worktree, the one `status --json` names (from the
 PR's `pr.json`). A PR without one (never reviewed on this machine), or whose worktree is gone (`gc` removed it): a
@@ -501,8 +503,11 @@ folder that can't be cleared.
 for `delta`), the handover helper with the screen on a `TestBackend`, and fake programs (agent, `$SHELL`, `$EDITOR`,
 `$PAGER`, `pbcopy`) that record their arguments, folder and stdin and exit with a chosen code, are killed, or can't
 start: each time the dashboard draws again and says how the program ended. It snapshots the brief of a fixture PR.
-`tests/pty.rs` runs the dashboard in a pseudo-terminal: `w` hands the terminal to a fake shell in cooked mode, which
-reads a line typed there; the dashboard comes back and draws again; ctrl+c ends the shell, not the dashboard.
+`tests/pty.rs` runs the dashboard in a pseudo-terminal, its stderr through a process next to it in its group: `w`
+hands the terminal to a fake shell in cooked mode, in a process group of its own that is the terminal's foreground
+group, which reads a line typed there; the dashboard comes back and draws again; ctrl+c ends the shell, not the
+dashboard nor the process next to it; a shell killed with echo and line editing off leaves the next one the terminal's
+modes as they were; ctrl+z on the shell, then the shell goes on.
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in
 `tests/snapshots/`. After a deliberate change to the screen, update them with `INSTA_UPDATE=always cargo test` (or
