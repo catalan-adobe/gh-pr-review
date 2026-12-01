@@ -40,11 +40,19 @@ impl Tools {
 }
 
 /// A program for the event loop to hand the terminal to; `what` names it in the message after it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Handover {
     pub program: Program,
     pub what: String,
+    /// `gh pr-review session --error-file`: why the session did not start, when it did not (`a`, `w`, `e`).
+    pub error_file: Option<PathBuf>,
+    /// Said after the program's end, on the message line.
+    pub note: Option<String>,
 }
+
+/// What the message line says after the editor: the review worktree is the tool's.
+pub const EDITOR_NOTE: &str =
+    "the next round or preview resets the review worktree: commit and push from your own clone";
 
 /// `a`: the brief to write for the agent (`show --json` as the PR's account, then the file in the PR's folder).
 #[derive(Debug, Clone)]
@@ -97,6 +105,24 @@ impl NeedsWorktree {
             NeedsWorktree::Editor => "open the finding",
         }
     }
+
+    /// The dialog's first words: "Ask an agent".
+    pub fn heading(self) -> &'static str {
+        match self {
+            NeedsWorktree::Agent => "Ask an agent",
+            NeedsWorktree::Shell => "Open a shell",
+            NeedsWorktree::Editor => "Open the finding",
+        }
+    }
+
+    /// The button that starts it, in the dialog that warns about the worktree.
+    pub fn open(self) -> &'static str {
+        match self {
+            NeedsWorktree::Agent => "Ask the agent",
+            NeedsWorktree::Shell => "Open the shell",
+            NeedsWorktree::Editor => "Open",
+        }
+    }
 }
 
 impl App {
@@ -121,8 +147,52 @@ impl App {
         self.ask_agent_for(&key);
     }
 
-    /// `a`, also from the loop check's stop: the brief (behind a dialog), then the agent, in the review worktree.
+    /// `a`, also from the loop check's stop: the dialog that says the review worktree is the tool's, then the brief
+    /// (behind a dialog), then the agent, in the review worktree.
     pub(crate) fn ask_agent_for(&mut self, key: &str) {
+        self.ask_session(key, NeedsWorktree::Agent);
+    }
+
+    /// `a` and `w` ask first: the review worktree is the tool's, the next round or preview resets it, and a round or
+    /// preview of the PR is refused while the program runs.
+    fn ask_session(&mut self, key: &str, need: NeedsWorktree) {
+        let Some((pr, path)) = self.worktree_or_say(key, need) else { return };
+        self.set_dialog(Some(Dialog::Session { key: pr.key, need, path: path.display().to_string(), selected: 0 }));
+    }
+
+    /// The dialog's Open: the agent's brief, or the shell.
+    pub(crate) fn open_session(&mut self, key: &str, need: NeedsWorktree) {
+        match need {
+            NeedsWorktree::Agent => self.write_brief_for(key),
+            NeedsWorktree::Shell => self.start_shell(key),
+            NeedsWorktree::Editor => {}
+        }
+    }
+
+    /// The program `argv` in the PR's review worktree, through `gh pr-review session` (under the PR's locks, the
+    /// worktree checked under them), or, with `--fixtures` (no CLI), in the worktree directly.
+    fn session_handover(&self, pr: &Pr, worktree: PathBuf, argv: Vec<String>, what: String) -> Handover {
+        let Some(cli) = &self.cli else {
+            return Handover {
+                program: Program { argv, cwd: Some(worktree), ..Program::default() },
+                what,
+                ..Default::default()
+            };
+        };
+        let url = if pr.url.is_empty() { crate::cli::pr_url(&pr.key) } else { pr.url.clone() };
+        let error_file = actions::session_error_file();
+        let mut full = cli.clone();
+        full.extend(["session".to_string(), url]);
+        if let Some(f) = &error_file {
+            full.extend(["--error-file".to_string(), f.display().to_string()]);
+        }
+        full.push("--".into());
+        full.extend(argv);
+        Handover { program: Program { argv: full, ..Program::default() }, what, error_file, note: None }
+    }
+
+    /// The agent's brief: `show --json`, then the file, behind a dialog.
+    fn write_brief_for(&mut self, key: &str) {
         let Some((pr, _)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
         let Some(root) = self.state_root.clone() else {
             self.warn("No state folder (HOME is not set): nowhere to write the brief");
@@ -163,7 +233,7 @@ impl App {
         let Some((pr, worktree)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
         let argv = actions::agent_command(&self.config.agent.command, &brief, &worktree, &pr.key, &pr.url);
         let what = format!("the agent (brief: {})", brief.display());
-        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+        self.handover = Some(self.session_handover(&pr, worktree, argv, what));
     }
 
     /// Whether the dialog on screen waits for the worker's answer `id`.
@@ -173,13 +243,16 @@ impl App {
 
     // ── w and e ─────────────────────────────────────────────────────────────
 
-    /// `w`: `$SHELL` in the review worktree.
+    /// `w`: `$SHELL` in the review worktree, once the dialog that warns about it is confirmed.
     pub(crate) fn open_shell(&mut self) {
         let Some(key) = self.selected.clone() else { return };
-        let Some((_, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Shell) else { return };
+        self.ask_session(&key, NeedsWorktree::Shell);
+    }
+
+    fn start_shell(&mut self, key: &str) {
+        let Some((pr, worktree)) = self.worktree_or_say(key, NeedsWorktree::Shell) else { return };
         let argv = actions::shell_argv(self.tools.shell.as_deref());
-        let what = "the shell".to_string();
-        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+        self.handover = Some(self.session_handover(&pr, worktree, argv, "the shell".into()));
     }
 
     /// The finding the Findings tab's cursor is on.
@@ -208,10 +281,11 @@ impl App {
             return;
         };
         let Some(key) = self.selected.clone() else { return };
-        let Some((_, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Editor) else { return };
+        let Some((pr, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Editor) else { return };
         let argv = actions::editor_argv(self.tools.editor.as_deref(), &file, finding.line);
-        let what = "the editor".to_string();
-        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+        let mut h = self.session_handover(&pr, worktree, argv, "the editor".into());
+        h.note = Some(EDITOR_NOTE.into());
+        self.handover = Some(h);
     }
 
     // ── d ───────────────────────────────────────────────────────────────────
@@ -245,7 +319,7 @@ impl App {
             Ok(text) => {
                 let argv = actions::pager_argv(self.tools.pager.as_deref());
                 let program = Program { argv, stdin: Some(text.into_bytes()), ..Program::default() };
-                self.handover = Some(Handover { program, what: "the pager".into() });
+                self.handover = Some(Handover { program, what: "the pager".into(), ..Default::default() });
             }
             Err(e) => self.warn(e),
         }
@@ -355,9 +429,22 @@ impl App {
         }
     }
 
-    /// The program the terminal was handed to has ended: say how.
-    pub fn handover_done(&mut self, what: &str, outcome: &Outcome) {
-        let (text, error) = outcome.describe(what);
+    /// The program the terminal was handed to has ended: say how. A session that did not start says why (its error
+    /// file), and its error file is removed.
+    pub fn handover_done(&mut self, h: &Handover, outcome: &Outcome) {
+        if let Some(file) = &h.error_file {
+            let why = std::fs::read_to_string(file).unwrap_or_default();
+            let _ = std::fs::remove_file(file);
+            let lines: Vec<&str> = why.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            if let Some(line) = lines.iter().find(|l| l.starts_with("Error: ")).or(lines.last()) {
+                self.warn(format!("Could not run {}: {}", h.what, line.strip_prefix("Error: ").unwrap_or(line)));
+                return;
+            }
+        }
+        let (mut text, error) = outcome.describe(&h.what);
+        if let Some(note) = &h.note {
+            text.push_str(&format!(" · {note}"));
+        }
         if error { self.warn(text) } else { self.info(text) }
     }
 }

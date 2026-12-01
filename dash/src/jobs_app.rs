@@ -82,6 +82,8 @@ pub enum Choice {
     AskAgent,
     /// Add the PR to the config's ignore list.
     Mute,
+    /// Open the agent or the shell in the review worktree, warned that it is the tool's.
+    Open,
     Cancel,
 }
 
@@ -121,6 +123,13 @@ pub enum Dialog {
     /// `x`: add the PR's key to the ignore list of the config file `path`.
     Mute {
         key: String,
+        path: String,
+        selected: usize,
+    },
+    /// `a`, `w`: the review worktree `path` is the tool's, and the next round or preview resets it.
+    Session {
+        key: String,
+        need: crate::actions_app::NeedsWorktree,
         path: String,
         selected: usize,
     },
@@ -182,6 +191,7 @@ impl Dialog {
             Dialog::Working { .. } => vec![("Cancel", Choice::Cancel)],
             Dialog::NoWorktree { .. } => vec![("Close", Choice::Cancel)],
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
+            Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
         }
     }
 
@@ -189,7 +199,10 @@ impl Dialog {
         match self {
             Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => 0,
             Dialog::Launch(l) => l.selected,
-            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } | Dialog::Mute { selected, .. } => *selected,
+            Dialog::StopJob { selected, .. }
+            | Dialog::Quit { selected }
+            | Dialog::Mute { selected, .. }
+            | Dialog::Session { selected, .. } => *selected,
         }
     }
 
@@ -197,9 +210,10 @@ impl Dialog {
         match self {
             Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => {}
             Dialog::Launch(l) => l.selected = i,
-            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } | Dialog::Mute { selected, .. } => {
-                *selected = i
-            }
+            Dialog::StopJob { selected, .. }
+            | Dialog::Quit { selected }
+            | Dialog::Mute { selected, .. }
+            | Dialog::Session { selected, .. } => *selected = i,
         }
     }
 }
@@ -625,6 +639,7 @@ impl App {
             (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
+            (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
             _ => {}
         }
     }

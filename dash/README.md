@@ -204,6 +204,15 @@ PR's `pr.json`). A PR without one (never reviewed on this machine), or whose wor
 dialog says so, and that `p` makes one (a preview posts nothing). They do not run in the PR's state folder instead:
 it holds no code, and its files (the lock, the records, the runs) are the CLI's.
 
+They run through `gh pr-review session <PR-URL> --error-file <file> -- <program>` ([the CLI's
+README](../README.md#a-session-in-the-review-worktree)): it takes the PR's lock and the clone's lock for the PR, as a
+round does, checks the worktree under them, and holds them until the program ends. A round, preview or `gc` of the PR
+started meanwhile (by a job, or another terminal) is refused; a session is refused while one of them runs, and the
+message line says why. The worktree is the tool's: the next round or preview resets it (a forced checkout and a
+clean), so what you change there does not stay; commit and push from your own clone. `a` and `w` say so in a dialog
+first (Open, or Cancel); after `e`, the message line says it. With `--fixtures` (no CLI) they run in the worktree
+directly.
+
 | Key | Does |
 | --- | --- |
 | `a` | Asks an agent what should happen next. `gh pr-review show <PR> --json -u <account>` (the account that listed the PR) gives the history; the dashboard writes a brief, `<state>/<host>/<owner>/<repo>/<N>/brief-<UTC time>.md` (0600; the folder 0700), then runs `dash.agent.command` in the review worktree. A dialog shows while the brief is written; Cancel drops it. |

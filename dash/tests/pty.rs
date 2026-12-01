@@ -201,6 +201,8 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
 
     wait_for(&out, "widgets#813");
     send(b"Gkw");
+    wait_for(&out, "the next round or preview of this PR resets it");
+    send(b"\r");
     assert_eq!(wait_file(&d.join("cwd")).trim(), d.join("worktree").display().to_string());
     let stty = wait_file(&d.join("stty"));
     let words: Vec<&str> = stty.split_whitespace().collect();
@@ -213,7 +215,7 @@ fn a_shell_takes_the_terminal_and_gives_it_back() {
 
     // ctrl+c while the shell runs: the shell ends, the dashboard stays.
     std::fs::remove_file(d.join("cwd")).unwrap();
-    send(b"w");
+    send(b"w\r");
     wait_file(&d.join("cwd"));
     send(b"\x03");
     wait_for(&out, "Back from the shell: signal 2 ended it");

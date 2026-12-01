@@ -55,6 +55,7 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
+gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
@@ -62,7 +63,8 @@ gh pr-review dash [--ascii] [--theme auto|dark|light]
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
-last round (see [The delta since the last round](#the-delta-since-the-last-round)). `status` lists your open PRs and whose
+last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
+review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
@@ -485,6 +487,21 @@ diff of the two heads, and says so. Git writes nothing into the clone: the tree 
 temporary object folder, and the clone's diff drivers are not used (no text conversion, no external diff: a cached text
 conversion would write a `refs/notes/textconv/*` ref into the clone), so the text is git's own. `--color` colors git's output. No clone, no round ref or no head ref: an error (exit 1)
 that says which.
+
+### A session in the review worktree
+
+`gh pr-review session <PR-URL> -- <program> [<arg>...]` runs a program in the PR's review worktree (the one its
+`pr.json` names): the dashboard's `a` (the agent), `w` (a shell) and `e` (the editor) run through it. It takes the
+PR's lock and the clone's lock for the PR, as a review run does, checks the worktree under them (a worktree of the
+clone, in `<clone>.reviews`), and holds them until the program ends: a round, a preview or `gc` of the PR started
+meanwhile is refused ("another review of this PR is running"), and a session is refused while one runs. The program
+runs as a child: the locks are released when it ends, however it ends. The terminal's ctrl+c and ctrl+\ end the
+program, not the session, which cleans up after it. It exits with the program's status (128+N for a signal), and with
+125 without running it when it can't start (no worktree, a lock held): the reason on stderr, or in the file
+`--error-file` names (the dashboard shows it).
+
+The worktree is the tool's: the next round or preview resets it (a forced checkout of the PR's head, then a clean), so
+an edit made in a session does not stay there. Commit and push from your own clone.
 
 ## Status
 

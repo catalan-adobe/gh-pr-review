@@ -315,6 +315,24 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             ];
             (format!(" Mute {} ", r.short()), v)
         }
+        Dialog::Session { key, need, path, .. } => {
+            let r = PrRef::parse(key);
+            let v = vec![
+                Line::from(vec![Span::raw(format!("{} in ", need.heading())), Span::styled(path.clone(), t.bold())]),
+                Line::raw(""),
+                Line::from(Span::styled(
+                    "The review worktree is the tool's: the next round or preview of this PR resets it (a forced \
+                     checkout and a clean), so what you change there does not stay. Commit and push from your own \
+                     clone.",
+                    t.warn(),
+                )),
+                Line::from(Span::styled(
+                    "While it runs, it holds the PR's locks: a round or preview of this PR is refused until it ends.",
+                    t.muted(),
+                )),
+            ];
+            (format!(" {} ", r.short()), v)
+        }
     };
     let mut buttons = Vec::new();
     for (i, (label, _)) in dialog.buttons().iter().enumerate() {

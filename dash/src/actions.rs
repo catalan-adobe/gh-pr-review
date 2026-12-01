@@ -99,6 +99,23 @@ pub fn worktree_file(path: &str) -> Option<String> {
     Some(if path.starts_with('-') || path.starts_with('+') { format!("./{path}") } else { path.to_string() })
 }
 
+/// A new empty file, 0600, in the temporary folder, for `gh pr-review session --error-file`: why a session did not
+/// start. `None` when it can't be made (the session then runs without it).
+pub fn session_error_file() -> Option<PathBuf> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    for _ in 0..10 {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("gh-pr-review-dash-session-{}-{nanos}-{n}", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(_) => return Some(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// `$PAGER` (else `less -R`) reading stdin, through `sh -c`.
 pub fn pager_argv(pager: Option<&str>) -> Vec<String> {
     let pager = pager.map(str::trim).filter(|p| !p.is_empty()).unwrap_or("less -R");

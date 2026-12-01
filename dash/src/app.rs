@@ -312,6 +312,9 @@ pub struct App {
     pub handover: Option<Handover>,
     /// `$SHELL`, `$EDITOR`, `$PAGER`, the OS and `PATH`.
     pub tools: Tools,
+    /// The CLI (`GH_PR_REVIEW_BIN`'s argv): `a`, `w` and `e` run through its `session`, under the PR's locks. `None`
+    /// with `--fixtures`: they run in the worktree directly.
+    pub cli: Option<Vec<String>>,
     /// The CLI's state folder: the brief goes in the PR's folder there.
     pub state_root: Option<PathBuf>,
     /// The config file, whose ignore list `x` and `:unmute` edit.
@@ -378,6 +381,7 @@ impl App {
             awaiting: Vec::new(),
             handover: None,
             tools: Tools::default(),
+            cli: None,
             state_root: None,
             config_path: None,
             unmute_entries: Vec::new(),

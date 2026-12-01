@@ -676,6 +676,20 @@ mod actions {
         );
     }
 
+    /// `a` and `w` ask first: the review worktree is the tool's, the next round or preview resets it.
+    #[test]
+    fn session_warning_80x24() {
+        let mut app = app(&DARK);
+        press(&mut app, ON_813);
+        app.dialog = Some(gh_pr_review_dash::jobs_app::Dialog::Session {
+            key: "github.com/acme/widgets#813".into(),
+            need: gh_pr_review_dash::actions_app::NeedsWorktree::Shell,
+            path: "/home/mira/repos/widgets.reviews/github.com/acme/widgets/export/813".into(),
+            selected: 0,
+        });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
     /// `:unmute` in the palette, then the ignore list it opens.
     #[test]
     fn unmute_palette_and_list_120x40() {

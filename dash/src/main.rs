@@ -109,6 +109,9 @@ fn main() {
     let mut app = App::new(cfg, theme, keymap);
     app.now = unix_now();
     app.tools = Tools::from_env();
+    if let Source::Cli(argv) = &source {
+        app.cli = Some(argv.clone());
+    }
     app.state_root = launcher::state_root();
     app.config_path = config_path;
     if args.fixtures.is_some() {
@@ -254,7 +257,7 @@ fn run(
         // `a`, `w`, `d`, `e`: the program has the terminal until it ends; the workers go on, nothing draws.
         if let Some(h) = app.handover.take() {
             let outcome = handover::hand_over(&mut Tty { terminal, input: &input }, &h.program)?;
-            app.handover_done(&h.what, &outcome);
+            app.handover_done(&h, &outcome);
         }
     }
     Ok(())

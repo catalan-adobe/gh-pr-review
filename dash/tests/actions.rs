@@ -7,7 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
 use gh_pr_review_dash::actions;
-use gh_pr_review_dash::actions_app::Tools;
+use gh_pr_review_dash::actions_app::{self, NeedsWorktree, Tools};
 use gh_pr_review_dash::app::{App, Effect, Mode};
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::Config;
@@ -160,7 +160,7 @@ fn hand_over(app: &mut App, screen: &mut TestScreen) -> (Outcome, String) {
     let h = app.handover.take().expect("a program to hand the terminal to");
     screen.draw(app);
     let outcome = handover::hand_over(screen, &h.program).unwrap();
-    app.handover_done(&h.what, &outcome);
+    app.handover_done(&h, &outcome);
     let frame = screen.draw(app);
     assert_eq!(screen.calls[screen.calls.len() - 2..], ["leave", "enter"]);
     (outcome, frame)
@@ -193,6 +193,10 @@ fn ask_an_agent() {
     );
     press(&mut app, ON_813);
     press(&mut app, "a");
+    // First the warning: the review worktree is the tool's.
+    assert!(matches!(&app.dialog, Some(Dialog::Session { need: NeedsWorktree::Agent, .. })));
+    assert!(app.effects.is_empty());
+    press(&mut app, "\n");
     assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
     assert!(matches!(app.effects.last(), Some(Effect::Brief(_))));
     pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
@@ -234,6 +238,11 @@ fn a_shell_in_the_worktree() {
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     app.tools.shell = Some(shell.display().to_string());
     press(&mut app, &format!("{ON_813}w"));
+    assert!(matches!(&app.dialog, Some(Dialog::Session { need: NeedsWorktree::Shell, .. })));
+    assert!(app.handover.is_none(), "not before the warning is confirmed");
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none() && app.handover.is_none(), "Cancel opens nothing");
+    press(&mut app, "w\n");
     let program = &app.handover.as_ref().unwrap().program;
     assert_eq!(program.argv, [shell.display().to_string()]);
     let mut screen = TestScreen::new();
@@ -244,7 +253,7 @@ fn a_shell_in_the_worktree() {
     assert!(frame.contains("Back from the shell: signal 9 ended it"), "{frame}");
     // A program that can't start: the dashboard comes back too.
     app.tools.shell = Some(dir.path("no-such-shell").display().to_string());
-    press(&mut app, "w");
+    press(&mut app, "w\n");
     let (outcome, frame) = hand_over(&mut app, &mut screen);
     assert!(matches!(outcome, Outcome::Failed(_)));
     assert!(frame.contains("Could not run the shell: cannot run"), "{frame}");
@@ -269,7 +278,7 @@ fn edit_the_selected_finding() {
     assert_eq!(outcome, Outcome::Exited(0));
     assert_eq!(dir.read("editor.out.args"), "--wait\n+282\ndocs/export.md\n");
     assert_eq!(dir.read("editor.out.cwd").trim(), dir.path("worktree").display().to_string());
-    assert_eq!(message(&app), "Back from the editor");
+    assert_eq!(message(&app), format!("Back from the editor · {}", actions_app::EDITOR_NOTE));
     // enter opens it too.
     press(&mut app, "\n");
     assert!(app.handover.is_some());
@@ -413,6 +422,8 @@ fn the_loop_checks_stop_asks_an_agent() {
     assert_eq!(dialog.buttons().iter().map(|b| b.0).collect::<Vec<_>>(), ["Run anyway", "Ask an agent", "Cancel"]);
     assert_eq!(dialog.selected(), 2, "Cancel is the default");
     press(&mut app, "a");
+    assert!(matches!(&app.dialog, Some(Dialog::Session { need: NeedsWorktree::Agent, .. })));
+    press(&mut app, "y");
     assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
     assert!(matches!(app.effects.last(), Some(Effect::Brief(_))));
     // Without the worktree: the dialog that says so.
@@ -420,4 +431,78 @@ fn the_loop_checks_stop_asks_an_agent() {
     press(&mut app, "\x1b");
     press(&mut app, "a");
     assert!(matches!(&app.dialog, Some(Dialog::NoWorktree { path: Some(_), .. })));
+}
+
+/// A fake CLI for `session`: logs its arguments; with `<dir>/refuse`, writes the reason to the error file and exits
+/// 125 without running the program, as `gh pr-review session` does when a run holds the PR's lock; else runs the program
+/// after `--` (in the worktree it is given, `<dir>/worktree`).
+fn session_cli(dir: &Dir) -> Vec<String> {
+    let script = dir.path("cli-session");
+    let d = dir.0.display().to_string().replace('\'', r"'\''");
+    let body = format!(
+        r#"d='{d}'
+printf '%s\n' "$@" >"$d/session.args"
+[ "$1" = session ] || exit 9
+err=; [ "$3" = --error-file ] && err=$4
+if [ -e "$d/refuse" ]; then
+    echo "Error: another review of this PR is running (pid 4242). Lock: /state/lock" >"$err"
+    exit 125
+fi
+while [ "$1" != -- ]; do shift; done; shift
+cd "$d/worktree" && exec "$@""#
+    );
+    std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    vec![script.display().to_string()]
+}
+
+/// With the CLI, `a`, `w` and `e` run through `gh pr-review session <url> --error-file <file> -- <program>`: under the
+/// PR's locks. A session that can't start says why (from its error file), and the file is removed.
+#[test]
+fn a_w_and_e_run_through_the_session() {
+    let dir = Dir::new("session");
+    let mut app = app(&dir);
+    app.cli = Some(session_cli(&dir));
+    let shell = dir.fake("shell", 0, false);
+    app.tools.shell = Some(shell.display().to_string());
+    press(&mut app, &format!("{ON_813}w\n"));
+    let h = app.handover.clone().unwrap();
+    let file = h.error_file.clone().expect("an error file");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let f = file.display().to_string();
+    let cli = &session_cli(&dir)[0];
+    let s = shell.display().to_string();
+    assert_eq!(h.program.argv, [cli.as_str(), "session", URL_813, "--error-file", f.as_str(), "--", s.as_str()]);
+    assert_eq!(h.program.cwd, None, "the session goes to the worktree, under the locks");
+    let mut screen = TestScreen::new();
+    let (outcome, _) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(0));
+    assert_eq!(dir.read("shell.out.cwd").trim(), dir.path("worktree").display().to_string());
+    assert_eq!(message(&app), "Back from the shell");
+    assert!(!file.exists(), "the error file is removed");
+
+    // A run holds the PR's lock: the session refuses, and says why.
+    std::fs::write(dir.path("refuse"), "").unwrap();
+    std::fs::remove_file(dir.path("shell.out.cwd")).unwrap();
+    press(&mut app, "w\n");
+    let file = app.handover.as_ref().unwrap().error_file.clone().unwrap();
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(125));
+    assert!(dir.read("shell.out.cwd").is_empty(), "the shell ran");
+    let want = "Could not run the shell: another review of this PR is running (pid 4242). Lock: /state/lock";
+    assert_eq!(message(&app), want);
+    assert!(frame.contains("another review of this PR is running"), "{frame}");
+    assert!(!file.exists());
+
+    // e: the editor through the session too.
+    std::fs::remove_file(dir.path("refuse")).unwrap();
+    let editor = dir.fake("editor", 0, false);
+    app.tools.editor = Some(actions::shell_quote(&editor.display().to_string()));
+    press(&mut app, "3\tje");
+    let h = app.handover.clone().unwrap();
+    assert_eq!(h.program.argv[1..3], ["session", URL_813]);
+    assert_eq!(h.program.argv[5..8], ["--", "sh", "-c"]);
+    hand_over(&mut app, &mut screen);
+    assert_eq!(dir.read("editor.out.cwd").trim(), dir.path("worktree").display().to_string());
+    assert_eq!(message(&app), format!("Back from the editor · {}", actions_app::EDITOR_NOTE));
 }
