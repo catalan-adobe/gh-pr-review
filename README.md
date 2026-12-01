@@ -541,7 +541,7 @@ a review, whoever posted it):
 | `merge` | the label is Ready and the PR is approved |
 | `me` | your review is requested and you have not reviewed since the last push |
 | `me` | your PR got a review or a comment from someone else, or a gh-pr-review round, since the last push |
-| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers |
+| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round is an approval: its open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names

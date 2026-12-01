@@ -101,5 +101,9 @@ check "unselected alternatives: comment" '**Ready to merge?** Yes | No | Yes wit
 check "unselected alternatives with slashes: comment" '**Ready to merge?** Yes / No / Yes with fixes' bob me '' '' --comment
 check "a no whose reason holds a pipe: request changes" '**Ready to merge?** No — the a | b pipeline loses the exit status' \
 	bob me '' '' --request-changes
+check "unselected qualified alternatives: comment" '**Ready to merge?** Yes (with fixes) | No' bob me '' '' --comment
+check "unselected alternatives, escaped pipes: comment" '**Ready to merge?** Yes \| No \| Yes with fixes' bob me '' '' --comment
+check "a no, then a word that starts with no: request changes" '**Ready to merge?** No | Not safe on upgrade' bob me '' '' \
+	--request-changes
 finished=true
 exit "$fail"

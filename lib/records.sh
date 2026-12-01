@@ -37,11 +37,15 @@ parse_findings() { # <markdown-file>
 }
 
 # A "Ready to merge?" value as yes, yes-with-fixes (any qualified yes), no, or unknown. A value that starts with a
-# list of verdicts ("Yes | No | Yes with fixes", "Yes / No", the template echoed without a choice) is unknown: it
-# chose nothing. A separator later in the explanation ("No — the a | b pipeline …") is no list.
+# list of verdicts ("Yes | No | Yes with fixes", "Yes (with fixes) / No", "Yes \| No" as Markdown escapes it, the
+# template echoed without a choice) is unknown: it chose nothing. A verdict is yes or no as a whole word, with any
+# "with fixes" qualifier the verdict itself accepts; a separator later in the explanation ("No — the a | b pipeline
+# …", "No | Not safe on upgrade") is no list.
 normalize_ready() { # <text>
-	local v list='^\[?[[:space:]]*(yes|no)([[:space:]]+with[[:space:]]+fixes)?[[:space:]]*[|/][[:space:]]*(yes|no)'
-	v=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[*_`]//g; s/^[[:space:]]*//; s/[[:space:]]*$//')
+	local v verdict list
+	verdict='(yes|no)([[:space:]]*[,;:(—–-]*[[:space:]]*with[[:space:]]+fixes[)]?)?'
+	list="^\\[?[[:space:]]*${verdict}[[:space:]]*[|/][[:space:]]*${verdict}([^[:alnum:]]|$)"
+	v=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[*_`]//g; s/\\|/|/g; s/^[[:space:]]*//; s/[[:space:]]*$//')
 	v=${v%.}
 	[[ "$v" =~ $list ]] && v=""
 	case "$v" in

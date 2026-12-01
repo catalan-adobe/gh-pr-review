@@ -579,7 +579,8 @@ for pair in "Yes=yes" "yes.=yes" "Yes with fixes=yes-with-fixes" "Yes, with fixe
 	"Yes (with fixes)=yes-with-fixes" "yes — with fixes=yes-with-fixes" "No — see Critical=no" "no.=no" \
 	"=unknown" "[Yes | No | Yes with fixes]=unknown" "Yes | No | Yes with fixes=unknown" "**Yes | No**=unknown" \
 	"Yes / No / Yes with fixes=unknown" "Yes with fixes|No=unknown" "No — the a | b pipeline loses the exit status=no" \
-	"Yes, with fixes (see a/b)=yes-with-fixes"; do
+	"Yes, with fixes (see a/b)=yes-with-fixes" "Yes (with fixes) | No=unknown" 'Yes \| No \| Yes with fixes=unknown' \
+	"Yes, with fixes | No=unknown" "No | Not safe on upgrade=no" "no / no=unknown"; do
 	check "normalize_ready '${pair%%=*}'" "$(normalize_ready "${pair%%=*}")" "${pair#*=}"
 done
 
@@ -879,6 +880,13 @@ check "markerless later round: one visible Important, 1 open blocker: overridden
 check "markerless later round: one visible Important, 2 open blockers: overridden" "$(markerless 2)" '[2,1,true]'
 check "markerless later round: open blocking unknown: counts unknown, not overridden (never ready)" \
 	"$(markerless unknown)" '[null,null,false]'
+quoted=$'### Round 2 · since round 1\n\n1 still open · open blocking: unknown (was 1) · loop: early\n\n### Strengths\n\n'
+quoted+=$'open blocking: 0\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
+quoted+=$'- **F1 · `a.ts:1`** — One.\n\n**Ready to merge?** Yes with fixes\n'
+check "markerless later round: a count quoted under the progress line does not replace its unknown" \
+	"$(backfill_record "$(jq -n --arg body "$quoted" '{body: $body, commit_id: "bbb", user: {login: "rev"}}')" \
+		"$(jq -nc '{round: 1, head_sha: "aaa"}')" 2 "$pr" | jq -c '[.counts.open_blocking, .counts.important, .ready_overridden]')" \
+	'[null,null,false]'
 rec=$(backfill_record "$(jq -n --arg body $'### Issues\n#### ⚠️ Important (Should Fix)\n- **`a.ts:1`** — One.\n\n**Ready to merge?** Yes with fixes' \
 	'{body: $body, commit_id: "aaa", user: {login: "rev"}}')" null 1 "$pr")
 check "backfill, a review posted before markers: a yes with an Important open is overridden" \

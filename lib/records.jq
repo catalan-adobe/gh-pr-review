@@ -547,14 +547,25 @@ def later_round_body:
 	| ($lines[0:8] | any(test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i")))
 		or ($lines | any(test("<summary>\\s*(fixed since|later\\b)"; "i")));
 
+# The open blocking field of a later-round body, as its progress line writes it: "3", "unknown", or null when there
+# is none. Read from that line only, the first non-empty one under the round heading ("### Round K · since round J"
+# in the first 8 lines), so a count quoted later in the review never stands in for it.
+def _progress_field:
+	(split("\n") | map(sub("\r$"; ""))) as $l
+	| ([range(0; [($l | length), 8] | min) | select($l[.] | test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i"))]
+		| first) as $h
+	| if $h == null then null
+	else [$l[$h + 1:][] | select(test("\\S"))][0] // ""
+		| ([capture("(^|·)\\s*open blocking: (?<v>\\d+|unknown)\\b").v] | first) // null
+	end;
+
 # True for a round 2 or later body whose progress line says its open blocking count is unknown.
-def progress_blocking_unknown:
-	later_round_body and ([split("\n")[0:8][] | test("open blocking: unknown")] | any);
+def progress_blocking_unknown: later_round_body and _progress_field == "unknown";
 
 # The open blocking count of a round 2 or later body's progress line ("· open blocking: 3 (was 4) ·"), or null. It
 # counts every open blocker, also the carried ones its Markdown leaves out.
 def progress_blocking:
-	if later_round_body then [split("\n")[0:8][] | capture("open blocking: (?<n>\\d+)").n | tonumber] | first // null
+	if later_round_body then _progress_field | if . == null or . == "unknown" then null else tonumber end
 	else null end;
 
 # A record rebuilt from an old review (GitHub REST review object). The caller reads the verdict lines. Its findings

@@ -38,7 +38,7 @@ def status_plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)"
 # Whose turn it is, {who, reason}, from the facts status_pr gathers. The first rule that holds wins: my PR's failing
 # checks; Ready and approved; my requested review not given since the last push; a review or comment by someone else
 # on my PR since my last push; my review since the last push, when my change request stands or my round since the push
-# left open blockers (unless that round is the last one and Ready: an approval whose open findings are follow-ups). "My review" is my latest one, whatever its state; my change request stands while it is my latest
+# left open blockers (unless that round is Ready: an approval whose open findings are follow-ups). "My review" is my latest one, whatever its state; my change request stands while it is my latest
 # approval or change request (a comment after it leaves it, a dismissal clears it), as GitHub counts it. A gh-pr-review
 # round is a review, whoever posted it. The last push is the last commit's date.
 def status_turn:
@@ -57,8 +57,9 @@ def status_turn:
       + (if $myround != null and $myround.review_id == $f.opinion.id then " in round \($myround.round)" else "" end))}
   elif $reviewed and $myround != null and ($myround.posted_at // "") > $f.push
     and ($myround.counts.open_blocking // 0) > 0
-    # A Ready round approved: its open findings are follow-ups, not the author's turn.
-    and (($f.label == "ready" and ($f.rounds | last) == $myround) | not) then
+    # My round is Ready, an approval: its open findings are follow-ups, not the author's turn, whatever came after it.
+    and (([range(0; $f.rounds | length) | select($f.rounds[.] == $myround)] | last) as $i
+      | ($i != null and $f.round_labels[$i] == "ready") | not) then
     {who: "author",
       reason: "you left \(status_plural($myround.counts.open_blocking; "open finding")) in round \($myround.round)"}
   elif $f.waiting != [] then {who: "others", reason: "waiting on a review from \($f.waiting | join(", "))"}
@@ -92,6 +93,7 @@ def status_pr($keyhost; $me; $time; $stale):
     turn: (if $hide == "stale" then {who: "others", reason: "no activity for \($idle / 86400 | floor) days"}
       else {me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
         label: $label, decision: $n.reviewDecision, push: $push, draft: $n.isDraft, rounds: $records,
+        round_labels: ($loop.labels // []),
         approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
         my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),
         opinion: ([$reviews[] | select((.user.login // "") == $me and
