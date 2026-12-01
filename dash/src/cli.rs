@@ -53,7 +53,14 @@ impl Source {
                     args.push("--cached");
                 }
                 let timeout = if cached { 15 } else { 180 };
-                run(argv, &args, Duration::from_secs(timeout)).map_err(|e| format!("{what}: {e}"))?
+                let out = run_output(argv, &args, Duration::from_secs(timeout)).map_err(|e| format!("{what}: {e}"))?;
+                match out.failure {
+                    // An account that failed exits 1 and is in the JSON's accounts, with its error: the JSON stands.
+                    Some(failure) => {
+                        return parse_status(&out.stdout).map_err(|_| format!("{what}: {failure}"));
+                    }
+                    None => out.stdout,
+                }
             }
         };
         parse_status(&text).map_err(|e| format!("{what}: {e}"))
@@ -90,6 +97,23 @@ fn read_fixture(path: &Path) -> Result<String, String> {
 
 /// Runs `argv + args` with a timeout and returns its stdout. stderr's last line explains a failure.
 pub fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, String> {
+    let out = run_output(argv, args, timeout)?;
+    match out.failure {
+        Some(failure) => Err(failure),
+        None => Ok(out.stdout),
+    }
+}
+
+/// What a command that ran to its end printed.
+pub struct Output {
+    pub stdout: String,
+    /// Why it failed (a status other than 0, with stderr's last line), or `None`.
+    pub failure: Option<String>,
+}
+
+/// Runs `argv + args` with a timeout. An error when it can't run or times out; else its stdout, and why it failed
+/// when it exited with another status than 0.
+pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<Output, String> {
     let (prog, lead) = argv.split_first().ok_or("GH_PR_REVIEW_BIN is empty")?;
     let mut child = Command::new(prog)
         .args(lead)
@@ -125,13 +149,12 @@ pub fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, 
     };
     let stdout = out.join().map_err(|_| "stdout reader panicked")?.map_err(|e| e.to_string())?;
     let stderr = err.join().unwrap_or_default();
-    if status.success() {
-        Ok(stdout)
-    } else {
+    let failure = (!status.success()).then(|| {
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
-        Err(if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") })
-    }
+        if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") }
+    });
+    Ok(Output { stdout, failure })
 }
 
 /// Runs an effect in a worker thread; the result comes back on `tx`.
@@ -272,6 +295,26 @@ mod tests {
         let src = Source::Fixtures(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bad")));
         let err = src.status(false).unwrap_err();
         assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
+    }
+
+    /// `status` exits 1 when an account failed, and still prints the JSON: the other accounts' PRs, and the failed
+    /// one in `accounts` with its error.
+    #[cfg(unix)]
+    #[test]
+    fn a_status_that_exits_1_with_json_is_read() {
+        let json = r#"{"schema":1,"accounts":[{"host":"h","user":"a","ok":true,"error":null},
+            {"host":"h","user":"b","ok":false,"error":"no token"}],"prs":[{"key":"h/o/r#1"}]}"#;
+        let script = format!("printf '%s\\n' '{}'; echo 'Error: b failed' >&2; exit 1", json.replace('\n', " "));
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), script]);
+        let status = src.status(false).unwrap();
+        assert_eq!(status.prs.len(), 1);
+        assert_eq!(status.accounts.iter().filter(|a| !a.ok).count(), 1);
+        // Without JSON on stdout, the failure is the error.
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'Error: no cache' >&2; exit 1".into()]);
+        assert_eq!(src.status(true).unwrap_err(), "status --json --cached: exited with code 1: Error: no cache");
+        // show prints nothing when it fails, and is strict.
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), r#"echo '{"schema":1}'; exit 1"#.into()]);
+        assert_eq!(src.show("h/o/r#1", "").unwrap_err(), "show: exited with code 1");
     }
 
     #[cfg(unix)]
