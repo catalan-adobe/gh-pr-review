@@ -3,7 +3,7 @@
 use super::list::link_ref;
 use super::markdown;
 use super::{pad, truncate};
-use crate::app::{App, ShowState, Tab};
+use crate::app::{App, Freshness, ShowState, Tab};
 use crate::keys::Focus;
 use crate::model::{
     Blocking, Finding, FindingStatus, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, parse_time,
@@ -43,7 +43,8 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     ]);
     frame.render_widget(Paragraph::new(title), Rect { height: 1, ..area });
 
-    // Tabs.
+    let state = app.selected_show();
+    // Tabs, then whether the detail shown is the current list's: being read again, or kept after reading it failed.
     let mut tabs = Vec::new();
     for (i, tab) in Tab::ALL.iter().enumerate() {
         let active = *tab == app.tab;
@@ -55,12 +56,22 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
         tabs.push(Span::styled(format!("{} {}", i + 1, tab.title()), style));
         tabs.push(Span::raw("  "));
     }
+    match &state {
+        Some(ShowState::Loaded(_, Freshness::Updating)) => {
+            tabs.push(Span::styled(format!("{} updating", t.spinner()), t.muted()));
+        }
+        // The error is on the message line, in full.
+        Some(ShowState::Loaded(_, Freshness::Stale(_))) => {
+            tabs.push(Span::styled(format!("{} stale", t.cross()), t.bad()));
+        }
+        _ => {}
+    }
     frame.render_widget(Paragraph::new(Line::from(tabs)), Rect { y: area.y + 1, height: 1, ..area });
 
     let body = Rect { y: area.y + 3, height: area.height.saturating_sub(3), ..area };
-    let show = match app.selected_show() {
-        Some(ShowState::Loaded(s)) => Ok(Some(Rc::clone(s))),
-        Some(ShowState::Failed(e)) => Err(e.clone()),
+    let show = match state {
+        Some(ShowState::Loaded(s, _)) => Ok(Some(s)),
+        Some(ShowState::Failed(e)) => Err(e),
         Some(ShowState::Loading) | None => Ok(None),
     };
     let width = body.width as usize;
@@ -90,10 +101,15 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     app.detail.content_height = content_height;
     app.detail.view_height = body.height;
     let max = content_height.saturating_sub(body.height);
-    if app.detail.scroll > max {
-        app.detail.scroll = max;
-    }
-    frame.render_widget(para.scroll((app.detail.scroll, 0)), body);
+    // The reader's place is clamped against the detail itself only: not against a placeholder shown while it loads,
+    // which would send the reader back to the top.
+    let scroll = if matches!(show, Ok(Some(_))) || app.tab == Tab::Shepherd {
+        app.detail.scroll = app.detail.scroll.min(max);
+        app.detail.scroll
+    } else {
+        app.detail.scroll.min(max)
+    };
+    frame.render_widget(para.scroll((scroll, 0)), body);
 }
 
 /// Word-wraps styled spans into lines of at most `width` columns.

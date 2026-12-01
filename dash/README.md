@@ -69,11 +69,13 @@ gh-pr-review-dash [--fixtures <dir>] [--ascii] [--theme auto|dark|light]
 On start it paints `status --json --cached` at once (the last run's result; nothing when there is none yet), then runs
 `status --json` in the background. It refreshes again every `dash.refresh_minutes` and on `R`. A PR's detail comes from
 `show <PR-URL> --json -u <account>` once the selection rests on it, as the account that listed the PR (without `-u` when
-gh stores no login for it: an environment token's, which the active account uses). A failed or invalid call shows an
-error line and keeps the last good data on screen. Each call has a deadline (15 s for the cache, 180 s for `status`, 90
-s for `show`): at the deadline, or when the dashboard quits, it is stopped with every process it started. A `status` run
-that exits 1 because an account failed still prints its JSON: the dashboard shows it, with the account marked `✗`. A
-file with another `"schema"` major version is refused with a message that names both versions.
+gh stores no login for it: an environment token's, which the active account uses). A refresh keeps each detail on
+screen, and the reader's place in it, while it is read again (`⟳ updating` by the tabs); when that fails it stays,
+marked `✗ stale`, with the error on the message line. A failed or invalid call shows an error line and keeps the last
+good data on screen. Each call has a deadline (15 s for the cache, 180 s for `status`, 90 s for `show`): at the
+deadline, or when the dashboard quits, it is stopped with every process it started. A `status` run that exits 1 because
+an account failed still prints its JSON: the dashboard shows it, with the account marked `✗`. A file with another
+`"schema"` major version is refused with a message that names both versions.
 
 ## Screen
 

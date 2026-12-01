@@ -7,7 +7,7 @@ pub mod markdown;
 pub mod palette;
 pub mod sparkline;
 
-use crate::app::{App, LayoutMode, Mode};
+use crate::app::{App, Freshness, LayoutMode, Mode, ShowState};
 use crate::keys::{Action, Focus};
 use crate::model::{Group, age, parse_time};
 use crate::theme::Theme;
@@ -209,7 +209,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             let list_area = Rect::new(body.x, body.y, list_w, body.height);
             let detail_area =
                 Rect::new(body.x + list_w + 2, body.y, body.width.saturating_sub(list_w + 2), body.height);
-            vline(frame.buffer_mut(), body.x + list_w, sep1.y, sep2.y, &lines, border);
+            if msg_height == 0 {
+                vline(frame.buffer_mut(), body.x + list_w, sep1.y, sep2.y, &lines, border);
+            } else {
+                // The message line is the whole width: the divider stops above it.
+                let x = body.x + list_w;
+                put(frame.buffer_mut(), x, sep1.y, lines.top_t, border);
+                for y in sep1.y + 1..msg.y {
+                    put(frame.buffer_mut(), x, y, lines.v, border);
+                }
+            }
             list::render(frame, app, list_area);
             detail::render(frame, app, detail_area);
         }
@@ -361,9 +370,21 @@ fn message_line(app: &App) -> Option<Line<'static>> {
             Span::styled(format!("{prefix}{e}"), t.bad()),
         ]));
     }
-    let m = app.message.as_ref()?;
-    let style = if m.error { t.bad() } else { t.accent() };
-    Some(Line::from(Span::styled(m.text.clone(), style)))
+    if let Some(m) = app.message.as_ref() {
+        let style = if m.error { t.bad() } else { t.accent() };
+        return Some(Line::from(Span::styled(m.text.clone(), style)));
+    }
+    // The detail on screen is from before the last refresh: reading it again failed.
+    if app.detail_visible()
+        && let Some(ShowState::Loaded(_, Freshness::Stale(e))) = app.selected_show()
+    {
+        let pr = app.selected_pr().map(|p| p.pr_ref().short()).unwrap_or_default();
+        return Some(Line::from(vec![
+            Span::styled(format!("{} ", t.cross()), t.bad().patch(t.bold())),
+            Span::styled(format!("{pr}: the detail could not be read again, it is the last one read: {e}"), t.bad()),
+        ]));
+    }
+    None
 }
 
 /// The review worktrees `gh pr-review gc` would clean up (`gc_candidates`): a number, `?` when status could not tell

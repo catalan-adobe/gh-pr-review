@@ -79,12 +79,47 @@ pub enum ListRow {
     Pr(usize),
 }
 
+/// The selected PR's detail, as the detail pane shows it.
 #[derive(Debug, Clone)]
 pub enum ShowState {
+    /// Nothing read yet for the PR and its account: asked for, or about to be.
     Loading,
     /// Shared, so drawing a frame does not copy the review bodies.
-    Loaded(Rc<Show>),
+    Loaded(Rc<Show>, Freshness),
+    /// The last request failed, and nothing was read before.
     Failed(String),
+}
+
+/// Whether a loaded detail is the one for the current list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Freshness {
+    Fresh,
+    /// Read before the last refresh of the list, and being read again.
+    Updating,
+    /// Read before the last refresh of the list: reading it again failed, with this error.
+    Stale(String),
+}
+
+/// What the app knows of one PR's detail: the last `show` that succeeded, kept while it is read again, and how the last
+/// request ended.
+#[derive(Debug, Clone, Default)]
+pub struct DetailEntry {
+    /// The last detail read, and the account it was read as.
+    pub show: Option<Rc<Show>>,
+    pub show_account: Option<String>,
+    /// The list generation and account of the last answer, a success or a failure: the detail is answered for the
+    /// current list when its generation is the app's.
+    pub answered: Option<(u64, Option<String>)>,
+    /// The last answer's error; none after a success.
+    pub error: Option<String>,
+}
+
+/// A `show` request whose answer is awaited.
+#[derive(Debug, Clone)]
+struct Pending {
+    id: u64,
+    generation: u64,
+    account: Option<String>,
 }
 
 /// Work for the event loop to run in a worker thread.
@@ -153,9 +188,12 @@ pub struct App {
     pub refreshing: bool,
     /// Shown in the title, e.g. "fixtures" in demo mode.
     pub source_note: Option<String>,
-    pub shows: HashMap<String, ShowState>,
+    /// Each PR's detail, by key. A status refresh keeps them: they are read again, one by one, as they are shown.
+    pub shows: HashMap<String, DetailEntry>,
+    /// Counts the status refreshes: a detail answered for an older one is read again.
+    generation: u64,
     /// The current `show` request of each PR whose answer is awaited: only its answer is taken.
-    show_requests: HashMap<String, u64>,
+    show_requests: HashMap<String, Pending>,
     next_show_id: u64,
     pub rows: Vec<ListRow>,
     pub selected: Option<String>,
@@ -193,6 +231,7 @@ impl App {
             refreshing: false,
             source_note: None,
             shows: HashMap::new(),
+            generation: 0,
             show_requests: HashMap::new(),
             next_show_id: 1,
             rows: Vec::new(),
@@ -252,12 +291,23 @@ impl App {
         self.rebuild();
     }
 
+    /// Takes a PR's detail as the answer for the current list, read as the account that lists it (fixtures, tests).
     pub fn set_show(&mut self, key: &str, result: Result<Show, String>) {
-        let state = match result {
-            Ok(show) => ShowState::Loaded(Rc::new(show)),
-            Err(e) => ShowState::Failed(e),
-        };
-        self.shows.insert(key.to_string(), state);
+        let account = self.status.as_ref().and_then(|s| s.find(key)).and_then(|p| p.account.clone());
+        self.answer_show(key, self.generation, account, result);
+    }
+
+    fn answer_show(&mut self, key: &str, generation: u64, account: Option<String>, result: Result<Show, String>) {
+        let entry = self.shows.entry(key.to_string()).or_default();
+        match result {
+            Ok(show) => {
+                entry.show = Some(Rc::new(show));
+                entry.show_account = account.clone();
+                entry.error = None;
+            }
+            Err(e) => entry.error = Some(e),
+        }
+        entry.answered = Some((generation, account));
     }
 
     pub fn on_worker(&mut self, msg: WorkerMsg) {
@@ -276,20 +326,21 @@ impl App {
                 match result {
                     Ok(status) => {
                         self.status_error = None;
-                        // The detail may have changed with the list. The answers still awaited are to requests made
-                        // before it: they are dropped.
-                        self.shows.clear();
-                        self.show_requests.clear();
+                        // The detail may have changed with the list: each is read again when shown, and kept on
+                        // screen until then.
+                        self.generation += 1;
                         self.set_status(status);
                     }
                     Err(e) => self.status_error = Some(e),
                 }
             }
             WorkerMsg::Show { id, key, result } => {
-                // Only the answer to the PR's current request counts: not a late one to an earlier request.
-                if self.show_requests.get(&key) == Some(&id) {
-                    self.show_requests.remove(&key);
-                    self.set_show(&key, result);
+                // Only the answer to the PR's current request counts: not a late one to an earlier request. An answer
+                // to a request made before the last refresh is taken for that list: it is read again.
+                if self.show_requests.get(&key).is_some_and(|p| p.id == id)
+                    && let Some(p) = self.show_requests.remove(&key)
+                {
+                    self.answer_show(&key, p.generation, p.account, result);
                 }
             }
         }
@@ -329,14 +380,18 @@ impl App {
             return;
         }
         let Some(pr) = self.selected_pr() else { return };
-        if self.shows.contains_key(&pr.key) {
+        // Asked already, or answered for this list and account (a failure is not retried before the next refresh).
+        let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
+        if self.show_requests.contains_key(&pr.key)
+            || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account)
+        {
             return;
         }
         let mut req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
         req.id = self.next_show_id;
         self.next_show_id += 1;
-        self.show_requests.insert(req.key.clone(), req.id);
-        self.shows.insert(req.key.clone(), ShowState::Loading);
+        let pending = Pending { id: req.id, generation: self.generation, account: req.account.clone() };
+        self.show_requests.insert(req.key.clone(), pending);
         self.effects.push(Effect::LoadShow(req));
     }
 
@@ -345,8 +400,21 @@ impl App {
         self.status.as_ref()?.find(key)
     }
 
-    pub fn selected_show(&self) -> Option<&ShowState> {
-        self.shows.get(self.selected.as_deref()?)
+    /// The selected PR's detail: the last one read for it and its account, and whether it is the current list's.
+    pub fn selected_show(&self) -> Option<ShowState> {
+        let pr = self.selected_pr()?;
+        let entry = self.shows.get(&pr.key);
+        let show = entry.and_then(|e| e.show.clone().filter(|_| e.show_account == pr.account));
+        let answered = entry.and_then(|e| e.answered.as_ref());
+        let current = answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account);
+        let error = entry.and_then(|e| e.error.clone()).filter(|_| answered.is_some_and(|(_, a)| *a == pr.account));
+        Some(match (show, error) {
+            (Some(show), None) if current => ShowState::Loaded(show, Freshness::Fresh),
+            (Some(show), Some(e)) if current => ShowState::Loaded(show, Freshness::Stale(e)),
+            (Some(show), _) => ShowState::Loaded(show, Freshness::Updating),
+            (None, Some(e)) if current => ShowState::Failed(e),
+            (None, _) => ShowState::Loading,
+        })
     }
 
     pub fn pr(&self, index: usize) -> Option<&Pr> {
@@ -648,7 +716,7 @@ impl App {
     /// Round numbers of the selected PR, oldest first: from the detail when loaded (none when it has none), else the
     /// list's summaries.
     pub fn round_numbers(&self) -> Vec<u32> {
-        if let Some(ShowState::Loaded(show)) = self.selected_show() {
+        if let Some(ShowState::Loaded(show, _)) = self.selected_show() {
             return show.rounds.iter().map(|r| r.round).collect();
         }
         self.selected_pr().map(|p| p.rounds.iter().map(|r| r.round).collect()).unwrap_or_default()
@@ -973,7 +1041,8 @@ mod tests {
         let show = crate::model::parse_show(&format!(r#"{{"schema":1,"key":"{key}","rounds":[]}}"#)).unwrap();
         app.set_show(&key, Ok(show));
         assert_eq!(app.round_numbers(), Vec::<u32>::new());
-        // Until the detail loads, the list's summaries stand.
+        // Until a detail loads, the list's summaries stand: a PR whose detail failed, with nothing read before.
+        let mut app = self::app();
         app.set_show(&key, Err("down".into()));
         assert!(!app.round_numbers().is_empty());
     }
@@ -993,7 +1062,7 @@ mod tests {
 
     fn description(app: &App) -> Option<String> {
         match app.selected_show()? {
-            ShowState::Loaded(s) => s.description.clone(),
+            ShowState::Loaded(s, _) => s.description.clone(),
             _ => None,
         }
     }
@@ -1034,6 +1103,39 @@ mod tests {
             app.request_show(Instant::now(), Duration::ZERO);
             assert!(app.effects.is_empty(), "the fresh detail is there: nothing more to ask");
         }
+    }
+
+    /// A status refresh keeps the detail read for the PR and its account while it is read again: a success replaces it,
+    /// a failure keeps it, stale, with the error. The detail of another account is not shown for the PR.
+    #[test]
+    fn a_refresh_keeps_the_detail_until_its_replacement() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        let state = |app: &App| match app.selected_show() {
+            Some(ShowState::Loaded(s, f)) => format!("{} {f:?}", s.description.clone().unwrap_or_default()),
+            other => format!("{other:?}"),
+        };
+        let answer = |app: &mut App, result| {
+            app.request_show(Instant::now(), Duration::ZERO);
+            let req = last_request(app);
+            app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result });
+        };
+        answer(&mut app, Ok(show_of(&key, "first")));
+        assert_eq!(state(&app), "first Fresh");
+        refreshed(&mut app);
+        assert_eq!(state(&app), "first Updating");
+        answer(&mut app, Err("down".into()));
+        assert_eq!(state(&app), r#"first Stale("down")"#);
+        refreshed(&mut app);
+        answer(&mut app, Ok(show_of(&key, "second")));
+        assert_eq!(state(&app), "second Fresh");
+        // The PR is listed by another account now: that one's detail is asked for, the other's is not shown.
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key == key).unwrap().account = Some("other".into());
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        assert_eq!(state(&app), "Some(Loading)");
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(last_request(&app).account.as_deref(), Some("other"));
     }
 
     /// A `show` asked on the cached list that answers after the fresh list came is not taken as the fresh detail: the

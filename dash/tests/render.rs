@@ -36,11 +36,11 @@ fn app(o: &Opts) -> App {
     let mut app = App::new(Config::default(), Theme::new(o.mode, "cyan", o.color, o.ascii), Keymap::default());
     // Two minutes after the fixture was generated.
     app.now = parse_time(status.generated_at.as_deref().unwrap()).unwrap() + 120;
-    for pr in &status.prs {
-        let show = src.show(&pr.key, &pr.url, pr.account.as_deref());
-        app.set_show(&pr.key, show);
-    }
+    let shows: Vec<_> = status.prs.iter().map(|pr| (pr.key.clone(), src.show(&pr.key, &pr.url, None))).collect();
     app.set_status(status);
+    for (key, show) in shows {
+        app.set_show(&key, show);
+    }
     app
 }
 
@@ -275,6 +275,38 @@ fn gc_candidates_unknown_120x40() {
     let mut app = app(&DARK);
     app.status.as_mut().unwrap().gc_candidates = None;
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// A status refresh keeps the review on screen, and where the reader is in it, while the detail is read again; when
+/// that fails, the review stays, marked stale with the error, still at the same place.
+#[test]
+fn revalidating_keeps_the_review_and_its_scroll_160x45() {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    let mut app = app(&DARK);
+    press(&mut app, &format!("{ON_813}\n2G\n"));
+    // Drawn once, so the review's length is known, then 10 lines down.
+    render(&mut app, 160, 45);
+    press(&mut app, "jjjjjjjjjj");
+    let before = text(&render(&mut app, 160, 45));
+    let scroll = app.detail.scroll;
+    assert_eq!(scroll, 10);
+    let status = app.status.clone().unwrap();
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    let during = text(&render(&mut app, 160, 45));
+    assert_eq!(app.detail.scroll, scroll);
+    // The review's lines are the same, from the same place: below the tab line (which says when the detail is being
+    // read again), down to where an error line above the footer may take a row.
+    let body = |s: &str| s.lines().skip(5).take(34).map(|l| l.chars().skip(80).collect::<String>()).collect::<Vec<_>>();
+    assert_eq!(body(&during), body(&before));
+    assert!(during.lines().nth(4).unwrap().contains("⟳ updating"), "{during}");
+    app.effects.clear();
+    app.request_show(std::time::Instant::now(), std::time::Duration::ZERO);
+    let Some(Effect::LoadShow(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
+    app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result: Err("show: timed out after 90s".into()) });
+    let after = text(&render(&mut app, 160, 45));
+    assert_eq!(app.detail.scroll, scroll);
+    assert_eq!(body(&after), body(&before));
+    insta::assert_snapshot!(after);
 }
 
 // ── themes ─────────────────────────────────────────────────────────────────
