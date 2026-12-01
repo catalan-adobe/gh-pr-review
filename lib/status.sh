@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # The `gh pr-review status` subcommand: the open PRs that involve an account, with their rounds, loop label and whose
-# turn it is. Read-only: no lock, clone or write. Functions only; the rules are in lib/status.jq.
+# turn it is. It takes no lock and makes no clone; it writes only its cache (status_cache_save). Functions only; the
+# rules are in lib/status.jq.
+
+# The days without an update after which a PR is stale, hidden unless --all: --stale-days's default.
+STATUS_STALE_DAYS=30
 
 # PRs per GraphQL query for their data.
 STATUS_BATCH=20
@@ -8,13 +12,22 @@ STATUS_BATCH=20
 # The most results GitHub's search gives for one query.
 STATUS_SEARCH_MAX=1000
 
-# One page of up to 100 PR IDs for a search; gh --paginate follows endCursor. issueCount is how many PRs match: a
-# search reads at most STATUS_SEARCH_MAX of them.
+# One page of up to 100 PRs for a search; gh --paginate follows endCursor. issueCount is how many PRs match: a search
+# reads at most STATUS_SEARCH_MAX of them. Each PR comes with its updatedAt, which tells whether the cache's data of it
+# still holds, and its last commit's checks, which change without moving updatedAt (status_account).
 # shellcheck disable=SC2016 # $q etc. are GraphQL variables, not shell ones
 STATUS_SEARCH_QUERY='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     issueCount pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { id } } } }'
+    nodes { ... on PullRequest { id updatedAt
+      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }'
+
+# The cache's format, in its "schema": a cache of another one is not read.
+STATUS_CACHE_SCHEMA=1
+
+# Seconds after which the cache's data of a PR is read again, even when its updatedAt has not moved: what changes
+# without moving it, as a resolved review thread may, shows that late at most.
+STATUS_CACHE_MAX_AGE=3600
 
 # What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account). The
 # state leaves out a PR merged or closed since the search.
@@ -117,22 +130,31 @@ status_credential() { # <host> <login> <source>
 	printf '%s\n%s\n' "$src" "$token"
 }
 
-# Prints one account's part of the status as one JSON object (status_account in lib/status.jq, with source: where its
-# token came from, status_credential's, or "ambient" for the active account): the open PRs that <user> authored, was
-# asked to review (directly, not through a team) or reviewed on <host>, each with its roles (author, reviewer: review
-# requested, reviewed). A step that fails is the account's error (ok false), and what could be read is still printed.
-# Runs in a subshell: the account's token stays in it, and every call it makes is to <host>. API calls: one for the
-# login (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100
-# reviews, and one per 100 older comments a PR's answer needs (STATUS_OLDER).
-status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> <stale-days>
-	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch node info h o r n more reviews
-	local records worktree pr cursor merged
+# Prints one account's data as one JSON object, which status_parts makes its part of the status: {host (as given),
+# keyhost (host_key's), me, source (where its token came from, status_credential's, or "ambient" for the active
+# account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
+# (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
+# it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
+# and what could be read is still printed. A PR whose entry in the cache on stdin (the content of a status_cache_state
+# ok, or nothing: none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read
+# again: its entry is kept, with the checks the search gives and its worktree read again; the records of one read again
+# are kept when its reviews are the same. Runs in a subshell: the account's token stays in it, and every call it makes
+# is to <host>. API calls: one for the login (none with <user>), one per role and 100 PRs found, and, for the PRs read
+# again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer
+# needs (STATUS_OLDER).
+status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> < <cache>
+	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info h o r n more cached
+	local reviews records worktree pr cursor merged read=false
 	STATUS_ERROR=""
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
 	host=$(host_key "$given") || host=$given
 	tmp=$(mktemp -d) || exit 1
+	# The cache this run read, then nothing on stdin: no call of the account's reads it.
+	cat >"$tmp/cache.json"
+	exec </dev/null
 	: >"$tmp/roles.jsonl"
+	: >"$tmp/cached.jsonl"
 	: >"$tmp/nodes.jsonl"
 	: >"$tmp/prs.jsonl"
 	if [[ -n "$me" ]]; then
@@ -161,7 +183,7 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 				-f q="is:pr is:open archived:false $q" >"$tmp/out" 2>"$tmp/err" || rc=$?
 			# What the pages that came back found counts, even when gh failed on a later page or with GraphQL errors.
 			jq -c -s --arg role "$role" '.[] | .data?.search?.nodes? // [] | .[] | select(.id? != null)
-				| {id, role: $role}' "$tmp/out" >>"$tmp/roles.jsonl" 2>/dev/null || true
+				| {id, role: $role, updatedAt, commits}' "$tmp/out" >>"$tmp/roles.jsonl" 2>/dev/null || true
 			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 				status_error "could not search the PRs of $me on $host ($q): $failure"
 			fi
@@ -171,47 +193,113 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 				status_error "too many PRs to list for the $role role on $host: $failure"
 			fi
 		done
+		# The cache's entries of this account's PRs: the same host and login.
+		if ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me) | .prs[]' \
+			"$tmp/cache.json" >"$tmp/cached.jsonl" 2>/dev/null; then
+			status_cache_ignored "$me" "$host"
+			: >"$tmp/cached.jsonl"
+		fi
 	fi
+	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. A PR
+	# that more than one search found is read again when they saw different updatedAt (it changed between them); else
+	# its checks are the last search's (group_by keeps the searches' order), since checks change without moving it.
+	# When the cache's entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
+	# shellcheck disable=SC2016 # $c etc. are jq variables
+	if ! jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
+		(now - $age) as $since | (reduce $c[] as $e ({}; .[$e.node.id] = $e)) as $cached
+		| group_by(.id)[] | . as $seen | .[0] as $s | $cached[$s.id]
+		| if . != null and all($seen[]; .updatedAt == $s.updatedAt) and .node.updatedAt == $s.updatedAt
+			and (.fetched_at // 0) > $since
+		then .node.commits = ([$seen[].commits | select(. != null)] | last // $cached[$s.id].node.commits)
+		else {id: $s.id, node: null} end' "$tmp/roles.jsonl" \
+		>"$tmp/found.jsonl" 2>/dev/null; then
+		status_cache_ignored "$me" "$host"
+		: >"$tmp/cached.jsonl"
+		jq -c -s 'group_by(.id)[] | {id: .[0].id, node: null}' "$tmp/roles.jsonl" >"$tmp/found.jsonl" || {
+			: >"$tmp/found.jsonl"
+			status_error "could not read the PRs found on $host"
+		}
+	fi
+	jq -c 'select(.node != null)' "$tmp/found.jsonl" >"$tmp/nodes.jsonl"
 	while IFS= read -r batch; do
 		[[ -n "$batch" ]] || continue
-		rc=0
+		read=true rc=0
 		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
 			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
-		# count, and the error makes the account incomplete. One merged or closed since the search is left out.
-		jq -c '.data?.nodes? // [] | .[] | select(. != null and .state == "OPEN")' "$tmp/out" >>"$tmp/nodes.jsonl" \
-			2>/dev/null || true
+		# count, and the error makes the account incomplete. One merged or closed since the search is left out. A node
+		# with an error on its path (a field GitHub could not give, now null) is partial: listed, but not reused by the
+		# next run (no fetched_at). An error whose path names no node, or gh failing without errors, makes every node of
+		# the query partial.
+		# shellcheck disable=SC2016 # $e etc. are jq variables
+		jq -c --argjson rc "$rc" 'def at: if type == "array" and length >= 2 and .[0] == "nodes"
+				and (.[1] | type == "number") then .[1] else null end;
+			[.errors[]? | .path? | at] as $e
+			| .data?.nodes? // [] | to_entries[] | .key as $i | .value | select(. != null and .state == "OPEN")
+			| {node: ., partial: (($rc != 0 and $e == []) or any($e[]; . == null or . == $i))}' "$tmp/out" \
+			>>"$tmp/nodes.jsonl" 2>/dev/null || true
 		if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 			status_error "could not read the data of $(jq -r length <<<"$batch") PRs on $host: $failure"
 		fi
-	done < <(jq -c -s --argjson n "$STATUS_BATCH" 'map(.id) | unique | range(0; length; $n) as $i | .[$i:$i + $n]' \
-		"$tmp/roles.jsonl")
-	while IFS= read -r node <&3; do
-		info=$(jq -r '[(.url | sub("^https?://"; "") | split("/") | .[0, 1, 2]), .number,
-			(.reviews.totalCount > (.reviews.nodes | length))] | @tsv' <<<"$node") || continue
-		IFS=$'\t' read -r h o r n more <<<"$info"
-		if [[ "$more" == true ]]; then
-			reviews=$(fetch_reviews "$h" "$o" "$r" "$n") || {
-				status_error "could not read the reviews of $o/$r#$n"
+	done < <(jq -c -s --argjson n "$STATUS_BATCH" 'map(select(.node == null) | .id)
+		| range(0; length; $n) as $i | .[$i:$i + $n]' "$tmp/found.jsonl")
+	# The PRs read again are joined to their cache entries by ID, in one pass over the cache: each gets the entry's
+	# reviews and records as prev (below, its records stand while its reviews are the same). When that pass fails, the
+	# records are worked out again.
+	# shellcheck disable=SC2016 # $c etc. are jq variables
+	if [[ "$read" == true && -s "$tmp/cached.jsonl" ]] && jq -n -c --slurpfile c "$tmp/cached.jsonl" '
+		(reduce $c[] as $e ({}; .[$e.node.id] = {reviews: $e.reviews, records: $e.records})) as $prev
+		| inputs | if has("records") then . else .prev = $prev[.node.id] end' "$tmp/nodes.jsonl" \
+		>"$tmp/joined.jsonl" 2>/dev/null; then
+		mv "$tmp/joined.jsonl" "$tmp/nodes.jsonl"
+	fi
+	while IFS= read -r entry <&3; do
+		info=$(jq -r 'has("records") as $c | .node | [(.url | sub("^https?://"; "") | split("/") | .[0, 1, 2]),
+			.number, (.reviews.totalCount > (.reviews.nodes | length)), $c] | @tsv' <<<"$entry") || continue
+		IFS=$'\t' read -r h o r n more cached <<<"$info"
+		worktree=$(status_worktree "$h" "$o" "$r" "$n")
+		# A cache entry that holds: its worktree may have changed, as pr.json says, and its checks may need older
+		# comments (STATUS_OLDER, below).
+		if [[ "$cached" == true ]]; then
+			pr=$(jq -c --arg wt "$worktree" '.worktree = (if $wt == "" then null else $wt end)' <<<"$entry") || {
+				status_error "could not read the data of $o/$r#$n"
 				continue
 			}
 		else
-			reviews=$(jq -c -L "${LIB_DIR:?}" 'include "status"; [.reviews.nodes[] | status_review]' <<<"$node") || {
-				status_error "could not read the reviews of $o/$r#$n"
+			# Records are a function of the reviews (round_records): the cache's (prev) stand while they are the same.
+			# Its reviews and those records, on two lines (one when they don't stand), in one call when the PR's first
+			# 100 reviews are all of them.
+			if [[ "$more" == true ]]; then
+				reviews=$(fetch_reviews "$h" "$o" "$r" "$n") || {
+					status_error "could not read the reviews of $o/$r#$n"
+					continue
+				}
+				printf '%s\n' "$reviews" >"$tmp/reviews"
+				records=$(jq -c --slurpfile rv "$tmp/reviews" '.prev | select(. != null and .reviews == $rv[0])
+					| .records' <<<"$entry" 2>/dev/null) || records=""
+			else
+				# shellcheck disable=SC2016 # $r is a jq variable
+				reviews=$(jq -c -L "${LIB_DIR:?}" 'include "status"; [.node.reviews.nodes[] | status_review] as $r
+					| $r, (.prev | select(. != null and .reviews == $r) | .records)' <<<"$entry") || {
+					status_error "could not read the reviews of $o/$r#$n"
+					continue
+				}
+				records=""
+				[[ "$reviews" != *$'\n'* ]] || records=${reviews#*$'\n'}
+				reviews=${reviews%%$'\n'*}
+			fi
+			[[ -n "$records" ]] || records=$(round_records "$h" "$o" "$r" "$n" "$me" <<<"$reviews") || {
+				status_error "could not read the rounds of $o/$r#$n"
+				continue
+			}
+			pr=$(printf '%s\n%s\n%s\n' "$entry" "$reviews" "$records" |
+				jq -c -s --arg wt "$worktree" '{node: .[0].node, reviews: .[1], records: .[2],
+					worktree: (if $wt == "" then null else $wt end),
+					fetched_at: (if .[0].partial then null else now | floor end)}') || {
+				status_error "could not read the data of $o/$r#$n"
 				continue
 			}
 		fi
-		records=$(round_records "$h" "$o" "$r" "$n" "$me" <<<"$reviews") || {
-			status_error "could not read the rounds of $o/$r#$n"
-			continue
-		}
-		worktree=$(status_worktree "$h" "$o" "$r" "$n")
-		pr=$(printf '%s\n%s\n%s\n' "$node" "$reviews" "$records" |
-			jq -c -s --arg wt "$worktree" '{node: .[0], reviews: .[1], records: .[2],
-				worktree: (if $wt == "" then null else $wt end)}') || {
-			status_error "could not read the data of $o/$r#$n"
-			continue
-		}
 		# The comments before the last 100, a page at a time, while the PR's answer needs them (STATUS_OLDER). A page
 		# that fails is the account's error, and the PR is listed with the comments read so far.
 		while cursor=$(jq -r -L "${LIB_DIR:?}" --arg me "$me" "$STATUS_OLDER" <<<"$pr") && [[ -n "$cursor" ]]; do
@@ -234,17 +322,32 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		done
 		printf '%s\n' "$pr" >>"$tmp/prs.jsonl"
 	done 3<"$tmp/nodes.jsonl"
-	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
-	jq -n -c -L "${LIB_DIR:?}" --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" \
-		--arg host "$given" --arg keyhost "$host" --arg me "$me" --arg source "$source" \
-		--arg failure "$STATUS_ERROR" --argjson days "$4" '
-		include "loop"; include "records"; include "status";
-		[$prs[] | . as $p | status_author as $login
-			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
-				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
-		| status_account(.; $roles; $host; $keyhost; $me; $failure; $days) + {source: $source}'
+	jq -n -c --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" --arg host "$given" \
+		--arg keyhost "$host" --arg me "$me" --arg source "$source" --arg failure "$STATUS_ERROR" \
+		'{host: $host, keyhost: $keyhost, me: $me, source: $source, failure: $failure,
+			roles: [$roles[] | {id, role}], prs: $prs}'
 	rm -rf "$tmp"
 )
+
+# Warns that the cache's data of an account is not used: every PR it found is read.
+status_cache_ignored() { # <login> <host>
+	echo "Warning: ignoring the status cache's data of $1 on $2, which could not be read: $(status_cache_file)" >&2
+}
+
+# Prints each account's part of the status, one per line: {account, keyhost, open, prs} (status_account in
+# lib/status.jq) and its source, from the account's data on stdin, one per line (status_account's). Its PRs' hidden
+# state (stale) and loop check are told now, from <stale-days>. API calls: none.
+status_parts() { # <stale-days>
+	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
+	# shellcheck disable=SC2016 # $a etc. are jq variables
+	jq -c -L "${LIB_DIR:?}" --argjson days "$1" '
+		include "loop"; include "records"; include "status";
+		. as $a
+		| [$a.prs[] | . as $p | status_author as $login
+			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
+				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
+		| status_account(.; $a.roles; $a.host; $a.keyhost; $a.me; $a.failure; $days) + {source: $a.source}'
+}
 
 # Prints the accounts status reads, one per line, <host> TAB <login> TAB <token source>: <login from -u> on GH_HOST's
 # host (github.com by default); else the config's accounts list, in its order, each host github.com by default; else
@@ -431,10 +534,105 @@ status_gc() { # <parts: one account part per line>
 	echo "$count"
 }
 
-cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
-	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" gc
-	local status
+# Prints the file status keeps its last result in: <state root>/status-cache.json. Its first line holds the line
+# --short prints (status_cache_save).
+status_cache_file() {
+	echo "$(state_root)/status-cache.json"
+}
+
+# Prints what makes the cache's data of a PR: the code that reads it (lib/). A cache from other code is not reused.
+status_cache_tool() {
+	cat "${LIB_DIR:?}"/*.sh "$LIB_DIR"/*.jq | cksum
+}
+
+# Prints what the cache on stdin, the content of the file, is: ok (this schema, from this code), tool (this schema, from
+# other code: not reused, not printed by --cached), schema (another schema) or corrupt (not JSON, or not a cache: an
+# account or a PR entry of another shape than status_cache_save writes).
+# shellcheck disable=SC2016 # $s and $tool are jq variables
+status_cache_state() {
+	jq -r -s --argjson s "$STATUS_CACHE_SCHEMA" --arg tool "$(status_cache_tool)" '
+		def str: type == "string";
+		def entry: type == "object"
+			and (.node | type == "object" and (.id | str) and (.updatedAt | str) and (.url | str)
+				and (.number | type == "number"))
+			and (.reviews | type == "array") and (.records | type == "array")
+			and (.fetched_at | type == "number" or . == null) and (.worktree | . == null or str);
+		def account: type == "object" and (.host | str) and (.keyhost | str) and (.me | str) and (.failure | str)
+			and (.source | . == null or str)
+			and (.roles | type == "array" and all(.[]; type == "object" and (.id | str) and (.role | str)))
+			and (.prs | type == "array" and all(.[]; entry));
+		if length != 1 or (.[0] | type) != "object" or (.[0].schema | type) != "number" then "corrupt"
+		else .[0] | if .schema != $s then "schema"
+		elif (.accounts | type) != "array" or (.generated_at | str | not) or (all(.accounts[]; account) | not)
+			or (.gc_candidates | . != null and type != "number") or (.short | str | not) then "corrupt"
+		elif .tool != $tool then "tool" else "ok" end end' 2>/dev/null || echo corrupt
+}
+
+# Writes <content> to <file>, readable by this user only (0600): to a temporary file next to it (.<name>.XXXXXX, a
+# name that is the tool's), moved in once complete, so a reader sees the last file or the new one, whole. The folder is
+# made (0700) when missing. A <file> that is there and is not a file (a folder, which mv would move it into) is not
+# replaced. Fails (1) when it can't write, and leaves no temporary file.
+status_write() { # <file> <content>
+	local tmp=""
+	if ! (umask 077 && mkdir -p "${1%/*}") 2>/dev/null || ! tmp=$(mktemp "${1%/*}/.${1##*/}.XXXXXX" 2>/dev/null) ||
+		! printf '%s\n' "$2" >"$tmp" || [[ -e "$1" && ! -f "$1" ]] || ! mv -f "$tmp" "$1" 2>/dev/null; then
+		[[ -z "$tmp" ]] || rm -f "$tmp"
+		return 1
+	fi
+}
+
+# Writes the run's result to the cache (status_cache_file), one file renamed into place, so a reader sees one run's
+# result whole: {short, schema, tool, generated_at, gc_candidates, accounts (each account's data, status_account's)}.
+# short is the line --short prints: ⚑ the PRs whose turn is mine, ✓ those ready to merge, of the PRs status lists
+# without options (the default stale days too: the parts are worked out again when the run's <stale-days> differ); ✗
+# when an account failed. It is the first key, alone on the file's first line, which --short reads without the rest
+# (status_short). No token is in the cache: an account's source names where its token came from. A failure is a
+# warning only.
+status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore> <stale-days>
+	local file json short parts=$2
+	file=$(status_cache_file)
+	# shellcheck disable=SC2016 # $gc etc. are jq variables
+	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" <<<"$1"); } ||
+		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
+		status_merge($gc; {all: false, ignore: $ignore, role: null})
+		| [(.prs | map(select(.turn.who == "me")) | length | select(. > 0) | "⚑\(.)"),
+			(.prs | map(select(.turn.who == "merge")) | length | select(. > 0) | "✓\(.)"),
+			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$parts") ||
+		! json=$(printf '%s' "$1" | jq -j -s --argjson schema "$STATUS_CACHE_SCHEMA" \
+			--arg tool "$(status_cache_tool)" --arg at "$4" --argjson gc "$3" --arg short "$short" \
+			'{schema: $schema, tool: $tool, generated_at: $at, gc_candidates: $gc, accounts: .}
+			| "{\"short\":\($short | tojson),\n" + (tojson | .[1:])') ||
+		! status_write "$file" "$json"; then
+		echo "Warning: could not write the status cache: $file" >&2
+	fi
+}
+
+# Prints the line of the last status run (status_cache_save), or nothing without one: the cache's first line, at most
+# 256 characters of it, when it is {"short":"<line>", (a line without a quote or a backslash). Reads that line only:
+# no gh call, no other library (the launcher runs it before it loads them), for a shell prompt or a status bar. A
+# cache of another schema or from other code is a result all the same: its line is printed.
+status_short() {
+	local file line=""
+	file=$(state_root)/status-cache.json
+	[[ -f "$file" ]] || return 0
+	IFS= read -r -n 256 line <"$file" || true
+	[[ "$line" == '{"short":"'*'",' ]] || return 0
+	line=${line#'{"short":"'}
+	line=${line%'",'}
+	[[ -z "$line" || "$line" == *[\"\\]* ]] || printf '%s\n' "$line"
+}
+
+# The status subcommand: the usage says its options.
+cmd_status() {
+	local as_json=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}" given=false
+	local refresh=false cached=false
+	local ignore accounts h u src raw raws="" parts gc file state content="" reuse="" at="" status
 	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
+	usage+=" [--refresh | --cached] | --short"
+	if [[ $# -eq 1 && "$1" == --short ]]; then
+		status_short
+		return 0
+	fi
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
@@ -443,6 +641,14 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 			;;
 		--all)
 			all=true
+			shift
+			;;
+		--refresh)
+			refresh=true
+			shift
+			;;
+		--cached)
+			cached=true
 			shift
 			;;
 		--mine | --reviewing)
@@ -468,6 +674,7 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 				return 1
 			}
 			user="$2"
+			given=true
 			shift 2
 			;;
 		-h | --help)
@@ -477,7 +684,14 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 			echo "lists; -u, one. --mine: only the PRs you authored; --reviewing: only those you are asked to"
 			echo "review or reviewed. Bots, PRs without an update for --stale-days (default 30) and the config's"
 			echo "ignore list are hidden, and counted on the last line; --all shows them."
+			echo "A run keeps its result in the state folder (status-cache.json), and reads again only the PRs"
+			echo "updated since. --refresh reads them all. --cached prints the last result, without a gh call."
+			echo "--short prints one line from it, ⚑ your turn and ✓ ready to merge, or nothing without one."
 			return 0
+			;;
+		--short)
+			echo "Error: --short takes no other option" >&2
+			return 1
 			;;
 		*)
 			echo "Unknown option for status: $1" >&2
@@ -486,27 +700,78 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 			;;
 		esac
 	done
+	if [[ "$cached" == true ]] && [[ "$refresh" == true || "$given" == true ]]; then
+		echo "Error: --cached prints the last result, of the accounts it read: no --refresh or -u with it" >&2
+		return 1
+	fi
 	ignore=$(config_get .ignore '[]') || return 1
 	jq -e 'type == "array" and all(.[]; type == "string")' <<<"$ignore" >/dev/null 2>&1 || {
 		echo "Error: the config's ignore must be a list of strings (owner/repo, owner/* or owner/repo#N, each with an" \
 			"optional host/): $(config_file)" >&2
 		return 1
 	}
-	accounts=$(status_accounts "$user") || return 1
-	# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
-	while IFS=$'\t' read -r h u src; do
-		part=$(status_account "$h" "$u" "$src" "$days" </dev/null)
-		[[ -n "$part" ]] || part=$(jq -n -c --arg h "$h" --arg u "$u" '{account: {host: $h,
-			user: (if $u == "" then null else $u end), ok: false, error: "the account could not be read"},
-			keyhost: $h, open: [], prs: []}')
-		parts+=$part$'\n'
-	done <<<"$accounts"
-	gc=$(status_gc "$parts")
+	file=$(status_cache_file)
+	# The cache is read once: all this run takes from it is one version, whatever another run writes meanwhile.
+	state=none
+	if [[ -e "$file" ]]; then
+		content=$(cat -- "$file" 2>/dev/null) && state=$(status_cache_state <<<"$content") || state=corrupt
+	fi
+	if [[ "$cached" == true ]]; then
+		# A cache from other code is refused as one of another schema: its records were made by that code, and this
+		# code's rules over them would print a result neither would.
+		case "$state" in
+		ok) ;;
+		none)
+			echo "Error: no status result yet: $file (run gh pr-review status)" >&2
+			return 1
+			;;
+		schema | tool)
+			echo "Error: the status cache is from another version of gh-pr-review: $file (run gh pr-review status)" >&2
+			return 1
+			;;
+		*)
+			echo "Error: could not read the status cache: $file (run gh pr-review status)" >&2
+			return 1
+			;;
+		esac
+		if ! raws=$(jq -c '.accounts[]' <<<"$content") || ! gc=$(jq -c '.gc_candidates' <<<"$content") ||
+			! at=$(jq -r '.generated_at' <<<"$content"); then
+			echo "Error: could not read the status cache: $file" >&2
+			return 1
+		fi
+	else
+		case "$state" in
+		corrupt) echo "Warning: ignoring the status cache, which could not be read: $file" >&2 ;;
+		schema) echo "Warning: ignoring the status cache, which is of another format: $file" >&2 ;;
+		tool) echo "Warning: ignoring the status cache, which other code (another gh-pr-review) wrote: $file" >&2 ;;
+		esac
+		[[ "$state" != ok || "$refresh" == true ]] || reuse=$content
+		accounts=$(status_accounts "$user") || return 1
+		# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
+		while IFS=$'\t' read -r h u src; do
+			raw=$(status_account "$h" "$u" "$src" <<<"$reuse")
+			[[ -n "$raw" ]] || raw=$(jq -n -c --arg h "$h" --arg u "$u" '{host: $h, keyhost: $h, me: $u, source: null,
+				failure: "the account could not be read", roles: [], prs: []}')
+			raws+=$raw$'\n'
+		done <<<"$accounts"
+	fi
+	parts=$(status_parts "$days" <<<"$raws") || return 1
+	[[ "$cached" == true ]] || gc=$(status_gc "$parts")
 	status=$(jq -s -L "${LIB_DIR:?}" --argjson gc "$gc" --argjson all "$all" --argjson ignore "$ignore" \
-		--argjson role "$role" 'include "status"; status_merge($gc; {all: $all, ignore: $ignore, role: $role})' \
-		<<<"$parts") || return 1
+		--argjson role "$role" --arg at "$at" 'include "status";
+		status_merge($gc; {all: $all, ignore: $ignore, role: $role})
+		| if $at == "" then . else .generated_at = $at end' <<<"$parts") || return 1
+	[[ "$cached" == true ]] ||
+		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days"
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
+	elif [[ "$cached" == true ]]; then
+		# The table's last line, the one that counts hidden PRs (it starts with a blank line), says when it was made.
+		jq -r -L "${LIB_DIR:?}" 'include "status";
+			"cached, from \(.generated_at | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M"))" as $at
+			| [status_table]
+			| if .[-1] | startswith("\n") then .[:-1][], .[-1] + " · " + $at else .[], "\n" + $at end' \
+			<<<"$status"
 	else
 		jq -r -L "${LIB_DIR:?}" 'include "status"; status_table' <<<"$status"
 	fi
