@@ -13,9 +13,16 @@
 //!
 //! Identity: a PID outlives its process, and may name another one later. A record keeps the wrapper's PID, its process
 //! group (the same number: the wrapper leads its session) and the time its process started, as `ps` gives it, read at
-//! launch. No signal goes to a job's group unless its leader is still that process (`identify`, `signal_job`).
+//! launch: a dashboard that finds the record tells from them whether the job still runs (`identity`).
 //!
-//! Signals: `K` sends SIGTERM to the whole group, waits for the wrapper to record the end, then sends SIGKILL to what
+//! Signals go only to a job this dashboard process started, through its wrapper's child handle (`Owned`), never to a
+//! number read from a record: a check with `ps` can't hold the process across the `kill` that follows it. While the
+//! wrapper is an unreaped child of this process its PID can't be reused, so no other process group can get that number
+//! (a group's ID is its leader's PID), and no process outside the job's session can join its group (setpgid(2) stays
+//! within a session): `kill(-pgid)` reaches the job's group and nothing else. A job found at start (another dashboard
+//! session started it) is followed, never signalled.
+//!
+//! `K` sends SIGTERM to the whole group, waits for the wrapper to record the end, then sends SIGKILL to what
 //! is left (the jobs worker, `jobs_worker.rs`). The wrapper traps SIGTERM (the command does not inherit a trap), so it
 //! outlives the command and records how it ended. A wrapper killed outright (SIGKILL, a reboot) leaves no exit file: a
 //! job whose process is gone without one is lost.
@@ -258,10 +265,10 @@ impl Gated {
 
     /// Lets the wrapper run the command. A wrapper already gone (killed) does not read it: its job is then lost, as
     /// the files tell.
-    pub fn open(mut self) -> Child {
+    pub fn open(mut self) -> Owned {
         let _ = self.gate.write_all(b"go\n");
         drop(self.gate);
-        self.child
+        Owned(self.child)
     }
 
     /// Closes the gate unopened and reaps the wrapper, which exits without running the command.
@@ -307,10 +314,41 @@ pub fn spawn_gated(store: &Store, record: &JobRecord) -> io::Result<Gated> {
     Ok(Gated { child, gate })
 }
 
+/// A job's wrapper, started by this process and not reaped yet: the only handle that signals a job's group. Reaping it
+/// (`try_reap`, `wait`) gives it up, so that no signal goes to the group's number once the PID is free.
+#[derive(Debug)]
+pub struct Owned(Child);
+
+impl Owned {
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// Sends `signal` to the job's process group; false when it is gone. Safe because the wrapper, the group's leader,
+    /// is this process's child and not reaped (it may have ended: a zombie still holds its PID): the number names the
+    /// job's group (see the module's doc).
+    pub fn signal(&self, signal: i32) -> bool {
+        crate::sys::signal_group(self.0.id(), signal)
+    }
+
+    /// The wrapper, while it runs; `None` once it ended (reaped now) or can't be waited for (the handle is given up).
+    pub fn try_reap(mut self) -> Option<Owned> {
+        match self.0.try_wait() {
+            Ok(None) => Some(self),
+            _ => None,
+        }
+    }
+
+    /// Waits for the wrapper to end, and reaps it.
+    pub fn wait(mut self) -> io::Result<std::process::ExitStatus> {
+        self.0.wait()
+    }
+}
+
 /// Starts the job of `record` (its `argv`): the wrapper, its identity, then the record (with the PID, the process's
-/// start time and `now`), and only then the command. The job is the returned child: reap it (`try_wait`) so that its
+/// start time and `now`), and only then the command. The job is the returned child: reap it (`try_reap`) so that its
 /// end shows. On an error nothing runs, and the wrapper is reaped.
-pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Child> {
+pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Owned> {
     let gated = spawn_gated(store, record)?;
     let pid = gated.pid();
     let abort = |gated: Gated, e: io::Error| {
@@ -394,19 +432,6 @@ pub fn identity(record: &JobRecord) -> Identity {
         (Err(_), _) | (Ok(Some(_)), None) => Identity::Unknown,
         (Ok(Some(p)), Some(start)) if p.pgid == record.pgid && p.start == *start => Identity::Same,
         (Ok(Some(_)), Some(_)) => Identity::Reused,
-    }
-}
-
-/// Why a signal was not sent: the job's process can't be verified.
-pub const UNVERIFIED: &str = "can't verify this job's process; not stopping it";
-
-/// Sends `signal` to the job's process group, once its leader is verified to be the job's wrapper. An error (with the
-/// identity found) when it is not, or the group is gone.
-pub fn signal_job(record: &JobRecord, signal: i32) -> Result<(), Identity> {
-    match identity(record) {
-        Identity::Same if crate::sys::signal_group(record.pgid, signal) => Ok(()),
-        Identity::Same => Err(Identity::Gone),
-        other => Err(other),
     }
 }
 
@@ -523,7 +548,7 @@ mod tests {
         let store = Store::open(tmp.0.clone()).unwrap();
         let script = "echo out; echo err >&2; read x || echo no-stdin; ps -o pgid=,tty= -p $$; exit 5";
         let mut r = record("j-2", &["sh", "-c", script]);
-        let mut child = launch(&store, &mut r, 1234).unwrap();
+        let child = launch(&store, &mut r, 1234).unwrap();
         assert_eq!((r.pid, r.pgid, r.started_at), (child.id(), child.id(), 1234));
         assert_eq!(store.records(), vec![r.clone()]);
         // The record names the wrapper's process: its start time, as ps gives it.
@@ -551,15 +576,15 @@ mod tests {
         let bg = tmp.0.join("bg");
         let script = format!("sleep 30 & echo $! >'{}'; sleep 30", bg.display());
         let mut r = record("j-3", &["sh", "-c", &script]);
-        let mut child = launch(&store, &mut r, 0).unwrap();
+        let child = launch(&store, &mut r, 0).unwrap();
         wait_for("the background child", || fs::read_to_string(&bg).is_ok_and(|s| s.ends_with('\n')));
         let bg_pid: u32 = fs::read_to_string(&bg).unwrap().trim().parse().unwrap();
         assert_eq!(state(&store, &r), JobState::Running);
-        signal_job(&r, SIGTERM).unwrap();
+        assert!(child.signal(SIGTERM));
         wait_for("the exit file", || store.exit("j-3").is_some());
         // The wrapper ended, unreaped: its PID is still its own, and what is left of the group gets SIGKILL.
         assert_eq!(identity(&r), Identity::Same);
-        let _ = signal_job(&r, SIGKILL);
+        let _ = child.signal(SIGKILL);
         child.wait().unwrap();
         wait_for("the background child to go", || !crate::sys::process_exists(bg_pid));
         assert!(!crate::sys::group_exists(r.pgid));
@@ -567,32 +592,25 @@ mod tests {
         assert_eq!(store.exit("j-3").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
         r.stop_requested = true;
         assert_eq!(state(&store, &r), JobState::Stopped);
-        // Reaped: the PID names nothing (or another process); no signal goes.
-        assert!(signal_job(&r, SIGTERM).is_err());
     }
 
-    /// A record whose PID another process has now (a process-group leader, as a wrapper is) gets no signal: its start
-    /// time is not the wrapper's. The same process, named with its own start time, does.
+    /// A record whose PID another process has now (a process-group leader, as a wrapper is) is not its job's: its
+    /// start time is not the wrapper's. The same process, named with its own start time, is.
     #[test]
-    fn a_reused_pid_gets_no_signal() {
+    fn a_reused_pid_is_not_the_jobs() {
         let mut other = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
         let pid = other.id();
         let mut r = record("j-5", &["true"]);
         (r.pid, r.pgid) = (pid, pid);
         r.proc_start = Some("Thu Jan  1 00:00:00 1970".into());
         assert_eq!(identity(&r), Identity::Reused);
-        assert_eq!(signal_job(&r, SIGTERM), Err(Identity::Reused));
-        assert_eq!(signal_job(&r, SIGKILL), Err(Identity::Reused));
-        // A record without a start time can't be verified either.
+        // A record without a start time can't be verified.
         r.proc_start = None;
-        assert_eq!(signal_job(&r, SIGKILL), Err(Identity::Unknown));
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(other.try_wait().unwrap().is_none(), "the other process was signalled");
-        // Its own identity: verified, signalled.
+        assert_eq!(identity(&r), Identity::Unknown);
         r.proc_start = Some(identify(pid).unwrap().unwrap().start);
         assert_eq!(identity(&r), Identity::Same);
-        signal_job(&r, SIGTERM).unwrap();
-        assert!(other.wait().unwrap().code().is_none());
+        other.kill().unwrap();
+        other.wait().unwrap();
         assert_eq!(identity(&r), Identity::Gone);
         assert_eq!(identify(pid).unwrap(), None);
     }
@@ -611,7 +629,7 @@ mod tests {
         gated.abort();
         assert!(!marker.exists());
         assert!(!store.file("j-6", "log").exists() && !store.file("j-6", "exit").exists());
-        let mut child = spawn_gated(&store, &r).unwrap().open();
+        let child = spawn_gated(&store, &r).unwrap().open();
         child.wait().unwrap();
         assert!(marker.exists());
         assert_eq!(store.exit("j-6").unwrap().0.trim(), "0");
@@ -708,8 +726,8 @@ mod tests {
         let tmp = TempDir::new("lost");
         let store = Store::open(tmp.0.clone()).unwrap();
         let mut r = record("j-4", &["sleep", "30"]);
-        let mut child = launch(&store, &mut r, 0).unwrap();
-        crate::sys::signal_group(r.pgid, SIGKILL);
+        let child = launch(&store, &mut r, 0).unwrap();
+        child.signal(SIGKILL);
         child.wait().unwrap();
         assert!(store.exit("j-4").is_none());
         assert_eq!(state(&store, &r), JobState::Lost);

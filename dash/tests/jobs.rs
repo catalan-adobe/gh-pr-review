@@ -514,7 +514,7 @@ fn a_blocking_jobs_folder_does_not_stall_the_keys_or_the_screen() {
 
 /// A record whose PID is another process's now (a process-group leader, as a wrapper is): restored, it is lost, not
 /// running; `K` does nothing to it, and the other process is left alone. A record whose process can't be verified (no
-/// start time) shows running while its PID is there, but `K` refuses to signal it.
+/// start time) shows running while its PID is there, but `K` refuses to signal it: another dashboard started it.
 #[test]
 fn k_never_signals_a_process_it_cant_verify() {
     let fake = Fake::new("reused");
@@ -539,7 +539,7 @@ fn k_never_signals_a_process_it_cant_verify() {
     press(&mut app, "kK");
     assert!(matches!(&app.dialog, Some(Dialog::StopJob { id, queued: false, .. }) if id == "1-1-2"));
     press(&mut app, "\n");
-    l.until(&mut app, "refused", |a| message(a) == "can't verify this job's process; not stopping it");
+    l.until(&mut app, "refused", |a| message(a).contains("another dashboard session"));
     l.idle(&mut app, Duration::from_millis(300));
     assert!(other.try_wait().unwrap().is_none(), "the other process was signalled");
     assert!(!fake.store().records().iter().any(|r| r.stop_requested));
@@ -547,30 +547,61 @@ fn k_never_signals_a_process_it_cant_verify() {
     other.wait().unwrap();
 }
 
-/// A job found at start whose process is still its wrapper (the same PID, group and start time) is stopped by `K`.
+/// A job found at start (another dashboard session started it) is followed, but `K` sends it nothing, even when its
+/// process is still its wrapper (the same PID, group and start time): this dashboard does not own it, so its group's
+/// number could name another group by the time a signal is sent. The message names its process group, to stop it by
+/// hand.
 #[test]
-fn k_stops_a_restored_job_whose_process_is_verified() {
+fn k_refuses_a_job_another_dashboard_started() {
     let fake = Fake::new("restored-stop");
     let store = fake.store();
-    let leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let mut leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
     let pid = leader.id();
     let mut r = record("1-1-1", 1, JobKind::Round, pid);
     r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
     store.save(&r).unwrap();
-    // The test is its parent: it reaps it once it ends, as init would the wrapper of an earlier dashboard.
-    let reaper = std::thread::spawn(move || {
-        let mut leader = leader;
-        leader.wait().unwrap()
-    });
     let l = Loop::new(&fake);
     let mut app = fake.app(Config::default(), &l);
     l.started(&mut app);
     l.until(&mut app, "running", running("github.com/o/r#1"));
     press(&mut app, "JK\n");
-    l.until(&mut app, "stopping", |a| message(a) == "Stopping the round of #1");
-    assert!(reaper.join().unwrap().code().is_none(), "ended by a signal");
-    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
-    assert!(fake.store().records()[0].stop_requested);
+    l.until(&mut app, "refused", |a| message(a).contains("another dashboard session"));
+    assert_eq!(
+        message(&app),
+        format!(
+            "This job was started by another dashboard session (PID {pid}, process group {pid}); \
+             stop it with `kill -TERM -{pid}` if it's still yours"
+        )
+    );
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(leader.try_wait().unwrap().is_none(), "the restored job's process was signalled");
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Running));
+    assert!(!fake.store().records()[0].stop_requested);
+    leader.kill().unwrap();
+    leader.wait().unwrap();
+}
+
+/// A record that asks for a stop, found at start with its process still there (an earlier dashboard quit in the
+/// middle of it, or died): this dashboard does not own it, and sends it nothing; it is followed until it ends.
+#[test]
+fn a_stop_found_at_start_sends_nothing() {
+    let fake = Fake::new("resume-stop");
+    let store = fake.store();
+    let mut leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let pid = leader.id();
+    let mut r = record("1-1-1", 1, JobKind::Round, pid);
+    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
+    r.stop_requested = true;
+    store.save(&r).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "restored", |a| !a.jobs.jobs.is_empty());
+    l.idle(&mut app, Duration::from_millis(500));
+    assert!(leader.try_wait().unwrap().is_none(), "the restored job's process was signalled");
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Running));
+    leader.kill().unwrap();
+    leader.wait().unwrap();
 }
 
 /// A GHE PR whose listing account gh does not store on that host: the check falls back to the account gh uses there,
@@ -665,32 +696,6 @@ fn quitting_finishes_a_stop_under_way() {
     assert!(gone(&job), "the job {job} outlived the quit");
     assert!(gone(&child), "its child {child} outlived the quit");
     assert!(took < Duration::from_secs(15), "took {took:?}");
-}
-
-/// A record that asks for a stop, found at start with its process still there (an earlier dashboard quit in the
-/// middle of it, or died): the stop goes on, SIGKILL after the grace.
-#[test]
-fn a_stop_found_at_start_is_finished() {
-    let fake = Fake::new("resume-stop");
-    let store = fake.store();
-    let leader = Command::new("sh").args(["-c", "trap '' TERM; sleep 30"]).process_group(0).spawn().unwrap();
-    let pid = leader.id();
-    let mut r = record("1-1-1", 1, JobKind::Round, pid);
-    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
-    r.stop_requested = true;
-    store.save(&r).unwrap();
-    let reaper = std::thread::spawn(move || {
-        let mut leader = leader;
-        leader.wait().unwrap()
-    });
-    let start = Instant::now();
-    let l = Loop::new(&fake);
-    let mut app = fake.app(Config::default(), &l);
-    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
-    let status = reaper.join().unwrap();
-    use std::os::unix::process::ExitStatusExt;
-    assert_eq!(status.signal(), Some(9), "SIGKILL ended it");
-    assert!(start.elapsed() >= Duration::from_secs(4), "SIGKILL came before the grace");
 }
 
 /// Two dashboards on one jobs folder share `dash.max_jobs` and the one-job-per-PR rule: admission reads the records

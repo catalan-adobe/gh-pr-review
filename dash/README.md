@@ -113,10 +113,10 @@ makes a loop-check stop exit 3 instead of asking. It runs as the account the dia
 more wait in a queue, first in first out. A PR has one job at a time: `r` or `p` on a PR whose job is queued or running
 (in this dashboard or another) says so.
 
-**The jobs worker.** A thread of the dashboard owns the jobs folder and the jobs' processes: it starts the jobs,
-reads their files every 200 ms, reads the open log, saves the records, verifies and signals the processes, and tells
-the screen what changed. The keys and the drawing do no file or process work for jobs, so a slow or stalled disk
-slows the jobs, not the dashboard.
+**The jobs worker.** A thread of the dashboard owns the jobs folder and the jobs' processes: it starts the jobs, reads
+their files every 200 ms, reads the open log, saves the records, verifies the processes and signals its own, and tells
+the screen what changed. The keys and the drawing do no file or process work for jobs, so a slow or stalled disk slows
+the jobs, not the dashboard.
 
 **The inline launcher.** A job runs in a session of its own (`setsid`), with stdin from `/dev/null`, so it outlives
 the dashboard and its terminal. Its wrapper waits at a gate (a pipe from the dashboard) before it runs the command:
@@ -134,9 +134,12 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
 
 **Its process.** A PID outlives its process and may name another one later. The record keeps the wrapper's PID,
-process group and start time; no signal goes to a job's group unless its leader is still that process (the same PID,
-group and start time). A record whose PID now names another process is lost, and `K` refuses a job whose process it
-can't verify ("can't verify this job's process; not stopping it").
+process group and start time, which tell a later dashboard whether the job still runs: a record whose PID now names
+another process is lost. Signals go only to a job that this dashboard process started, through its wrapper, which it
+keeps as an unreaped child until the job is over: while it does, the group's number can't name another group. A job
+found at start (another dashboard session started it) is followed, its log, state and toast, but `K` refuses it and
+names its process group: "This job was started by another dashboard session (PID 4242, process group 4242); stop it
+with `kill -TERM -4242` if it's still yours".
 
 **Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
 process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status (and so the PR's
@@ -168,8 +171,9 @@ their files, the record last; it names the jobs it could not clear, which stay l
 
 **Quitting** with jobs running asks first, then leaves them running; queued jobs do not start. A stop under way is
 finished first, SIGKILL included (5 s at most). The next start reads the jobs folder: a job that ended meanwhile shows
-its toast then (once: its record keeps `notified`), a running one is followed, one whose process is gone without an
-exit code is lost, and a stop asked for whose process is still there goes on.
+its toast then (once: its record keeps `notified`), a running one is followed (`K` refuses it), and one whose process
+is gone without an exit code is lost. A stop asked for whose process is still there is not resumed: that dashboard no
+longer owns the job.
 
 With `--fixtures` there are no jobs.
 
@@ -406,10 +410,11 @@ unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
 `tests/fake-gh-pr-review.sh`: a fake `gh` and CLI that print a status and a loop check, name the account gh uses on a
 host, sleep, write a log and exit with the code a test chooses. It covers a round's end (toast and refresh),
 `--force-round` after a stop, the queue and the one-job-per-PR rule, `K` (nothing of the job's group is left; nothing
-sent to a process it can't verify), a job that outlives the dashboard (its toast shows once on the next start), a lost
-job, a jobs folder whose reads block (the keys and the screen go on), the account an Enterprise round posts as, a quit
-during a stop (in a dashboard process of its own), a stop resumed on the next start, two dashboards on one folder,
-taking a job off the queue, toasts that wait their turn and a folder that can't be cleared.
+sent to a job another dashboard started, even when its process is verified), a job that outlives the dashboard (its
+toast shows once on the next start), a lost job, a jobs folder whose reads block (the keys and the screen go on), the
+account an Enterprise round posts as, a quit during a stop (in a dashboard process of its own), a stop not resumed on
+the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a folder
+that can't be cleared.
 `tests/contract.rs` also checks that the dashboard finds the state folder by the CLI's rule (`lib/state.sh`).
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in

@@ -6,21 +6,21 @@
 //! the drawing. The app sends `JobCmd`s; the worker answers with `JobsMsg`s on the event channel, as the other workers
 //! do: the list of jobs after each change, the ends, the open log.
 //!
-//! Stops: `K` verifies the job's process (`launcher::signal_job`) and sends SIGTERM to its group; the worker then waits
-//! for the wrapper's exit file, and sends SIGKILL to what is left of the group once it is there or after `GRACE`. A job
-//! the dashboard started keeps its child unreaped until then, so that its PID can't name another process. A quit
-//! (`Shutdown`) finishes the stops under way (at most `GRACE` in all) and leaves the other running jobs alone. A record
-//! that asks for a stop, found at start with its process still there, has its stop resumed.
+//! Stops: `K` stops only a job this dashboard process started, through its wrapper's child (`launcher::Owned`): SIGTERM
+//! to its group; the worker then waits for the wrapper's exit file, and sends SIGKILL to what is left of the group once
+//! it is there or after `GRACE`. The child stays unreaped until then, so that its PID, the group's number, can't name
+//! another process. A job found at start (another dashboard session started it) is followed but never signalled: `K`
+//! refuses it, naming its process group, which the user can stop by hand; a stop its record asks for is not resumed. A
+//! quit (`Shutdown`) finishes the stops under way (at most `GRACE` in all) and leaves the other running jobs alone.
 
 use crate::Event;
 use crate::app::WorkerMsg;
 use crate::jobs::{Job, JobList, JobRecord, JobState};
-use crate::launcher::{self, Identity, Store};
+use crate::launcher::{self, Identity, Owned, Store};
 use crate::model::PrRef;
 use crate::sys::{SIGKILL, SIGTERM};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -150,8 +150,8 @@ struct Worker {
     rx: Receiver<JobCmd>,
     store: Option<Store>,
     jobs: JobList,
-    /// The jobs started here: reaped when they end, but not while a stop is under way.
-    children: HashMap<String, Child>,
+    /// The jobs started here, the only ones that get signals: reaped when they end, but not while a stop is under way.
+    children: HashMap<String, Owned>,
     stops: HashMap<String, PendingStop>,
     /// When a job found at start last had its process verified, and whether it was its wrapper still.
     verified: HashMap<String, (Instant, bool)>,
@@ -238,22 +238,13 @@ impl Worker {
 
     // ── start ───────────────────────────────────────────────────────────────
 
-    /// Reads the records in the folder: the jobs started before (here or by another dashboard). Each one's state comes
-    /// from its files and its process; a stop asked for, whose process is still there, goes on.
+    /// Reads the records in the folder: the jobs started before (by another dashboard session). Each one's state comes
+    /// from its files and its process; none gets a signal from here, not even one whose record asks for a stop.
     fn restore(&mut self) {
         for record in self.store().records() {
             self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
         }
         self.changed = true;
-        for job in &self.jobs.jobs {
-            if !job.record.stop_requested || self.store().exit(job.id()).is_some() {
-                continue;
-            }
-            // Asked to stop, and running still: SIGTERM again (its process verified), SIGKILL after the grace.
-            if launcher::signal_job(&job.record, SIGTERM).is_ok() {
-                self.stops.insert(job.id().to_string(), PendingStop { since: Instant::now() });
-            }
-        }
         self.poll();
         self.publish();
     }
@@ -263,16 +254,17 @@ impl Worker {
     /// Whether the running job's wrapper is still there: its child, for a job started here (reaped once it ended, not
     /// while a stop is under way); its verified process, for one found at start.
     fn alive(&mut self, id: &str, record: &JobRecord) -> bool {
-        if let Some(child) = self.children.get_mut(id) {
+        if let Some(child) = self.children.remove(id) {
             if self.stops.contains_key(id) {
+                self.children.insert(id.to_string(), child);
                 return true;
             }
-            return match child.try_wait() {
-                Ok(None) => true,
-                _ => {
-                    self.children.remove(id);
-                    false
+            return match child.try_reap() {
+                Some(child) => {
+                    self.children.insert(id.to_string(), child);
+                    true
                 }
+                None => false,
             };
         }
         let now = Instant::now();
@@ -327,18 +319,12 @@ impl Worker {
     }
 
     /// Moves the stops on: once the wrapper recorded the end, or after `GRACE` (or now: `force`), what is left of the
-    /// group gets SIGKILL, its leader verified first; a child of this dashboard is reaped after it. A job found at
-    /// start whose wrapper is gone gets nothing more.
+    /// group gets SIGKILL, through the wrapper's child, which is reaped after it.
     fn advance_stops(&mut self, force: bool) {
         let ids: Vec<String> = self.stops.keys().cloned().collect();
         for id in ids {
             let since = self.stops[&id].since;
-            let Some(record) = self.jobs.get(&id).map(|j| j.record.clone()) else {
-                self.stops.remove(&id);
-                continue;
-            };
-            let owned = self.children.contains_key(&id);
-            if !owned && launcher::identity(&record) != Identity::Same {
+            if !self.children.contains_key(&id) {
                 self.stops.remove(&id);
                 continue;
             }
@@ -346,10 +332,10 @@ impl Worker {
             if !(ended || force || since.elapsed() >= GRACE) {
                 continue;
             }
-            // An error: the group is gone, or its leader is not the job's; nothing to send then.
-            let _ = launcher::signal_job(&record, SIGKILL);
             self.stops.remove(&id);
-            if let Some(mut child) = self.children.remove(&id) {
+            if let Some(child) = self.children.remove(&id) {
+                // False: the group is gone; nothing to send then.
+                child.signal(SIGKILL);
                 // Its wrapper got SIGKILL, or had ended: reaped now.
                 let _ = child.wait();
             }
@@ -504,9 +490,9 @@ impl Worker {
         (refused, live.len())
     }
 
-    /// Stops a running job: its process verified, its record says so (so its end reads as stopped, not failed or
-    /// lost), then its group gets SIGTERM; SIGKILL follows (`advance_stops`). A job whose process is not its wrapper
-    /// any more gets no signal: it is lost when its wrapper is gone without an exit file.
+    /// Stops a running job this dashboard started: its record says so (so its end reads as stopped, not failed or
+    /// lost), then its group gets SIGTERM through the wrapper's child; SIGKILL follows (`advance_stops`). A job found at
+    /// start gets no signal: the message names its process group, to stop it by hand.
     fn stop(&mut self, id: String) {
         let Some(job) = self.jobs.get(&id).filter(|j| j.state == JobState::Running) else {
             self.send(JobsMsg::StopRefused { id, why: "That job is not running".into() });
@@ -516,19 +502,13 @@ impl Worker {
             self.send(JobsMsg::Stopping { id });
             return;
         }
-        let record = job.record.clone();
-        let identity = launcher::identity(&record);
-        if identity != Identity::Same {
-            if matches!(identity, Identity::Gone | Identity::Reused) && self.store().exit(&id).is_none() {
-                if let Some(job) = self.jobs.get_mut(&id) {
-                    job.state = JobState::Lost;
-                    job.ended_at = Some(unix_now());
-                }
-                self.changed = true;
-                self.publish();
-                self.send(JobsMsg::Ended(vec![id.clone()]));
-            }
-            self.send(JobsMsg::StopRefused { id, why: launcher::UNVERIFIED.into() });
+        if !self.children.contains_key(&id) {
+            let (pid, pgid) = (job.record.pid, job.record.pgid);
+            let why = format!(
+                "This job was started by another dashboard session (PID {pid}, process group {pgid}); \
+                 stop it with `kill -TERM -{pgid}` if it's still yours"
+            );
+            self.send(JobsMsg::StopRefused { id, why });
             return;
         }
         let Some(job) = self.jobs.get_mut(&id) else { return };
@@ -539,17 +519,11 @@ impl Worker {
             let path = self.store().file(&id, "json");
             self.send(JobsMsg::Warn(format!("Could not save {}: {e}", path.display())));
         }
-        match launcher::signal_job(&record, SIGTERM) {
-            Ok(()) => {
-                self.stops.insert(id.clone(), PendingStop { since: Instant::now() });
-                self.publish();
-                self.send(JobsMsg::Stopping { id });
-            }
-            Err(_) => {
-                self.publish();
-                self.send(JobsMsg::StopRefused { id, why: launcher::UNVERIFIED.into() });
-            }
-        }
+        // The wrapper may have ended (unreaped): the group's other members still get the signal, and SIGKILL follows.
+        self.children[&id].signal(SIGTERM);
+        self.stops.insert(id.clone(), PendingStop { since: Instant::now() });
+        self.publish();
+        self.send(JobsMsg::Stopping { id });
     }
 
     /// Deletes the finished jobs' files, the record last; a job whose files could not all go stays listed.
