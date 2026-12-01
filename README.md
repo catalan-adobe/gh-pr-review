@@ -444,12 +444,13 @@ K + 7, or 5 without rounds. Paginated lists take one call per page.
 ## Status
 
 ```
-gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>] [--refresh | --cached]
+gh pr-review status --short
 ```
 
 `gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
-and those you reviewed, each once. It only reads: no lock, clone or write. A review requested from a team you are in,
-and not from you, does not list the PR yet.
+and those you reviewed, each once. It takes no lock and makes no clone; it writes only its cache (below). A review
+requested from a team you are in, and not from you, does not list the PR yet.
 
 It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
 else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
@@ -548,14 +549,57 @@ stderr; the accounts stay `ok`.
 `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
 (none with the config's `accounts` or `-u`, which use stored tokens only; it checks each login with GitHub); then,
-per account, one search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older
-comments when a PR has over 100 and the answer depends on the older ones (whether someone commented on your PR since
+per account, one search per role, and for the PRs it reads (not those [the cache](#the-cache) still holds): one query
+per 20 PRs, one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
+answer depends on the older ones (whether someone commented on your PR since
 your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
 worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
 login asked). A PR two accounts see is read by both. If a call fails, or GitHub answers part of it with an error (a PR
 the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false` with
 the error, and exits 1, as it does when a role matches more PRs than a search can read (1,000). A PR merged or closed
 since the search is left out.
+
+### The cache
+
+Each run keeps its result in the state folder, in `status-cache.json` (readable by you only, written whole or not at
+all: a temporary file next to it, then renamed; it holds no token, only where each account's token came from). The next
+run still searches, and the search gives each PR's `updatedAt` and its checks: it reads again only the PRs that are new,
+whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), or that it read over an hour
+ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
+the checks come from the search, so they are always current (the last search's, for a PR more than one finds; one that
+they saw with a different `updatedAt` is read again). A PR's rounds are worked out again only when its reviews changed.
+A PR GitHub answered with an error (a field it could not give) is listed, and read again by the next run.
+Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again. So a run
+with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not JSON, or an
+account or PR entry of another shape), or that another version of gh-pr-review wrote (another format, or other code),
+is ignored with a warning, and every PR read.
+
+- `--refresh` reads every PR again, and rewrites the cache.
+- `--cached` prints the last result, as a table or `--json`, with `--all`, `--mine`, `--reviewing` and `--stale-days`
+  applied, without a `gh` call: `generated_at` is when it was read, and the table's last line says `cached, from
+  <time>`. With no cache, one that can't be read or one from another version of gh-pr-review (another format, or other
+  code: this version's rules over that version's rounds would print what neither would), it fails (exit 1), and says to
+  run `gh pr-review status`. It prints the accounts the last run read: `-u` and `--refresh` can't be used with it.
+- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours, `✓`
+  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`: the counts of
+  `gh pr-review status` without options, whatever options the run had (`--all`, a role, `--stale-days`). The run writes
+  that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always
+  describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
+  no cache. It prints the line of a cache from another version too: that version worked it out whole.
+
+Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
+`gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
+
+```sh
+# ~/.zshrc
+setopt prompt_subst
+RPROMPT='$(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+```
+
+```
+# ~/.tmux.conf
+set -g status-right '#(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+```
 
 ## Round 2 and later
 
