@@ -1115,6 +1115,28 @@ wait "$writer" 2>/dev/null || true
 expect "snapshot: --cached opens the cache once" \
 	'[[ $rc == 0 && "$(nojson "$out")" == "$(nojson "$first")" && ! -s "$stub/err" ]]'
 rm -f "$cache" "$stub/c1"
+# ── The cache: one of another schema, or from other code, is not reused: a warning each, and --cached refuses it ──
+rm -rf "$stub/state"
+setup '[pr(1; {}), pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+status --json
+cold=$out
+sed -e 's/"tool":"[^"]*"/"tool":"other"/' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --short
+expect "other code (control): --short prints its line, a result of that code" '[[ $rc == 0 && "$out" == "✓1" ]]'
+warm=1 status --json --cached
+expect "other code: --cached refuses it, and says what to run" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: "*"$cache (run gh pr-review status)" ]]'
+warm=1 status --json
+expect "other code: a run says, on one line, that it ignores it, and reads every PR" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P3" && $(wc -l <"$stub/err") -eq 1 &&
+		$(cat "$stub/err") == "Warning: "*"other code"*"$cache" && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+jq '.schema = 99' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "another schema: a run says, on one line, that it ignores it, and reads every PR" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P3" && $(wc -l <"$stub/err") -eq 1 &&
+		$(cat "$stub/err") == "Warning: "*"format"*"$cache" ]]'
+warm=1 status --json
+expect "other code (control): the cache it wrote is reused, without a warning" '[[ ! -s "$stub/nodes.log" && ! -s "$stub/err" ]]'
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \

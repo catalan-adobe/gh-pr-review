@@ -526,9 +526,9 @@ status_cache_tool() {
 	cat "${LIB_DIR:?}"/*.sh "$LIB_DIR"/*.jq | cksum
 }
 
-# Prints what the cache on stdin, the content of the file, is: ok (this schema, from this code), tool (this schema,
-# from other code), schema (another schema) or corrupt (not JSON, or not a cache: an account or a PR entry of another
-# shape than status_cache_save writes).
+# Prints what the cache on stdin, the content of the file, is: ok (this schema, from this code), tool (this schema, from
+# other code: not reused, not printed by --cached), schema (another schema) or corrupt (not JSON, or not a cache: an
+# account or a PR entry of another shape than status_cache_save writes).
 # shellcheck disable=SC2016 # $s and $tool are jq variables
 status_cache_state() {
 	jq -r -s --argjson s "$STATUS_CACHE_SCHEMA" --arg tool "$(status_cache_tool)" '
@@ -695,13 +695,15 @@ cmd_status() {
 		content=$(cat -- "$file" 2>/dev/null) && state=$(status_cache_state <<<"$content") || state=corrupt
 	fi
 	if [[ "$cached" == true ]]; then
+		# A cache from other code is refused as one of another schema: its records were made by that code, and this
+		# code's rules over them would print a result neither would.
 		case "$state" in
-		ok | tool) ;;
+		ok) ;;
 		none)
 			echo "Error: no status result yet: $file (run gh pr-review status)" >&2
 			return 1
 			;;
-		schema)
+		schema | tool)
 			echo "Error: the status cache is from another version of gh-pr-review: $file (run gh pr-review status)" >&2
 			return 1
 			;;
@@ -716,7 +718,11 @@ cmd_status() {
 			return 1
 		fi
 	else
-		[[ "$state" != corrupt ]] || echo "Warning: ignoring the status cache, which could not be read: $file" >&2
+		case "$state" in
+		corrupt) echo "Warning: ignoring the status cache, which could not be read: $file" >&2 ;;
+		schema) echo "Warning: ignoring the status cache, which is of another format: $file" >&2 ;;
+		tool) echo "Warning: ignoring the status cache, which other code (another gh-pr-review) wrote: $file" >&2 ;;
+		esac
 		[[ "$state" != ok || "$refresh" == true ]] || reuse=$content
 		accounts=$(status_accounts "$user") || return 1
 		# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.

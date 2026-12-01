@@ -544,19 +544,20 @@ they saw with a different `updatedAt` is read again). A PR's rounds are worked o
 A PR GitHub answered with an error (a field it could not give) is listed, and read again by the next run.
 Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again. So a run
 with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not JSON, or an
-account or PR entry of another shape) is ignored with a warning, and every PR read; one from another version of
-gh-pr-review is ignored.
+account or PR entry of another shape), or that another version of gh-pr-review wrote (another format, or other code),
+is ignored with a warning, and every PR read.
 
 - `--refresh` reads every PR again, and rewrites the cache.
 - `--cached` prints the last result, as a table or `--json`, with `--all`, `--mine`, `--reviewing` and `--stale-days`
   applied, without a `gh` call: `generated_at` is when it was read, and the table's last line says `cached, from
-  <time>`. With no cache, one that can't be read or one of another format, it fails (exit 1). It prints the accounts the
-  last run read: `-u` and `--refresh` can't be used with it.
-- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours,
-  `✓` those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`. The run
-  writes that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached`
-  always describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when
-  there is no cache.
+  <time>`. With no cache, one that can't be read or one from another version of gh-pr-review (another format, or other
+  code: this version's rules over that version's rounds would print what neither would), it fails (exit 1), and says to
+  run `gh pr-review status`. It prints the accounts the last run read: `-u` and `--refresh` can't be used with it.
+- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours, `✓`
+  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`. The run writes that
+  line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always describe
+  the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is no cache.
+  It prints the line of a cache from another version too: that version worked it out whole.
 
 Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
 `gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
