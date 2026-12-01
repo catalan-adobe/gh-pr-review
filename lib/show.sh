@@ -102,7 +102,7 @@ cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
 	resolve_target "$target"
 
 	# The reviews stay in memory (rounds_model true): an interrupted show leaves no review body on disk.
-	if ! model=$(rounds_model true) || ! pr=$(fetch_pr_threads "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM"); then
+	if ! model=$(rounds_model true) || ! pr=$(fetch_pr_threads "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM"); then
 		return 1
 	fi
 	bodies=$(round_review_bodies <<<"$model") || {
@@ -114,7 +114,7 @@ cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
 	while IFS= read -r head; do
 		n=$((n + 1))
 		commits=null
-		[[ "$n" == 1 ]] || commits=$(commits_between "$GH_HOST_NAME" "$OWNER" "$REPO" "$previous" "$head")
+		[[ "$n" == 1 ]] || commits=$(commits_between "$GH_API_HOST" "$OWNER" "$REPO" "$previous" "$head")
 		previous="$head"
 		since="${since:+$since,}$commits"
 	done < <(jq -r '.records[] | .head_sha // ""' <<<"$model")
