@@ -272,11 +272,37 @@ fn edit_the_selected_finding() {
     // The Findings tab, the detail focused, the second finding: F127 docs/export.md:282.
     press(&mut app, "3\tj");
     assert_eq!(app.selected_finding().unwrap().id.as_deref(), Some("F127"));
+    // docs/export.md, a symlink to a file outside the worktree: not opened. Then a folder that is a symlink out of it.
+    let outside = dir.path("outside");
+    std::fs::create_dir_all(dir.path("worktree")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("export.md"), "yours").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.path("worktree/docs")).unwrap();
+    press(&mut app, "e");
+    assert!(app.handover.is_none());
+    assert!(
+        message(&app).starts_with("Not opened: docs/export.md leads out of the review worktree"),
+        "{}",
+        message(&app)
+    );
+    std::fs::remove_file(dir.path("worktree/docs")).unwrap();
+    std::fs::create_dir_all(dir.path("worktree/docs")).unwrap();
+    std::os::unix::fs::symlink(outside.join("export.md"), dir.path("worktree/docs/export.md")).unwrap();
+    press(&mut app, "e");
+    assert!(app.handover.is_none());
+    assert!(
+        message(&app).starts_with("Not opened: docs/export.md leads out of the review worktree"),
+        "{}",
+        message(&app)
+    );
+    std::fs::remove_file(dir.path("worktree/docs/export.md")).unwrap();
+    std::fs::write(dir.path("worktree/docs/export.md"), "the PR's").unwrap();
     press(&mut app, "e");
     let mut screen = TestScreen::new();
     let (outcome, _) = hand_over(&mut app, &mut screen);
     assert_eq!(outcome, Outcome::Exited(0));
-    assert_eq!(dir.read("editor.out.args"), "--wait\n+282\ndocs/export.md\n");
+    let file = dir.path("worktree/docs/export.md");
+    assert_eq!(dir.read("editor.out.args"), format!("--wait\n+282\n{}\n", file.display()));
     assert_eq!(dir.read("editor.out.cwd").trim(), dir.path("worktree").display().to_string());
     assert_eq!(message(&app), format!("Back from the editor · {}", actions_app::EDITOR_NOTE));
     // enter opens it too.
@@ -496,6 +522,8 @@ fn a_w_and_e_run_through_the_session() {
 
     // e: the editor through the session too.
     std::fs::remove_file(dir.path("refuse")).unwrap();
+    std::fs::create_dir_all(dir.path("worktree/docs")).unwrap();
+    std::fs::write(dir.path("worktree/docs/export.md"), "the PR's").unwrap();
     let editor = dir.fake("editor", 0, false);
     app.tools.editor = Some(actions::shell_quote(&editor.display().to_string()));
     press(&mut app, "3\tje");

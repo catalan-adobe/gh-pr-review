@@ -116,6 +116,22 @@ pub fn session_error_file() -> Option<PathBuf> {
     None
 }
 
+/// The file `rel` (a `worktree_file` path) in the review worktree, as the editor gets it: its real path, symlinks
+/// resolved, once it is a regular file beneath the worktree's real path. A path whose file or folder is a symlink that
+/// leads out of the worktree is refused, as is one that is missing or not a file: the editor would write elsewhere.
+pub fn verified_file(worktree: &Path, rel: &str) -> Result<PathBuf, String> {
+    let root = worktree.canonicalize().map_err(|e| format!("the review worktree {}: {e}", worktree.display()))?;
+    let real = root.join(rel).canonicalize().map_err(|e| format!("{rel}: {e}"))?;
+    if !real.starts_with(&root) || real == root {
+        return Err(format!("{rel} leads out of the review worktree (to {})", real.display()));
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| format!("{rel}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{rel} is not a file"));
+    }
+    Ok(real)
+}
+
 /// `$PAGER` (else `less -R`) reading stdin, through `sh -c`.
 pub fn pager_argv(pager: Option<&str>) -> Vec<String> {
     let pager = pager.map(str::trim).filter(|p| !p.is_empty()).unwrap_or("less -R");
@@ -540,6 +556,35 @@ mod tests {
         let argv = editor_argv(Some(&format!("{} -x", ed.display())), "it's a.rs", Some(9));
         assert!(Command::new(&argv[0]).args(&argv[1..]).status().unwrap().success());
         assert_eq!(std::fs::read_to_string(dir.join("args")).unwrap(), "-x\n+9\nit's a.rs\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The editor's file: a regular file beneath the worktree's real path, symlinks resolved; a file or a folder that
+    /// is a symlink out of it is refused, and so is a folder or a missing file.
+    #[test]
+    fn the_editor_gets_a_file_inside_the_worktree_only() {
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-verified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (wt, outside) = (dir.join("wt"), dir.join("outside"));
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(wt.join("src/a.rs"), "a").unwrap();
+        std::fs::write(outside.join("secret"), "s").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret"), wt.join("src/file-link")).unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join("dir-link")).unwrap();
+        std::os::unix::fs::symlink("a.rs", wt.join("src/inner-link")).unwrap();
+        let real = wt.canonicalize().unwrap();
+        assert_eq!(verified_file(&wt, "src/a.rs").unwrap(), real.join("src/a.rs"));
+        assert_eq!(verified_file(&wt, "./src/inner-link").unwrap(), real.join("src/a.rs"));
+        let err = verified_file(&wt, "src/file-link").unwrap_err();
+        assert!(err.starts_with("src/file-link leads out of the review worktree"), "{err}");
+        let err = verified_file(&wt, "dir-link/secret").unwrap_err();
+        assert!(err.starts_with("dir-link/secret leads out of the review worktree"), "{err}");
+        assert_eq!(verified_file(&wt, "src").unwrap_err(), "src is not a file");
+        assert!(verified_file(&wt, "src/missing.rs").unwrap_err().starts_with("src/missing.rs: "));
+        // Through a worktree path that is itself a symlink: the same real paths.
+        std::os::unix::fs::symlink(&wt, dir.join("wt-link")).unwrap();
+        assert_eq!(verified_file(&dir.join("wt-link"), "src/a.rs").unwrap(), real.join("src/a.rs"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

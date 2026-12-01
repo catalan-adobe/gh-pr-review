@@ -282,7 +282,14 @@ impl App {
         };
         let Some(key) = self.selected.clone() else { return };
         let Some((pr, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Editor) else { return };
-        let argv = actions::editor_argv(self.tools.editor.as_deref(), &file, finding.line);
+        let real = match actions::verified_file(&worktree, &file) {
+            Ok(p) => p,
+            Err(e) => {
+                self.warn(format!("Not opened: {e}"));
+                return;
+            }
+        };
+        let argv = actions::editor_argv(self.tools.editor.as_deref(), &real.display().to_string(), finding.line);
         let mut h = self.session_handover(&pr, worktree, argv, "the editor".into());
         h.note = Some(EDITOR_NOTE.into());
         self.handover = Some(h);
