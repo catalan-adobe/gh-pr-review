@@ -5,8 +5,17 @@
 //! written when the command ends). This module is pure: the record, the state the files give, the queue and the
 //! toast a job's end shows.
 
-use crate::model::{Blocking, Label, Pr, PrRef};
+use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef};
 use serde::{Deserialize, Serialize};
+
+/// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits), the decision, and the account
+/// it ran as (`-u`; `None`: the active account), which the job then runs as.
+#[derive(Debug, Clone)]
+pub struct CheckAnswer {
+    pub code: i32,
+    pub decision: LoopDecision,
+    pub account: Option<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,7 +110,7 @@ impl JobState {
             JobState::Done => "done".into(),
             JobState::LoopStop => "stopped by the loop check".into(),
             JobState::NothingNew => "nothing to review".into(),
-            JobState::Failed(Some(6)) => "failed: the rounds changed".into(),
+            JobState::Failed(Some(6)) => "failed: rounds changed".into(),
             JobState::Failed(Some(code)) => format!("failed (exit {code})"),
             JobState::Failed(None) => "failed".into(),
             JobState::Stopped => "stopped".into(),

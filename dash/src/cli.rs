@@ -5,7 +5,8 @@
 //! `<dir>/show/<key>.json` instead, for development and demos.
 
 use crate::app::{Effect, WorkerMsg};
-use crate::model::{DataError, Show, Status, parse_show, parse_status};
+use crate::jobs::CheckAnswer;
+use crate::model::{DataError, LoopDecision, Show, Status, parse_show, parse_status};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -101,6 +102,40 @@ impl Source {
         };
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
+
+    /// `<PR> --check --json`, as `account` (`-u`) when it is given: the loop check before a round. It exits 0 (run),
+    /// 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error. A login gh does not store
+    /// falls back to the active account, as `show` does, and the answer says which account it used.
+    pub fn check(&self, key: &str, url: &str, account: Option<&str>) -> Result<CheckAnswer, String> {
+        let argv = match self {
+            Source::Fixtures(_) => return Err("the loop check needs the CLI, not --fixtures".into()),
+            Source::Cli(argv) => argv,
+        };
+        let target = if url.is_empty() { pr_url(key) } else { url.to_string() };
+        let once = |login: Option<&str>| -> Result<CheckAnswer, String> {
+            let mut args = vec![target.as_str(), "--check", "--json"];
+            if let Some(login) = login {
+                args.extend(["-u", login]);
+            }
+            let out = run_output(argv, &args, Duration::from_secs(90))?;
+            match out.code {
+                Some(code @ (0 | 3 | 5)) => {
+                    let decision: LoopDecision =
+                        serde_json::from_str(out.stdout.trim()).map_err(|e| format!("invalid JSON: {e}"))?;
+                    Ok(CheckAnswer { code, decision, account: login.map(str::to_string) })
+                }
+                _ => Err(out.failure.unwrap_or_else(|| "exited with code 0".into())),
+            }
+        };
+        match account.filter(|a| !a.is_empty()) {
+            None => once(None),
+            Some(login) => match once(Some(login)) {
+                Err(e) if e.contains("no gh login for") => once(None),
+                other => other,
+            },
+        }
+        .map_err(|e| format!("loop check: {e}"))
+    }
 }
 
 /// `github.com/acme/widgets#813` → `https://github.com/acme/widgets/pull/813`.
@@ -132,6 +167,8 @@ pub fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, 
 /// What a command that ran to its end printed.
 pub struct Output {
     pub stdout: String,
+    /// The exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
     /// Why it failed (a status other than 0, with stderr's last line), or `None`.
     pub failure: Option<String>,
 }
@@ -273,7 +310,7 @@ pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<O
         let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
         if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") }
     });
-    Ok(Output { stdout, failure })
+    Ok(Output { stdout, code: status.code(), failure })
 }
 
 /// Runs an effect in a worker thread; the result comes back on `tx`.
@@ -296,6 +333,12 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.show(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { id: req.id, key: req.key, result }));
         }
+        Effect::Check(req) => {
+            let result = source.check(&req.key, &req.url, req.account.as_deref());
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result }));
+        }
+        // SIGTERM, then SIGKILL: the poll sees the end in the job's files.
+        Effect::StopJob { pgid } => crate::launcher::stop(pgid, Duration::from_secs(5)),
     });
 }
 
@@ -480,6 +523,36 @@ mod tests {
             calls(),
             "show https://github.com/o/r/pull/3 --json -u nobody\nshow https://github.com/o/r/pull/3 --json\n"
         );
+    }
+
+    /// The loop check: its JSON on 0, 3 and 5, as the account that listed the PR, or the active one when gh stores no
+    /// login for it; anything else is an error.
+    #[cfg(unix)]
+    #[test]
+    fn the_loop_check_answers_with_its_code_and_account() {
+        let dir = TempDir::new("check");
+        let script = format!(
+            r#"echo "$*" >>'{d}/calls'
+            case " $* " in *" -u nobody "*) echo "Error: no gh login for 'nobody' — see: gh auth status" >&2; exit 1 ;; esac
+            code=$(cat '{d}/code'); [ "$code" = 1 ] && {{ echo 'Error: down' >&2; exit 1; }}
+            echo '{{"next_round":3,"label":"churning","decision":"stop","reason":"two churning rounds"}}'; exit "$code""#,
+            d = dir.0.display()
+        );
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), script, "gh-pr-review".into()]);
+        let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
+        for code in [0, 3, 5] {
+            std::fs::write(dir.0.join("code"), code.to_string()).unwrap();
+            let a = src.check("h/o/r#1", "https://h/o/r/pull/1", Some("me")).unwrap();
+            assert_eq!((a.code, a.account.as_deref(), a.decision.next_round), (code, Some("me"), Some(3)));
+        }
+        assert_eq!(calls().lines().last(), Some("https://h/o/r/pull/1 --check --json -u me"));
+        let a = src.check("h/o/r#1", "", Some("nobody")).unwrap();
+        assert_eq!(a.account, None);
+        assert_eq!(calls().lines().last(), Some("https://h/o/r/pull/1 --check --json"));
+        std::fs::write(dir.0.join("code"), "1").unwrap();
+        assert_eq!(src.check("h/o/r#1", "", None).unwrap_err(), "loop check: exited with code 1: Error: down");
+        let err = fixtures().check("h/o/r#1", "", None).unwrap_err();
+        assert!(err.contains("--fixtures"), "{err}");
     }
 
     /// A folder for a test's files, removed at the end.

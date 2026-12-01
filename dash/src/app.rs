@@ -1,9 +1,13 @@
 //! Application state: the data, the list rows, the selection, focus, tabs and modes.
 //!
 //! The state is pure: key handling returns nothing and pushes `Effect`s (refresh, load a PR's
-//! detail) that the event loop runs in worker threads. Tests drive it without a terminal.
+//! detail, a loop check) that the event loop runs in worker threads. Tests drive it without a terminal.
+//! Jobs (`jobs_app.rs`) are the exception: starting one and reading its files on the tick are quick
+//! file and process calls, made here.
 
 use crate::config::Config;
+use crate::jobs::{CheckAnswer, JobList};
+use crate::jobs_app::{Dialog, JobsCtx, LogView, ToastMsg};
 use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
 use crate::model::{Group, Pr, Show, Status, parse_time};
 use crate::theme::Theme;
@@ -72,6 +76,14 @@ pub enum Mode {
     Help,
 }
 
+/// What fills the body: the list and the detail, the Jobs view, or a job's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Dashboard,
+    Jobs,
+    Log,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListRow {
     Header(Group, usize),
@@ -132,6 +144,19 @@ pub enum Effect {
     Refresh,
     /// `show <PR> --json`, as the account that listed the PR.
     LoadShow(ShowRequest),
+    /// `<PR> --check --json`, before a job.
+    Check(CheckRequest),
+    /// Stops a job's process group: SIGTERM, then SIGKILL.
+    StopJob { pgid: u32 },
+}
+
+/// A loop check for the dialog `id`: the PR and the account that listed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRequest {
+    pub id: u64,
+    pub key: String,
+    pub url: String,
+    pub account: Option<String>,
 }
 
 /// What a `show` call is for: the PR, its URL, and the account that listed it (`-u`: status reads every account, and a
@@ -157,6 +182,11 @@ pub enum WorkerMsg {
         id: u64,
         key: String,
         result: Result<Show, String>,
+    },
+    /// The answer to the loop check `id`.
+    Check {
+        id: u64,
+        result: Result<CheckAnswer, String>,
     },
 }
 
@@ -218,6 +248,29 @@ pub struct App {
     pub size: (u16, u16),
     pub should_quit: bool,
     pub effects: Vec<Effect>,
+    pub view: View,
+    /// A dialog over everything: it takes the keys.
+    pub dialog: Option<Dialog>,
+    pub jobs: JobList,
+    /// The selected row of the Jobs view.
+    pub jobs_selected: usize,
+    pub log: Option<LogView>,
+    /// Job ends, newest last.
+    pub toasts: Vec<ToastMsg>,
+    /// What `dash.notify` writes to the terminal on a job's end (a bell, an OSC 9): the event loop writes it.
+    pub alerts: Vec<String>,
+    /// The jobs folder and the CLI; `None`: no jobs (fixtures).
+    pub(crate) jobs_ctx: Option<JobsCtx>,
+    pub(crate) next_check_id: u64,
+    /// Counts the `status --json` runs started and answered, so that a job's toast waits for one started after its end.
+    pub(crate) refresh_epoch: u64,
+    pub(crate) refresh_done: u64,
+    /// Unix seconds: when the last `status --json` started.
+    pub(crate) refresh_started_at: i64,
+    /// A job ended while a refresh ran: one more after it.
+    pub(crate) refresh_again: bool,
+    /// Jobs whose toast waits for the status of this refresh epoch: (job ID, epoch).
+    pub(crate) awaiting: Vec<(String, u64)>,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -256,6 +309,20 @@ impl App {
             size: (160, 45),
             should_quit: false,
             effects: Vec::new(),
+            view: View::Dashboard,
+            dialog: None,
+            jobs: JobList::default(),
+            jobs_selected: 0,
+            log: None,
+            toasts: Vec::new(),
+            alerts: Vec::new(),
+            jobs_ctx: None,
+            next_check_id: 1,
+            refresh_epoch: 0,
+            refresh_done: 0,
+            refresh_started_at: 0,
+            refresh_again: false,
+            awaiting: Vec::new(),
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -265,6 +332,8 @@ impl App {
     /// Asks for the first paint (cache) and the first refresh.
     pub fn start(&mut self) {
         self.refreshing = true;
+        self.refresh_epoch += 1;
+        self.refresh_started_at = crate::jobs_app::unix_now();
         self.effects.push(Effect::LoadInitial);
     }
 
@@ -326,6 +395,8 @@ impl App {
             WorkerMsg::Status { cached: false, result } => {
                 self.refreshing = false;
                 self.schedule_refresh();
+                self.refresh_done = self.refresh_epoch;
+                let ok = result.is_ok();
                 match result {
                     Ok(status) => {
                         self.status_error = None;
@@ -336,7 +407,9 @@ impl App {
                     }
                     Err(e) => self.status_error = Some(e),
                 }
+                self.status_answered(ok);
             }
+            WorkerMsg::Check { id, result } => self.check_answered(id, result),
             WorkerMsg::Show { id, key, result } => {
                 // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
                 // request made before the last refresh is taken for that list: it is read again.
@@ -359,15 +432,23 @@ impl App {
             self.info("Already refreshing");
             return;
         }
+        self.start_refresh();
+    }
+
+    pub(crate) fn start_refresh(&mut self) {
         self.refreshing = true;
+        self.refresh_epoch += 1;
+        self.refresh_started_at = crate::jobs_app::unix_now();
         self.effects.push(Effect::Refresh);
     }
 
-    /// Runs time-based work: message expiry, the periodic refresh, loading the selected detail.
+    /// Runs time-based work: message and toast expiry, the periodic refresh, loading the selected detail, the jobs.
     pub fn tick(&mut self, now: Instant) {
         if self.message.as_ref().and_then(|m| m.until).is_some_and(|u| now >= u) {
             self.message = None;
         }
+        self.toasts.retain(|t| now < t.until);
+        self.poll_jobs();
         if !self.refreshing && self.next_refresh.is_some_and(|t| now >= t) {
             self.refresh();
         }
@@ -573,7 +654,16 @@ impl App {
 
     // ── keys ────────────────────────────────────────────────────────────────
 
+    /// The focus keys are looked up for: the Jobs view and the log have theirs.
+    pub fn key_focus(&self) -> Focus {
+        if self.view == View::Dashboard { self.focus } else { Focus::Jobs }
+    }
+
     pub fn handle_key(&mut self, ev: KeyEvent) {
+        if self.dialog.is_some() {
+            self.dialog_key(ev);
+            return;
+        }
         match self.mode {
             Mode::Filter => self.filter_key(ev),
             Mode::Palette => self.palette_key(ev),
@@ -581,7 +671,8 @@ impl App {
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
-                match self.keymap.lookup(&self.pending, self.focus) {
+                let focus = self.key_focus();
+                match self.keymap.lookup(&self.pending, focus) {
                     Lookup::Action(a) => {
                         self.pending.clear();
                         self.dispatch(a);
@@ -590,7 +681,7 @@ impl App {
                     Lookup::None => {
                         // A dead prefix: try the last key alone (`g` then `j` is `j`).
                         self.pending.clear();
-                        if let Lookup::Action(a) = self.keymap.lookup(&[chord], self.focus) {
+                        if let Lookup::Action(a) = self.keymap.lookup(&[chord], focus) {
                             self.dispatch(a);
                         }
                     }
@@ -601,6 +692,9 @@ impl App {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
+        if self.view != View::Dashboard && self.dispatch_jobs_view(action) {
+            return;
+        }
         let in_detail = self.focus == Focus::Detail && self.detail_visible();
         match action {
             MoveDown if in_detail => self.detail_move(1),
@@ -638,7 +732,19 @@ impl App {
                 self.help_scroll = 0;
             }
             Refresh => self.refresh(),
-            Quit => self.should_quit = true,
+            Quit => self.quit(),
+            RunRound => self.start_job_dialog(crate::jobs::JobKind::Round),
+            Preview => self.start_job_dialog(crate::jobs::JobKind::Preview),
+            Jobs => self.open_jobs_view(),
+            StopJob => {
+                let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
+                match job {
+                    Some(id) => self.ask_stop(&id),
+                    None => self.info("No job for this PR"),
+                }
+            }
+            ClearJobs => self.clear_finished(),
+            FollowLog => self.info("Follow is for a job's log: J, then enter"),
             other => {
                 let phase = other.phase().unwrap_or("a later version");
                 self.info(format!("{} comes in phase {phase}", other.title()));
@@ -1018,8 +1124,8 @@ mod tests {
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Normal);
         // Later-phase actions are not in the palette.
-        app.palette_query = "run round".into();
-        assert!(!app.palette_items().contains(&Action::RunRound));
+        app.palette_query = "agent".into();
+        assert!(!app.palette_items().contains(&Action::AskAgent));
     }
 
     #[test]

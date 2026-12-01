@@ -11,6 +11,7 @@ pub mod app;
 pub mod cli;
 pub mod config;
 pub mod jobs;
+pub mod jobs_app;
 pub mod keys;
 pub mod launcher;
 pub mod model;

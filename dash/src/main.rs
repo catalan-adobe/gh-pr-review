@@ -6,8 +6,10 @@ use gh_pr_review_dash::app::App;
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::{self, ThemeMode};
 use gh_pr_review_dash::keys::Keymap;
+use gh_pr_review_dash::launcher::{self, Store};
 use gh_pr_review_dash::theme::Theme;
 use gh_pr_review_dash::ui;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
@@ -106,6 +108,14 @@ fn main() {
         app.warn(w);
     }
     app.start();
+    // Jobs run the CLI and keep their files in its state folder: not with fixtures.
+    if let Source::Cli(argv) = &source {
+        match launcher::state_root().map(|root| Store::open(root.join("jobs"))) {
+            Some(Ok(store)) => app.enable_jobs(store, argv.clone()),
+            Some(Err(e)) => app.warn(format!("No jobs: the jobs folder can't be made: {e}")),
+            None => app.warn("No jobs: no state folder (HOME is not set)"),
+        }
+    }
 
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &source);
@@ -146,6 +156,14 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, source: &Source) 
             cli::spawn(source, effect, tx.clone());
         }
         terminal.draw(|f| ui::draw(f, app))?;
+        // dash.notify: a bell or a desktop notification (OSC 9) for a job's end.
+        if !app.alerts.is_empty() {
+            let mut out = std::io::stdout();
+            for alert in app.alerts.drain(..) {
+                out.write_all(alert.as_bytes())?;
+            }
+            out.flush()?;
+        }
 
         let Ok(first) = rx.recv() else { break };
         let mut pending = vec![first];
