@@ -373,6 +373,188 @@ expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "me o/r#12 
 expect "table: flags on a ↳ line under their row" '[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big" ]]'
 expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
 
+# ── Superseded and restarts: B supersedes A, an older open PR by the same author in the same repo, when they have the
+# same title (trimmed, any case) or B's description says it replaces, supersedes or restarts A (#N or A's URL) ──
+setup 'def at($h; $t): {createdAt: ago($h), title: $t};
+	def says($b): {body: $b};
+	[pr(1; at(100; "Fix the export") + {reviews: {nodes: [round(24; 3; "no")]}}),
+	pr(2; at(50; "  fix the EXPORT ") + {additions: 900, reviews: {nodes: [round(24; 1; "no")]}}),
+	pr(3; bob + at(40; "Fix the export") + {roles: ["reviewed"]}),
+	pr(4; at(40; "Fix the export") + {repository: {nameWithOwner: "o/x"}, url: "https://github.com/o/x/pull/4"}),
+	pr(10; at(100; "A10")), pr(11; at(90; "B11") + says("Replaces #10")),
+	pr(12; at(100; "A12")), pr(13; at(90; "B13") + says("Done.\n\nThis SUPERSEDES #12.")),
+	pr(14; at(100; "A14")), pr(15; at(90; "B15") + says("restart of #14")),
+	pr(16; at(100; "A16")), pr(17; at(90; "B17") + says("Restarts https://github.com/o/r/pull/16")),
+	pr(18; at(100; "A18")), pr(19; at(90; "B19") + says("Supersedes: HTTP://GitHub.com/O/R/pull/18/files")),
+	pr(20; at(100; "A20")), pr(21; at(90; "B21") + says("fixes #20, see #20, replaced #20, replaces #200, "
+		+ "replaces o/r#20, closes https://github.com/o/r/pull/20, replaces https://github.com/o/x/pull/20, "
+		+ "replaces https://github.com/o/r/issues/20, misreplaces #20")),
+	pr(22; at(100; "B22") + says("replaces #23")), pr(23; at(60; "A23")),
+	pr(30; at(100; "Retry")), pr(31; at(90; "retry")), pr(32; at(80; "Retry")),
+	pr(34; at(100; "A34")), pr(35; at(90; "A35")), pr(36; at(80; "B36") + says("Replaces #34. Supersedes #35.")),
+	pr(40; at(50 * 24; "Old") + {updatedAt: ago(40 * 24)}), pr(41; at(90; "old"))]'
+links='[.superseded_by, .restart_of] | map(. // "-" | sub("^github\\.com/o/r#"; "#")) | join(" ")'
+status --json --all
+expect "superseded: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 26 ]]'
+while IFS='~' read -r n want; do
+	expect "superseded: #$n: superseded by, restart of: $want" '[[ $(field "$n" "$links" | tr -d \") == "$want" ]]'
+done <<'T'
+1~#2 -
+2~- #1
+3~- -
+10~#11 -
+11~- #10
+12~#13 -
+13~- #12
+14~#15 -
+15~- #14
+16~#17 -
+17~- #16
+18~#19 -
+19~- #18
+20~- -
+21~- -
+22~- -
+23~- -
+30~#32 -
+31~#32 #30
+32~- #31
+34~#36 -
+35~#36 -
+36~- #35
+40~#41 -
+41~- #40
+T
+expect "superseded: not in another repo" \
+	'[[ $(jq -c ".prs[] | select(.key == \"github.com/o/x#4\") | [.superseded_by, .restart_of]" <<<"$out") == "[null,null]" ]]'
+expect "superseded: each keeps its own label and rounds" \
+	'[[ $(field 1 "[.label, (.rounds | length)]") == "[\"early\",1]" && $(field 2 "[.label, (.rounds | length)]") == "[\"early\",1]" ]]'
+expect "--json: every field has the contract's type, with restarts" '[[ $(jq "$contract" <<<"$out") == true ]]'
+status --json
+expect "superseded: a hidden PR still counts: #41 restarts #40, which is stale" \
+	'[[ $(field 41 "$links" | tr -d \") == "- #40" && -z $(field 40 .key) ]]'
+rest='(.prs | map(.key == "github.com/o/r#1") | index(true)) as $i | $i > 0 and all(.prs[$i:][]; .superseded_by != null
+	or (.turn.who != "me" and (.label | IN("churning", "nit-loop", "converging", "early", "ready") | not)))'
+expect "superseded: sorted with the rest (after my turn and the loop labels), though #1 is my turn and Early" \
+	'[[ $(turn 1) == "me: round 1 after your last push" && $(field 1 .label) == "\"early\"" &&
+		$(jq "$rest" <<<"$out") == true ]]'
+status
+expect "table: superseded by on the ↳ line" '[[ $(grep -A1 "o/r#1 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #2" ]]'
+expect "table: restart of, after the flags, with the rounds and label of the PR it restarts" \
+	'[[ $(grep -A1 "o/r#2 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big · restart of #1 (1 round, Early)" ]]'
+expect "table: both on one line" \
+	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
+expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
+
+# ── Superseded: the edges of a reference, and of a title and an author that match ──
+setup 'def at($h; $t): {createdAt: ago($h), title: $t};
+	def says($b): {body: $b};
+	[pr(50; at(100; "A50")), pr(51; at(90; "B51") + says("Replaces #50b2aa with the new theme color")),
+	pr(52; at(100; "A52")), pr(53; at(90; "B53") + says("replaces https://github.com/o/r/pull/52b")),
+	pr(54; at(100; "A54")), pr(55; at(90; "B55") + says("Replaces #54.")),
+	pr(56; at(100; "A56")), pr(57; at(90; "B57") + says("Replaces #56, the first try")),
+	pr(58; at(100; "A58")), pr(59; at(90; "B59") + says("(replaces #58)")),
+	pr(60; at(100; "A60")), pr(61; at(90; "B61") + says("(replaces https://github.com/o/r/pull/60)")),
+	pr(62; at(100; "Éditer le profil")), pr(63; at(90; " éditer le PROFIL")),
+	pr(64; at(100; "Straße")), pr(65; at(90; "STRASSE")),
+	pr(66; at(100; "ö a.b(c)")), pr(67; at(90; "Ö aXb(c)")),
+	pr(68; at(100; "É a.b(c)")), pr(69; at(90; "é A.B(C)")),
+	pr(70; at(100; "a.b(c)")), pr(71; at(90; "aXb(c)")),
+	def by($l): {author: {__typename: "User", login: $l}, roles: ["reviewed"]};
+	pr(72; by("Ghost") + at(100; "Gone")), pr(73; by("ghost") + at(90; "gone")),
+	pr(74; by("ghost") + at(100; "Left")), pr(75; by("Ghost") + at(90; "left")),
+	pr(76; by("Bob") + at(100; "Bob work")), pr(77; by("bob") + at(90; "bob work"))]'
+status --json --all
+while IFS='~' read -r n want why; do
+	expect "superseded: $why: #$n: $want" '[[ $rc == 0 && $(field "$n" "$links" | tr -d \") == "$want" ]]'
+done <<'T'
+51~- -~#N followed by letters is not a reference (#50b2aa)
+50~- -~#N followed by letters is not a reference (#50b2aa)
+53~- -~a URL whose number goes on is not a reference (/pull/52b)
+52~- -~a URL whose number goes on is not a reference (/pull/52b)
+55~- #54~#N then a full stop (control)
+57~- #56~#N then a comma (control)
+59~- #58~#N then a parenthesis (control)
+61~- #60~a URL then a parenthesis (control)
+62~#63 -~the same title in any case, accented letters too (Éditer, éditer)
+64~#65 -~the same title in any case, as Unicode folds it (Straße, STRASSE)
+66~- -~a title is not a regex (ö a.b(c), Ö aXb(c); control: b54cd28 compared in ASCII lowercase)
+68~#69 -~the same title in any case, with what a regex treats as special (É a.b(c), é A.B(C))
+70~- -~a title is not a regex, ASCII only (control)
+72~- -~never ghost, in any case (Ghost, then ghost)
+74~- -~never ghost, in any case (ghost, then Ghost; control)
+76~#77 -~the same author in any case (Bob, then bob; control)
+T
+
+# ── Superseded: what the matcher costs, 200 PRs in 10 repos, 20 by one author in each, none related: it compares only
+# the PRs of one author in one repo. The bound is loose (well under a second takes it); a scan of every pair took 3 ──
+cost='[range(200) as $i | {hide: null, body: "Part \($i) of the widget.\n\nFixes #\(9000 + $i), see #\($i + 1).",
+	pr: {key: "github.com/o/r\($i % 10)#\($i + 1)", url: "https://github.com/o/r\($i % 10)/pull/\($i + 1)",
+		title: "Change part \($i) of the widget", author: "me", roles: ["author"], label: "new", flags: [],
+		turn: {who: "others"}, created_at: (1700000000 + $i * 60 | todate), updated_at: "2026-01-01T00:00:00Z",
+		restart_of: null, superseded_by: null}}]
+	| [{account: {}, prs: .}] | now as $t | status_merge(null; {all: false, ignore: [], role: null}) as $s
+	| [($s.prs | length), ($s.prs | map(select(.superseded_by != null or .restart_of != null)) | length), now - $t]'
+out=$(jq -n -c -L "$root/lib" "include \"status\"; $cost")
+expect "superseded: 200 PRs, 20 per author and repo, none related, in under a second" \
+	'[[ $(jq -c ".[:2]" <<<"$out") == "[200,0]" && $(jq ".[2] < 1" <<<"$out") == true ]]'
+
+# ── --md: the table's rows, order and last line, in Markdown ──
+setup '[pr(1; {createdAt: ago(100), updatedAt: ago(5), title: "Use `a|b` in <x> \\ y",
+		reviews: {nodes: [round(24; 3; "no")]}}),
+	pr(2; {createdAt: ago(50), title: "use `a|b` in <x> \\ y"}), pr(3; {author: {__typename: "Bot", login: "ci"}})]'
+status --md
+want=$(
+	cat <<'M'
+| TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| others | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x\> \\ y<br>↳ restart of #1 (1 round, Early) |
+| me | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ superseded by #2 |
+
+1 hidden: 1 bots  (--all shows them)
+M
+)
+expect "--md: the exact table, escaped titles, linked keys, ↳ in the title cell, the hidden line" \
+	'[[ $rc == 0 && "$out" == "$want" && ! -s "$stub/err" ]]'
+status --md --all
+expect "--md --all: no hidden line" '[[ $rc == 0 && $(grep -c "^| " <<<"$out") == 5 && $(tail -1 <<<"$out") == "| "* ]]'
+status --md --json
+expect "--md and --json: not both" \
+	'[[ $rc == 1 && -z $out && $(cat "$stub/err") == "Error: --json and --md can"*" be used together" ]]'
+
+# A title's text shows as it is: each character Markdown reads inline is escaped (a backslash, which a renderer drops
+# before any ASCII punctuation), a # at its start too.
+setup '[pr(1; {title: "Support *literal* globs"}), pr(2; {title: "[x](y)"}), pr(3; {title: "![i](u)"}),
+	pr(4; {title: "~~s~~"}), pr(5; {title: "a_b_c"}), pr(6; {title: "#1 first & <b> > c"}),
+	pr(7; {title: "x # y: done"}), pr(8; {title: "**b** `c` <https://e.x> &amp; \\ | !"})]'
+status --md
+cell() { grep "/pull/$1)" <<<"$out" | sed -E 's/^\|( [^|]* \|){8} //; s/ \|$//'; }
+while IFS='~' read -r n want; do
+	expect "--md: the title's text, escaped: #$n: $want" '[[ $(cell "$n") == "${want% (control*}" ]]'
+done <<'T'
+1~Support \*literal\* globs
+2~\[x\](y)
+3~\!\[i\](u)
+4~\~\~s\~\~
+5~a\_b\_c
+6~\#1 first \& \<b\> \> c
+7~x # y: done (control: a # inside)
+T
+status --json
+titles=$(jq -c '[.prs[] | {n: (.key | sub(".*#"; "")), title}]' <<<"$out")
+status --md
+rendered=$(for n in 1 2 3 4 5 6 7 8; do cell "$n"; done | jq -R -s -c --argjson t "$titles" '
+	def unescape: gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c);
+	split("\n")[:-1] | to_entries
+	| map(.value as $c | "\(.key + 1)" as $n | ($t[] | select(.n == $n) | .title) as $title
+		| select(($c | unescape) != $title or ($c | gsub("\\\\[!-/:-@\\[-`{-~]"; "") | test("[\\\\`*_\\[\\]<>!|~&]"))
+			or ($c | startswith("#"))) | $title)')
+expect "--md: each title, rendered, is its text: once unescaped, no inline Markdown character is left" \
+	'[[ $rc == 0 && $rendered == "[]" ]]'
+setup '[pr(3; {author: {__typename: "Bot", login: "ci"}})]'
+status --md
+expect "--md: no PRs, as the table says it" '[[ $rc == 0 && "$out" == "No open PRs to show."$'"'"'\n\n'"'"'"1 hidden: 1 bots  (--all shows them)" ]]'
+
 # ── Comments past the last 100: read back to the push or the last round, only for a PR whose answer needs them ──
 setup '
 	def say($login; $h): {createdAt: ago($h), body: "hm", author: {__typename: "User", login: $login}};
@@ -614,6 +796,32 @@ expect "shared PR: --reviewing shows alt's row, the reviewer's, and its roles on
 	'[[ $rc == 0 && $(pick 6) == "alt reviewer me" && $(pick 7) == "me reviewed others" ]]'
 status --json --mine
 expect "shared PR: --mine shows my row, the author's" '[[ $rc == 0 && $(pick 6) == "me author others" && -z $(pick 7) ]]'
+
+# ── Superseded with --mine and --reviewing: told among all the PRs read, those the filter leaves out too. I authored
+# #8 and #9 (the same title), and alt was asked to review #8 only; #11 restarts #10, and alt was asked to review #11 ──
+setup 'def alt: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
+	def at($h; $t): {createdAt: ago($h), title: $t};
+	[pr(8; alt + at(100; "Same work")), pr(8; alt + at(100; "Same work") + {login: "alt", roles: ["reviewer"]}),
+	pr(9; at(50; "same work")), pr(10; at(100; "A10")), pr(11; alt + at(50; "B11") + {body: "Replaces #10"}),
+	pr(11; alt + at(50; "B11") + {body: "Replaces #10", login: "alt", roles: ["reviewer"]})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+row='[.prs[] | select(.key == $k) | "\(.account) \(.turn.who) \(.superseded_by // "-" | sub(".*#"; "#"))"
+	+ " \(.restart_of // "-" | sub(".*#"; "#"))"] | join(",")'
+status --json
+expect "superseded, all roles (control): #8 under alt, superseded by #9; #11 restarts #10" \
+	'[[ $rc == 0 && $(pick 8) == "alt me #9 -" && $(pick 9) == "me others - #8" && $(pick 11) == "alt me - #10" ]]'
+status --json --mine
+expect "superseded, --mine (control): #8 under me, still superseded by #9" \
+	'[[ $rc == 0 && $(pick 8) == "me others #9 -" && $(pick 9) == "me others - #8" ]]'
+status --json --reviewing
+expect "superseded, --reviewing: #8 under alt, superseded by #9, which it leaves out" \
+	'[[ $rc == 0 && $(pick 8) == "alt me #9 -" && -z $(pick 9) ]]'
+expect "superseded, --reviewing: #11 restarts #10, which it leaves out" \
+	'[[ $(pick 11) == "alt me - #10" && -z $(pick 10) ]]'
+status --reviewing
+expect "superseded, --reviewing: the table's ↳ lines" \
+	'[[ $(grep -A1 "o/r#8 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #9" &&
+		$(grep -A1 "o/r#11 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #10 (hidden)" ]]'
 
 # ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
 repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }
@@ -927,6 +1135,10 @@ expect "--cached --reviewing: the filter applies" \
 warm=1 status --cached
 expect "--cached: the table says when it was made, on its last line" \
 	'[[ $rc == 0 && ! -s "$stub/calls.log" &&
+		$(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · cached, from "* ]]'
+warm=1 status --cached --md
+expect "--cached --md: the Markdown table, its last line says when it was made, no gh call" \
+	'[[ $rc == 0 && ! -s "$stub/calls.log" && $(grep -c "^| " <<<"$out") -ge 3 &&
 		$(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · cached, from "* ]]'
 warm=1 status --short
 expect "--short: my turn and ready to merge, from the cache, no gh call" \
