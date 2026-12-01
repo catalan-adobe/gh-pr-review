@@ -284,12 +284,15 @@ gh pr-review gc [--dry-run] [-u <login>]
 For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot, such
 as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u` names, else the one in
 `pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it: a login of the PR's host
-(the `<host>` of its state folder), its token used for that host. A `pr.json` written before this rule, for a PR on
-another host than github.com, may hold a github.com login: when `gh` has no such login on the PR's host, the PR is
-skipped (`skipped: could not read its state: no gh login for '<login>' on <host>`), as any PR whose state can't be
+(the `<host>` of its state folder), its token used for that host. A `pr.json` for a PR on another host than github.com
+may hold a github.com login: one written before this rule, or one of a run given a bare PR number in a clone of a GitHub
+Enterprise repo with `-u` or `GH_PR_REVIEW_USER` (a bare number selects a github.com login, saved as given). When `gh`
+has no such login on the PR's host, the PR is skipped (`skipped: could not read its state: no gh login for '<login>' on
+<host>`, after what `gh` said when it is something else, such as a config it can't read), as any PR whose state can't be
 read: the other PRs are still done, and the exit status is 1. Log that login in on that host, or pass `-u` a login it
-has (`-u` names the login for every PR). An open PR is kept. For a merged or closed one, it takes the PR's lock, then
-the clone's lock for the PR, and:
+has (`-u` names the login for every PR). To review an Enterprise PR with `-u`, pass its full URL: the login saved is
+then the Enterprise host's. An open PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's
+lock for the PR, and:
 
 - removes the review worktree, only when it is clean: `git status`, with untracked and ignored files and submodule
   changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,

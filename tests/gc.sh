@@ -56,6 +56,8 @@ case "\$*" in
 	case "\$4 \${*: -1}" in
 	"github.com alice" | "github.com bob" | "github.com carol" | "h alice" | "h bob" | "h carol") echo "token-\${*: -1}" ;;
 	"ghe.example.com alice") echo token-alice-ghe ;;
+	# dave: a config gh can't read, as gh says it.
+	*" dave") echo "failed to read configuration: invalid config file hosts.yml: invalid yaml" >&2; exit 1 ;;
 	*) echo "no oauth token found for \$4 account \${*: -1}" >&2; exit 1 ;;
 	esac ;;
 "pr view "*)
@@ -1184,15 +1186,20 @@ unset GH_PR_REVIEW_STATE
 # host. A GitHub Enterprise PR reviewed with -u alice: gc reads its state with alice's token there, and removes what it
 # can. A github.com PR (a control): alice's github.com login, as before. A pr.json whose login gh has on github.com but
 # not on the PR's host (bob: one an earlier version saved, a github.com login): skipped, the host and the login named,
-# its state not read, the other PRs still done; exit 1, as for any PR whose state can't be read.
+# its state not read, the other PRs still done; exit 1, as for any PR whose state can't be read. The line gh prints
+# for a login it has no token for says what gc's says: only gc's is shown. When gh says something else (a config it
+# can't read: dave), its words stay, before gc's.
 scenario s-hosts
-mkdir -p "$states/ghe.example.com/e/r/7" "$states/github.com/g/r/8" "$states/ghe.example.com/e/r/9"
+mkdir -p "$states/ghe.example.com/e/r/7" "$states/github.com/g/r/8" "$states/ghe.example.com/e/r/9" \
+	"$states/ghe.example.com/e/r/10"
 echo '{"user":"alice"}' >"$states/ghe.example.com/e/r/7/pr.json"
 echo '{"user":"alice"}' >"$states/github.com/g/r/8/pr.json"
 echo '{"user":"bob"}' >"$states/ghe.example.com/e/r/9/pr.json"
+echo '{"user":"dave"}' >"$states/ghe.example.com/e/r/10/pr.json"
 pr_state e/r 7 MERGED
 pr_state g/r 8 OPEN
 pr_state e/r 9 MERGED
+pr_state e/r 10 MERGED
 gc
 check "hosts: exit 1 (the login missing on the PR's host)" "$rc" 1
 check "hosts: the Enterprise PR: removed" "$(line 'ghe.example.com/e/r#7')" \
@@ -1206,7 +1213,11 @@ check "hosts: control: the github.com PR: kept, read with alice's github.com tok
 check "hosts: no such login on the PR's host: skipped, the host and the login named, its state not read" \
 	"$(line 'ghe.example.com/e/r#9')|$(grep -c 'pr view 9 ' "$t/gh.log")" \
 	"ghe.example.com/e/r#9: skipped: could not read its state: no gh login for 'bob' on ghe.example.com — see: gh auth status|0"
-check "hosts: the total" "$(tail -1 "$t/out")" "3 PRs: 1 removed, 1 kept, 1 skipped, 0 failed."
+check "hosts: gh can't read its config: skipped, gh's error kept before the login's" \
+	"$(line 'ghe.example.com/e/r#10')|$(grep -c 'pr view 10 ' "$t/gh.log")" \
+	"ghe.example.com/e/r#10: skipped: could not read its state: failed to read configuration: invalid config file \
+hosts.yml: invalid yaml; no gh login for 'dave' on ghe.example.com — see: gh auth status|0"
+check "hosts: the total" "$(tail -1 "$t/out")" "4 PRs: 1 removed, 1 kept, 2 skipped, 0 failed."
 # -u names the login for every PR, each looked up on its own host.
 gc --dry-run -u alice
 check "hosts: -u alice: each PR's state read with alice's token on its host" \

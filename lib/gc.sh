@@ -610,10 +610,11 @@ gc_pr() { # <dir>
 	[[ -n "$user" ]] || user=${GH_PR_REVIEW_USER:-}
 	if ! state=$( (use_gh_user "$user" "$host" && gh pr view "$n" --repo "$host/$owner/$repo" --json state --jq .state) \
 		2>"$GC_ERR"); then
-		# No such login on the PR's host: use_gh_user's line names both (gh's own, before it, says it again).
-		err=$(grep -m1 '^Error: no gh login for ' "$GC_ERR") ||
-			err=$(sed -e '/^[[:space:]]*$/d' -e 's/^Error: //' "$GC_ERR" | paste -sd ';' - | sed 's/;/; /g')
-		err=${err#Error: }
+		# No such login on the PR's host: use_gh_user's line names both, and gh's own line before it ("no oauth token
+		# found for <host> account <login>") says it again, so that one is dropped. gh's other lines stay, before it:
+		# they say why when it is something else (a config gh can't read).
+		err=$(sed -e '/^[[:space:]]*$/d' -e '/^no oauth token found for /d' -e 's/^Error: //' "$GC_ERR" |
+			paste -sd ';' - | sed 's/;/; /g')
 		GC_RC=1
 		gc_report "$label" skipped "" "could not read its state: ${err:-gh failed}"
 		return 0
