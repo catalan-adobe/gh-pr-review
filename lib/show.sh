@@ -98,7 +98,8 @@ cmd_show() { # <PR-URL | PR-number> --json [-u <login>]
 		[[ -z "$target" ]] || echo "show prints JSON only. For a person: gh pr-review rounds $target" >&2
 		return 1
 	fi
-	use_gh_user "$user"
+	# The login of the PR's host: a github.com one for a bare number.
+	use_gh_user "$user" "$(url_api_host "$target")"
 	resolve_target "$target"
 
 	# The reviews stay in memory (rounds_model true): an interrupted show leaves no review body on disk.

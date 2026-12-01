@@ -257,7 +257,8 @@ cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
 		echo "Usage: gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]" >&2
 		return 1
 	}
-	use_gh_user "$user"
+	# The login of the PR's host: a github.com one for a bare number.
+	use_gh_user "$user" "$(url_api_host "$target")"
 	resolve_target "$target"
 
 	model=$(rounds_model) || return 1

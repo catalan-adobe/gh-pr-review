@@ -94,8 +94,17 @@ pub enum Effect {
     LoadInitial,
     /// `status --json`.
     Refresh,
-    /// `show <PR> --json`.
-    LoadShow { key: String, url: String },
+    /// `show <PR> --json`, as the account that listed the PR.
+    LoadShow(ShowRequest),
+}
+
+/// What a `show` call is for: the PR, its URL, and the account that listed it (`-u`: status reads every account, and a
+/// private PR may be readable by that one only; its rounds depend on whose reviews count too).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShowRequest {
+    pub key: String,
+    pub url: String,
+    pub account: Option<String>,
 }
 
 /// What a worker sends back.
@@ -300,9 +309,9 @@ impl App {
         if self.shows.contains_key(&pr.key) {
             return;
         }
-        let (key, url) = (pr.key.clone(), pr.url.clone());
-        self.shows.insert(key.clone(), ShowState::Loading);
-        self.effects.push(Effect::LoadShow { key, url });
+        let req = ShowRequest { key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        self.shows.insert(req.key.clone(), ShowState::Loading);
+        self.effects.push(Effect::LoadShow(req));
     }
 
     pub fn selected_pr(&self) -> Option<&Pr> {
@@ -943,6 +952,20 @@ mod tests {
         assert!(!app.round_numbers().is_empty());
     }
 
+    /// The detail of a PR is asked with the account that listed it: one that is not the active account included.
+    #[test]
+    fn the_detail_is_asked_as_the_prs_account() {
+        let mut app = app();
+        let text = r#"{"schema":1,"accounts":[{"host":"github.com","user":"me","ok":true},
+            {"host":"github.com","user":"alt","ok":true}],
+            "prs":[{"key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1","account":"alt"}]}"#;
+        app.set_status(crate::model::parse_status(text).unwrap());
+        app.request_show(Instant::now(), Duration::ZERO);
+        let [Effect::LoadShow(req)] = &app.effects[..] else { panic!("{:?}", app.effects) };
+        assert_eq!((req.key.as_str(), req.url.as_str()), ("github.com/o/r#1", "https://github.com/o/r/pull/1"));
+        assert_eq!(req.account.as_deref(), Some("alt"));
+    }
+
     #[test]
     fn detail_is_requested_once_the_selection_settles() {
         let mut app = app();
@@ -951,7 +974,7 @@ mod tests {
         app.request_show(t, Duration::from_secs(3600));
         assert!(app.effects.is_empty());
         app.request_show(t, Duration::ZERO);
-        assert!(matches!(&app.effects[..], [Effect::LoadShow { key, .. }] if key == "github.com/acme/widgets#823"));
+        assert!(matches!(&app.effects[..], [Effect::LoadShow(req)] if req.key == "github.com/acme/widgets#823"));
         app.request_show(t, Duration::ZERO);
         assert_eq!(app.effects.len(), 1);
     }

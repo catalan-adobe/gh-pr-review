@@ -72,7 +72,9 @@ impl Source {
         parse_status(&text).map_err(|e| format!("{what}: {e}"))
     }
 
-    pub fn show(&self, key: &str, url: &str) -> Result<Show, String> {
+    /// `show <PR> --json`, as `account` (`-u`) when it is given. The PR is named by its URL, made from the key when
+    /// there is none.
+    pub fn show(&self, key: &str, url: &str, account: Option<&str>) -> Result<Show, String> {
         let text = match self {
             Source::Fixtures(dir) => {
                 let name = fixture_name(key);
@@ -82,12 +84,29 @@ impl Source {
                 read_fixture(&dir.join("show").join(name))?
             }
             Source::Cli(argv) => {
-                let target = if url.is_empty() { key } else { url };
-                run(argv, &["show", target, "--json"], Duration::from_secs(90)).map_err(|e| format!("show: {e}"))?
+                let target = if url.is_empty() { pr_url(key) } else { url.to_string() };
+                let plain = ["show", target.as_str(), "--json"];
+                let timeout = Duration::from_secs(90);
+                match account.filter(|a| !a.is_empty()) {
+                    None => run(argv, &plain, timeout),
+                    Some(login) => match run(argv, &["show", &target, "--json", "-u", login], timeout) {
+                        // A login gh does not store: its token comes from the environment (GH_TOKEN), which -u can't
+                        // select, and which the active account then uses. As before, without -u.
+                        Err(e) if e.contains("no gh login for") => run(argv, &plain, timeout),
+                        other => other,
+                    },
+                }
+                .map_err(|e| format!("show: {e}"))?
             }
         };
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
+}
+
+/// `github.com/acme/widgets#813` → `https://github.com/acme/widgets/pull/813`.
+pub fn pr_url(key: &str) -> String {
+    let r = crate::model::PrRef::parse(key);
+    format!("https://{}/{}/{}/pull/{}", r.host, r.owner, r.repo, r.number)
 }
 
 /// `github.com/acme/widgets#813` → `github.com_acme_widgets_813.json`.
@@ -286,9 +305,9 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.status(false);
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Status { cached: false, result }));
         }
-        Effect::LoadShow { key, url } => {
-            let result = source.show(&key, &url);
-            let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { key, result }));
+        Effect::LoadShow(req) => {
+            let result = source.show(&req.key, &req.url, req.account.as_deref());
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { key: req.key, result }));
         }
     });
 }
@@ -323,12 +342,12 @@ mod tests {
             let path =
                 PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/show")).join(fixture_name(&pr.key));
             if path.exists() {
-                let show = src.show(&pr.key, &pr.url).unwrap();
+                let show = src.show(&pr.key, &pr.url, None).unwrap();
                 assert_eq!(show.key, pr.key);
                 assert_eq!(show.rounds.len(), pr.rounds.len(), "{}", pr.key);
                 found += 1;
             } else {
-                let err = src.show(&pr.key, &pr.url).unwrap_err();
+                let err = src.show(&pr.key, &pr.url, None).unwrap_err();
                 assert!(err.contains("fixture"), "{err}");
             }
         }
@@ -363,7 +382,7 @@ mod tests {
         use crate::model::{Blocking, FindingStatus, Label};
         let src = fixtures();
         let status = src.status(true).unwrap();
-        let shows: Vec<_> = status.prs.iter().filter_map(|p| src.show(&p.key, &p.url).ok()).collect();
+        let shows: Vec<_> = status.prs.iter().filter_map(|p| src.show(&p.key, &p.url, None).ok()).collect();
         let records: Vec<_> = shows.iter().flat_map(|s| s.rounds.iter()).collect();
         for source in ["model", "parsed", "backfill"] {
             assert!(records.iter().any(|r| r.source.as_deref() == Some(source)), "{source}");
@@ -427,7 +446,7 @@ mod tests {
         assert_eq!(src.status(true).unwrap_err(), "status --json --cached: exited with code 1: Error: no cache");
         // show prints nothing when it fails, and is strict.
         let src = Source::Cli(vec!["sh".into(), "-c".into(), r#"echo '{"schema":1}'; exit 1"#.into()]);
-        assert_eq!(src.show("h/o/r#1", "").unwrap_err(), "show: exited with code 1");
+        assert_eq!(src.show("h/o/r#1", "", None).unwrap_err(), "show: exited with code 1");
     }
 
     /// A status of another schema that exits 1 (an account failed) is refused for its schema, with both versions, not
@@ -440,6 +459,40 @@ mod tests {
         assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
         let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'not json'; echo 'Error: down' >&2; exit 1".into()]);
         assert_eq!(src.status(false).unwrap_err(), "status --json: exited with code 1: Error: down");
+    }
+
+    /// A CLI that logs each call's arguments, one call per line, and prints a `show --json`; with `-u nobody` it fails
+    /// as `use_gh_user` does for a login gh does not store.
+    #[cfg(unix)]
+    fn logging_cli(dir: &TempDir) -> Source {
+        let script = format!(
+            r#"echo "$*" >>'{}/calls'
+            case " $* " in *" -u nobody "*) echo "Error: no gh login for 'nobody' — see: gh auth status" >&2; exit 1 ;; esac
+            echo '{{"schema":1,"key":"h/o/r#1","rounds":[]}}'"#,
+            dir.0.display()
+        );
+        Source::Cli(vec!["sh".into(), "-c".into(), script, "gh-pr-review".into()])
+    }
+
+    /// `show` runs as the account that listed the PR (`-u <login>`), on the PR's URL (made from the key when the list
+    /// has none); a login gh does not store (an environment token's) falls back to the active account, as before.
+    #[cfg(unix)]
+    #[test]
+    fn show_runs_as_the_prs_account() {
+        let dir = TempDir::new("show-account");
+        let src = logging_cli(&dir);
+        let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
+        src.show("ghe.example.com/o/r#1", "https://ghe.example.com/o/r/pull/1", Some("gm")).unwrap();
+        assert_eq!(calls(), "show https://ghe.example.com/o/r/pull/1 --json -u gm\n");
+        let _ = std::fs::remove_file(dir.0.join("calls"));
+        src.show("github.com/o/r#2", "", None).unwrap();
+        assert_eq!(calls(), "show https://github.com/o/r/pull/2 --json\n");
+        let _ = std::fs::remove_file(dir.0.join("calls"));
+        src.show("github.com/o/r#3", "https://github.com/o/r/pull/3", Some("nobody")).unwrap();
+        assert_eq!(
+            calls(),
+            "show https://github.com/o/r/pull/3 --json -u nobody\nshow https://github.com/o/r/pull/3 --json\n"
+        );
     }
 
     /// A folder for a test's files, removed at the end.

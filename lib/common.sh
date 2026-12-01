@@ -47,14 +47,32 @@ resolve_target() { # <URL | number>
 	GH_API_HOST=$(gh_api_host "$GH_HOST_NAME")
 }
 
-# Uses another logged-in gh account for this run only: an env token, never `gh auth switch`. A github.com account
-# (README): gh looks the login up on github.com, not on the host GH_HOST may name (an Enterprise host, which uses its
-# own stored login, or one gh refuses, GHE.example.com:443).
-use_gh_user() { # <login> (empty: keep the active account)
+# Prints the host of a PR URL as gh takes it (gh_api_host), or nothing for a bare PR number: its host is known only once
+# gh repo view has read the clone (resolve_target).
+url_api_host() { # <URL | number>
+	[[ ! "$1" =~ ^https?://([^/]+)/[^/]+/[^/]+/pull/[0-9]+ ]] || gh_api_host "${BASH_REMATCH[1]}"
+}
+
+# Uses another logged-in gh account for this run only: an env token, never `gh auth switch`. Without <host>, or with
+# github.com, a github.com account (README): gh looks the login up on github.com, not on the host GH_HOST may name (an
+# Enterprise host, which uses its own stored login, or one gh refuses, GHE.example.com:443), and its token is GH_TOKEN.
+# With another <host> (as gh_api_host gives it: the PR's, for show and rounds), the login gh has on that host, whose
+# token is the one gh reads for it: GH_ENTERPRISE_TOKEN, and GH_TOKEN as well for a GHE.com host (*.ghe.com).
+use_gh_user() { # <login> (empty: keep the active account) [host]
+	local host=${2:-github.com} token
 	[[ -z "$1" ]] && return 0
-	GH_TOKEN=$(gh auth token --hostname github.com --user "$1") || {
-		echo "Error: no gh login for '$1' — see: gh auth status" >&2
+	if [[ "$host" == github.com ]]; then
+		GH_TOKEN=$(gh auth token --hostname github.com --user "$1") || {
+			echo "Error: no gh login for '$1' — see: gh auth status" >&2
+			exit 1
+		}
+		export GH_TOKEN GITHUB_TOKEN="$GH_TOKEN"
+		return 0
+	fi
+	token=$(gh auth token --hostname "$host" --user "$1") || {
+		echo "Error: no gh login for '$1' on $host — see: gh auth status" >&2
 		exit 1
 	}
-	export GH_TOKEN GITHUB_TOKEN="$GH_TOKEN"
+	export GH_ENTERPRISE_TOKEN="$token" GITHUB_ENTERPRISE_TOKEN="$token"
+	case "$host" in *.ghe.com) export GH_TOKEN="$token" GITHUB_TOKEN="$token" ;; esac
 }

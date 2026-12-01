@@ -37,7 +37,7 @@ fn app(o: &Opts) -> App {
     // Two minutes after the fixture was generated.
     app.now = parse_time(status.generated_at.as_deref().unwrap()).unwrap() + 120;
     for pr in &status.prs {
-        let show = src.show(&pr.key, &pr.url);
+        let show = src.show(&pr.key, &pr.url, pr.account.as_deref());
         app.set_show(&pr.key, show);
     }
     app.set_status(status);

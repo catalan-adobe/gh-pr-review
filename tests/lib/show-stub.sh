@@ -34,21 +34,37 @@ gh_hosts() { # <log>
 }
 
 # gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
-# github.com. alice is the only login, on github.com.
+# github.com. The logins: alice on github.com, gm on ghe.example.com.
 gh_auth_token='h=${GH_HOST:-github.com} u=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
 	shift
 done
-[[ "$u@$h" == alice@github.com ]] || { echo "no oauth token found for $h account $u" >&2; exit 1; }
-echo token-alice'
+case "$u@$h" in
+alice@github.com) echo token-alice ;;
+gm@ghe.example.com) echo token-gm ;;
+*) echo "no oauth token found for $h account $u" >&2; exit 1 ;;
+esac'
+# The host a gh call goes to (--hostname, else the host of --repo, else GH_HOST, else github.com) and the token gh
+# reads for it: GH_TOKEN, else GITHUB_TOKEN, for github.com and a GHE.com host (*.ghe.com); GH_ENTERPRISE_TOKEN, else
+# GITHUB_ENTERPRISE_TOKEN, for another host.
+gh_host_token='h=${GH_HOST:-github.com} prev=""
+for a in "$@"; do
+	case "$prev" in --hostname) h=$a ;; --repo) h=${a%%/*} ;; esac
+	prev=$a
+done
+case "$h" in
+github.com | *.ghe.com) t=${GH_TOKEN:-${GITHUB_TOKEN:--}} ;;
+*) t=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:--}} ;;
+esac'
 
 # Round 1 is posted as the tool posts it: the generated header (generated_header), the round marker (build_record, the
 # loop facts, marker_line), then assemble_review's approach, code-review boundary, code review and footer. Its code
 # review quotes the boundary inside a line, which stays. Rounds 2 and 3 are read back from their Markdown. Heads:
 # round 2 is 2 commits ahead of round 1, round 3 was force-pushed (diverged).
 # Two pages of threads: open, outdated (its line gone), resolved, and an open one by a deleted account. Every gh call
-# is logged with its GH_TOKEN. The file fail holds a text: the calls whose arguments hold it fail. show_stub_init
+# is logged with its GH_TOKEN in gh.log, and with its host and the token gh reads for that host in gh.hosts.log. The
+# file fail holds a text: the calls whose arguments hold it fail. show_stub_init
 # writes the test data and the stub gh into $stub, and sets nl, want1 (round 1's review as show prints it), body1 and
 # body2 (the GitHub reviews of rounds 1 and 2).
 show_stub_init() {
@@ -94,6 +110,8 @@ show_stub_init() {
 	cat >"$stub/gh" <<S
 #!/usr/bin/env bash
 printf '%s|%s\n' "\${GH_TOKEN:--}" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.log"
+$gh_host_token
+printf '%s|%s|%s\n' "\$h" "\$t" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.hosts.log"
 $gh_refuses
 if [[ -f "$stub/fail" && "\$*" == *"\$(cat "$stub/fail")"* ]]; then
 	echo "gh: HTTP 502" >&2
@@ -128,7 +146,8 @@ S
 # Runs gh-pr-review with the stub gh first on PATH and a state folder of the test's.
 run() { # args... -> sets out (stdout), err (stderr) and rc
 	: >"$stub/gh.log"
-	out=$(PATH="$stub:$PATH" GH_PR_REVIEW_STATE="$stub/state" GH_PR_REVIEW_USER='' GH_TOKEN='' \
-		bash "$root/gh-pr-review" "$@" 2>"$stub/err") && rc=0 || rc=$?
+	: >"$stub/gh.hosts.log"
+	out=$(PATH="$stub:$PATH" GH_PR_REVIEW_STATE="$stub/state" GH_PR_REVIEW_USER='' GH_TOKEN='' GITHUB_TOKEN='' \
+		GH_ENTERPRISE_TOKEN='' GITHUB_ENTERPRISE_TOKEN='' bash "$root/gh-pr-review" "$@" 2>"$stub/err") && rc=0 || rc=$?
 	err=$(cat "$stub/err")
 }

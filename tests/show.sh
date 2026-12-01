@@ -168,18 +168,31 @@ expect "show: no such PR: status 1, a message, no output" '[[ $rc == 1 && -z $ou
 cp "$stub/graphql.saved" "$stub/graphql.json"
 
 # -u: every call runs with that account's token; an unknown login fails.
-run show -u alice https://h/o/r/pull/1 --json
+run show -u alice https://github.com/o/r/pull/1 --json
 expect "show -u: every gh call uses the account's token" '[[ $rc == 0 && $(grep -vc "^token-alice|" "$stub/gh.log") == 1 ]]'
 run show https://h/o/r/pull/1 --json -u nobody
 expect "show -u: an unknown login fails" '[[ $rc == 1 && -z $out && $err == *"no gh login for '"'"'nobody'"'"'"* ]]'
-# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, with a port or not, for a
-# PR URL or a bare number.
-for target in https://h/o/r/pull/1 7; do
+# -u selects a login of the PR's host (README): for a github.com PR, or a bare number, a github.com login, looked up
+# there whatever host GH_HOST names, with a port or not.
+for target in https://github.com/o/r/pull/1 7; do
 	GH_HOST=GHE.example.com:443 run show -u alice "$target" --json
 	expect "show -u alice $target with GH_HOST=GHE.example.com:443: the github.com login's token, every gh call" \
 		'[[ $rc == 0 && $(jq ".rounds | length" <<<"$out") == 3 && $(grep -vc "^token-alice|" "$stub/gh.log") == 1 &&
 			$(grep -c "|auth token --hostname github.com --user alice $" "$stub/gh.log") == 1 ]]'
 done
+# For a PR URL on another host, the login gh has there (as gh_api_host spells the host), whatever GH_HOST names: every
+# call to that host has its token, the one gh reads for it (GH_ENTERPRISE_TOKEN). The dashboard shows a PR this way,
+# with the account that listed it.
+GH_HOST=github.com run show -u gm https://GHE.example.com:443/o/r/pull/1 --json
+expect "show -u gm for a PR on GHE.example.com:443: gm's token on ghe.example.com, every gh call" \
+	'[[ $rc == 0 && $(jq ".rounds | length" <<<"$out") == 3 && $(jq -r .key <<<"$out") == "ghe.example.com/O/r#1" &&
+		$(grep -c "|auth token --hostname ghe.example.com --user gm $" "$stub/gh.log") == 1 &&
+		$(grep -vc "|auth token " "$stub/gh.hosts.log") -gt 0 &&
+		$(grep -v "|auth token " "$stub/gh.hosts.log" | grep -vc "^ghe.example.com|token-gm|") == 0 ]]'
+run show -u alice https://ghe.example.com/o/r/pull/1 --json
+expect "show -u alice for a PR on ghe.example.com, where alice has no login: status 1, a message, no output" \
+	'[[ $rc == 1 && -z $out && $err == *"no gh login for '"'"'alice'"'"' on ghe.example.com"* &&
+		$(grep -vc "|auth token " "$stub/gh.log") == 0 ]]'
 # The same lookup with the real gh, offline: its only login is the fixture's, a made-up token for alice on github.com,
 # in a config folder of the test's; no token of the caller's.
 if real_gh=$(command -v gh); then
