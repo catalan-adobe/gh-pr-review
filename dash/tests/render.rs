@@ -452,7 +452,7 @@ mod jobs {
         press(&mut app, "J");
         app.view = View::Log;
         let lines = (1..=40).map(|i| format!("    line {i}: reviewing src/file{i}.rs")).collect();
-        app.log = Some(LogView { id: "a".into(), lines, size: 1, scroll: 0, follow: true, view_height: 0 });
+        app.log = Some(LogView { id: "a".into(), lines, size: 1, follow: true, ..LogView::default() });
         insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
         // Scrolling up leaves follow mode; F goes back to it.
         press(&mut app, "kk");
@@ -559,6 +559,35 @@ mod jobs {
         });
         let out = text(&render(&mut app, 80, 24));
         assert!(out.contains("Error: no token") && out.contains(" Close "), "{out}");
+    }
+
+    /// Long log lines wrap: the log scrolls by screen rows, `G` goes to the end, `F` follows it.
+    #[test]
+    fn log_view_wraps_long_lines_80x24() {
+        let mut app = app("log-wrap");
+        with_jobs(&mut app);
+        press(&mut app, "J");
+        app.view = View::Log;
+        let mut lines: Vec<String> = (1..=6).map(|i| format!("    line {i}")).collect();
+        lines.push(format!("A paragraph of the review, as the preview prints it: {}", "the words go on ".repeat(12)));
+        lines.push("the end".into());
+        app.log = Some(LogView { id: "a".into(), lines, size: 1, follow: false, ..LogView::default() });
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!(out);
+        assert!(out.contains("the words go on the words go on"), "{out}");
+        let log = app.log.as_ref().unwrap();
+        assert_eq!((log.rows, log.view_height), (11, 15));
+        // Short enough to show whole: no scroll. Narrower, it scrolls by rows: G to the last one.
+        render(&mut app, 40, 12);
+        let log = app.log.as_ref().unwrap();
+        assert!(log.rows > log.view_height + 8, "{log:?}");
+        press(&mut app, "G");
+        let out = text(&render(&mut app, 40, 12));
+        assert_eq!(app.log.as_ref().unwrap().scroll, app.log.as_ref().unwrap().max_scroll());
+        assert!(out.contains("the end"), "{out}");
+        press(&mut app, "ggF");
+        let out = text(&render(&mut app, 40, 12));
+        assert!(app.log.as_ref().unwrap().follow && out.contains("the end"), "{out}");
     }
 
     /// Every jobs screen at every size, without a panic.

@@ -160,9 +160,12 @@ pub fn render_log(frame: &mut Frame, app: &mut App, area: Rect) {
     let body = Rect {
         x: area.x + 2,
         y: area.y + 3,
-        width: area.width.saturating_sub(2),
+        width: area.width.saturating_sub(3),
         height: area.height.saturating_sub(3),
     };
+    // Long lines wrap: the log scrolls by screen rows.
+    let rows: Vec<String> = log.lines.iter().flat_map(|l| wrap_rows(l, body.width as usize)).collect();
+    log.rows = rows.len();
     log.view_height = body.height as usize;
     if log.follow {
         log.scroll = log.max_scroll();
@@ -171,9 +174,26 @@ pub fn render_log(frame: &mut Frame, app: &mut App, area: Rect) {
     let lines: Vec<Line> = if log.lines.is_empty() {
         vec![Line::from(Span::styled("The log is empty so far.", t.muted()))]
     } else {
-        log.lines.iter().skip(log.scroll).take(body.height as usize).map(|l| Line::raw(l.clone())).collect()
+        rows.into_iter().skip(log.scroll).take(body.height as usize).map(Line::raw).collect()
     };
     frame.render_widget(Paragraph::new(lines), body);
+}
+
+/// A line cut into rows of `width` columns at most (characters whole); an empty line is one empty row.
+pub fn wrap_rows(line: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = vec![String::new()];
+    let mut w = 0;
+    for c in line.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if w + cw > width && w > 0 {
+            rows.push(String::new());
+            w = 0;
+        }
+        rows.last_mut().expect("a row").push(c);
+        w += cw;
+    }
+    rows
 }
 
 fn popup(area: Rect, w: u16, h: u16) -> Rect {

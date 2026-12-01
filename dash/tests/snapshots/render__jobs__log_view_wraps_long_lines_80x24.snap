@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: out
+---
+╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  round of widgets#813 · running · 4m 10s · not following                     │
+│  $ gh pr-review                                                              │
+│                                                                              │
+│      line 1                                                                  │
+│      line 2                                                                  │
+│      line 3                                                                  │
+│      line 4                                                                  │
+│      line 5                                                                  │
+│      line 6                                                                  │
+│  A paragraph of the review, as the preview prints it: the words go on the wo │
+│  rds go on the words go on the words go on the words go on the words go on t │
+│  he words go on the words go on the words go on the words go on the words go │
+│   on the words go on                                                         │
+│  the end                                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  F follow  G end  K stop  esc back  ? help  q quit                │
+╰──────────────────────────────────────────────────────────────────────────────╯

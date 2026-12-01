@@ -52,16 +52,18 @@ pub struct LogView {
     pub lines: Vec<String>,
     /// The log's size when it was read.
     pub size: u64,
+    /// The first screen row shown: the log is wrapped to the screen's width, a line taking as many rows as it needs.
     pub scroll: usize,
     /// At the end, and kept there as lines come.
     pub follow: bool,
-    /// Written by the renderer.
+    /// Written by the renderer: the rows the log takes at the screen's width, and how many show.
+    pub rows: usize,
     pub view_height: usize,
 }
 
 impl LogView {
     pub fn max_scroll(&self) -> usize {
-        self.lines.len().saturating_sub(self.view_height.max(1))
+        self.rows.saturating_sub(self.view_height.max(1))
     }
 }
 
