@@ -553,7 +553,7 @@ touch "$stub/notoken.alt"
 status --json
 expect "accounts: one that fails is listed with its error, the others still are, exit 1" \
 	'[[ $rc == 1 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true,github.com/me/true,github.com/alt/false" &&
-		$(jq -r ".accounts[2].error" <<<"$out") == "no gh login for '"'"'alt'"'"' on github.com"* &&
+		$(jq -r ".accounts[2].error" <<<"$out") == "no stored gh login for '"'"'alt'"'"' on github.com"* &&
 		$(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 me author,github.com#2 me author,github.com#3 me reviewed" ]]'
 rm "$stub/notoken.alt"
 config '{"accounts": [{"user": "alt"}, {"host": "GHE.example.com:443", "user": "gm"}]}'
@@ -701,22 +701,34 @@ jq '.hosts["github.com"] += [{host: "github.com", login: "CI", tokenSource: "key
 GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
 expect "env login: a login gh lists twice on a host (environment, stored) is one account, the first listed" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true,github.com/me/true,ghe.example.com/gm/true" ]]'
+# A login named by -u or the config's list is read with its stored token only: gh auth status is never asked for it (it
+# checks every host it knows), and one with only an environment token fails, with no call to any host.
 echo "$envauth" >"$stub/auth.json"
-GH_TOKEN=env-ci status --json -u ci
-expect "env login: -u names one: its stored token, else gh auth status's environment token for it on that host" \
-	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true" &&
-		$(grep -c "graphql --hostname github.com .*token=env-ci" "$stub/calls.log") == 5 ]]'
-config '{"accounts": [{"user": "gm", "host": "ghe.example.com"}]}'
+nostored="no stored gh login for 'ci' on github.com (gh auth login); a login that only an environment token gives is read"
+nostored+=" when status runs without -u or a config accounts list"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json -u ci
+expect "env login: -u ci with only an environment token fails, with why; exit 1" \
+	'[[ $rc == 1 && $(jq -c "[.accounts[] | [.host, .user, .ok]]" <<<"$out") == "[[\"github.com\",\"ci\",false]]" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == "$nostored" ]]'
+expect "env login: -u ci: gh auth status not asked, the stored token only, no call to any other host, nor a search" \
+	'[[ $(grep -c "auth status" "$stub/calls.log") == 0 && $(grep -c graphql "$stub/calls.log") == 0 &&
+		$(wc -l <"$stub/calls.log") -eq 1 && $(grep -c "^auth token --hostname github.com --user ci " "$stub/calls.log") == 1 ]]'
+config '{"accounts": [{"user": "ci"}, {"user": "gm", "host": "ghe.example.com"}, {"user": "alice"}]}'
 GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
-expect "env login: the config's list too; GH_TOKEN's login is not the GHE account" \
-	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true" &&
-		$(grep -c "graphql --hostname ghe.example.com .*token=env-gm" "$stub/calls.log") == 4 &&
-		$(grep -c "^api .*token=env-ci" "$stub/calls.log") == 0 ]]'
+expect "env login: the config's list too: its environment-only logins fail, a stored one is read; exit 1" \
+	'[[ $rc == 1 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/false,ghe.example.com/gm/false,github.com/alice/true" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == "$nostored" &&
+		$(jq -r ".accounts[1].error" <<<"$out") == "no stored gh login for '"'"'gm'"'"' on ghe.example.com"* ]]'
+expect "env login: the config's list: gh auth status not asked, no environment token used, alice's own on github.com" \
+	'[[ $(grep -c "auth status" "$stub/calls.log") == 0 &&
+		$(grep -c "^api .*token=env-" "$stub/calls.log") == 0 && $(grep -c -- "--hostname ghe.example.com" "$stub/calls.log") == 1 &&
+		$(grep -c "graphql --hostname github.com --paginate .*token=tok-alice" "$stub/calls.log") == 3 ]]'
 rm "$stub/config/gh-pr-review/config.json"
-GH_TOKEN=env-ci status --json -u gm
-expect "env login (control): gh auth status names no environment token for the login on that host: no gh login" \
-	'[[ $rc == 1 && $(jq -r ".accounts[0].error" <<<"$out") == "no gh login for '"'"'gm'"'"' on github.com"* &&
-		$(grep -c "graphql.*--paginate" "$stub/calls.log") == 0 ]]'
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json -u alice
+expect "env login (control): -u alice with a stored token is read with it, gh auth status not asked" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alice/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
+		$(grep -c "graphql --hostname github.com --paginate .*token=tok-alice" "$stub/calls.log") == 3 &&
+		$(grep -c "^api .*token=env-" "$stub/calls.log") == 0 ]]'
 rm -rf "$stub/state" "$stub/wt"
 
 # ── gc_candidates: a host is asked only with an account of this run that read it, by the name gh takes; never with

@@ -100,24 +100,12 @@ STATUS_ENV_TOKENS=" GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_
 
 # Prints the account's credential on two lines, its source then its token, or fails (1) when it has none. <host> is
 # host_key's name, <source> where gh auth status found the login's token: one of STATUS_ENV_TOKENS gives that
-# variable's token, which gh auth status found for <login> on <host> (it is used on that host only); any other the
-# token gh stores for <login> on <host> (gh auth token, source "stored"). An empty <source> (-u, the config's list,
-# which don't say) is the stored token, else, when there is none, the environment's token that gh auth status names
-# for <login> on <host>. API calls: none for an environment token; gh auth status checks each login with GitHub.
+# variable's token, which gh auth status found for <login> on <host> (it is used on that host only); any other, or none
+# (-u, the config's list), the token gh stores for <login> on <host> (gh auth token, source "stored"), only: a login
+# that -u or the config's list names is never looked up in gh auth status, which checks every host it knows. API calls:
+# none.
 status_credential() { # <host> <login> <source>
-	local src=$3 token
-	if [[ -z "$src" ]]; then
-		if token=$(gh auth token --hostname "$1" --user "$2" 2>/dev/null) && [[ -n "$token" ]]; then
-			printf 'stored\n%s\n' "$token"
-			return 0
-		fi
-		src=$(gh auth status --json hosts 2>/dev/null | jq -r --arg h "$1" --arg l "$2" --arg env "$STATUS_ENV_TOKENS" '
-			first(.hosts | to_entries[] | .key as $k | .value[]?
-				| select(((.host // $k) | ascii_downcase | sub(":443$"; "")) == $h
-					and (.login | strings | ascii_downcase) == ($l | ascii_downcase))
-				| .tokenSource | strings | select(. as $s | $env | contains(" \($s) "))) // empty' 2>/dev/null) &&
-			[[ -n "$src" ]] || return 1
-	fi
+	local src=${3:-stored} token
 	case "$STATUS_ENV_TOKENS" in
 	*" $src "*) token=${!src:-} ;;
 	*)
@@ -153,7 +141,8 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 			token=${cred#*$'\n'}
 			export GH_TOKEN="$token" GH_ENTERPRISE_TOKEN="$token"
 		else
-			status_error "no gh login for '$me' on $host — see: gh auth status"
+			failure="no stored gh login for '$me' on $host (gh auth login); a login that only an environment token"
+			status_error "$failure gives is read when status runs without -u or a config accounts list"
 		fi
 	else
 		source=ambient
@@ -262,7 +251,8 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 # every login that `gh auth status --json hosts` lists, on every host, in its order, with its tokenSource (where gh
 # found its token: status_credential), a login it lists twice on a host (from the environment and stored) once, the
 # first; else (it lists none, or this gh has no --json) the active account on GH_HOST's host, an empty login. -u and
-# the config's list say no token source (status_credential finds it). Empty fields are last: read splits on tabs.
+# the config's list say no token source (status_credential: the stored token only). Empty fields are last: read splits
+# on tabs.
 status_accounts() { # <login from -u>
 	local list
 	if [[ -n "$1" ]]; then
