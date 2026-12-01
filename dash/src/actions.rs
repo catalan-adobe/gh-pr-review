@@ -178,21 +178,28 @@ pub fn worktree_file(path: &str) -> Option<String> {
     Some(if path.starts_with('-') || path.starts_with('+') { format!("./{path}") } else { path.to_string() })
 }
 
-/// A new empty file, 0600, in the temporary folder, for `gh pr-review session --error-file`: why a session did not
-/// start. `None` when it can't be made (the session then runs without it).
-pub fn session_error_file() -> Option<PathBuf> {
+/// A new empty file, 0600 (made with O_EXCL, never one that was there), in the temporary folder:
+/// `gh-pr-review-dash-<what>-<pid>-<nanoseconds>-<n>`. Its path, and the file open for writing.
+pub fn private_temp_file(what: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let mut last = None;
     for _ in 0..10 {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("gh-pr-review-dash-session-{}-{nanos}-{n}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("gh-pr-review-dash-{what}-{}-{nanos}-{n}", std::process::id()));
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
-            Ok(_) => return Some(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
         }
     }
-    None
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free name")))
+}
+
+/// For `gh pr-review session --error-file`: why a session did not start. `None` when it can't be made (the session
+/// then runs without it).
+pub fn session_error_file() -> Option<PathBuf> {
+    private_temp_file("session").ok().map(|(path, _)| path)
 }
 
 /// The file `rel` (a `worktree_file` path) in the review worktree, as the editor gets it: its real path, symlinks

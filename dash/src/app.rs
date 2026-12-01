@@ -205,10 +205,10 @@ pub enum WorkerMsg {
         key: String,
         result: Result<PathBuf, String>,
     },
-    /// The delta for `d`: what `gh pr-review delta` printed.
+    /// The delta for `d`: the private file `gh pr-review delta` printed into.
     Delta {
         id: u64,
-        result: Result<String, String>,
+        result: Result<PathBuf, String>,
     },
     /// A detached program ended: an error when it could not start or failed.
     Detached {

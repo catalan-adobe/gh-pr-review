@@ -333,7 +333,8 @@ fn delta_cli(dir: &Dir, fail: bool) -> Source {
     let body = if fail {
         "echo 'Error: no round of acme/widgets#813 was posted from this machine: nothing to compare with' >&2; exit 1"
     } else {
-        "[ \"$1 $3\" = 'delta --color' ] || exit 9; printf 'Delta of %s\\n+new line\\n' \"$2\""
+        // A hunk of a Latin-1 file: bytes that are no UTF-8.
+        "[ \"$1 $3\" = 'delta --color' ] || exit 9; printf 'Delta of %s\\n+new line\\n+caf\\351 cr\\350me\\n' \"$2\""
     };
     std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -350,11 +351,18 @@ fn the_delta_in_the_pager() {
     press(&mut app, &format!("{ON_813}d"));
     assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
     pump(&mut app, &delta_cli(&dir, false), |a| a.handover.is_some() || a.message.is_some());
+    assert!(app.handover.is_some(), "{}", message(&app));
+    // The delta waits in a private file, read by the pager as its stdin, and removed after.
+    let spool = app.handover.as_ref().unwrap().program.stdin_file.clone().expect("the delta's file");
+    assert_eq!(std::fs::metadata(&spool).unwrap().permissions().mode() & 0o777, 0o600);
     let mut screen = TestScreen::new();
     let (outcome, frame) = hand_over(&mut app, &mut screen);
     assert_eq!(outcome, Outcome::Exited(0));
-    assert_eq!(dir.read("pager.out.stdin"), format!("Delta of {URL_813}\n+new line\n"));
+    let mut want = format!("Delta of {URL_813}\n+new line\n").into_bytes();
+    want.extend_from_slice(b"+caf\xe9 cr\xe8me\n");
+    assert_eq!(std::fs::read(dir.path("pager.out.stdin")).unwrap(), want, "the bytes as git printed them");
     assert!(frame.contains("Back from the pager"), "{frame}");
+    assert!(!spool.exists(), "the delta's file is removed");
 
     press(&mut app, "d");
     pump(&mut app, &delta_cli(&dir, true), |a| a.dialog.is_none());

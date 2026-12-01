@@ -25,7 +25,7 @@
 //!
 //! Meanwhile the workers go on (status, show, the jobs): their messages wait in the channel, and nothing draws.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex};
@@ -40,8 +40,8 @@ pub struct Program {
     pub cwd: Option<PathBuf>,
     /// Added to the dashboard's environment.
     pub env: Vec<(String, String)>,
-    /// Its stdin instead of the terminal's (the pager's text); `None`: the terminal.
-    pub stdin: Option<Vec<u8>>,
+    /// A file for its stdin instead of the terminal (the pager's delta); `None`: the terminal.
+    pub stdin_file: Option<PathBuf>,
 }
 
 /// How a program ended.
@@ -108,15 +108,18 @@ pub fn run(program: &Program) -> Outcome {
     for (k, v) in &program.env {
         cmd.env(k, v);
     }
-    if program.stdin.is_some() {
-        cmd.stdin(Stdio::piped());
+    if let Some(path) = &program.stdin_file {
+        match std::fs::File::open(path) {
+            Ok(f) => cmd.stdin(Stdio::from(f)),
+            Err(e) => return Outcome::Failed(format!("cannot read {}: {e}", path.display())),
+        };
     }
     if let Some(t) = &terminal {
         let fd = t.fd();
         // SAFETY: take_terminal_in_child makes async-signal-safe calls only.
         unsafe { cmd.pre_exec(move || crate::sys::take_terminal_in_child(fd)) };
     }
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             if let Some(t) = &terminal {
@@ -130,14 +133,6 @@ pub fn run(program: &Program) -> Outcome {
     if let Some(t) = &terminal {
         t.give(pgid);
     }
-    // The text goes in from a thread: a pager reads it as it shows it, and may quit before the end (the write then
-    // fails, quietly).
-    let writer = match (program.stdin.clone(), child.stdin.take()) {
-        (Some(bytes), Some(mut pipe)) => Some(thread::spawn(move || {
-            let _ = pipe.write_all(&bytes);
-        })),
-        _ => None,
-    };
     // Waited for here, not with `child.wait`: a stop is seen too.
     let status = loop {
         match crate::sys::wait_child(pid) {
@@ -163,9 +158,6 @@ pub fn run(program: &Program) -> Outcome {
     };
     if let Some(t) = &terminal {
         t.reclaim();
-    }
-    if let Some(w) = writer {
-        let _ = w.join();
     }
     match status {
         Ok(s) => match (s.code(), s.signal()) {
@@ -359,14 +351,18 @@ mod tests {
             ],
             cwd: Some(dir.clone()),
             env: vec![("DASH_TEST".into(), "it's set".into())],
-            stdin: Some(b"the delta\n".to_vec()),
+            stdin_file: Some(dir.join("delta")),
         };
+        std::fs::write(dir.join("delta"), b"the delta\n\xe9\n").unwrap();
         assert_eq!(run(&program), Outcome::Exited(0));
         let real = dir.canonicalize().unwrap();
-        assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("{}\nit's set\nthe delta\n", real.display()));
-        // A pager that quits before reading it all: the write fails quietly.
-        let big = Program { stdin: Some(vec![b'x'; 1 << 20]), ..sh("exit 0") };
-        assert_eq!(run(&big), Outcome::Exited(0));
+        let mut want = format!("{}\nit's set\nthe delta\n", real.display()).into_bytes();
+        want.extend_from_slice(b"\xe9\n");
+        assert_eq!(std::fs::read(&out).unwrap(), want);
+        // A file that can't be read: the program does not run.
+        let missing = Program { stdin_file: Some(dir.join("missing")), ..sh("exit 0") };
+        let Outcome::Failed(e) = run(&missing) else { panic!() };
+        assert!(e.starts_with("cannot read "), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -330,15 +330,19 @@ impl App {
         self.effects.push(Effect::Delta(DeltaRequest { id, key, url }));
     }
 
-    fn delta_read(&mut self, id: u64, result: Result<String, String>) {
+    fn delta_read(&mut self, id: u64, result: Result<PathBuf, String>) {
         if !self.working_on(id) {
+            // Cancelled: nobody reads it.
+            if let Ok(path) = result {
+                let _ = std::fs::remove_file(path);
+            }
             return;
         }
         self.set_dialog(None);
         match result {
-            Ok(text) => {
+            Ok(path) => {
                 let argv = actions::pager_argv(self.tools.pager.as_deref());
-                let program = Program { argv, stdin: Some(text.into_bytes()), ..Program::default() };
+                let program = Program { argv, stdin_file: Some(path), ..Program::default() };
                 self.handover = Some(Handover { program, what: "the pager".into(), ..Default::default() });
             }
             Err(e) => self.warn(e),
@@ -452,6 +456,10 @@ impl App {
     /// The program the terminal was handed to has ended: say how. A session that did not start says why (its error
     /// file), and its error file is removed.
     pub fn handover_done(&mut self, h: &Handover, outcome: &Outcome) {
+        // The delta's file, read.
+        if let Some(path) = &h.program.stdin_file {
+            let _ = std::fs::remove_file(path);
+        }
         if let Some(file) = &h.error_file {
             let why = std::fs::read_to_string(file).unwrap_or_default();
             let _ = std::fs::remove_file(file);
