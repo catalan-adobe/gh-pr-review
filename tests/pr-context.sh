@@ -26,7 +26,7 @@ esac
 S
 	chmod +x "$stub/gh"
 	rm -rf "$stub/ctx"
-	out=$(PATH="$stub:$PATH" bash -c 'set -euo pipefail; source "$1"; PR_NUM=1 GH_HOST_NAME=h OWNER=o REPO=r PR_TITLE="T" PR_BODY="B"; write_pr_context "$2"' _ "$stub/lib.sh" "$stub/ctx" 2>&1) && rc=0 || rc=$?
+	out=$(PATH="$stub:$PATH" bash -c 'set -euo pipefail; source "$1"; PR_NUM=1 GH_HOST_NAME=h GH_API_HOST=h OWNER=o REPO=r PR_TITLE="T" PR_BODY="B"; write_pr_context "$2"' _ "$stub/lib.sh" "$stub/ctx" 2>&1) && rc=0 || rc=$?
 }
 
 expect() { # name file pattern
@@ -93,7 +93,7 @@ if [[ $rc != 0 && "$out" == *"Error: could not fetch"* ]]; then echo "ok   threa
 fi
 
 printf '#!/usr/bin/env bash\nexit 4\n' >"$stub/gh"
-out=$(PATH="$stub:$PATH" bash -c 'set -euo pipefail; source "$1"; PR_NUM=1 GH_HOST_NAME=h OWNER=o REPO=r PR_TITLE=T PR_BODY=B; write_pr_context "$2"' _ "$stub/lib.sh" "$stub/ctx2" 2>&1) && rc=0 || rc=$?
+out=$(PATH="$stub:$PATH" bash -c 'set -euo pipefail; source "$1"; PR_NUM=1 GH_HOST_NAME=h GH_API_HOST=h OWNER=o REPO=r PR_TITLE=T PR_BODY=B; write_pr_context "$2"' _ "$stub/lib.sh" "$stub/ctx2" 2>&1) && rc=0 || rc=$?
 if [[ $rc != 0 && "$out" == *"Error: could not fetch"* ]]; then echo "ok   gh failure is reported"; else
 	echo "FAIL gh failure is reported: rc=$rc out=$out"
 	fail=1
