@@ -110,6 +110,8 @@ fn main() {
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &source);
     ratatui::restore();
+    // The CLI calls still running, with every process they started, end with the dashboard.
+    cli::stop_all();
     if let Err(e) = result {
         eprintln!("gh-pr-review-dash: {e}");
         std::process::exit(1);

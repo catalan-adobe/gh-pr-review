@@ -9,7 +9,8 @@ use crate::model::{DataError, Show, Status, parse_show, parse_status};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Sender;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -116,44 +117,151 @@ pub struct Output {
     pub failure: Option<String>,
 }
 
+/// The process groups of the commands running now, so that shutdown can stop them (`stop_all`).
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// How long a process group has between SIGTERM and SIGKILL.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// Sends `signal` to the process group `pgid`. False when there is no such group (left, or never was).
+#[cfg(unix)]
+fn signal_group(pgid: u32, signal: i32) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let Ok(pgid) = i32::try_from(pgid) else { return false };
+    // SAFETY: kill(2) takes two integers and touches no memory of ours; a negative pid names a process group.
+    pgid > 1 && unsafe { kill(-pgid, signal) } == 0
+}
+
+#[cfg(unix)]
+const SIGTERM: i32 = 15;
+#[cfg(unix)]
+const SIGKILL: i32 = 9;
+
+/// Stops the process group `pgid`: SIGTERM, so the CLI's traps clean up, then SIGKILL once `done` says the group let
+/// go of the pipes, or after `GRACE`. Nothing when the group is gone.
+#[cfg(unix)]
+fn stop_group(pgid: u32, mut done: impl FnMut(Duration) -> bool) {
+    if signal_group(pgid, SIGTERM) {
+        let until = Instant::now() + GRACE;
+        while !done(until.saturating_duration_since(Instant::now())) && Instant::now() < until {}
+    }
+    signal_group(pgid, SIGKILL);
+}
+
+/// Stops every command still running, with the processes it started: on shutdown.
+pub fn stop_all() {
+    let groups: Vec<u32> = RUNNING.lock().map(|mut r| r.drain(..).collect()).unwrap_or_default();
+    #[cfg(unix)]
+    for pgid in &groups {
+        signal_group(*pgid, SIGTERM);
+    }
+    #[cfg(unix)]
+    if !groups.is_empty() {
+        thread::sleep(Duration::from_millis(100));
+        for pgid in &groups {
+            signal_group(*pgid, SIGKILL);
+        }
+    }
+}
+
+/// A command's process group in `RUNNING` while it runs.
+struct Registered(u32);
+
+impl Registered {
+    fn new(pgid: u32) -> Registered {
+        if let Ok(mut r) = RUNNING.lock() {
+            r.push(pgid);
+        }
+        Registered(pgid)
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        if let Ok(mut r) = RUNNING.lock() {
+            r.retain(|p| *p != self.0);
+        }
+    }
+}
+
 /// Runs `argv + args` with a timeout. An error when it can't run or times out; else its stdout, and why it failed
 /// when it exited with another status than 0.
+///
+/// The command runs in a process group of its own (Unix), the whole of which is supervised: `gh` runs the extension,
+/// which runs subshells, jq and more `gh` calls. At the deadline the group is stopped (SIGTERM, then SIGKILL), not only
+/// the command. When the command exits, what is left of its group is stopped too, so a child that keeps stdout open
+/// can't hold the result; reading the pipes is bound by the deadline as well.
 pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<Output, String> {
     let (prog, lead) = argv.split_first().ok_or("GH_PR_REVIEW_BIN is empty")?;
-    let mut child = Command::new(prog)
-        .args(lead)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run {prog}: {e}"))?;
-    let mut stdout = child.stdout.take().ok_or("no stdout")?;
-    let mut stderr = child.stderr.take().ok_or("no stderr")?;
-    let out = thread::spawn(move || {
-        let mut s = String::new();
-        stdout.read_to_string(&mut s).map(|_| s)
-    });
-    let err = thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
+    let mut cmd = Command::new(prog);
+    cmd.args(lead).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run {prog}: {e}"))?;
+    let pgid = child.id();
+    let _registered = Registered::new(pgid);
     let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timed out after {}s", timeout.as_secs()));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
+
+    // Each pipe is read to its end in a thread, which sends it here: (stdout?, its bytes).
+    let (tx, rx) = mpsc::channel::<(bool, std::io::Result<Vec<u8>>)>();
+    for (is_out, pipe) in [
+        (true, child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
+        (false, child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
+    ] {
+        let mut pipe = pipe.ok_or("no pipe")?;
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let r = pipe.read_to_end(&mut buf).map(|_| buf);
+            let _ = tx.send((is_out, r));
+        });
+    }
+    drop(tx);
+    let (mut stdout, mut stderr) = (None, None);
+    let take = |wait: Duration, stdout: &mut Option<_>, stderr: &mut Option<_>| {
+        if let Ok((is_out, r)) = rx.recv_timeout(wait.max(Duration::from_millis(1))) {
+            if is_out { *stdout = Some(r) } else { *stderr = Some(r) }
         }
+        stdout.is_some() && stderr.is_some()
     };
-    let stdout = out.join().map_err(|_| "stdout reader panicked")?.map_err(|e| e.to_string())?;
-    let stderr = err.join().unwrap_or_default();
+
+    let mut status = None;
+    let mut group_stopped = false;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(|e| e.to_string())?;
+        }
+        if status.is_some() && !group_stopped {
+            // The command is done: what is left of its group has nothing more to say.
+            group_stopped = true;
+            #[cfg(unix)]
+            stop_group(pgid, |wait| take(wait, &mut stdout, &mut stderr));
+        }
+        if status.is_some() && stdout.is_some() && stderr.is_some() {
+            break;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            #[cfg(unix)]
+            stop_group(pgid, |wait| {
+                std::thread::sleep(wait.min(Duration::from_millis(20)));
+                matches!(child.try_wait(), Ok(Some(_)))
+            });
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("timed out after {}s", timeout.as_secs_f64().ceil() as u64));
+        }
+        take((deadline - now).min(Duration::from_millis(25)), &mut stdout, &mut stderr);
+    }
+    let status = status.expect("the loop ends on an exit status");
+    let stdout = stdout.expect("read").map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8(stdout).map_err(|e| e.to_string())?;
+    let stderr = String::from_utf8_lossy(&stderr.expect("read").unwrap_or_default()).into_owned();
     let failure = (!status.success()).then(|| {
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
@@ -332,6 +440,90 @@ mod tests {
         assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
         let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'not json'; echo 'Error: down' >&2; exit 1".into()]);
         assert_eq!(src.status(false).unwrap_err(), "status --json: exited with code 1: Error: down");
+    }
+
+    /// A folder for a test's files, removed at the end.
+    #[cfg(unix)]
+    struct TempDir(PathBuf);
+
+    #[cfg(unix)]
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        /// The PID a command of the test wrote into `<name>`.
+        fn pid(&self, name: &str) -> String {
+            let path = self.0.join(name);
+            for _ in 0..100 {
+                if let Ok(pid) = std::fs::read_to_string(&path)
+                    && !pid.trim().is_empty()
+                {
+                    return pid.trim().to_string();
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no pid in {}", path.display());
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Whether the process `pid` is gone, within 3 seconds (an orphan is reaped by init).
+    #[cfg(unix)]
+    fn gone(pid: &str) -> bool {
+        for _ in 0..150 {
+            let alive = Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
+            if !alive {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let _ = Command::new("kill").args(["-9", pid]).status();
+        false
+    }
+
+    /// A command that exits while a child it left in the background keeps its stdout open: it ends by the deadline
+    /// with what the command printed, and the child is stopped.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_keeps_stdout_open_does_not_outlive_the_command() {
+        let dir = TempDir::new("open-stdout");
+        let script = format!("sleep 30 & echo $! >'{}/bg'; echo out", dir.0.display());
+        let sh = vec!["sh".to_string(), "-c".to_string(), script];
+        let start = Instant::now();
+        let result = run(&sh, &[], Duration::from_secs(3));
+        let took = start.elapsed();
+        let bg = dir.pid("bg");
+        assert!(took < Duration::from_secs(5), "took {took:?}");
+        assert_eq!(result.as_deref(), Ok("out\n"));
+        assert!(gone(&bg), "the background child {bg} is still running");
+    }
+
+    /// A command that hangs, with a child: both are stopped at the deadline.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_hangs_is_stopped_with_its_children() {
+        let dir = TempDir::new("hang");
+        let d = dir.0.display();
+        let script = format!("echo $$ >'{d}/leader'; sleep 30 & echo $! >'{d}/bg'; sleep 30");
+        let sh = vec!["sh".to_string(), "-c".to_string(), script];
+        let start = Instant::now();
+        let err = run(&sh, &[], Duration::from_millis(500)).unwrap_err();
+        let took = start.elapsed();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(took < Duration::from_secs(3), "took {took:?}");
+        let (leader, bg) = (dir.pid("leader"), dir.pid("bg"));
+        assert!(gone(&leader), "the command {leader} is still running");
+        assert!(gone(&bg), "its child {bg} is still running");
     }
 
     #[cfg(unix)]
