@@ -102,6 +102,8 @@ pub enum Effect {
 /// private PR may be readable by that one only; its rounds depend on whose reviews count too).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShowRequest {
+    /// Tells the answer to this request from the answers to others.
+    pub id: u64,
     pub key: String,
     pub url: String,
     pub account: Option<String>,
@@ -110,8 +112,16 @@ pub struct ShowRequest {
 /// What a worker sends back.
 #[derive(Debug)]
 pub enum WorkerMsg {
-    Status { cached: bool, result: Result<Status, String> },
-    Show { key: String, result: Result<Show, String> },
+    Status {
+        cached: bool,
+        result: Result<Status, String>,
+    },
+    /// The answer to the `show` request `id`.
+    Show {
+        id: u64,
+        key: String,
+        result: Result<Show, String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +154,9 @@ pub struct App {
     /// Shown in the title, e.g. "fixtures" in demo mode.
     pub source_note: Option<String>,
     pub shows: HashMap<String, ShowState>,
+    /// The current `show` request of each PR whose answer is awaited: only its answer is taken.
+    show_requests: HashMap<String, u64>,
+    next_show_id: u64,
     pub rows: Vec<ListRow>,
     pub selected: Option<String>,
     pub list_offset: usize,
@@ -180,6 +193,8 @@ impl App {
             refreshing: false,
             source_note: None,
             shows: HashMap::new(),
+            show_requests: HashMap::new(),
+            next_show_id: 1,
             rows: Vec::new(),
             selected: None,
             list_offset: 0,
@@ -261,14 +276,22 @@ impl App {
                 match result {
                     Ok(status) => {
                         self.status_error = None;
-                        // The detail may have changed with the list.
+                        // The detail may have changed with the list. The answers still awaited are to requests made
+                        // before it: they are dropped.
                         self.shows.clear();
+                        self.show_requests.clear();
                         self.set_status(status);
                     }
                     Err(e) => self.status_error = Some(e),
                 }
             }
-            WorkerMsg::Show { key, result } => self.set_show(&key, result),
+            WorkerMsg::Show { id, key, result } => {
+                // Only the answer to the PR's current request counts: not a late one to an earlier request.
+                if self.show_requests.get(&key) == Some(&id) {
+                    self.show_requests.remove(&key);
+                    self.set_show(&key, result);
+                }
+            }
         }
     }
 
@@ -309,7 +332,10 @@ impl App {
         if self.shows.contains_key(&pr.key) {
             return;
         }
-        let req = ShowRequest { key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        let mut req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        req.id = self.next_show_id;
+        self.next_show_id += 1;
+        self.show_requests.insert(req.key.clone(), req.id);
         self.shows.insert(req.key.clone(), ShowState::Loading);
         self.effects.push(Effect::LoadShow(req));
     }
@@ -950,6 +976,81 @@ mod tests {
         // Until the detail loads, the list's summaries stand.
         app.set_show(&key, Err("down".into()));
         assert!(!app.round_numbers().is_empty());
+    }
+
+    fn show_of(key: &str, description: &str) -> Show {
+        let text = format!(r#"{{"schema":1,"key":"{key}","description":"{description}","rounds":[]}}"#);
+        crate::model::parse_show(&text).unwrap()
+    }
+
+    /// The `show` request the app asked for last.
+    fn last_request(app: &App) -> ShowRequest {
+        match app.effects.iter().rev().find(|e| matches!(e, Effect::LoadShow(_))) {
+            Some(Effect::LoadShow(req)) => req.clone(),
+            _ => panic!("no show request in {:?}", app.effects),
+        }
+    }
+
+    fn description(app: &App) -> Option<String> {
+        match app.selected_show()? {
+            ShowState::Loaded(s) => s.description.clone(),
+            _ => None,
+        }
+    }
+
+    fn refreshed(app: &mut App) {
+        let status = app.status.clone().unwrap();
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    }
+
+    /// A `show` answer counts only when it answers the PR's current request: one of an earlier request (a late or
+    /// repeated message) is dropped, whether it comes after the current answer or before it.
+    #[test]
+    fn an_answer_to_an_earlier_request_is_dropped() {
+        for late_first in [false, true] {
+            let mut app = app();
+            let key = app.selected.clone().unwrap();
+            app.request_show(Instant::now(), Duration::ZERO);
+            let first = last_request(&app);
+            app.on_worker(WorkerMsg::Show { id: first.id, key: key.clone(), result: Ok(show_of(&key, "first")) });
+            assert_eq!(description(&app).as_deref(), Some("first"));
+            refreshed(&mut app);
+            app.request_show(Instant::now(), Duration::ZERO);
+            let second = last_request(&app);
+            assert_ne!(first.id, second.id);
+            let late =
+                |app: &mut App, result| app.on_worker(WorkerMsg::Show { id: first.id, key: key.clone(), result });
+            if late_first {
+                late(&mut app, Ok(show_of(&key, "late")));
+                late(&mut app, Err("late failure".into()));
+                assert_ne!(description(&app).as_deref(), Some("late"), "late first");
+            }
+            app.on_worker(WorkerMsg::Show { id: second.id, key: key.clone(), result: Ok(show_of(&key, "second")) });
+            assert_eq!(description(&app).as_deref(), Some("second"));
+            late(&mut app, Ok(show_of(&key, "late")));
+            late(&mut app, Err("late failure".into()));
+            assert_eq!(description(&app).as_deref(), Some("second"), "late first: {late_first}");
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            assert!(app.effects.is_empty(), "the fresh detail is there: nothing more to ask");
+        }
+    }
+
+    /// A `show` asked on the cached list that answers after the fresh list came is not taken as the fresh detail: the
+    /// fresh one is asked for.
+    #[test]
+    fn a_show_asked_on_the_cached_list_does_not_stand_for_the_fresh_one() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let cached = last_request(&app);
+        refreshed(&mut app);
+        app.on_worker(WorkerMsg::Show { id: cached.id, key: key.clone(), result: Ok(show_of(&key, "cached")) });
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let fresh = last_request(&app);
+        assert_eq!(fresh.key, key);
+        assert_ne!(fresh.id, cached.id);
     }
 
     /// The detail of a PR is asked with the account that listed it: one that is not the active account included.

@@ -307,7 +307,7 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         }
         Effect::LoadShow(req) => {
             let result = source.show(&req.key, &req.url, req.account.as_deref());
-            let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { key: req.key, result }));
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { id: req.id, key: req.key, result }));
         }
     });
 }
