@@ -9,6 +9,7 @@
 #                       [--refresh | --cached]
 #   gh pr-review status --short
 #   gh pr-review gc [--dry-run] [-u <login>]
+#   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review --doctor
 #
 # Options:

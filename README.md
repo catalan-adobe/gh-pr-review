@@ -56,12 +56,15 @@ gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
+gh pr-review dash [--ascii] [--theme auto|dark|light]
 ```
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `status` lists your open PRs and whose
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
-(see [Cleaning up](#cleaning-up)).
+(see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
+in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
+install it.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
