@@ -6,6 +6,10 @@
 # The days without an update after which a PR is stale, hidden unless --all: --stale-days's default.
 STATUS_STALE_DAYS=30
 
+# The accounts read at the same time (status_read), each with its three searches at the same time (status_account): at
+# most 9 requests at once.
+STATUS_JOBS=3
+
 # PRs per GraphQL query for their data.
 STATUS_BATCH=20
 
@@ -130,28 +134,56 @@ status_credential() { # <host> <login> <source>
 	printf '%s\n%s\n' "$src" "$token"
 }
 
+# Stops the processes <pid>..., children of this shell: SIGTERM to each, then waits for each, by its PID: in a trap,
+# Bash 5.3's wait without one can loop forever on a child it has already reaped.
+status_stop() { # <pid>...
+	local p
+	for p in "$@"; do
+		kill -TERM "$p" 2>/dev/null || true
+	done
+	for p in "$@"; do
+		wait "$p" 2>/dev/null || true
+	done
+}
+
+# Runs <command> in the background and waits for it, its PID in STATUS_CALL meanwhile: a SIGTERM to the account's worker
+# (status_account) stops it then, where it would wait for a command in the foreground to end. Its stdin is the caller's.
+# Its status.
+status_call() { # <command> [<arg>...]
+	local rc=0
+	"$@" <&0 &
+	STATUS_CALL=$!
+	wait "$STATUS_CALL" || rc=$?
+	STATUS_CALL=""
+	return "$rc"
+}
+
 # Prints one account's data as one JSON object, which status_parts makes its part of the status: {host (as given),
 # keyhost (host_key's), me, source (where its token came from, status_credential's, or "ambient" for the active
 # account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
 # (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
 # it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
-# and what could be read is still printed. A PR whose entry in the cache on stdin (the content of a status_cache_state
+# and what could be read is still printed. A PR whose entry in <cache> (a file: the content of a status_cache_state
 # ok, or nothing: none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read
 # again: its entry is kept, with the checks the search gives and its worktree read again; the records of one read again
-# are kept when its reviews are the same. Runs in a subshell: the account's token stays in it, and every call it makes
-# is to <host>. API calls: one for the login (none with <user>), one per role and 100 PRs found, and, for the PRs read
-# again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer
-# needs (STATUS_OLDER).
-status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> < <cache>
-	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info h o r n more cached
-	local reviews records worktree pr cursor merged read=false
-	STATUS_ERROR=""
+# are kept when its reviews are the same. Runs as a background job, a process of its own (status_read): the account's
+# token stays in it, and every call it makes is to <host>. Its searches run at the same time, the rest one call after
+# the other. Its files are in <folder>, which the caller removes. A SIGTERM stops it: the gh calls it waits for
+# (STATUS_CALL), the searches too, then it exits 143; a call made in a command substitution (the login, the token, more
+# than 100 reviews) ends first. API calls: one for the login (none with <user>), one per role and 100 PRs found, and,
+# for the PRs read again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older
+# comments a PR's answer needs (STATUS_OLDER).
+# A function with a { } body: a background job that runs one with a ( ) body is two processes, and its PID is the one
+# without the trap.
+status_account() { # <host> <user, empty: the active account> <token source, from gh auth status> <folder> <cache>
+	local given=$1 me=$2 source=$3 tmp=$4 cache=$5 host cred token role q rc failure count batch entry info h o r n
+	local more cached reviews records worktree pr cursor merged read=false i roles qs searches=()
+	STATUS_ERROR="" STATUS_CALL="" STATUS_SEARCHES=""
+	trap 'trap "" TERM; status_stop $STATUS_CALL $STATUS_SEARCHES; exit 143' TERM
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
 	host=$(host_key "$given") || host=$given
-	tmp=$(mktemp -d) || exit 1
-	# The cache this run read, then nothing on stdin: no call of the account's reads it.
-	cat >"$tmp/cache.json"
+	# Nothing on stdin: no call of the account's reads it.
 	exec </dev/null
 	: >"$tmp/roles.jsonl"
 	: >"$tmp/cached.jsonl"
@@ -171,46 +203,60 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		me=$(operator_login "$host") || STATUS_ERROR="could not read the account's login on $host"
 	fi
 	if [[ -z "$STATUS_ERROR" ]]; then
-		for role in author reviewer reviewed; do
-			case "$role" in
-			author) q="author:$me" ;;
-			# Requests made to <user> directly: review-requested: also matches those made to a team they are in.
-			reviewer) q="user-review-requested:$me" ;;
-			*) q="reviewed-by:$me" ;;
-			esac
-			rc=0
+		roles=(author reviewer reviewed)
+		# Requests made to <user> directly: review-requested: also matches those made to a team they are in.
+		qs=("author:$me" "user-review-requested:$me" "reviewed-by:$me")
+		# The three searches at the same time, each to its own files, then read in the roles' order: the same result,
+		# and the same errors in the same order, as one after the other. GitHub's secondary rate limits are about many
+		# concurrent requests (at most 100); a run makes at most 3 per account, STATUS_JOBS accounts at once. Each is gh
+		# itself in the background, its PID in STATUS_SEARCHES while they run (status_account's trap).
+		for i in 0 1 2; do
 			gh api graphql --hostname "$host" --paginate -f query="$STATUS_SEARCH_QUERY" \
-				-f q="is:pr is:open archived:false $q" >"$tmp/out" 2>"$tmp/err" || rc=$?
+				-f q="is:pr is:open archived:false ${qs[i]}" >"$tmp/search$i.out" 2>"$tmp/search$i.err" &
+			searches[i]=$!
+			STATUS_SEARCHES="$STATUS_SEARCHES $!"
+		done
+		for i in 0 1 2; do
+			rc=0
+			wait "${searches[i]}" || rc=$?
+			echo "$rc" >"$tmp/search$i.rc"
+		done
+		STATUS_SEARCHES=""
+		for i in 0 1 2; do
+			role=${roles[i]} q=${qs[i]}
+			rc=$(cat "$tmp/search$i.rc")
 			# What the pages that came back found counts, even when gh failed on a later page or with GraphQL errors.
 			jq -c -s --arg role "$role" '.[] | .data?.search?.nodes? // [] | .[] | select(.id? != null)
-				| {id, role: $role, updatedAt, commits}' "$tmp/out" >>"$tmp/roles.jsonl" 2>/dev/null || true
-			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
+				| {id, role: $role, updatedAt, commits}' "$tmp/search$i.out" >>"$tmp/roles.jsonl" 2>/dev/null || true
+			if failure=$(status_gh_failure "$tmp/search$i.out" "$tmp/search$i.err" "$rc"); then
 				status_error "could not search the PRs of $me on $host ($q): $failure"
 			fi
-			count=$(jq -s 'map(.data?.search?.issueCount? | numbers) | max // 0' "$tmp/out" 2>/dev/null) || count=0
+			count=$(jq -s 'map(.data?.search?.issueCount? | numbers) | max // 0' "$tmp/search$i.out" 2>/dev/null) ||
+				count=0
 			if [[ "$count" -gt "$STATUS_SEARCH_MAX" ]]; then
 				failure="$q matches $count open PRs, and a search reads the first $STATUS_SEARCH_MAX"
 				status_error "too many PRs to list for the $role role on $host: $failure"
 			fi
 		done
-		# The cache's entries of this account's PRs: the same host and login.
+		# The cache's entries of this account's PRs: the same host and login, read from the run's one copy of it.
 		if ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me) | .prs[]' \
-			"$tmp/cache.json" >"$tmp/cached.jsonl" 2>/dev/null; then
+			"$cache" >"$tmp/cached.jsonl" 2>/dev/null; then
 			status_cache_ignored "$me" "$host"
 			: >"$tmp/cached.jsonl"
 		fi
 	fi
 	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. A PR
-	# that more than one search found is read again when they saw different updatedAt (it changed between them); else
-	# its checks are the last search's (group_by keeps the searches' order), since checks change without moving it.
-	# When the cache's entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
+	# that more than one search found is read again when they saw different updatedAt (it changed between them), or
+	# different checks (its last commit, or their state): checks change without moving updatedAt, and the searches run
+	# at once, so none of them is known to be the latest. Else its checks are the ones they saw. When the cache's
+	# entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
 	# shellcheck disable=SC2016 # $c etc. are jq variables
 	if ! jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
 		(now - $age) as $since | (reduce $c[] as $e ({}; .[$e.node.id] = $e)) as $cached
-		| group_by(.id)[] | . as $seen | .[0] as $s | $cached[$s.id]
+		| group_by(.id)[] | . as $seen | .[0] as $s | [$seen[].commits | select(. != null)] as $checks | $cached[$s.id]
 		| if . != null and all($seen[]; .updatedAt == $s.updatedAt) and .node.updatedAt == $s.updatedAt
-			and (.fetched_at // 0) > $since
-		then .node.commits = ([$seen[].commits | select(. != null)] | last // $cached[$s.id].node.commits)
+			and ($checks | unique | length) <= 1 and (.fetched_at // 0) > $since
+		then .node.commits = ($checks[0] // .node.commits)
 		else {id: $s.id, node: null} end' "$tmp/roles.jsonl" \
 		>"$tmp/found.jsonl" 2>/dev/null; then
 		status_cache_ignored "$me" "$host"
@@ -224,8 +270,10 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 	while IFS= read -r batch; do
 		[[ -n "$batch" ]] || continue
 		read=true rc=0
-		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
-			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+		{
+			jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' >"$tmp/query" &&
+				status_call gh api graphql --hostname "$host" --input - <"$tmp/query"
+		} >"$tmp/out" 2>"$tmp/err" || rc=$?
 		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
 		# count, and the error makes the account incomplete. One merged or closed since the search is left out. A node
 		# with an error on its path (a field GitHub could not give, now null) is partial: listed, but not reused by the
@@ -304,9 +352,11 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		# that fails is the account's error, and the PR is listed with the comments read so far.
 		while cursor=$(jq -r -L "${LIB_DIR:?}" --arg me "$me" "$STATUS_OLDER" <<<"$pr") && [[ -n "$cursor" ]]; do
 			rc=0
-			jq -cn --arg q "$STATUS_COMMENTS_QUERY" --arg id "$(jq -r .node.id <<<"$pr")" --arg before "$cursor" \
-				'{query: $q, variables: {id: $id, before: $before}}' |
-				gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			{
+				jq -cn --arg q "$STATUS_COMMENTS_QUERY" --arg id "$(jq -r .node.id <<<"$pr")" --arg before "$cursor" \
+					'{query: $q, variables: {id: $id, before: $before}}' >"$tmp/query" &&
+					status_call gh api graphql --hostname "$host" --input - <"$tmp/query"
+			} >"$tmp/out" 2>"$tmp/err" || rc=$?
 			if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 				status_error "could not read the older comments of $o/$r#$n: $failure"
 				break
@@ -326,7 +376,62 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		--arg keyhost "$host" --arg me "$me" --arg source "$source" --arg failure "$STATUS_ERROR" \
 		'{host: $host, keyhost: $keyhost, me: $me, source: $source, failure: $failure,
 			roles: [$roles[] | {id, role}], prs: $prs}'
-	rm -rf "$tmp"
+}
+
+# Stops status_read on <signal>, in its subshell: its workers (STATUS_WORKERS), waited for, then its folder, then the
+# subshell itself, by the same signal.
+status_read_stop() { # <signal: INT or TERM>
+	trap '' INT TERM
+	# shellcheck disable=SC2086 # PIDs, one per word, maybe none
+	status_stop $STATUS_WORKERS
+	rm -rf "$dir"
+	trap - "$1" EXIT
+	kill "-$1" "$STATUS_SELF"
+}
+
+# Prints each account's data (status_account's), one per line, in the order of <accounts> (status_accounts'), from the
+# cache on stdin, read once into one file that each account reads (status_account's <cache>). The accounts are read at
+# the same time, STATUS_JOBS at once, each a background job with its own token, its data, its stderr and its files in a
+# private temporary folder (in TMPDIR, removed when the run ends): then each account's stderr, whole, and its data, in
+# the accounts' order, as one account after the other prints them. An account that prints nothing is one that could
+# not be read. API calls: status_account's.
+#
+# Interrupted, by SIGINT (^C) or SIGTERM (the dashboard's stop, to the run's process group), it stops its workers and
+# waits for them, then removes the folder, and dies of the same signal; cmd_status waits for it, then dies of it too
+# (130 or 143). ^C does not reach a background job (without job control, it ignores SIGINT), so each worker running is
+# sent a SIGTERM (STATUS_WORKERS), which its trap passes on to its gh calls (status_account). The workers stay in the
+# run's process group, so that the dashboard's SIGKILL after its SIGTERM still reaches them all.
+status_read() ( # <accounts> < <cache>
+	local i=0 n=0 h u src raw
+	# Not local: on a signal, Bash 3.2 runs the traps without the function's locals. The subshell keeps them.
+	dir=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-status.XXXXXX") || exit 1
+	STATUS_WORKERS=""
+	# This subshell's PID, which $$ is not (Bash 3.2 has no BASHPID): the parent of a process it runs.
+	STATUS_SELF=$(exec sh -c 'echo "$PPID"')
+	trap 'rm -rf "$dir"' EXIT
+	trap 'status_read_stop INT' INT
+	trap 'status_read_stop TERM' TERM
+	cat >"$dir/cache"
+	while IFS=$'\t' read -r h u src; do
+		mkdir "$dir/$i" || exit 1
+		status_account "$h" "$u" "$src" "$dir/$i" "$dir/cache" >"$dir/$i.out" 2>"$dir/$i.err" &
+		STATUS_WORKERS="$STATUS_WORKERS $!"
+		i=$((i + 1))
+		[[ $((i % STATUS_JOBS)) != 0 ]] || {
+			wait
+			STATUS_WORKERS=""
+		}
+	done <<<"$1"
+	wait
+	STATUS_WORKERS=""
+	while IFS=$'\t' read -r h u src; do
+		cat "$dir/$n.err" >&2
+		raw=$(cat "$dir/$n.out")
+		[[ -n "$raw" ]] || raw=$(jq -n -c --arg h "$h" --arg u "$u" '{host: $h, keyhost: $h, me: $u, source: null,
+			failure: "the account could not be read", roles: [], prs: []}')
+		printf '%s\n' "$raw"
+		n=$((n + 1))
+	done <<<"$1"
 )
 
 # Warns that the cache's data of an account is not used: every PR it found is read.
@@ -626,7 +731,7 @@ status_short() {
 cmd_status() {
 	local as_json=false as_md=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}"
 	local given=false refresh=false cached=false
-	local ignore accounts h u src raw raws="" parts gc file state content="" reuse="" at="" status
+	local ignore accounts raws="" parts gc file state content="" reuse="" at="" status rc
 	local usage="Usage: gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing]"
 	usage+=" [-u <login>] [--refresh | --cached] | --short"
 	if [[ $# -eq 1 && "$1" == --short ]]; then
@@ -757,13 +862,17 @@ cmd_status() {
 		esac
 		[[ "$state" != ok || "$refresh" == true ]] || reuse=$content
 		accounts=$(status_accounts "$user") || return 1
-		# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
-		while IFS=$'\t' read -r h u src; do
-			raw=$(status_account "$h" "$u" "$src" <<<"$reuse")
-			[[ -n "$raw" ]] || raw=$(jq -n -c --arg h "$h" --arg u "$u" '{host: $h, keyhost: $h, me: $u, source: null,
-				failure: "the account could not be read", roles: [], prs: []}')
-			raws+=$raw$'\n'
-		done <<<"$accounts"
+		# In the accounts' order: of two accounts whose turn on a PR ties, the first lists it. A SIGINT or SIGTERM
+		# meanwhile (status_read stops its workers) is noted, not acted on, until status_read has ended: then this
+		# shell dies of it. Without the trap, it would end at once, and the workers' end would come after the run's.
+		STATUS_SIGNAL=""
+		trap 'STATUS_SIGNAL=INT' INT
+		trap 'STATUS_SIGNAL=TERM' TERM
+		rc=0
+		raws=$(status_read "$accounts" <<<"$reuse")$'\n' || rc=$?
+		trap - INT TERM
+		[[ -z "$STATUS_SIGNAL" ]] || kill "-$STATUS_SIGNAL" "$$"
+		[[ "$rc" == 0 ]] || return 1
 	fi
 	parts=$(status_parts "$days" <<<"$raws") || return 1
 	[[ "$cached" == true ]] || gc=$(status_gc "$parts")

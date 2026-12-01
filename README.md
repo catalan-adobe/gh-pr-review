@@ -459,15 +459,18 @@ gh pr-review status --short
 and those you reviewed, each once. It takes no lock and makes no clone; it writes only its cache (below). A review
 requested from a team you are in, and not from you, does not list the PR yet.
 
-It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
-else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
-lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on
-github.com or the host `GH_HOST` names. Each account is read with its own token, and only on its host: the token `gh`
-stores for the login (`gh auth token --user`), or, for a login whose token `gh auth status` says comes from the
-environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that
-variable's token. A login that `-u` or the config's list names is read with its stored token only, and `gh auth status`
-is not asked: one that only an environment token gives fails (read it without `-u` or a config list). An account that
-fails is listed in `--json`'s `accounts` with its error; the others are still read, and the exit status is 1.
+It reads its accounts: the config's `accounts` list in its order (`host` defaults to github.com), else every login that
+`gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh lists none, or has no
+`--json`, the active account). It reads three accounts at the same time, and each account's three searches at the same
+time: at most nine requests at once. The accounts' order, not the one they are read in, decides the output's (their
+errors, `--json`'s `accounts`) and breaks ties (below). Ctrl-C stops every request of the run before it exits.
+`-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on github.com or the host `GH_HOST` names. Each account
+is read with its own token, and only on its host: the token `gh` stores for the login (`gh auth token --user`), or, for
+a login whose token `gh auth status` says comes from the environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`,
+`GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that variable's token. A login that `-u` or the config's list names
+is read with its stored token only, and `gh auth status` is not asked: one that only an environment token gives fails
+(read it without `-u` or a config list). An account that fails is listed in `--json`'s `accounts` with its error; the
+others are still read, and the exit status is 1.
 
 `--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
 is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
@@ -573,8 +576,10 @@ all: a temporary file next to it, then renamed; it holds no token, only where ea
 run still searches, and the search gives each PR's `updatedAt` and its checks: it reads again only the PRs that are new,
 whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), or that it read over an hour
 ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
-the checks come from the search, so they are always current (the last search's, for a PR more than one finds; one that
-they saw with a different `updatedAt` is read again). A PR's rounds are worked out again only when its reviews changed.
+the checks come from the search, so they are current. A PR that more than one search finds (author and reviewed, say) is
+read again when they saw it with a different `updatedAt`, or with different checks (another last commit, or another
+state): the searches run at the same time, and none of them is known to be the latest. A PR's rounds are worked out
+again only when its reviews changed.
 A PR GitHub answered with an error (a field it could not give) is listed, and read again by the next run.
 Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again. So a run
 with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not JSON, or an
