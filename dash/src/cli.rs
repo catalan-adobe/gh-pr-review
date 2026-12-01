@@ -5,7 +5,7 @@
 //! `<dir>/show/<key>.json` instead, for development and demos.
 
 use crate::app::{Effect, WorkerMsg};
-use crate::model::{Show, Status, parse_show, parse_status};
+use crate::model::{DataError, Show, Status, parse_show, parse_status};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -55,9 +55,14 @@ impl Source {
                 let timeout = if cached { 15 } else { 180 };
                 let out = run_output(argv, &args, Duration::from_secs(timeout)).map_err(|e| format!("{what}: {e}"))?;
                 match out.failure {
-                    // An account that failed exits 1 and is in the JSON's accounts, with its error: the JSON stands.
+                    // An account that failed exits 1 and is in the JSON's accounts, with its error: the JSON stands. A
+                    // document of another schema is refused for that, with both versions; anything else that can't be
+                    // read is the process failure.
                     Some(failure) => {
-                        return parse_status(&out.stdout).map_err(|_| format!("{what}: {failure}"));
+                        return parse_status(&out.stdout).map_err(|e| match e {
+                            DataError::Schema { .. } => format!("{what}: {e}"),
+                            _ => format!("{what}: {failure}"),
+                        });
                     }
                     None => out.stdout,
                 }
@@ -315,6 +320,18 @@ mod tests {
         // show prints nothing when it fails, and is strict.
         let src = Source::Cli(vec!["sh".into(), "-c".into(), r#"echo '{"schema":1}'; exit 1"#.into()]);
         assert_eq!(src.show("h/o/r#1", "").unwrap_err(), "show: exited with code 1");
+    }
+
+    /// A status of another schema that exits 1 (an account failed) is refused for its schema, with both versions, not
+    /// only for the exit status; stdout that is no versioned JSON keeps the process failure.
+    #[cfg(unix)]
+    #[test]
+    fn a_schema_mismatch_that_exits_1_names_both_versions() {
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), r#"echo '{"schema":2,"prs":[]}'; exit 1"#.into()]);
+        let err = src.status(false).unwrap_err();
+        assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'not json'; echo 'Error: down' >&2; exit 1".into()]);
+        assert_eq!(src.status(false).unwrap_err(), "status --json: exited with code 1: Error: down");
     }
 
     #[cfg(unix)]
