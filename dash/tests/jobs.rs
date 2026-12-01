@@ -1,7 +1,7 @@
 //! Jobs end to end, through the jobs worker and the real launcher, with a fake `gh` and `gh-pr-review`
 //! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
 //! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
-//! a lost job; a slow jobs folder, a reused PID, the account a round posts as.
+//! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -616,4 +616,78 @@ fn k_stops_a_restored_job_whose_process_is_verified() {
     assert!(reaper.join().unwrap().code().is_none(), "ended by a signal");
     l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
     assert!(fake.store().records()[0].stop_requested);
+}
+
+/// Run by `quitting_finishes_a_stop_under_way` in a process of its own (the variable names the fake's folder): a
+/// dashboard starts a job that ignores SIGTERM, stops it with `K`, and quits at once, as `main` does: it waits for the
+/// stop (`shutdown_jobs`), then exits. Without the variable, it does nothing.
+#[test]
+fn quit_helper() {
+    let Some(dir) = std::env::var_os("GH_PR_REVIEW_DASH_QUIT_HELPER") else { return };
+    let fake = Fake::at(PathBuf::from(dir), false);
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    fake.wait_for("child.pid");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "JK\n");
+    l.until(&mut app, "stopping", |a| a.stopping() == 1);
+    press(&mut app, "qy");
+    assert!(app.should_quit);
+    assert!(app.shutdown_jobs());
+    std::mem::forget(fake);
+    std::process::exit(0);
+}
+
+/// A quit while a stop is under way finishes it, SIGKILL included, before the dashboard's process exits (at most 5 s):
+/// a job that ignores SIGTERM is not left running. The process boundary is real: the dashboard is a process of its own.
+#[test]
+fn quitting_finishes_a_stop_under_way() {
+    let fake = Fake::new("quit-stop");
+    fake.set("job.sleep", "30");
+    fake.set("with-child", "");
+    fake.set("ignore-term", "");
+    let start = Instant::now();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "quit_helper", "--test-threads=1", "--nocapture"])
+        .env("GH_PR_REVIEW_DASH_QUIT_HELPER", &fake.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let took = start.elapsed();
+    let (job, child) = (fake.read("job.pid").trim().to_string(), fake.read("child.pid").trim().to_string());
+    assert!(!job.is_empty() && !child.is_empty());
+    // Gone when the dashboard exited: killed (they ignore SIGTERM), so only their reaping (by init) can be pending.
+    assert!(gone(&job), "the job {job} outlived the quit");
+    assert!(gone(&child), "its child {child} outlived the quit");
+    assert!(took < Duration::from_secs(15), "took {took:?}");
+}
+
+/// A record that asks for a stop, found at start with its process still there (an earlier dashboard quit in the
+/// middle of it, or died): the stop goes on, SIGKILL after the grace.
+#[test]
+fn a_stop_found_at_start_is_finished() {
+    let fake = Fake::new("resume-stop");
+    let store = fake.store();
+    let leader = Command::new("sh").args(["-c", "trap '' TERM; sleep 30"]).process_group(0).spawn().unwrap();
+    let pid = leader.id();
+    let mut r = record("1-1-1", 1, JobKind::Round, pid);
+    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
+    r.stop_requested = true;
+    store.save(&r).unwrap();
+    let reaper = std::thread::spawn(move || {
+        let mut leader = leader;
+        leader.wait().unwrap()
+    });
+    let start = Instant::now();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
+    let status = reaper.join().unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(status.signal(), Some(9), "SIGKILL ended it");
+    assert!(start.elapsed() >= Duration::from_secs(4), "SIGKILL came before the grace");
 }

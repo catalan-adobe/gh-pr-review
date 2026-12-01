@@ -122,8 +122,15 @@ fn main() {
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &source, tx, rx);
     ratatui::restore();
-    // The jobs go on; the jobs worker stops.
-    app.shutdown_jobs();
+    // The stops under way finish (SIGTERM, then SIGKILL; at most 5 s): a quit does not leave a job half stopped. The
+    // jobs left running go on.
+    let stopping = app.stopping();
+    if stopping > 0 {
+        eprintln!("gh-pr-review-dash: stopping {stopping} job{}…", if stopping == 1 { "" } else { "s" });
+    }
+    if !app.shutdown_jobs() {
+        eprintln!("gh-pr-review-dash: the jobs worker did not answer: a stop may not have finished");
+    }
     // The CLI calls still running, with every process they started, end with the dashboard.
     cli::stop_all();
     if let Err(e) = result {

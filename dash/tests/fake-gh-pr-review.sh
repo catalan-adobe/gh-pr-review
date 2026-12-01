@@ -6,6 +6,7 @@
 #   check.json          what `<PR> --check --json` prints; check.code its exit code (default 0)
 #   job.sleep           how long a job runs (default 0); job.code its exit code (default 0)
 #   with-child          when present, a job starts a background child too (its PID in child.pid)
+#   ignore-term         when present, a job and its child ignore SIGTERM: only SIGKILL stops them
 #   active.<host>       the login gh uses on <host> without -u (`gh api user --hostname <host>`); none: it fails
 #   nologin.<login>     gh stores no login <login>: `-u <login>` fails as use_gh_user does
 # Every pr-review call is logged in calls, one per line; a job writes its PID in job.pid, and the account it runs as
@@ -53,6 +54,7 @@ esac
 echo $$ >"$d/job.pid"
 [ -n "$login" ] || login=$(cat "$d/active.$host" 2>/dev/null)
 echo "$login" >>"$d/posted-as"
+[ -f "$d/ignore-term" ] && trap '' TERM
 echo "Reviewing $1"
 if [ -f "$d/with-child" ]; then
 	sleep 30 &

@@ -8,7 +8,9 @@
 //!
 //! Stops: `K` verifies the job's process (`launcher::signal_job`) and sends SIGTERM to its group; the worker then waits
 //! for the wrapper's exit file, and sends SIGKILL to what is left of the group once it is there or after `GRACE`. A job
-//! the dashboard started keeps its child unreaped until then, so that its PID can't name another process.
+//! the dashboard started keeps its child unreaped until then, so that its PID can't name another process. A quit
+//! (`Shutdown`) finishes the stops under way (at most `GRACE` in all) and leaves the other running jobs alone. A record
+//! that asks for a stop, found at start with its process still there, has its stop resumed.
 
 use crate::Event;
 use crate::app::WorkerMsg;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const POLL: Duration = Duration::from_millis(200);
 /// How often a job this dashboard did not start (found at start) has its process verified.
 const SLOW_POLL: Duration = Duration::from_secs(1);
-/// SIGTERM to SIGKILL.
+/// SIGTERM to SIGKILL; and how long a quit waits for the stops under way, in all.
 pub const GRACE: Duration = Duration::from_secs(5);
 /// How much of a log the log view reads: its end.
 const LOG_BYTES: u64 = 512 * 1024;
@@ -51,7 +53,7 @@ pub enum JobCmd {
     Clear(Vec<String>),
     /// Follow this job's log (`None`: no log is open): `Log` brings it, and again when it grows.
     WatchLog(Option<String>),
-    /// The dashboard quits: answered on the channel once the worker is done.
+    /// The dashboard quits: finish the stops under way, then answer on the channel.
     Shutdown(Sender<()>),
 }
 
@@ -122,7 +124,7 @@ impl JobsHandle {
         let _ = self.tx.send(cmd);
     }
 
-    /// Stops the worker; true when it answered in `timeout`.
+    /// Finishes the stops under way (at most `GRACE`) and stops the worker; true when it answered in `timeout`.
     pub fn shutdown(&self, timeout: Duration) -> bool {
         let (tx, rx) = mpsc::channel();
         if self.tx.send(JobCmd::Shutdown(tx)).is_err() {
@@ -197,12 +199,17 @@ impl Worker {
         loop {
             match self.rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
                 Ok(JobCmd::Shutdown(reply)) => {
+                    self.shutdown();
                     let _ = reply.send(());
                     return;
                 }
                 Ok(cmd) => self.command(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                // The app is gone without a quit (a test that drops it): the stops under way still finish.
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.shutdown();
+                    return;
+                }
             }
             if Instant::now() >= next_poll {
                 self.poll();
@@ -226,13 +233,22 @@ impl Worker {
 
     // ── start ───────────────────────────────────────────────────────────────
 
-    /// Reads the records in the folder: the jobs started before. Each one's state comes from its files and its
-    /// process.
+    /// Reads the records in the folder: the jobs started before (here or by another dashboard). Each one's state comes
+    /// from its files and its process; a stop asked for, whose process is still there, goes on.
     fn restore(&mut self) {
         for record in self.store().records() {
             self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
         }
         self.changed = true;
+        for job in &self.jobs.jobs {
+            if !job.record.stop_requested || self.store().exit(job.id()).is_some() {
+                continue;
+            }
+            // Asked to stop, and running still: SIGTERM again (its process verified), SIGKILL after the grace.
+            if launcher::signal_job(&job.record, SIGTERM).is_ok() {
+                self.stops.insert(job.id().to_string(), PendingStop { since: Instant::now() });
+            }
+        }
         self.poll();
         self.publish();
     }
@@ -296,7 +312,7 @@ impl Worker {
                 ended.push(id);
             }
         }
-        self.advance_stops();
+        self.advance_stops(false);
         self.start_queued();
         if !ended.is_empty() {
             self.publish();
@@ -305,10 +321,10 @@ impl Worker {
         self.read_log(false);
     }
 
-    /// Moves the stops on: once the wrapper recorded the end, or after `GRACE`, what is left of the group gets
-    /// SIGKILL, its leader verified first; a child of this dashboard is reaped after it. A job found at start whose
-    /// wrapper is gone gets nothing more.
-    fn advance_stops(&mut self) {
+    /// Moves the stops on: once the wrapper recorded the end, or after `GRACE` (or now: `force`), what is left of the
+    /// group gets SIGKILL, its leader verified first; a child of this dashboard is reaped after it. A job found at
+    /// start whose wrapper is gone gets nothing more.
+    fn advance_stops(&mut self, force: bool) {
         let ids: Vec<String> = self.stops.keys().cloned().collect();
         for id in ids {
             let since = self.stops[&id].since;
@@ -322,7 +338,7 @@ impl Worker {
                 continue;
             }
             let ended = self.store().exit(&id).is_some();
-            if !(ended || since.elapsed() >= GRACE) {
+            if !(ended || force || since.elapsed() >= GRACE) {
                 continue;
             }
             // An error: the group is gone, or its leader is not the job's; nothing to send then.
@@ -490,6 +506,19 @@ impl Worker {
         let lines = self.store().log_tail(&id, LOG_BYTES).lines().map(launcher::clean_line).collect();
         self.log = Some((id.clone(), Some(size)));
         self.send(JobsMsg::Log { id, lines, size });
+    }
+
+    /// The dashboard quits: queued jobs are dropped (they never start); the stops under way finish, SIGKILL included,
+    /// in at most `GRACE` from now. Jobs left running are not waited for.
+    fn shutdown(&mut self) {
+        let until = Instant::now() + GRACE;
+        while !self.stops.is_empty() && Instant::now() < until {
+            self.advance_stops(false);
+            if !self.stops.is_empty() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        self.advance_stops(true);
     }
 }
 

@@ -215,20 +215,29 @@ pub fn render_dialog(frame: &mut Frame, app: &App, area: Rect) {
             )
         }
         Dialog::Quit { .. } => {
-            let (running, queued) = (app.jobs.running(), app.jobs.queued());
+            let (running, queued, stopping) = (app.jobs.running(), app.jobs.queued(), app.stopping());
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
             let mut v = Vec::new();
-            if running > 0 {
+            let left = running - stopping;
+            if left > 0 {
                 v.push(Line::raw(format!(
-                    "{running} job{} running. {} on in {} own session, and {} end shows on the next start.",
-                    if running == 1 { "" } else { "s" },
-                    if running == 1 { "It goes" } else { "They go" },
-                    if running == 1 { "its" } else { "their" },
-                    if running == 1 { "its" } else { "each one's" },
+                    "{left} job{} running. {} on in {} own session, and {} end shows on the next start.",
+                    plural(left),
+                    if left == 1 { "It goes" } else { "They go" },
+                    if left == 1 { "its" } else { "their" },
+                    if left == 1 { "its" } else { "each one's" },
+                )));
+            }
+            if stopping > 0 {
+                v.push(Line::raw(format!(
+                    "{stopping} job{} being stopped: quitting finishes {} (at most 5 s).",
+                    plural(stopping),
+                    if stopping == 1 { "that stop" } else { "those stops" }
                 )));
             }
             if queued > 0 {
                 v.push(Line::from(Span::styled(
-                    format!("{queued} queued job{} will not start.", if queued == 1 { "" } else { "s" }),
+                    format!("{queued} queued job{} will not start.", plural(queued)),
                     t.warn(),
                 )));
             }

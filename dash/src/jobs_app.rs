@@ -11,7 +11,7 @@ use crate::app::{App, CheckRequest, Effect, View};
 use crate::cli::pr_url;
 use crate::config::Notify;
 use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, Toast};
-use crate::jobs_worker::{Admission, JobCmd, JobsHandle, JobsMsg};
+use crate::jobs_worker::{Admission, GRACE, JobCmd, JobsHandle, JobsMsg};
 use crate::keys::Action;
 use crate::model::PrRef;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -208,9 +208,15 @@ impl App {
         }
     }
 
-    /// On quit: stops the jobs worker (the jobs go on). True when it answered.
+    /// On quit: the stops under way finish (SIGKILL included, at most `GRACE`); the jobs left running are not waited
+    /// for. True when there was none, or they finished.
     pub fn shutdown_jobs(&mut self) -> bool {
-        self.jobs_ctx.as_ref().is_none_or(|ctx| ctx.handle.shutdown(Duration::from_secs(2)))
+        self.jobs_ctx.as_ref().is_none_or(|ctx| ctx.handle.shutdown(GRACE + Duration::from_secs(2)))
+    }
+
+    /// The running jobs whose stop is under way.
+    pub fn stopping(&self) -> usize {
+        self.jobs.jobs.iter().filter(|j| j.state == JobState::Running && j.record.stop_requested).count()
     }
 
     // ── what the worker tells ───────────────────────────────────────────────
@@ -482,7 +488,8 @@ impl App {
         }
     }
 
-    /// `q`: with jobs running or queued, ask first; running ones keep running.
+    /// `q`: with jobs running or queued, ask first; running ones keep running (the ones being stopped are stopped
+    /// first).
     pub(crate) fn quit(&mut self) {
         if self.jobs.running() + self.jobs.queued() > 0 {
             self.set_dialog(Some(Dialog::Quit { selected: 0 }));
