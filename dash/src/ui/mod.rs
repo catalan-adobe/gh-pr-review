@@ -438,6 +438,10 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
     let items: Vec<(Option<String>, &str)> = match app.mode {
         _ if app.dialog.is_some() => vec![
             (Some(enter.into()), "choose"),
+            (
+                (app.dialog_view.rows > app.dialog_view.height).then(|| if a { "j/k" } else { "j/k ↓/↑" }.into()),
+                "scroll",
+            ),
             (Some("tab".into()), "move"),
             (Some("y".into()), "yes"),
             (Some("esc".into()), "cancel"),

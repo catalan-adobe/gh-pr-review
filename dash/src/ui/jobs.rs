@@ -202,13 +202,15 @@ fn popup(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
-/// A dialog over the screen: its text, then its buttons.
-pub fn render_dialog(frame: &mut Frame, app: &App, area: Rect) {
-    let t = &app.theme;
+/// A dialog over the screen: its text, which scrolls, then its buttons, which always show. A line under the text
+/// says when there is more of it.
+pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let t = &t;
     let Some(dialog) = &app.dialog else { return };
     let w = area.width.saturating_sub(4).min(96);
     let inner = w.saturating_sub(4) as usize;
-    let (title, mut lines) = match dialog {
+    let (title, lines) = match dialog {
         Dialog::Checking { kind, key, .. } => (
             format!(
                 " {} {} ",
@@ -270,7 +272,6 @@ pub fn render_dialog(frame: &mut Frame, app: &App, area: Rect) {
             (" Quit ".into(), v)
         }
     };
-    lines.push(Line::raw(""));
     let mut buttons = Vec::new();
     for (i, (label, _)) in dialog.buttons().iter().enumerate() {
         let style = if i == dialog.selected() {
@@ -281,19 +282,44 @@ pub fn render_dialog(frame: &mut Frame, app: &App, area: Rect) {
         buttons.push(Span::styled(format!(" {label} "), style));
         buttons.push(Span::raw("  "));
     }
-    lines.push(Line::from(buttons));
 
+    // The text's rows at the dialog's width; the popup is as tall as it needs, up to the screen. The buttons and the
+    // line above them (blank, or "more") take two rows; the borders two.
     let para = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let h = para.line_count(w.saturating_sub(4)) as u16 + 2;
-    let rect = popup(area, w, h);
+    let rows = para.line_count(w.saturating_sub(4));
+    let room = area.height.saturating_sub(2 + 2 + 2) as usize;
+    let text_h = rows.min(room);
+    let rect = popup(area, w, text_h as u16 + 4);
+    let view = &mut app.dialog_view;
+    view.rows = rows;
+    view.height = text_h;
+    view.drawn = true;
+    view.scroll = view.scroll.min(view.max_scroll());
+    if view.scroll + text_h >= rows {
+        view.seen_all = true;
+    }
+    let scroll = view.scroll;
+    let more = scroll + text_h < rows;
+
     let block = Block::new()
         .borders(Borders::ALL)
         .border_set(Lines::for_theme(t).border_set())
         .border_style(t.accent())
         .title(Line::from(Span::styled(title, t.accent().add_modifier(Modifier::BOLD))))
         .padding(ratatui::widgets::Padding::horizontal(1));
+    let body = block.inner(rect);
     frame.render_widget(Clear, rect);
-    frame.render_widget(para.block(block), rect);
+    frame.render_widget(block, rect);
+    let text_area = Rect { height: (text_h as u16).min(body.height), ..body };
+    frame.render_widget(para.scroll((scroll as u16, 0)), text_area);
+    if body.height >= 2 && more {
+        let hint = format!("{} more below: j or {} scrolls", t.sym("↓", "v"), t.sym("↓", "down"));
+        let hint = Line::from(Span::styled(truncate(&hint, body.width as usize, t.ellipsis()), t.warn()));
+        frame.render_widget(Paragraph::new(hint), Rect { y: body.bottom() - 2, height: 1, ..body });
+    }
+    if body.height >= 1 {
+        frame.render_widget(Paragraph::new(Line::from(buttons)), Rect { y: body.bottom() - 1, height: 1, ..body });
+    }
 }
 
 /// The `r`/`p` dialog once the loop check answered: the PR, the account, what the check says, the command.

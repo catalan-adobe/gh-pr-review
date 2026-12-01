@@ -7,7 +7,7 @@
 use crate::config::Config;
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
-use crate::jobs_app::{Dialog, JobsCtx, LogView, ToastMsg};
+use crate::jobs_app::{Dialog, DialogView, JobsCtx, LogView, ToastMsg};
 use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
 use crate::model::{Group, Pr, Show, Status, parse_time};
 use crate::theme::Theme;
@@ -251,6 +251,8 @@ pub struct App {
     pub view: View,
     /// A dialog over everything: it takes the keys.
     pub dialog: Option<Dialog>,
+    /// How much of the dialog's text shows, and whether all of it has.
+    pub dialog_view: DialogView,
     pub jobs: JobList,
     /// The selected row of the Jobs view.
     pub jobs_selected: usize,
@@ -319,6 +321,7 @@ impl App {
             effects: Vec::new(),
             view: View::Dashboard,
             dialog: None,
+            dialog_view: DialogView::default(),
             jobs: JobList::default(),
             jobs_selected: 0,
             log: None,

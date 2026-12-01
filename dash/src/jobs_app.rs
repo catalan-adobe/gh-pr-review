@@ -120,6 +120,25 @@ impl Launch {
     }
 }
 
+/// How much of a dialog's text shows: it scrolls (`j`/`k`) above the buttons, which always show. Written by the
+/// renderer; `seen_all` once every line of the text has been on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DialogView {
+    pub scroll: usize,
+    /// The text's rows at the dialog's width, and how many show.
+    pub rows: usize,
+    pub height: usize,
+    pub seen_all: bool,
+    /// The renderer has laid the dialog out.
+    pub drawn: bool,
+}
+
+impl DialogView {
+    pub fn max_scroll(&self) -> usize {
+        self.rows.saturating_sub(self.height)
+    }
+}
+
 impl Dialog {
     /// The buttons, as (label, choice).
     pub fn buttons(&self) -> Vec<(&'static str, Choice)> {
@@ -405,8 +424,10 @@ impl App {
 
     // ── r and p ─────────────────────────────────────────────────────────────
 
+    /// Opens a dialog (or closes it): its view starts at the top, unseen.
     pub(crate) fn set_dialog(&mut self, dialog: Option<Dialog>) {
         self.dialog = dialog;
+        self.dialog_view = DialogView::default();
     }
 
     /// The PR's job, queued or running, or being admitted: (kind, state title).
@@ -497,6 +518,14 @@ impl App {
         let Some(dialog) = self.dialog.as_mut() else { return };
         let buttons = dialog.buttons();
         let n = buttons.len();
+        let view = &mut self.dialog_view;
+        let scroll = |view: &mut DialogView, delta: isize| {
+            view.scroll = (view.scroll as isize + delta).clamp(0, view.max_scroll() as isize) as usize;
+            if view.drawn && view.scroll >= view.max_scroll() {
+                view.seen_all = true;
+            }
+        };
+        let page = (view.height / 2).max(1) as isize;
         let chosen = match ev.code {
             KeyCode::Esc | KeyCode::Char('n') => Some(Choice::Cancel),
             KeyCode::Enter => Some(buttons[dialog.selected().min(n - 1)].1),
@@ -510,10 +539,36 @@ impl App {
                 dialog.select((dialog.selected() + n - 1) % n);
                 None
             }
+            KeyCode::Down | KeyCode::Char('j') => {
+                scroll(view, 1);
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                scroll(view, -1);
+                None
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                scroll(view, page);
+                None
+            }
+            KeyCode::PageUp => {
+                scroll(view, -page);
+                None
+            }
+            KeyCode::End | KeyCode::Char('G') => {
+                scroll(view, isize::MAX / 2);
+                None
+            }
             _ => None,
         };
         let Some(choice) = chosen else { return };
+        // A job starts only once its whole dialog has been on screen: the command, the check, what it does.
+        if matches!(choice, Choice::Start { .. }) && !self.dialog_view.seen_all {
+            self.warn("Read the whole dialog first: j or ↓ scrolls it");
+            return;
+        }
         let Some(dialog) = self.dialog.take() else { return };
+        self.dialog_view = DialogView::default();
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),

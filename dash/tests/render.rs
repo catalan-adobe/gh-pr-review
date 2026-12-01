@@ -393,8 +393,8 @@ mod jobs {
                 pr: format!("github.com/acme/{pr}"),
                 url: String::new(),
                 account: Some("me".into()),
-                login: Some("me".into()),
                 argv: vec!["gh".into(), "pr-review".into()],
+                login: Some("me".into()),
                 started_at,
                 pid: 0,
                 pgid: 0,
@@ -588,6 +588,46 @@ mod jobs {
         press(&mut app, "ggF");
         let out = text(&render(&mut app, 40, 12));
         assert!(app.log.as_ref().unwrap().follow && out.contains("the end"), "{out}");
+    }
+
+    /// A long diagnosis in a short terminal: the buttons stay on screen, the text above them scrolls, and the round
+    /// starts only once all of the text (the command included) has been on screen.
+    #[test]
+    fn round_dialog_long_diagnosis_80x24() {
+        let reason = "Churning in rounds 12 and 14: blocking findings do not go down. ".repeat(6);
+        let suggestion = "Settle the approach before the next round: answer the approach questions. ".repeat(6);
+        let decision = format!(
+            r#"{{"next_round":15,"label":"churning","series":[9,12,8,11],"decision":"warn","reason":"{}","suggestion":"{}"}}"#,
+            reason.trim(),
+            suggestion.trim()
+        );
+        let mut app = round_dialog("long", ON_813, 0, &decision);
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!(out);
+        assert!(out.contains(" Start ") && out.contains("more below"), "{out}");
+        assert!(!out.contains("$ gh pr-review"), "the command shows at once: no need to scroll");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some(), "it started with the command off screen");
+        assert_eq!(app.message.as_ref().unwrap().text, "Read the whole dialog first: j or ↓ scrolls it");
+        // Scrolled to the end (each step drawn): the command shows, and Start starts.
+        for _ in 0..30 {
+            press(&mut app, "j");
+            render(&mut app, 80, 24);
+        }
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("$ gh pr-review") && out.contains(" Start ") && !out.contains("more below"), "{out}");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none());
+        assert_eq!(app.message.as_ref().unwrap().text, "Starting the round of #813…");
+        // A dialog that fits is seen once drawn: Start at once.
+        let mut app = round_dialog("long-fits", ON_813, 0, &decision);
+        render(&mut app, 160, 45);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none());
+        // Never drawn (the answer and the key in one batch of events): not seen.
+        let mut app = round_dialog("long-undrawn", ON_813, 0, &decision);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some());
     }
 
     /// Every jobs screen at every size, without a panic.
