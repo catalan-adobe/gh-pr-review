@@ -9,12 +9,14 @@
 # stored token, as gh auth token prints it) or env-<login> (one a test puts in the environment), none, or "other", never
 # another value. search.json: role → PR IDs, for me (or no token); search.<login>.json for another login (none: no PRs).
 # prs.json: ID → GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it;
-# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
-# GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
-# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments,
-# nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json, or
-# from seen.<role>.json (ID → the fields that role's search sees instead). errors.nodes (ID → a field) gives that field
-# null in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query;
+# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search (fail.<role>.<login>
+# that login's only), errors.<role> adds a GraphQL error to its data, count.<role> sets its issueCount (else the IDs it
+# has), fail.pages the older comments, token.fail the token (notoken.<login> one login's), user.fail the login.
+# pages.log logs each read of older comments, nodes.log the IDs of each query for PRs' data, searches.log the start and
+# the end of each search (start|end <login> <role>), which first sleeps search.sleep.<login>'s seconds, else
+# search.sleep's, when there is one. A search gives each PR's updatedAt and last commit, from prs.json, or from
+# seen.<role>.json (ID → the fields that role's search sees instead). errors.nodes (ID → a field) gives that field null
+# in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query;
 # fail.nodes makes gh fail on it after its data, without errors.
 # auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
 # <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
@@ -74,7 +76,12 @@ case "$*" in
 	*reviewed-by:*) role=reviewed ;;
 	*author:*) role=author ;;
 	esac
-	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+	echo "start $login $role" >>"$stub/searches.log"
+	pause=$stub/search.sleep.$login
+	[[ -e "$pause" ]] || pause=$stub/search.sleep
+	[[ ! -e "$pause" ]] || sleep "$(cat "$pause")"
+	echo "end $login $role" >>"$stub/searches.log"
+	[[ -e "$stub/fail.$role" || -e "$stub/fail.$role.$login" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
 	seen=$stub/seen.$role.json
 	[[ -e "$seen" ]] || seen=$stub/empty.json
 	respond "$(jq -c --arg r "$role" --argjson teams "$teams" --slurpfile p "$stub/prs.json" --slurpfile s "$seen" \
@@ -180,7 +187,7 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
 	echo '{}' >"$stub/states.json"
 	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/seen.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
-		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
+		"$stub"/search.sleep* "$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
 status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state); its cache is
 	# removed first unless $warm is set
@@ -188,6 +195,7 @@ status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder 
 	: >"$stub/pages.log"
 	: >"$stub/gc.log"
 	: >"$stub/nodes.log"
+	: >"$stub/searches.log"
 	local dir=${statedir:-$stub/state}
 	[[ -n "${warm:-}" ]] || rm -f "$dir/status-cache.json" 2>/dev/null || true
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \

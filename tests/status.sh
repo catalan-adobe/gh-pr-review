@@ -594,6 +594,68 @@ expect "-u: keeps that account only, gh auth status not asked" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
 		$(jq -r "$keys" <<<"$out") == "github.com#2 alt reviewer,github.com#4 alt author" ]]'
 
+# ── Accounts at the same time: the accounts, and the searches of each, run at once; the result, the errors and their
+# order are those of one account and one search after the other ──
+setup '[pr(1; {}), pr(3; bob + {roles: ["reviewed"]}), pr(4; {login: "alt"}), pr(5; {login: "gm"})]'
+echo "$auth" >"$stub/auth.json"
+echo 2 >"$stub/search.sleep"
+start=$(date +%s)
+status --json
+took=$(($(date +%s) - start))
+expect "at once: 9 searches of 2 s each take less than half their sum, 18 s" '[[ $rc == 0 && $((took * 2)) -lt 18 ]]'
+expect "at once: every search starts before the first one ends" \
+	'[[ $(grep -c "^start " "$stub/searches.log") == 9 && $(sed -n "/^end /q;p" "$stub/searches.log" | wc -l) -eq 9 ]]'
+expect "at once: each search with the token of the login it searches for, gh auth status once" \
+	'[[ $(grep -c -- --paginate "$stub/calls.log") == 9 &&
+		$(grep -c -- "--paginate .*:\(gm *token=tok-gm\|me *token=tok-me\|alt *token=tok-alt\)$" \
+			"$stub/calls.log") == 9 &&
+		$(grep -c "^auth status " "$stub/calls.log") == 1 ]]'
+json=$(jq -c 'del(.generated_at)' <<<"$out")
+cache=$(jq -c 'del(.generated_at, .accounts[].prs[].fetched_at)' "$stub/state/status-cache.json")
+rm "$stub/search.sleep"
+echo 1 >"$stub/search.sleep.gm"
+status --json
+expect "at once: the first account ending last changes nothing: the same JSON and cache" \
+	'[[ $rc == 0 && $(grep "^end " "$stub/searches.log" | tail -3 | grep -c "^end gm ") == 3 &&
+		$(jq -c "del(.generated_at)" <<<"$out") == "$json" &&
+		$(jq -c "del(.generated_at, .accounts[].prs[].fetched_at)" "$stub/state/status-cache.json") == "$cache" ]]'
+touch "$stub/fail.author.gm" "$stub/fail.reviewed.gm" "$stub/fail.reviewer.alt"
+status --json
+expect "at once: a failing search is its account's error only, what the others found is listed, exit 1" \
+	'[[ $rc == 1 &&
+		$(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/false,github.com/me/true,github.com/alt/false" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == *"(author:gm)"* &&
+		$(jq -r "$keys" <<<"$out") == "github.com#1 me author,github.com#3 me reviewed,github.com#4 alt author" ]]'
+want="Error: could not search the PRs of gm on ghe.example.com (author:gm): HTTP 502
+Error: could not search the PRs of gm on ghe.example.com (reviewed-by:gm): HTTP 502
+Error: could not search the PRs of alt on github.com (user-review-requested:alt): HTTP 502"
+expect "at once: stderr in the accounts' and the roles' order, whole lines, the account that ends last first" \
+	'[[ $(cat "$stub/err") == "$want" ]]'
+mkdir "$stub/tmp"
+TMPDIR=$stub/tmp status --json
+expect "at once: no temporary file left" '[[ $rc == 1 && -z $(ls -A "$stub/tmp") ]]'
+# Interrupted (^C: SIGINT to the run's process group) while its searches run: no temporary file left either.
+rm -r "$stub"/fail.* "$stub/search.sleep.gm" "$stub/tmp"
+mkdir "$stub/tmp"
+echo 10 >"$stub/search.sleep"
+: >"$stub/searches.log"
+set -m
+PATH="$stub:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" XDG_CONFIG_HOME="$stub/config" \
+	TMPDIR=$stub/tmp bash "$root/gh-pr-review" status >/dev/null 2>&1 &
+pid=$!
+set +m
+for _ in $(seq 1 50); do
+	[[ $(grep -c "^start " "$stub/searches.log") != 9 ]] || break
+	sleep 0.1
+done
+started=$(grep -c "^start " "$stub/searches.log") || true
+kill -INT -- "-$pid"
+rc=0
+wait "$pid" || rc=$?
+expect "at once: interrupted while its 9 searches run, it stops, and leaves no temporary file" \
+	'[[ $started == 9 && $rc != 0 && $(grep -c "^end " "$stub/searches.log") == 0 && -z $(ls -A "$stub/tmp") ]]'
+rm "$stub/search.sleep"
+
 # ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
 # account's; --mine and --reviewing keep an account's row only when its own roles match ──
 setup 'def p6: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
