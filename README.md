@@ -501,8 +501,10 @@ label still says how its rounds went, which its restart's line quotes, so `super
 `superseded` label. It is listed with the rest, after your turn and the loop labels, whatever its turn.
 
 `--md` prints the same rows, order and last line as a Markdown table, for a daily note or a chat message: the PR is a
-link, the title is whole, `\`, `|`, `` ` `` and `<` in it are escaped, and the ↳ line goes in the title's cell after a
-`<br>` (GitHub and Obsidian render it as a second line). It can't be used with `--json`.
+link, the title is whole, and each character Markdown reads inline in it (`\` `` ` `` `*` `_` `[` `]` `<` `>` `!` `|`
+`~` `&`, and a `#` at its start) has a backslash before it, so it shows as it is (`*literal*` is not emphasis, `[x](y)`
+not a link); the ↳ line goes in the title's cell after a `<br>` (GitHub and Obsidian render it as a second line). It
+can't be used with `--json`.
 
 ```
 | TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |

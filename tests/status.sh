@@ -485,8 +485,8 @@ want=$(
 	cat <<'M'
 | TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| others | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x> \\ y<br>↳ restart of #1 (1 round, Early) |
-| me | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x> \\ y<br>↳ superseded by #2 |
+| others | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x\> \\ y<br>↳ restart of #1 (1 round, Early) |
+| me | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ superseded by #2 |
 
 1 hidden: 1 bots  (--all shows them)
 M
@@ -498,6 +498,36 @@ expect "--md --all: no hidden line" '[[ $rc == 0 && $(grep -c "^| " <<<"$out") =
 status --md --json
 expect "--md and --json: not both" \
 	'[[ $rc == 1 && -z $out && $(cat "$stub/err") == "Error: --json and --md can"*" be used together" ]]'
+
+# A title's text shows as it is: each character Markdown reads inline is escaped (a backslash, which a renderer drops
+# before any ASCII punctuation), a # at its start too.
+setup '[pr(1; {title: "Support *literal* globs"}), pr(2; {title: "[x](y)"}), pr(3; {title: "![i](u)"}),
+	pr(4; {title: "~~s~~"}), pr(5; {title: "a_b_c"}), pr(6; {title: "#1 first & <b> > c"}),
+	pr(7; {title: "x # y: done"}), pr(8; {title: "**b** `c` <https://e.x> &amp; \\ | !"})]'
+status --md
+cell() { grep "/pull/$1)" <<<"$out" | sed -E 's/^\|( [^|]* \|){8} //; s/ \|$//'; }
+while IFS='~' read -r n want; do
+	expect "--md: the title's text, escaped: #$n: $want" '[[ $(cell "$n") == "${want% (control*}" ]]'
+done <<'T'
+1~Support \*literal\* globs
+2~\[x\](y)
+3~\!\[i\](u)
+4~\~\~s\~\~
+5~a\_b\_c
+6~\#1 first \& \<b\> \> c
+7~x # y: done (control: a # inside)
+T
+status --json
+titles=$(jq -c '[.prs[] | {n: (.key | sub(".*#"; "")), title}]' <<<"$out")
+status --md
+rendered=$(for n in 1 2 3 4 5 6 7 8; do cell "$n"; done | jq -R -s -c --argjson t "$titles" '
+	def unescape: gsub("\\\\(?<c>[!-/:-@\\[-`{-~])"; .c);
+	split("\n")[:-1] | to_entries
+	| map(.value as $c | "\(.key + 1)" as $n | ($t[] | select(.n == $n) | .title) as $title
+		| select(($c | unescape) != $title or ($c | gsub("\\\\[!-/:-@\\[-`{-~]"; "") | test("[\\\\`*_\\[\\]<>!|~&]"))
+			or ($c | startswith("#"))) | $title)')
+expect "--md: each title, rendered, is its text: once unescaped, no inline Markdown character is left" \
+	'[[ $rc == 0 && $rendered == "[]" ]]'
 setup '[pr(3; {author: {__typename: "Bot", login: "ci"}})]'
 status --md
 expect "--md: no PRs, as the table says it" '[[ $rc == 0 && "$out" == "No open PRs to show."$'"'"'\n\n'"'"'"1 hidden: 1 bots  (--all shows them)" ]]'

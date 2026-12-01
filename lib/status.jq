@@ -279,10 +279,12 @@ def status_table:
   ($s | status_footer);
 
 # The table in Markdown, for a note or a chat message: the same rows (whole titles), each key a link to its PR, the
-# notes in the title's cell after a <br>, then status_footer. A cell escapes \, |, ` and < with a backslash, so a title
-# shows as it is and can't break the table.
+# notes in the title's cell after a <br>, then status_footer. A cell's text escapes with a backslash each character
+# Markdown reads inline (\ ` * _ [ ] < > ! | ~ &, and a # at its start: GitHub and Obsidian drop the backslash before
+# any ASCII punctuation), so a title shows as it is (*literal* is not emphasis, [x](y) not a link) and can't break the
+# table. The key's link and the notes after the title are the renderer's own.
 def status_md:
-  def esc: gsub("(?<c>[\\\\|`<])"; "\\\(.c)");
+  def esc: gsub("(?<c>[\\\\`*_\\[\\]<>!|~&])"; "\\\(.c)") | if startswith("#") then "\\" + . else . end;
   def row: "| " + join(" | ") + " |";
   now as $time
   | . as $s
