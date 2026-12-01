@@ -149,7 +149,9 @@ impl Screen for TestScreen {
 
     fn enter(&mut self) -> std::io::Result<()> {
         self.calls.push("enter");
-        self.terminal.clear().map_err(|e| std::io::Error::other(e.to_string()))
+        // The test backend's error type is uninhabited: clearing it can't fail.
+        let Ok(()) = self.terminal.clear();
+        Ok(())
     }
 }
 
