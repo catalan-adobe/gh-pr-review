@@ -165,9 +165,18 @@ expect "a textconv driver: the clone's refs byte for byte as they were, no textc
 	'[[ "$out" == "$refs_before" && -z "$(git_c for-each-ref refs/notes/ 2>&1)" ]]'
 out=$(git_c fsck --connectivity-only --no-progress 2>&1) && rc=0 || rc=$?
 expect "a textconv driver: the clone is whole (fsck --connectivity-only)" '[[ $rc == 0 && -z $out ]]'
-rm -f "$clone/.gitattributes"
 git_c config --unset diff.up.textconv
 git_c config --unset diff.up.cachetextconv
+# The same driver from an inherited `git -c` (GIT_CONFIG_PARAMETERS outranks GIT_CONFIG_COUNT): it is dropped too.
+GIT_CONFIG_PARAMETERS="'diff.up.textconv'='tr a-z A-Z <' 'diff.up.cachetextconv'='true'" run "$url"
+expect "an inherited git -c textconv driver: the rebase's range-diff, without it" \
+	'[[ $rc == 0 ]] && grep -q "^rebased: " <<<"$out" && ! grep -q "FIRST\|THIRD" <<<"$out"'
+out=$(git_c for-each-ref 2>&1) || true
+expect "an inherited git -c textconv driver: the clone's refs byte for byte as they were, no textconv notes" \
+	'[[ "$out" == "$refs_before" && -z "$(git_c for-each-ref refs/notes/ 2>&1)" ]]'
+out=$(git_c fsck --connectivity-only --no-progress 2>&1) && rc=0 || rc=$?
+expect "an inherited git -c textconv driver: the clone is whole (fsck --connectivity-only)" '[[ $rc == 0 && -z $out ]]'
+rm -f "$clone/.gitattributes"
 
 # No base for the round (refs from an older version): a plain diff of the heads, said so.
 git_c update-ref -d "$refs/round-1-base"

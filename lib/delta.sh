@@ -328,8 +328,11 @@ cmd_delta() { # <PR-URL> [--color]
 # (its check in pick_delta, and the one cmd_delta prints) takes no such option: every driver the config defines, at any
 # level, gets cachetextconv=false and `cat` as its conversion (the text as it is), in git's environment config
 # (GIT_CONFIG_COUNT, after the pairs already there), which the config files can't override and range-diff passes on to
-# its `git log`. External diff drivers run in `git diff` only, and merge-tree uses no diff driver.
+# its `git log`. External diff drivers run in `git diff` only, and merge-tree uses no diff driver. Config a parent git
+# passed on (GIT_CONFIG_PARAMETERS, from its `-c`) outranks GIT_CONFIG_COUNT, so it is dropped first, as the reviewer's
+# git drops it (lib/guard.sh): a driver it named is then gone, and one in the config files gets the pairs.
 delta_no_drivers() { # <repo>
+	unset GIT_CONFIG_PARAMETERS
 	local n=${GIT_CONFIG_COUNT:-0} name driver
 	[[ "$n" =~ ^[0-9]+$ ]] || n=0
 	while IFS= read -r -d '' name; do
