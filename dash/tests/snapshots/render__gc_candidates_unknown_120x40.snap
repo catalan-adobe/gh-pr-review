@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                                                         │
+│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures                                        │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
+│  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
+│  WAITING ON AUTHOR 3                                                                                                 │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  READY TO MERGE 1                                                                                                    │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
+│  OTHERS 6                                                                                                            │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middleware                                       │
+│  ◇ New        cli#91                      draft Bump the minimum Node version to 22                                  │
+│  ◇ New        docs#142                    Document the new export API                                                │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ acme/api#504  Validate webhook payload signatures                                                                    │
+│ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
+│                                                                                                                      │
+│ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
+│ Approach  Sound ×6                                                                                                   │
+│ Turn      yours: review requested                                                                                    │
+│ Next      Approve, and file the remaining findings as follow-ups                                                     │
+│ Check     stop before round 7: nit-loop in rounds 5 and 6                                                            │
+│                                                                                                                      │
+│ Size      +717 -60 · 11 files · checks success                                                                       │
+│ People    by lena-p · you: reviewer · as mira-work                                                                   │
+│ Worktree  /home/mira/repos/acme/api.reviews/pr-504/504                                                               │
+│ Shepherd  1 draft pending                                                                                            │
+│ Dates     updated 27m ago · opened 3d ago                                                                            │
+│ URL       https://github.com/acme/api/pull/504                                                                       │
+│                                                                                                                      │
+│ Description                                                                                                          │
+│ Checks the X-Acme-Signature header on every webhook call.                                                            │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit                          gc: ? worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

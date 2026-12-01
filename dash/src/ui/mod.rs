@@ -232,7 +232,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
 
-    frame.render_widget(Paragraph::new(footer_line(app)), footer);
+    let hints = footer_line(app);
+    let hints_width = hints.width() as u16;
+    frame.render_widget(Paragraph::new(hints), footer);
+    if let Some(gc) = gc_line(app) {
+        // On the right of the key hints, when there is room for both.
+        let w = gc.width() as u16;
+        if hints_width + w + 2 <= footer.width {
+            frame.render_widget(Paragraph::new(gc), Rect::new(footer.right() - w, footer.y, w, 1));
+        }
+    }
 
     match app.mode {
         Mode::Help => help::render(frame, app, area),
@@ -355,6 +364,23 @@ fn message_line(app: &App) -> Option<Line<'static>> {
     let m = app.message.as_ref()?;
     let style = if m.error { t.bad() } else { t.accent() };
     Some(Line::from(Span::styled(m.text.clone(), style)))
+}
+
+/// The review worktrees `gh pr-review gc` would clean up (`gc_candidates`): a number, `?` when status could not tell
+/// (`null`: unknown, never 0), nothing when there are none.
+fn gc_line(app: &App) -> Option<Line<'static>> {
+    let t = &app.theme;
+    let status = app.status.as_ref()?;
+    let (n, plural) = match status.gc_candidates {
+        Some(0) => return None,
+        Some(n) => (n.to_string(), n != 1),
+        None => ("?".to_string(), true),
+    };
+    Some(Line::from(vec![
+        Span::styled("gc: ", t.muted()),
+        Span::styled(n, t.warn()),
+        Span::styled(format!(" worktree{} ", if plural { "s" } else { "" }), t.muted()),
+    ]))
 }
 
 fn footer_line(app: &App) -> Line<'static> {

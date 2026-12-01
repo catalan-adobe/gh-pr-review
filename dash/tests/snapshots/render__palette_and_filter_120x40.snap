@@ -40,5 +40,5 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Description                                                                                                          │
 │ Checks the X-Acme-Signature header on every webhook call.                                                            │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ type to search  ↑/↓ move  ⏎ run  esc close                                                                           │
+│ type to search  ↑/↓ move  ⏎ run  esc close                                                           gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

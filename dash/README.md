@@ -87,6 +87,8 @@ names both versions.
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
   Open, New, Regressed, Later, Fixed, Declined; a dropped list says so), 4 Threads (open, outdated, then resolved
   folded), 5 Shepherd (the pending count).
+- **Footer:** the keys, and on the right the review worktrees `gh pr-review gc` would clean up (`gc: 3 worktrees`;
+  `?` when `status` could not tell; nothing when there are none), when there is room.
 - **Layout:** 140 columns or more: list and detail side by side. 100 to 139: detail below the list. Less than 100
   columns or 24 rows: the list only; Enter opens the detail full screen and `esc` goes back.
 
@@ -185,7 +187,7 @@ they are counted in `hidden`.
 | `generated_at` | RFC 3339 (with `--cached`, the last run's) | header: "refreshed 2m ago" |
 | `accounts[]` | `{host, user, ok, error}`: `user` `null` when it can't be told, `error` `null` when `ok` | header; a red `✗` on `ok: false` |
 | `hidden` | `{bots, stale, ignored}`, numbers (0 with `--all`) | "N PRs hidden" when the list is empty |
-| `gc_candidates` | number, or `null` when it can't be told | read as unknown when `null`, never 0; shown from D2 |
+| `gc_candidates` | number, or `null` when it can't be told | footer: `gc: 3 worktrees`, `gc: ? worktrees` when `null` (never 0), nothing when 0 |
 | `prs[]` | objects, below | the list |
 
 Each PR:

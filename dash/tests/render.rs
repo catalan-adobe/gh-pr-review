@@ -254,6 +254,29 @@ fn palette_and_filter_120x40() {
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
 }
 
+/// The footer counts the review worktrees `gh pr-review gc` would clean up: a number, `?` when status could not tell
+/// (`null`, never 0), nothing when there are none.
+#[test]
+fn gc_candidates_in_the_footer() {
+    let footer = |gc: Option<u32>| {
+        let mut app = app(&DARK);
+        app.status.as_mut().unwrap().gc_candidates = gc;
+        let out = text(&render(&mut app, 120, 40));
+        out.lines().nth(38).unwrap().to_string()
+    };
+    assert!(footer(Some(3)).ends_with("gc: 3 worktrees │"), "{}", footer(Some(3)));
+    assert!(footer(Some(1)).ends_with("gc: 1 worktree │"), "{}", footer(Some(1)));
+    assert!(footer(None).ends_with("gc: ? worktrees │"), "{}", footer(None));
+    assert!(!footer(Some(0)).contains("gc:"), "{}", footer(Some(0)));
+}
+
+#[test]
+fn gc_candidates_unknown_120x40() {
+    let mut app = app(&DARK);
+    app.status.as_mut().unwrap().gc_candidates = None;
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
 // ── themes ─────────────────────────────────────────────────────────────────
 
 #[test]

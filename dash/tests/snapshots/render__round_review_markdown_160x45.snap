@@ -45,5 +45,5 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │ list differently.                                                            │
 │                                                                               │ - docs/export.md:178 — The new --format flag bypasses the existing           │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
-│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                                      │
+│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                      gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
