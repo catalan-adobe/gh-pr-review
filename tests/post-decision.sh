@@ -110,5 +110,10 @@ check "unselected alternatives with commas and or: comment" '**Ready to merge?**
 check "unselected alternatives, hyphenated: comment" '**Ready to merge?** Yes-with-fixes / No' bob me '' '' --comment
 check "a no whose reason starts with no: request changes" '**Ready to merge?** No | No migration path is provided' \
 	bob me '' '' --request-changes
+check "unselected alternatives as a question: comment" '**Ready to merge?** Yes / No?' bob me '' '' --comment
+check "unselected alternatives with an aside: comment" '**Ready to merge?** Yes / No (or Yes with fixes)' bob me '' '' \
+	--comment
+check "a no with its reason in parentheses: request changes" '**Ready to merge?** No (see the Critical finding)' \
+	bob me '' '' --request-changes
 finished=true
 exit "$fail"

@@ -1044,8 +1044,9 @@ expect "only fixed before, --full: still watches them" '[[ $(jq -r .mode <<<"$re
 
 # Round 3 shows an Important for d.js in its Later list only, and its block marks it Later; d.js is in the delta, so
 # the record keeps it as a finding. The empty Important section does not reject the block: the Later list shows it.
-# The record has 1 blocker, and the Yes posts as comment. A Later item that does not show the entry (another file or
-# line) rejects the block: the Markdown leaves the Later list out of its count, so the count is unknown: comment too.
+# The record has 1 blocker, an Important, and no Critical: the Yes approves, with it as a follow-up. A Later item that
+# does not show the entry (another file or line) rejects the block: the Markdown leaves the Later list out of its
+# count, so the count is unknown: comment.
 later_promoted() { # <the Later item's location>
 	local md=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n*(none found)*\n'
 	md+=$'#### 💡 Minor (Nice to Have)\n*(none found)*\n\n<details><summary>Later (1)</summary>\n\n'

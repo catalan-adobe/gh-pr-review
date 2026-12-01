@@ -582,7 +582,9 @@ for pair in "Yes=yes" "yes.=yes" "Yes with fixes=yes-with-fixes" "Yes, with fixe
 	"Yes, with fixes (see a/b)=yes-with-fixes" "Yes (with fixes) | No=unknown" 'Yes \| No \| Yes with fixes=unknown' \
 	"Yes, with fixes | No=unknown" "No | Not safe on upgrade=no" "no / no=unknown" "Yes, No, or Yes with fixes=unknown" \
 	"Yes-with-fixes / No=unknown" "Yes or No=unknown" "No | No migration path is provided=no" \
-	"[Yes | No | Yes with fixes] (see the Ready rule)=unknown" "Yes-with-fixes=yes-with-fixes"; do
+	"[Yes | No | Yes with fixes] (see the Ready rule)=unknown" "Yes-with-fixes=yes-with-fixes" "Yes / No?=unknown" \
+	"Yes / No (or Yes with fixes)=unknown" "Yes or No?=unknown" "No (see the Critical finding)=no" \
+	"Yes (no blockers)=yes-with-fixes"; do
 	check "normalize_ready '${pair%%=*}'" "$(normalize_ready "${pair%%=*}")" "${pair#*=}"
 done
 
