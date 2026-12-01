@@ -354,7 +354,7 @@ impl App {
                 continue;
             }
             let updated = pr.updated_at.as_deref().and_then(parse_time).unwrap_or(0);
-            items.push((Group::of(pr.turn.who), pr.label.rank(), -updated, pr.key.as_str(), i));
+            items.push((pr.group(), pr.rank(), -updated, pr.key.as_str(), i));
         }
         items.sort();
         let mut rows = Vec::with_capacity(items.len() + 4);
@@ -773,8 +773,7 @@ mod tests {
         assert_eq!(
             visible(&app),
             vec![
-                "## Your turn 5",
-                "Churning widgets#813",
+                "## Your turn 4",
                 "Nit loop api#504",
                 "Early widgets#823",
                 "Early api#331",
@@ -785,16 +784,18 @@ mod tests {
                 "Unknown cli#88",
                 "## Ready to merge 1",
                 "Ready api#486",
-                "## Others 5",
+                "## Others 6",
                 "Converging api#477",
                 "New cli#91",
                 "New docs#142",
                 "In review widgets#801",
+                // Superseded by #823: with the rest, after the loop labels, whatever its turn (me) and its label.
+                "Churning widgets#813",
                 "Stale legacy#12",
             ]
         );
         // Inside a label, the most recently updated first.
-        assert_eq!(app.selected.as_deref(), Some("github.com/acme/widgets#813"));
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"));
     }
 
     #[test]
@@ -810,8 +811,8 @@ mod tests {
         // fzf syntax: a leading ' asks for an exact substring.
         assert_eq!(only("'loop"), vec!["Nit loop api#504"]);
         assert_eq!(only("nit loop"), vec!["Nit loop api#504"]);
-        assert_eq!(only("churning"), vec!["Churning widgets#813", "Churning widgets#790"]);
-        assert_eq!(only("wdgt strm"), vec!["Churning widgets#813", "Early widgets#823"]);
+        assert_eq!(only("churning"), vec!["Churning widgets#790", "Churning widgets#813"]);
+        assert_eq!(only("wdgt strm"), vec!["Early widgets#823", "Churning widgets#813"]);
         assert_eq!(only("acme/api pagin"), vec!["Converging api#512"]);
         assert!(only("zzzz-nothing").is_empty());
         assert_eq!(
@@ -842,7 +843,7 @@ mod tests {
     fn navigation_moves_over_prs_and_groups() {
         let mut app = app();
         app.handle_key(key('j'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#823");
         app.handle_key(key(']'));
         assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#790");
         app.handle_key(key(']'));
@@ -853,9 +854,9 @@ mod tests {
         assert_eq!(app.selected_pr().unwrap().label, Label::Stale);
         app.handle_key(key('g'));
         app.handle_key(key('g'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#813");
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
         app.handle_key(key('k'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#813");
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
     }
 
     #[test]
@@ -880,6 +881,9 @@ mod tests {
     #[test]
     fn rounds_tab_opens_a_round() {
         let mut app = app();
+        // widgets#813, 14 rounds: the last but one row.
+        app.handle_key(key('G'));
+        app.handle_key(key('k'));
         app.handle_key(key('2'));
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.focus, Focus::Detail);
@@ -933,7 +937,7 @@ mod tests {
         app.request_show(t, Duration::from_secs(3600));
         assert!(app.effects.is_empty());
         app.request_show(t, Duration::ZERO);
-        assert!(matches!(&app.effects[..], [Effect::LoadShow { key, .. }] if key == "github.com/acme/api#504"));
+        assert!(matches!(&app.effects[..], [Effect::LoadShow { key, .. }] if key == "github.com/acme/widgets#823"));
         app.request_show(t, Duration::ZERO);
         assert_eq!(app.effects.len(), 1);
     }

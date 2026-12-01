@@ -3,25 +3,25 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 5                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │                                                                              │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │ Review    incremental (previous head is an ancestor of the head) · source    │
-│  WAITING ON AUTHOR 3                                                          │           model · by mira-dev                                                │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Counts    blocking 10 · 3 critical · 7 important · 2 minor · 5 new · 2 fixed │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │           · 1 declined · 2 for later · 1 not re-checked                      │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ Loop      ● Churning · ⚑ approach-stuck, too-big · check before it: stop ·   │
-│  READY TO MERGE 1                                                             │           forced past the stop (--force-round)                               │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │                                                                              │
-│  OTHERS 5                                                                     │ ### Round 14 · since round 12                                                │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
-│  ◇ New        docs#142                    Document the new export API         │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │                                                                              │
+│  YOUR TURN 4                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
+│  WAITING ON AUTHOR 3                                                          │ Review    incremental (previous head is an ancestor of the head) · source    │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │           model · by mira-dev                                                │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │ Counts    blocking 10 · 3 critical · 7 important · 2 minor · 5 new · 2 fixed │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │           · 1 declined · 2 for later · 1 not re-checked                      │
+│  READY TO MERGE 1                                                             │ Loop      ● Churning · ⚑ approach-stuck, too-big · check before it: stop ·   │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │           forced past the stop (--force-round)                               │
+│  OTHERS 6                                                                     │                                                                              │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ ### Round 14 · since round 12                                                │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
+│  ◇ New        docs#142                    Document the new export API         │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │                                                                              │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │ Approach unchanged: Questionable                                             │
 │                                                                               │                                                                              │
 │                                                                               │ ### Issues                                                                   │

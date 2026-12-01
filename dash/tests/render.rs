@@ -56,6 +56,9 @@ fn press(app: &mut App, keys: &str) {
     }
 }
 
+/// Selects widgets#813 (14 rounds, Churning, superseded by #823): the last but one row, with the others.
+const ON_813: &str = "Gk";
+
 fn render(app: &mut App, w: u16, h: u16) -> Buffer {
     app.size = (w, h);
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -133,13 +136,13 @@ fn styles(buf: &Buffer) -> String {
 #[test]
 fn wide_160x45() {
     let mut app = app(&DARK);
+    press(&mut app, ON_813);
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn stacked_120x40() {
     let mut app = app(&DARK);
-    press(&mut app, "j");
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
 }
 
@@ -153,13 +156,14 @@ fn narrow_80x24_list() {
 fn narrow_80x24_detail_full_screen() {
     let mut app = app(&DARK);
     app.size = (80, 24);
-    press(&mut app, "jj\n");
+    press(&mut app, "j\n");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
 #[test]
 fn ascii_120x40() {
     let mut app = app(&Opts { mode: Mode::Dark, color: true, ascii: true });
+    press(&mut app, ON_813);
     let out = text(&render(&mut app, 120, 40));
     // Only text that comes from the CLI's JSON may hold non-ASCII characters.
     let data = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
@@ -173,21 +177,21 @@ fn ascii_120x40() {
 #[test]
 fn rounds_tab_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "\n2G");
+    press(&mut app, &format!("{ON_813}\n2G"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn round_review_markdown_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "\n2G\n");
+    press(&mut app, &format!("{ON_813}\n2G\n"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn findings_tab_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "3");
+    press(&mut app, &format!("{ON_813}3"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
@@ -195,35 +199,35 @@ fn findings_tab_160x45() {
 fn unknown_counts_rounds_tab_160x45() {
     let mut app = app(&DARK);
     // cli#88: round 2's record failed, so its counts are unknown (`?`, never 0) and its list is gone.
-    press(&mut app, "jjjjjjj\n2G");
+    press(&mut app, "jjjjjj\n2G");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn unknown_counts_round_review_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "jjjjjjj\n2G\n");
+    press(&mut app, "jjjjjj\n2G\n");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn dropped_findings_list_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "jjjjjjj\n3");
+    press(&mut app, "jjjjjj\n3");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn threads_tab_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "jjj4");
+    press(&mut app, "jj4");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn shepherd_tab_120x40() {
     let mut app = app(&DARK);
-    press(&mut app, "j5");
+    press(&mut app, "5");
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
 }
 
@@ -232,14 +236,14 @@ fn missing_detail_80x24() {
     let mut app = app(&DARK);
     app.size = (80, 24);
     // infra#57 has no show fixture: the detail shows the error, the rest still works.
-    press(&mut app, "jjjj\n");
+    press(&mut app, "jjj\n");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
 #[test]
 fn help_overlay_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "?");
+    press(&mut app, &format!("{ON_813}?"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
@@ -255,18 +259,21 @@ fn palette_and_filter_120x40() {
 #[test]
 fn styles_dark() {
     let mut app = app(&DARK);
+    press(&mut app, ON_813);
     insta::assert_snapshot!(styles(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn styles_light() {
     let mut app = app(&Opts { mode: Mode::Light, color: true, ascii: false });
+    press(&mut app, ON_813);
     insta::assert_snapshot!(styles(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn styles_no_color() {
     let mut app = app(&Opts { mode: Mode::Dark, color: false, ascii: false });
+    press(&mut app, ON_813);
     let buf = render(&mut app, 160, 45);
     for cell in buf.content() {
         assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));

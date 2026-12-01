@@ -3,25 +3,25 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 5   Waiting on author 3   Ready 1   Others 5                                                                                              / filter │
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 5                                                                  │ acme/api#331  Add rate-limit headers to the public API                       │
-│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ OPEN 4                                                                       │
-│▌ ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │     Please add a test for the reset header.                                  │
-│  WAITING ON AUTHOR 3                                                          │   src/middleware/rate_limit.ts:152  mira-work                                │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │     Use the shared clock here, not `Date.now()`.                             │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │     The header should be `RateLimit-Remaining`.                              │
-│  READY TO MERGE 1                                                             │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │     What happens when the store is down?                                     │
-│  OTHERS 5                                                                     │                                                                              │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ OUTDATED, UNRESOLVED 10                                                      │
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
-│  ◇ New        docs#142                    Document the new export API         │     The header should be `RateLimit-Remaining`.                              │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
+│  YOUR TURN 4                                                                  │ acme/api#331  Add rate-limit headers to the public API                       │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
+│▌ ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ OPEN 4                                                                       │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
+│  WAITING ON AUTHOR 3                                                          │     Please add a test for the reset header.                                  │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   src/middleware/rate_limit.ts:152  mira-work                                │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │     Use the shared clock here, not `Date.now()`.                             │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
+│  READY TO MERGE 1                                                             │     The header should be `RateLimit-Remaining`.                              │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
+│  OTHERS 6                                                                     │     What happens when the store is down?                                     │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ OUTDATED, UNRESOLVED 10                                                      │
+│  ◇ New        docs#142                    Document the new export API         │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │     The header should be `RateLimit-Remaining`.                              │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │     What happens when the store is down?                                     │
 │                                                                               │   src/middleware/rate_limit.ts:53  kofi-r                                    │
 │                                                                               │     Please add a test for the reset header.                                  │

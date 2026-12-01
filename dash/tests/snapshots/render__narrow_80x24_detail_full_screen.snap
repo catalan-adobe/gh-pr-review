@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 5   Author 3   Ready 1   Others 5                         / filter │
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ acme/widgets#823  Streaming export writers, take two                         │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │

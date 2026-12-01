@@ -177,6 +177,17 @@ impl Pr {
     pub fn is_superseded(&self) -> bool {
         self.superseded_by.is_some() || self.label == Label::Superseded
     }
+
+    /// The list group: by whose turn it is, but a superseded PR is with the others whatever its turn, as `status`
+    /// lists it (it keeps its own loop label: `superseded_by` marks it).
+    pub fn group(&self) -> Group {
+        if self.is_superseded() { Group::Others } else { Group::of(self.turn.who) }
+    }
+
+    /// The order inside a group: by label, a superseded PR after the loop labels whatever its own.
+    pub fn rank(&self) -> u8 {
+        if self.is_superseded() { Label::Superseded.rank() } else { self.label.rank() }
+    }
 }
 
 /// The parts of a PR key `host/owner/repo#number`.
