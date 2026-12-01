@@ -155,11 +155,21 @@ lifted_since() { # <host> <owner> <repo> <N> <time> <pr-author>
 
 # The login of the account running the tool, read with one retry. Its own rounds count even where it is only a
 # contributor (fetch_round_records), so the history can't be checked without it: when both reads fail, it says so and
-# fails.
+# fails. gh's own message of the last try goes to stderr: it can say why (a host gh refuses: "invalid hostname"). Only
+# up to its first blank line: after a flag error, gh prints the command's usage there.
 operator_login() { # <host>
 	local login try
 	for try in 1 2; do
-		if login=$(gh api --hostname "$1" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
+		if [[ "$try" == 1 ]]; then
+			login=$(gh api --hostname "$1" user --jq .login 2>/dev/null) || login=""
+		else
+			# gh's output goes to fd 3, the captured one, and its errors through sed to stderr; gh's status is kept.
+			login=$({
+				gh api --hostname "$1" user --jq .login 2>&1 >&3 3>&- | sed '/^[[:space:]]*$/,$d' >&2
+				exit "${PIPESTATUS[0]}"
+			} 3>&1) || login=""
+		fi
+		if [[ -n "$login" ]]; then
 			printf '%s\n' "$login"
 			return 0
 		fi

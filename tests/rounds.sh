@@ -33,11 +33,12 @@ jq -n '[{commit: {committer: {date: "2026-01-01T09:00:00Z"}}}, {commit: {committ
 	{commit: {committer: {date: "2026-01-02T13:00:00Z"}}}, {commit: {committer: {date: "2026-01-03T12:00:00Z"}}}]' \
 	>"$stub/commits.json"
 # What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
-# default one included ("error parsing `--hostname`: invalid hostname"). It takes capitals, and a --repo host with a
-# port (it drops the port).
+# default one included ("error parsing `--hostname`: invalid hostname", then a blank line and the command's usage). It
+# takes capitals, and a --repo host with a port (it drops the port).
 gh_refuses='prev=""
 for a in "$@"; do
-	[[ "$prev" != --hostname || "$a" != *:* ]] || { echo "error parsing \`--hostname\`: invalid hostname" >&2; exit 1; }
+	[[ "$prev" != --hostname || "$a" != *:* ]] ||
+		{ printf "%s\n" "error parsing \`--hostname\`: invalid hostname" "" "Usage:  gh api <endpoint> [flags]" >&2; exit 1; }
 	prev=$a
 done'
 # The hosts the gh calls in <log> name, with --hostname or in --repo, one line, without repeats.
@@ -111,7 +112,8 @@ expect "rounds: the next-round line" 'grep -q "^next round: run · early" <<<"$o
 
 # A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
 # (lowercase, no :443), and a backfilled record names the host as given, as the record a run writes does. Another
-# port stays: gh refuses it, and the round history can't be read.
+# port stays: gh refuses it, and the round history can't be read; gh's message reaches the user, once (the last try),
+# without the usage that follows it.
 for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
 	: >"$stub/gh.log"
 	out=$(rounds "https://$host/o/r/pull/1") && rc=0 || rc=$?
@@ -123,8 +125,9 @@ for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
 done
 : >"$stub/gh.log"
 out=$(rounds https://GHE.example.com:8443/o/r/pull/1) && rc=0 || rc=$?
-expect "rounds GHE.example.com:8443: gh is given ghe.example.com:8443, refuses it, and the run fails" \
-	'[[ $rc == 1 && $(gh_hosts "$stub/gh.log") == ghe.example.com:8443 && $out == *"could not read the account"* ]]'
+expect "rounds GHE.example.com:8443: gh is given ghe.example.com:8443, refuses it, says why, and the run fails" \
+	'[[ $rc == 1 && $(gh_hosts "$stub/gh.log") == ghe.example.com:8443 && $out == *"could not read the account"* &&
+		$(grep -c "invalid hostname" <<<"$out") == 1 && $out != *Usage:* ]]'
 
 # -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, and every other gh call
 # has its token.
