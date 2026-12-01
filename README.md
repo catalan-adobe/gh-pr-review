@@ -488,17 +488,17 @@ gets the loop label of its rounds (the same rounds and label as `rounds`); one w
 `in-review` (reviews by people only).
 
 A PR is superseded by a newer one (created later) by the same author in the same repo that has the same title (trimmed,
-in any case) or whose description says it replaces it: `replaces`, `supersedes`, `restarts` or `restart of`, in any
-case and as a word of its own, an optional `:`, then `#N` or the PR's URL (`https://<host>/<owner>/<repo>/pull/N`, any
-case, a path after the number such as `/files` aside), the number a whole token: punctuation may follow it, not a letter
-or a digit. `fixes #N`, `see #N`, `replaced #N`, `#20b2aa` (not #20), `.../pull/20b`, `owner/repo#N` or an issue URL do
-not count. This is told among all the PRs read, the hidden ones and those that `--mine` or `--reviewing` leave
-out too. The old PR gets `superseded_by` in `--json` (the newest of the PRs that supersede it) and the new one
-`restart_of` (the most recent of the PRs it supersedes), each a PR key; the ↳ line says `superseded by #N` and
-`restart of #N (14 rounds, Churning)`, the rounds and label of the old PR (`hidden` when it is not listed). Each keeps
-its own rounds and label: the old PR's loop label still says how its rounds went, which its restart's line quotes, so
-`superseded_by` marks it rather than a `superseded` label. It is listed with the rest, after your turn and the loop
-labels, whatever its turn.
+in any case, as Unicode folds it: `Éditer` and `éditer`) or whose description says it replaces it: `replaces`,
+`supersedes`, `restarts` or `restart of`, in any case and as a word of its own, an optional `:`, then `#N` or the PR's
+URL (`https://<host>/<owner>/<repo>/pull/N`, any case, a path after the number such as `/files` aside), the number a
+whole token: punctuation may follow it, not a letter or a digit. `fixes #N`, `see #N`, `replaced #N`, `#20b2aa` (not
+#20), `.../pull/20b`, `owner/repo#N` or an issue URL do not count. This is told among all the PRs read, the hidden ones
+and those that `--mine` or `--reviewing` leave out too. The old PR gets `superseded_by` in `--json` (the newest of the
+PRs that supersede it) and the new one `restart_of` (the most recent of the PRs it supersedes), each a PR key; the ↳
+line says `superseded by #N` and `restart of #N (14 rounds, Churning)`, the rounds and label of the old PR (`hidden`
+when it is not listed). Each keeps its own rounds and label: the old PR's loop label still says how its rounds went,
+which its restart's line quotes, so `superseded_by` marks it rather than a `superseded` label. It is listed with the
+rest, after your turn and the loop labels, whatever its turn.
 
 `--md` prints the same rows, order and last line as a Markdown table, for a daily note or a chat message: the PR is a
 link, the title is whole, `\`, `|`, `` ` `` and `<` in it are escaped, and the ↳ line goes in the title's cell after a

@@ -140,37 +140,48 @@ def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}
 def status_number: sub(".*#"; "") | tonumber;
 
 # What the matcher compares of one of status_pr's {body, pr}: its key, its group (its repo and author, in lowercase: a
-# PR is compared only with those of its group), number, creation, title (trimmed, in lowercase) and URL (in lowercase,
-# without its scheme), and refs: the PRs its description says it replaces, each "#N" or a URL as url has it. A
-# reference is "replaces", "supersedes", "restarts" or "restart of", in any case, a word on its own, with an optional
-# colon, then #N or a PR's URL (any scheme and case), each a token of its own: #N ends with its number (a full stop or a
-# comma may follow, not a letter: #20b2aa is not #20), and so does the URL's number, though a path may follow it, such
-# as /files. The description is read in lowercase, its letters A to Z: a regex without (?i) costs a third as much.
+# PR is compared only with those of its group), number, creation, title (trimmed; lower: in lowercase, its letters A to
+# Z; ascii: whether it has only ASCII characters; bucket: its ASCII characters other than letters, which no case folding
+# changes, so two titles that differ only in case have the same one), URL (in lowercase, without its scheme) and refs:
+# the PRs its description says it replaces, each "#N" or a URL as url has it. A reference is "replaces", "supersedes",
+# "restarts" or "restart of", in any case, a word on its own, with an optional colon, then #N or a PR's URL (any scheme
+# and case), each a token of its own: #N ends with its number (punctuation may follow it, not a letter, a digit or _:
+# #20b2aa is not #20), and so does the URL's number, though a path may follow it, such as /files. The description is
+# read in lowercase, its letters A to Z: a regex without (?i) costs a third as much.
 def status_facts:
   ("\\b(?:replaces|supersedes|restarts|restart\\s+of):?\\s+"
     + "(#[0-9]+(?!\\w)|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+(?!\\w))") as $re
   | (.pr.key | rindex("#")) as $hash
   | {key: .pr.key, group: [(.pr.key[:$hash] | ascii_downcase), (.pr.author | ascii_downcase)],
     n: (.pr.key[$hash + 1:] | tonumber), at: (.pr.created_at // ""), ghost: (.pr.author == "ghost"),
-    title: (.pr.title // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")),
+    title: (.pr.title // "" | gsub("^\\s+|\\s+$"; "")),
     url: (.pr.url // "" | ascii_downcase | ltrimstr("https://") | ltrimstr("http://")),
     refs: ([.body // "" | ascii_downcase | scan($re) | .[0]
-      | if startswith("#") then "#\(.[1:] | tonumber)" else sub("^https?://"; "") end] | unique)};
+      | if startswith("#") then "#\(.[1:] | tonumber)" else sub("^https?://"; "") end] | unique)}
+  | .lower = (.title | ascii_downcase) | .ascii = (.title | utf8bytelength == length)
+  | .bucket = (.title | explode | map(select(. < 65 or (. > 90 and . < 97) or (. > 122 and . < 128))) | implode);
+
+# True when the titles of status_facts' $a and $b are the same in any case: in ASCII lowercase when both are ASCII,
+# else as Unicode case folding has it (é and É, ß and SS), with $a's title a regex that matches it only, whole.
+def status_same_title($a; $b):
+  if $a.ascii and $b.ascii then $a.lower == $b.lower
+  else $b.title | test("\\A" + ($a.title | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "\\z"; "i") end;
 
 # Superseded and restarts among status_pr's {body, pr}, one per PR: {<key in lowercase>: {superseded_by, restart_of}}
 # for each PR related to another, a key each. B supersedes A when B is newer (created later), by the same author, in
 # the same repo, and has the same title or a description that says it replaces A (status_facts). A's superseded_by is
 # the newest of the PRs that supersede it, B's restart_of the most recent of those it supersedes, by creation then
-# number. The PRs are grouped by repo and author, and each group indexes its titles and references, so a PR is compared
-# only with the ones that share its title or that it names.
+# number. The PRs are grouped by repo and author, and each group indexes its titles (by bucket) and references, so a
+# PR is compared only with the ones whose title may be its own (status_same_title) and the ones it names.
 def status_relations:
   [map(status_facts) | group_by(.group)[] | select(length > 1)
     | (reduce .[] as $f ({}; .[$f.key] = $f)) as $by
-    | (reduce .[] as $f ({}; .[$f.title] += [$f.key])) as $titles
+    | (reduce .[] as $f ({}; .[$f.bucket] += [$f.key])) as $titles
     | (reduce .[] as $f ({}; .["#\($f.n)"] += [$f.key] | .[$f.url] += [$f.key])) as $refs
     | .[] as $b
-    | ($titles[$b.title] + [$b.refs[] | $refs[.][]?]) | unique[] | $by[.]
-    | select(.key != $b.key and .at < $b.at and (.ghost | not)) | {a: ., b: $b}] as $pairs
+    | ([$titles[$b.bucket][] | $by[.] | select(.key != $b.key and .at < $b.at and status_same_title(.; $b))]
+      + [$b.refs[] | $refs[.][]? | $by[.] | select(.key != $b.key and .at < $b.at)])
+    | unique_by(.key)[] | select(.ghost | not) | {a: ., b: $b}] as $pairs
   | ($pairs | group_by(.a.key) | map({key: (.[0].a.key | ascii_downcase),
     value: {superseded_by: (max_by([.b.at, .b.n]) | .b.key)}}) | from_entries)
   * ($pairs | group_by(.b.key) | map({key: (.[0].b.key | ascii_downcase),

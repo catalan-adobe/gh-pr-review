@@ -431,7 +431,12 @@ setup 'def at($h; $t): {createdAt: ago($h), title: $t};
 	pr(54; at(100; "A54")), pr(55; at(90; "B55") + says("Replaces #54.")),
 	pr(56; at(100; "A56")), pr(57; at(90; "B57") + says("Replaces #56, the first try")),
 	pr(58; at(100; "A58")), pr(59; at(90; "B59") + says("(replaces #58)")),
-	pr(60; at(100; "A60")), pr(61; at(90; "B61") + says("(replaces https://github.com/o/r/pull/60)"))]'
+	pr(60; at(100; "A60")), pr(61; at(90; "B61") + says("(replaces https://github.com/o/r/pull/60)")),
+	pr(62; at(100; "Éditer le profil")), pr(63; at(90; " éditer le PROFIL")),
+	pr(64; at(100; "Straße")), pr(65; at(90; "STRASSE")),
+	pr(66; at(100; "ö a.b(c)")), pr(67; at(90; "Ö aXb(c)")),
+	pr(68; at(100; "É a.b(c)")), pr(69; at(90; "é A.B(C)")),
+	pr(70; at(100; "a.b(c)")), pr(71; at(90; "aXb(c)"))]'
 status --json --all
 while IFS='~' read -r n want why; do
 	expect "superseded: $why: #$n: $want" '[[ $rc == 0 && $(field "$n" "$links" | tr -d \") == "$want" ]]'
@@ -444,6 +449,11 @@ done <<'T'
 57~- #56~#N then a comma (control)
 59~- #58~#N then a parenthesis (control)
 61~- #60~a URL then a parenthesis (control)
+62~#63 -~the same title in any case, accented letters too (Éditer, éditer)
+64~#65 -~the same title in any case, as Unicode folds it (Straße, STRASSE)
+66~- -~a title is not a regex (ö a.b(c), Ö aXb(c); control: b54cd28 compared in ASCII lowercase)
+68~#69 -~the same title in any case, with what a regex treats as special (É a.b(c), é A.B(C))
+70~- -~a title is not a regex, ASCII only (control)
 T
 
 # ── Superseded: what the matcher costs, 200 PRs in 10 repos, 20 by one author in each, none related: it compares only
