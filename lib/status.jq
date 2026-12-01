@@ -256,3 +256,15 @@ def status_table:
       | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
   ($s | status_footer);
 
+# The table in Markdown, for a note or a chat message: the same rows (whole titles), each key a link to its PR, the
+# notes in the title's cell after a <br>, then status_footer. A cell escapes \, |, ` and < with a backslash, so a title
+# shows as it is and can't break the table.
+def status_md:
+  def esc: gsub("(?<c>[\\\\|`<])"; "\\\(.c)");
+  def row: "| " + join(" | ") + " |";
+  now as $time
+  | . as $s
+  | (select($s.prs != []) | (status_header | row), (status_header | map("---") | row),
+    ($s.prs[] | . as $p | status_cells($time) | map(esc) | .[1] = "[\(.[1])](\($p.url))"
+      | .[-1] += ($p | status_notes($s.prs) | if length > 0 then "<br>↳ " + join(" · ") else "" end) | row)),
+  ($s | status_footer);

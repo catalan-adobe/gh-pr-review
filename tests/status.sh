@@ -423,6 +423,32 @@ expect "table: both on one line" \
 	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
 expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
 
+# ── --md: the table's rows, order and last line, in Markdown ──
+setup '[pr(1; {createdAt: ago(100), updatedAt: ago(5), title: "Use `a|b` in <x> \\ y",
+		reviews: {nodes: [round(24; 3; "no")]}}),
+	pr(2; {createdAt: ago(50), title: "use `a|b` in <x> \\ y"}), pr(3; {author: {__typename: "Bot", login: "ci"}})]'
+status --md
+want=$(
+	cat <<'M'
+| TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| others | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x> \\ y<br>↳ restart of #1 (1 round, Early) |
+| me | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x> \\ y<br>↳ superseded by #2 |
+
+1 hidden: 1 bots  (--all shows them)
+M
+)
+expect "--md: the exact table, escaped titles, linked keys, ↳ in the title cell, the hidden line" \
+	'[[ $rc == 0 && "$out" == "$want" && ! -s "$stub/err" ]]'
+status --md --all
+expect "--md --all: no hidden line" '[[ $rc == 0 && $(grep -c "^| " <<<"$out") == 5 && $(tail -1 <<<"$out") == "| "* ]]'
+status --md --json
+expect "--md and --json: not both" \
+	'[[ $rc == 1 && -z $out && $(cat "$stub/err") == "Error: --json and --md can"*" be used together" ]]'
+setup '[pr(3; {author: {__typename: "Bot", login: "ci"}})]'
+status --md
+expect "--md: no PRs, as the table says it" '[[ $rc == 0 && "$out" == "No open PRs to show."$'"'"'\n\n'"'"'"1 hidden: 1 bots  (--all shows them)" ]]'
+
 # ── Comments past the last 100: read back to the push or the last round, only for a PR whose answer needs them ──
 setup '
 	def say($login; $h): {createdAt: ago($h), body: "hm", author: {__typename: "User", login: $login}};

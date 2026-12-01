@@ -431,14 +431,19 @@ status_gc() { # <parts: one account part per line>
 	echo "$count"
 }
 
-cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
-	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" gc
-	local status
-	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
+cmd_status() { # [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+	local as_json=false as_md=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part
+	local parts="" gc status
+	local usage="Usage: gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing]"
+	usage+=" [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
 			as_json=true
+			shift
+			;;
+		--md)
+			as_md=true
 			shift
 			;;
 		--all)
@@ -486,6 +491,10 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 			;;
 		esac
 	done
+	if [[ "$as_json" == true && "$as_md" == true ]]; then
+		echo "Error: --json and --md can't be used together" >&2
+		return 1
+	fi
 	ignore=$(config_get .ignore '[]') || return 1
 	jq -e 'type == "array" and all(.[]; type == "string")' <<<"$ignore" >/dev/null 2>&1 || {
 		echo "Error: the config's ignore must be a list of strings (owner/repo, owner/* or owner/repo#N, each with an" \
@@ -507,6 +516,8 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u 
 		<<<"$parts") || return 1
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
+	elif [[ "$as_md" == true ]]; then
+		jq -r -L "${LIB_DIR:?}" 'include "status"; status_md' <<<"$status"
 	else
 		jq -r -L "${LIB_DIR:?}" 'include "status"; status_table' <<<"$status"
 	fi
