@@ -142,21 +142,8 @@ static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// How long a process group has between SIGTERM and SIGKILL.
 const GRACE: Duration = Duration::from_millis(500);
 
-/// Sends `signal` to the process group `pgid`. False when there is no such group (left, or never was).
 #[cfg(unix)]
-fn signal_group(pgid: u32, signal: i32) -> bool {
-    unsafe extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    let Ok(pgid) = i32::try_from(pgid) else { return false };
-    // SAFETY: kill(2) takes two integers and touches no memory of ours; a negative pid names a process group.
-    pgid > 1 && unsafe { kill(-pgid, signal) } == 0
-}
-
-#[cfg(unix)]
-const SIGTERM: i32 = 15;
-#[cfg(unix)]
-const SIGKILL: i32 = 9;
+use crate::sys::{SIGKILL, SIGTERM, signal_group};
 
 /// Stops the process group `pgid`: SIGTERM, so the CLI's traps clean up, then SIGKILL once `done` says the group let
 /// go of the pipes, or after `GRACE`. Nothing when the group is gone.

@@ -8,6 +8,8 @@ pub mod cli;
 pub mod config;
 pub mod keys;
 pub mod model;
+#[cfg(unix)]
+pub mod sys;
 pub mod theme;
 pub mod ui;
 

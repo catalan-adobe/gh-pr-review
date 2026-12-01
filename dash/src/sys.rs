@@ -1,0 +1,45 @@
+//! The few Unix calls the dashboard makes without a crate: kill(2) and setsid(2).
+//!
+//! Declared here once, for the CLI runner (`cli`, process groups with deadlines) and the job launcher (`launcher`, jobs
+//! in sessions of their own). Both are plain integer calls that touch no memory of ours.
+#![cfg(unix)]
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn setsid() -> i32;
+}
+
+pub const SIGTERM: i32 = 15;
+pub const SIGKILL: i32 = 9;
+/// errno for "no permission": the process exists, as another user's.
+const EPERM: i32 = 1;
+
+/// Sends `signal` to the process group `pgid`. False when there is no such group (left, or never was).
+pub fn signal_group(pgid: u32, signal: i32) -> bool {
+    let Ok(pgid) = i32::try_from(pgid) else { return false };
+    // SAFETY: kill(2) takes two integers; a negative pid names a process group.
+    pgid > 1 && unsafe { kill(-pgid, signal) } == 0
+}
+
+/// Whether the process group `pgid` still has a member (a zombie counts until it is reaped).
+pub fn group_exists(pgid: u32) -> bool {
+    signal_group(pgid, 0)
+}
+
+/// Whether the process `pid` exists (signal 0 checks without sending anything; a zombie counts until it is reaped).
+pub fn process_exists(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: as above.
+    let sent = unsafe { kill(pid, 0) } == 0;
+    sent || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
+}
+
+/// Makes the calling process the leader of a new session (and of a new process group in it), with no controlling
+/// terminal. For `CommandExt::pre_exec`: setsid(2) is async-signal-safe.
+pub fn new_session() -> std::io::Result<()> {
+    // SAFETY: setsid(2) takes nothing and returns an integer.
+    if unsafe { setsid() } == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
