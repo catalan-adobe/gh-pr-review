@@ -1,9 +1,18 @@
 {
   "schema": 1,
   "key": "github.com/acme/widgets#801",
-  "description": "Fix the flaky snapshot test on Windows.\n\nSee the linked issue for context.",
+  "description": null,
   "rounds": [],
-  "decision": null,
+  "decision": {
+    "next_round": 1,
+    "labels": [],
+    "label": null,
+    "flags": [],
+    "series": [],
+    "decision": "run",
+    "reason": "no earlier rounds",
+    "suggestion": null
+  },
   "ignored": [],
   "threads": [
     {

@@ -9,7 +9,7 @@ expression: out
 |> ! Churning   widgets#813 14 <*+++++=++ * !stuck,big -> #823 Rework the widget export pipeline around streaming wri~ |
 |  ~ Nit loop   api#504      6 --#+##       Validate webhook payload signatures                                        |
 |  - Early      widgets#823  2 #+           !big Streaming export writers, take two                                    |
-|  - Early      api#331      2 =#           !threads Add rate-limit headers to the public API                          |
+|  - Early      api#331      2 =#           Add rate-limit headers to the public API                                   |
 |  * New        infra#57                    Rotate the staging certificates automatically                              |
 |  WAITING ON AUTHOR 3                                                                                                 |
 |  ! Churning   widgets#790  5 +#+*#        Move theme tokens into a shared package                                    |

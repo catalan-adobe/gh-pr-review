@@ -229,7 +229,7 @@ mod tests {
         for label in [Ready, Early, Converging, NitLoop, Churning, Unknown, New, InReview, Stale] {
             assert!(status.prs.iter().any(|p| p.label == label), "{label:?}");
         }
-        for flag in ["too-big", "approach-stuck", "threads-stale"] {
+        for flag in ["too-big", "approach-stuck", "ignored"] {
             assert!(status.prs.iter().any(|p| p.flags.iter().any(|f| f == flag)), "{flag}");
         }
         let old = status.prs.iter().find(|p| p.superseded_by.is_some()).unwrap();

@@ -9,7 +9,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ OPEN 4                                                                       │
-│▌ ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
+│▌ ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │     Please add a test for the reset header.                                  │
 │  WAITING ON AUTHOR 3                                                          │   src/middleware/rate_limit.ts:152  mira-work                                │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │     Use the shared clock here, not `Date.now()`.                             │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
 │  ◇ New        docs#142                    Document the new export API         │     The header should be `RateLimit-Remaining`.                              │
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
-│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │     What happens when the store is down?                                     │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │     What happens when the store is down?                                     │
 │                                                                               │   src/middleware/rate_limit.ts:53  kofi-r                                    │
 │                                                                               │     Please add a test for the reset header.                                  │
 │                                                                               │   src/middleware/rate_limit.ts:64  mira-work (2 comments)                    │

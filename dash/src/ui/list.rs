@@ -21,7 +21,6 @@ pub fn flag_short(flag: &str) -> &str {
     match flag {
         "too-big" => "big",
         "approach-stuck" => "stuck",
-        "threads-stale" => "threads",
         other => other,
     }
 }

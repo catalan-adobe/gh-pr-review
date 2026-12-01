@@ -18,6 +18,6 @@ expression: styles(&buf)
 12  92-95  - - BOLD "stop"
 13   3-16  - - BOLD "READY TO MERGE"
 15   3-8   - - BOLD "OTHERS"
-20   1-78  - - DIM "  … Stale      legacy#12    1 █            ⚑big Port the importer to the new …"
+20   1-78  - - DIM "  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to …"
 23  82-92  - - BOLD "Description"
 31  82-99  - - BOLD "Superseded by #823"

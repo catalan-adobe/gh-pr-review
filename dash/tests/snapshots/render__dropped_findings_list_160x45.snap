@@ -9,7 +9,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 2 · blocking ? · ? critical · ? important · ? minor                    │
-│  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │                                                                              │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │ No reliable findings list: this round's record dropped it.                   │
 │  WAITING ON AUTHOR 3                                                          │ Its blocker count is unknown too.                                            │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │                                                                              │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
 │  ◇ New        docs#142                    Document the new export API         │                                                                              │
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │                                                                              │
-│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │                                                                              │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │

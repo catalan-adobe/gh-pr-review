@@ -5,12 +5,14 @@
     {
       "host": "github.com",
       "user": "mira-dev",
-      "ok": true
+      "ok": true,
+      "error": null
     },
     {
       "host": "github.com",
       "user": "mira-work",
-      "ok": true
+      "ok": true,
+      "error": null
     },
     {
       "host": "git.example.com",
@@ -20,9 +22,9 @@
     }
   ],
   "hidden": {
-    "bots": 41,
-    "stale": 12,
-    "ignored": 2
+    "bots": 0,
+    "stale": 0,
+    "ignored": 0
   },
   "gc_candidates": 3,
   "prs": [
@@ -395,9 +397,7 @@
         "reason": "review requested again after a push"
       },
       "label": "early",
-      "flags": [
-        "threads-stale"
-      ],
+      "flags": [],
       "rounds": [
         {
           "round": 1,
@@ -1277,7 +1277,8 @@
       },
       "label": "stale",
       "flags": [
-        "too-big"
+        "too-big",
+        "ignored"
       ],
       "rounds": [
         {

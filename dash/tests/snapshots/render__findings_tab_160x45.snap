@@ -9,7 +9,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │                                                                              │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
-│  ◐ Early      api#331      2 ▅█           ⚑threads Add rate-limit headers to… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │                                                                              │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │ OPEN 7                                                                       │
 │  WAITING ON AUTHOR 3                                                          │   I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   I F127 docs/export.md:282  Error message names the wrong option r12        │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │ NEW 5                                                                        │
 │  ◇ New        docs#142                    Document the new export API         │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and th… r14│
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   C F133 src/export/writer.rs:104  Signature check compares strings with… r14│
-│  … Stale      legacy#12    1 █            ⚑big Port the importer to the new … │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
 │                                                                               │   I F135 docs/export.md:178  The new --format flag bypasses the existing… r14│
 │                                                                               │   I F136 src/export/json.rs:215  Retry loop can write duplicate rows aft… r14│
 │                                                                               │                                                                              │
