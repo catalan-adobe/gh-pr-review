@@ -658,6 +658,16 @@ def marker_line($body):
 def is_generated_review:
 	type == "string" and ((split("\n")[0] // "" | sub("\\s+$"; "")) == generated_header);
 
+# True for a review or comment (GitHub's REST shape) that lifts a loop-check stop of a round posted at $since: posted
+# after it by an identified person other than the PR author $author. No login (user null), GitHub's deleted-account
+# placeholder ("ghost"), bots (user.type "Bot", or a login ending in [bot]) and gh-pr-review rounds do not count.
+def lifts_stop($since; $author):
+	((.submitted_at // .created_at // "") > $since)
+	and ((.user.type // "") != "Bot")
+	and ((.user.login // "") as $login
+		| $login != "" and $login != "ghost" and $login != $author and ($login | endswith("[bot]") | not))
+	and ((.body | is_generated_review) | not);
+
 # True when a generated review (a GitHub REST review object) counts as a round: its author is an owner, member or
 # collaborator of the repo (author_association), or is $me, the account running the tool ("" when unknown: then the
 # association alone decides). Anyone can post a review that starts with the generated header.

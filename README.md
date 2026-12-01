@@ -38,7 +38,7 @@ gh pr-review https://github.com/owner/repo/pull/42
 | What | Why | Get it |
 | --- | --- | --- |
 | `gh` (authenticated) | PR metadata, posting comments, this extension | `gh auth login` |
-| `git`, `jq` | clone + JSON plumbing | `brew install jq` |
+| `git` 2.31+, `jq` | clone + JSON plumbing (the reviewer's read-only git needs `GIT_CONFIG_COUNT`, git 2.31) | `brew install jq` |
 | Node 22+ | runtime for pi | https://nodejs.org |
 | `pi` | headless review agent | `npm install -g @earendil-works/pi-coding-agent` |
 | GitHub Copilot subscription | model access | run `pi`, then `/login` → GitHub Copilot |
@@ -50,6 +50,18 @@ gh pr-review <PR-URL | PR-number> [options]
 ```
 
 Inside a repo clone, a bare number works: `gh pr-review 42`.
+
+```
+gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
+gh pr-review show <PR-URL | PR-number> --json [-u <login>]
+gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review gc [--dry-run] [-u <login>]
+```
+
+`rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
+the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `status` lists your open PRs and whose
+turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
+(see [Cleaning up](#cleaning-up)).
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -64,7 +76,9 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 | `--json` | off | With `--check`: print the decision as JSON on stdout |
 | `--force-round` | off | Run a round even when the loop check stops it or nothing changed |
 | `--full` | off | Review the whole PR again, as in round 1. Earlier findings are still re-checked by ID |
-| `--doctor` | — | Check prerequisites and exit |
+| `--clone <path>` | looked up | Review in a worktree of this local clone (see [Where reviews run](#where-reviews-run)) |
+| `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
+| `--doctor` | — | Check prerequisites, print the state folder, the config file and the clone roots, and exit |
 
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
 `GH_PR_REVIEW_USER` (default `--user`),
@@ -74,7 +88,9 @@ suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
 after `gh auth login --hostname git.example.com`. `--user` only selects the
-github.com account; Enterprise hosts use their own stored `gh` login.
+github.com account, looked up on github.com whatever host `GH_HOST` names (`status`
+excepted: its `-u` is a login on the host it reads); Enterprise hosts use their own
+stored `gh` login.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.
@@ -107,19 +123,220 @@ point; this PR branches inside the JSON exporter instead ...
 **Ready to merge?** No
 ```
 
-## Artifacts
+## Where reviews run
 
-Each run writes its files to `./pr-review-sessions/pr-review-XXXXX/` in
-your current directory, so you can inspect or re-post later:
+### The clone
+
+The review runs in a worktree of a local clone of the repository. The run looks for the clone in this order, and
+prints the one it picked:
+
+1. `--clone <path>`. A clone it can't use (see below) is an error.
+2. The config's `clones` map (see [The config file](#the-config-file)). A clone it can't use is skipped, with a note.
+3. The clone that the last scan picked for the repo, kept in `<state>/clones.json`, while it is still usable and
+   still has a matching remote.
+4. A scan of the config's `roots` (default `["~/repos"]`) for clones up to 4 folders below a root (not in
+   `node_modules` or `*.reviews` folders): the newest-fetched clone with a matching remote. Clones it can't use are
+   skipped, with a note.
+5. A cache clone, `${XDG_CACHE_HOME:-~/.cache}/gh-pr-review/clones/<host>/<owner>/<repo>`: a bare clone, made on the
+   first run that needs it.
+
+A remote matches when it names the host, owner and repo, whatever the remote's name; for a host with a port (GitHub
+Enterprise at `ghe.local:8443`), an `https` remote must have that port, an `ssh` one any port (its own is the SSH
+server's). `:443`, the `https` default, is the same as no port, in the host and in a remote: `ghe.local:443` is
+`ghe.local`, in the clones map and the cache folder too. A path inside a clone (a subfolder, a linked worktree) stands
+for that clone.
+
+A clone can't be used when it is shallow or partial (git would fetch what is missing on demand, with credentials the
+reviewer's git does not have) or sparse (its worktree would lack files), when it is inside another clone's working
+tree, or when a folder it is in has a `.git` of any kind, even one git cannot read (a linked worktree whose clone is
+gone or not mounted, a broken symlink): its `.reviews` folder would land in a checkout.
+
+A cache clone is made by one run at a time (others wait for it), in a folder beside its place
+(`<repo>~clone.<random>`), and renamed into place once complete. One there that is not a usable bare clone of the repo
+is reported, with the `mv` command that moves it away, and left as it is.
+
+### The review worktree and the private refs
+
+The review worktree is `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>`, next to the clone's real folder
+(symlinks resolved), detached at the PR head, and reused (reset and cleaned) from round to round. `<branch>` is the
+PR's head branch with anything but letters, digits, `.`, `_` and `-` made a `-`, at most 60 characters. A clone that
+serves a repo and its fork keeps their PRs apart.
+
+The run fetches the PR into `refs/pr-review/<host>/<owner>/<repo>/<N>/head` and `…/base`, and keeps each posted
+round's commits as `…/<N>/round-<K>` and `…/<N>/round-<K>-base`, so a force-push leaves the next round incremental.
+It changes nothing else in the clone: not its branches, remote-tracking refs, `HEAD`, index, stash, config or files.
+Its git commands run with the clone's hooks, fsmonitor and automatic maintenance off.
+
+`.reviews` and the cache folder are yours only (`0700`), and so are the folders and files the run makes in them: a
+clone kept in a private folder gets no readable copy next to it. A worktree is reused only inside `.reviews`: a saved
+one elsewhere (an earlier version made it next to a symlink to the clone, readable by others) is left as it is, with a
+warning that says how to remove it. A folder in the way of a new worktree is never deleted.
+
+A `<clone>.reviews` that is not the tool's folder (a symlink, someone else's folder, a checkout or a folder inside
+one, or a folder in it that leads elsewhere) is refused, naming it, before anything is made or changed in it. A `.git`
+of any kind counts as a checkout: in `.reviews`, in every folder above it (up to `/`: a clone anywhere under a `~` with
+a `.git` is refused, `--fresh` still works), and in the folders on the way to a lock or worktree in it.
+
+### The state folder
+
+Each PR has one state folder, `<state>/<host>/<owner>/<repo>/<N>/`, where `<state>` is `$GH_PR_REVIEW_STATE` (a
+relative path is taken from the folder the command runs in), else `${XDG_STATE_HOME:-~/.local/state}/gh-pr-review` (a
+relative `XDG_STATE_HOME` is ignored, as the XDG spec says). `<host>`, here and in the PR's refs, review worktree and
+clone lock, is the PR URL's host in lowercase, with its port but not `:443`: a run given
+`https://ghe.local:443/o/r/pull/7` and one given `https://GHE.local/o/r/pull/7` share the PR's folder, lock, worktree
+and round pins, while `ghe.local:8443` is another host. `gh` gets the host in this form too (it refuses a `--hostname`
+with a port, `:443` included, and `ghe.local:8443` with it). Git fetches from the URL as given but without `:443` (git
+asks `gh auth git-credential` for the host as the URL spells it, and gh has no login for `GHE.local:443`; it finds
+`ghe.local`'s for `GHE.local`), and the links the run prints keep the URL as given. The PR's folder and its run
+folders are readable by you only (`0700`), whatever the umask. It holds:
+
+- `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
+  run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
+- `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
+- `lock/`: held while a review of the PR runs (see [Locks](#locks))
+- `pr.json`: facts about the PR kept between runs: its clone, its review worktree and the commit the run made it at
+  (`worktree_sha`), its head branch, and the `gh` account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
+
+A run folder holds:
 
 - `owner-prompt.md` and `approach.md`: the approach pass
 - `prompt.md` and `review.md`: the code review (absent after a Rethink); `review-body.md` is the reply
   without its findings block, and `findings.json` the block itself
 - `round.json`: the round record (see below); `posted.md`: the exact body posted
 - `context/`: the PR description, the discussion and the inline review threads both passes read
-- `repo/`: the checkout
+- `repo/`: the checkout, with `--fresh` only
+- `tripwire/`: the snapshots of the review worktree and its clone around each model call
+- `warnings.txt`, when there is one: the run's warnings about its checkout, such as a dirty review worktree it reset,
+  or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
 
-Add `pr-review-sessions/` to `.gitignore` if you run it inside a repo.
+Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone.
+
+A state folder that is the clone's lock or review worktree, holds it or is inside it
+(`GH_PR_REVIEW_STATE=<clone>.reviews/.locks`) is refused before anything is made there: the lock would be in the PR's
+folder, and cleaning the worktree would delete the PR's history. Existing folders are compared as folders, not by
+their paths, so another spelling of one (`…/H/1` for `…/h/1` on a case-insensitive file system, macOS's default) is the
+same folder, and a path is followed as the file system follows it (`<symlink>/..` is the folder above the one the
+symlink leads to).
+
+### Locks
+
+A review holds two locks: the PR's, `<state>/<host>/<owner>/<repo>/<N>/lock/`, so a second review of the PR on this
+machine is refused; and the clone's lock for the PR, `<clone>.reviews/.locks/<host>/<owner>/<repo>/<N>/`, so two runs
+with different state folders never use the PR's refs and review worktree in one clone at the same time. `--fresh` takes
+the PR's lock only. `--check` and `rounds` take none.
+
+A lock is a folder with a `pid` file, which says who holds it, never its age: the run that creates the `pid` file
+holds the lock (bash's noclobber, so one run even where `mkdir` is not exclusive, as with uutils coreutils on Ubuntu
+26.04). An empty lock folder is no one's, and is taken; one without a `pid` file that holds other files is not a lock:
+the run is refused, and it is left as it is. A lock whose run is gone (killed) is taken over, by one run at a time
+(`lock.takeover/`, with its own `pid`, held for that moment only). Removing a lock (a release, a takeover) deletes its
+`pid` file, then the folder only if it is then empty: nothing else in a lock folder is ever deleted. A release that
+finds other files there leaves them, with a warning; a lock of a run that is gone that holds other files is not taken
+over: the run is refused, naming it, and the other files are left. A lock or
+`lock.takeover/` whose holder can't be established (a `pid` file that stays empty, or a takeover whose run is gone) is
+never removed automatically: the run is refused, with the `rm -rf` command that removes it once you know no review of
+the PR is running.
+
+### `--clone` and `--fresh`
+
+`--clone <path>` picks the clone, and skips the lookup. `--fresh` reviews in a throwaway depth-50 clone in the run
+folder (`repo/`), as earlier versions did: no local clone, no `.reviews` worktree, no refs in your clones. When a PR
+branched off more than 50 commits back, it deepens both histories by 200 once. The two don't go together.
+
+### The config file
+
+`${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json` is optional. A file that is not one JSON object is an error
+that names it.
+
+```json
+{
+  "roots": ["~/repos", "~/work"],
+  "clones": {
+    "github.com/owner/repo": "~/src/repo",
+    "ghe.local:8443/team/app": "/Volumes/code/app"
+  },
+  "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
+  "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"]
+}
+```
+
+`roots`: the folders the scan looks in, a list or one string; `[]` turns the scan off. `clones`: a clone per
+`<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `accounts` and `ignore` are for
+[`status`](#status). `gh pr-review --doctor` prints the state folder, the config file and the roots.
+
+### Cleaning up
+
+```
+gh pr-review gc [--dry-run] [-u <login>]
+```
+
+For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot, such
+as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u` names, else the one in
+`pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it (a github.com account). An
+open PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:
+
+- removes the review worktree, only when it is clean: `git status`, with untracked and ignored files and submodule
+  changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,
+  whatever `core.checkStat` and `core.trustctime` say); no file is flagged assume-unchanged or skip-worktree
+  (`git status` does not look at those, nor at any file of a checkout made with `core.ignoreStat=true`); no folder
+  below it has a `.git` but its own, at any depth, symlinks not followed, asked of the file system as git asks it (so
+  `.GIT` on a case-insensitive volume counts too; `git status` never lists one, so a clone or worktree of yours
+  checked out over files the PR tracks shows only there); the folder of each submodule that is not checked out is
+  empty (`git status` does not look in it); no rebase, merge, cherry-pick, revert or bisect is in progress in it; and
+  no commit is lost with it: removing a worktree deletes its `HEAD`, its `HEAD`'s reflog and its own refs
+  (`refs/worktree/*`, `refs/bisect/*`, `refs/rewritten/*`) with their reflogs, so each commit those name must be in
+  the history of what `gc` leaves: a ref of the clone that is not symbolic and not a PR's private ref
+  (`refs/pr-review/`, any PR's: this `gc` deletes this PR's, a `gc` of another PR may be deleting theirs), the main
+  worktree's `HEAD`, or the `HEAD` of a worktree outside `.reviews` (a review worktree's may be going too); unless the
+  run checked it out there (a PR head: the one it made the worktree at, which it records in `pr.json` as
+  `worktree_sha`, or one whose reflog entry the run labelled; a force-push may have dropped it from every ref). A
+  worktree an earlier version made (its `pr.json` has no `worktree_sha`) is left, naming the commit IDs, unless every
+  commit it was made or moved at is in such a ref. Anything else in it may not be the tool's (a change of yours, a
+  file the repo ignores, another run's state folder, a checkout of yours, a commit made there), so such a worktree is
+  left as it is, with a line that names the first entries, flagged files, `.git`, submodule folders or operation
+  found, or every commit ID found (so you can keep them: `git branch <name> <id>`), and the command that removes it
+  anyway (`git -C <clone> worktree remove --force <path>`); so is one that can't be searched for a `.git`, whose
+  submodule folders can't be listed, or whose commits can't be read (a repository whose refs are in the reftable
+  format, whose reflogs `gc` does not read). It is removed with `git worktree remove`, without `--force`, and only
+  when it is also a worktree of the clone that git, run in it, agrees on, at
+  `<clone>.reviews/<host>/<owner>/<repo>/<branch>/<N>` in a `.reviews` that is the tool's folder, with no `.git` on
+  the way, holding neither the state folder nor the PR's folder. Otherwise it is left as it is, with a line that says
+  why. A worktree whose folder was deleted outside git has that one registration removed, when its recorded path still
+  leads where the run puts it, with no symlink and no `.git` on the way, and its git folder in the clone
+  (`.git/worktrees/<id>`, which goes with the registration) has no operation in progress and names no commit that
+  would be lost, as above (its `HEAD`, reflogs and own refs); otherwise it is left. A PR whose worktree is left keeps
+  its refs and `pr.json`, so a later `gc` can finish. `gc` never runs `git worktree prune`, which would drop the
+  registrations of your other worktrees whose folders are missing (on a volume that is not mounted).
+- deletes the PR's refs, `refs/pr-review/<host>/<owner>/<repo>/<N>/*`, in one transaction. A symbolic ref there is
+  deleted itself, never the branch it points at.
+- removes the folders left empty in `.reviews` (with `rmdir`: never one that holds anything), `.reviews` itself when it
+  is empty.
+
+`gc` keeps the review history: the PR's state folder, with its run folders, `pr.json` and `loop-check.md`, stays. A
+PR folder without a `pr.json` (a `--fresh` run writes none) is passed over, without asking GitHub. To delete a closed
+PR's history, remove its folder, `<state>/<host>/<owner>/<repo>/<N>`, yourself, only while no review of it is running
+(its `lock/` is not held). A folder without a `pr.json` (a PR reviewed with `--fresh` only, for which `gc` prints no
+line) left nothing in a clone: it can go then. One with a `pr.json` only once `gc` has removed that PR's worktree and
+refs (its line said `removed`, or `gc --dry-run` says `nothing to remove` for it): its `pr.json` names the clone and
+the worktree, which a later `gc` needs to finish after a worktree was left or its clone was not there.
+
+`--dry-run` prints what `gc` would do, and changes nothing. It makes the same checks, of the locks too, so for files
+that do not change meanwhile it prints the lines and the exit code `gc` then gives, except for a failure of git or of a
+removal it does not try (a folder emptied in `.reviews` that `rmdir` can't remove).
+
+`gc` never changes your clone's branches, `HEAD`, index, stash, config or other worktrees, and it leaves cache clones
+in place (other PRs of the repo use them; remove `${XDG_CACHE_HOME:-~/.cache}/gh-pr-review` yourself to drop them,
+while no review runs). It only knows the clone named in each `pr.json`: refs and worktrees left in a clone a PR used
+before are not found.
+
+It prints one line per PR (kept, removed, skipped or failed, and why) and a total. A PR a review is running on (either
+lock held), or whose clone is not there (deleted, or on a volume that is not mounted), is skipped. A folder of the state
+folder that can't be read and searched while `gc` looks for PRs (the state folder itself, a `<host>`, `<owner>`,
+`<repo>` or `<N>` folder) is not taken for an empty one: its line names it, and the folders beside it are still looked
+at. A state folder that is not there holds no PR. `gc` exits with code 1 when a PR failed (something was left: a check
+refused it, git failed, or `rmdir` could not remove a folder it emptied, other than for holding files), its state could
+not be read (a `gh` error, no network, an unknown repo), or a folder could not be listed (even when no PR was found),
+and 0 otherwise.
 
 ## Round history
 
@@ -131,7 +348,7 @@ the approach and "Ready to merge?" verdicts, and the findings (severity,
 record is saved as `round.json`. The record on GitHub holds only what the
 review already says: a title or path the posted review does not show is left
 out of the marker, and the `--instructions` text and the prompts are never in
-it. `round.json` in the session folder is not filtered: it keeps everything the
+it. `round.json` in the run folder is not filtered: it keeps everything the
 model returned, so inspect it before sharing it.
 
 Not every review that looks generated is a round. Anyone who can comment on
@@ -197,6 +414,165 @@ back) or `churning`; `unknown` when a round's record has no blocking count and
 its Markdown has no severity section to rebuild one from (never read as 0, so
 never `ready`). `--json` prints the records and the decision; `-u <login>`
 picks the gh account, as for a review.
+
+### One PR as JSON
+
+`gh pr-review show <PR> --json` prints what `rounds --json` prints, with the
+records named `rounds` and two fields added to each, plus the PR's
+description and review threads. It is what the terminal dashboard reads
+([its design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md)).
+It only reads: no lock, no clone, no file written. Without `--json` it is a
+usage error: `rounds` is the view for a person.
+
+| Field | Holds |
+| --- | --- |
+| `schema` | `1` |
+| `key` | `host/owner/repo#N`, the repository as GitHub spells it |
+| `description` | the PR's body, or `null` |
+| `rounds[]` | the records of `rounds --json`, oldest first, each with `body` and `commits_since` |
+| `rounds[].body` | the review as GitHub has it, what reviewers see (never a `posted.md` from the state folder), without the lines that are only one of the tool's markers (`<!-- gh-pr-review … -->`: the generated header, the round marker, the code-review boundary), wherever they are |
+| `rounds[].commits_since` | the commits from the previous round's head to this one's (GitHub's compare); `null` for round 1, and when it can't be told (a force-push made the heads diverge, a commit GitHub no longer has) |
+| `decision`, `ignored` | as `rounds --json` has them |
+| `threads[]` | `{path, line, state, author, comments, body}`: `state` is `open`, `outdated` or `resolved`; `author` and `body` are the first comment's, `comments` the count |
+
+A PR with K rounds costs up to K + 6 GitHub calls (the account, the reviews,
+the PR's size, three for the loop check, one GraphQL query for description and
+threads, one compare per later round whose head moved), 4 without rounds. A
+bare PR number adds one, `gh repo view` for the clone's repository: up to
+K + 7, or 5 without rounds. Paginated lists take one call per page.
+
+## Status
+
+```
+gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>] [--refresh | --cached]
+gh pr-review status --short
+```
+
+`gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
+and those you reviewed, each once. It takes no lock and makes no clone; it writes only its cache (below). A review
+requested from a team you are in, and not from you, does not list the PR yet.
+
+It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
+else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
+lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on
+github.com or the host `GH_HOST` names. Each account is read with its own token, and only on its host: the token `gh`
+stores for the login (`gh auth token --user`), or, for a login whose token `gh auth status` says comes from the
+environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that
+variable's token. A login that `-u` or the config's list names is read with its stored token only, and `gh auth status`
+is not asked: one that only an environment token gives fails (read it without `-u` or a config list). An account that
+fails is listed in `--json`'s `accounts` with its error; the others are still read, and the exit status is 1.
+
+`--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
+is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
+first, reviewing for the second.
+
+A PR that two accounts see is listed once, with the roles of each account that kept it, under the account whose turn
+is the most yours: `me`, then `merge`, then `author`, then `others`, and the first account in the order above when
+they tie. So a PR you authored with one account, and whose review was requested from another, is listed under the
+reviewer, `me: review requested`, with both roles; `--mine` lists it under the author.
+
+```
+TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
+me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
+        ↳ approach-stuck · too-big
+author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
+
+53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes
+```
+
+Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside a
+label. PR is `owner/repo#N`, with the host before it for a host other than github.com. BLOCKING is the blocking count of
+the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳` line. A PR with gh-pr-review rounds
+gets the loop label of its rounds (the same rounds and label as `rounds`); one without gets `new` (no review yet) or
+`in-review` (reviews by people only).
+
+Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
+a review, whoever posted it):
+
+| Turn | When |
+| --- | --- |
+| `me` | your PR's checks fail |
+| `merge` | the label is Ready and the PR is approved |
+| `me` | your review is requested and you have not reviewed since the last push |
+| `me` | your PR got a review or a comment from someone else, or a gh-pr-review round, since the last push |
+| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers |
+| `others` | anything else: waiting on a requested reviewer, a draft, … |
+
+PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
+are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
+is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared
+in lowercase.
+
+The last line also counts the review worktrees of merged or closed PRs, the ones [`gc`](#cleaning-up) looks at: the PR
+folders in the state folder whose `pr.json` names a review worktree that is still there, and whose PR is merged or
+closed (`gc_candidates` in `--json`). It does not say which ones `gc` removes: `gc` decides that, and leaves a dirty
+worktree or one whose PR a run holds the lock of; `gh pr-review gc --dry-run` lists them. A PR an account listed as open
+is not asked about; the others are asked in one GraphQL query per host, with the host's first account of this run that
+read it, with that account's own token, and the ones it can't read (`NOT_FOUND` or `FORBIDDEN` on that PR: a private
+repo of another account) again with the next; the ones read stand. No other credential is used: a host that no account
+of this run read (a former Enterprise host, or one `-u` left out) is not asked at all, nor is one with a port other than
+https's (`gh` can't address it); its PRs can't be counted, and `gc_candidates` is `null`, with a warning that names the
+host. A PR that no account of this run can read may be merged or closed: `gc_candidates` is `null`, with a warning that
+names it, rather than a count that may be short. The state folder counts the same however it is spelled (a link to it, a
+trailing slash), and links in it are followed, as `gc` follows them; without one, the count is 0. When the state folder
+is there but can't be searched, a `pr.json` can't be read or is not one JSON object (the warning names it), or a query
+fails as a whole (no data, or an error on no one PR, such as a rate limit), `gc_candidates` is `null`, with a warning on
+stderr; the accounts stay `ok`.
+
+`--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
+design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
+(none with the config's `accounts` or `-u`, which use stored tokens only; it checks each login with GitHub); then,
+per account, one search per role, and for the PRs it reads (not those [the cache](#the-cache) still holds): one query
+per 20 PRs, one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
+answer depends on the older ones (whether someone commented on your PR since
+your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
+worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
+login asked). A PR two accounts see is read by both. If a call fails, or GitHub answers part of it with an error (a PR
+the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false` with
+the error, and exits 1, as it does when a role matches more PRs than a search can read (1,000). A PR merged or closed
+since the search is left out.
+
+### The cache
+
+Each run keeps its result in the state folder, in `status-cache.json` (readable by you only, written whole or not at
+all: a temporary file next to it, then renamed; it holds no token, only where each account's token came from). The next
+run still searches, and the search gives each PR's `updatedAt` and its checks: it reads again only the PRs that are new,
+whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), or that it read over an hour
+ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
+the checks come from the search, so they are always current (the last search's, for a PR more than one finds; one that
+they saw with a different `updatedAt` is read again). A PR's rounds are worked out again only when its reviews changed.
+A PR GitHub answered with an error (a field it could not give) is listed, and read again by the next run.
+Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again. So a run
+with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not JSON, or an
+account or PR entry of another shape), or that another version of gh-pr-review wrote (another format, or other code),
+is ignored with a warning, and every PR read.
+
+- `--refresh` reads every PR again, and rewrites the cache.
+- `--cached` prints the last result, as a table or `--json`, with `--all`, `--mine`, `--reviewing` and `--stale-days`
+  applied, without a `gh` call: `generated_at` is when it was read, and the table's last line says `cached, from
+  <time>`. With no cache, one that can't be read or one from another version of gh-pr-review (another format, or other
+  code: this version's rules over that version's rounds would print what neither would), it fails (exit 1), and says to
+  run `gh pr-review status`. It prints the accounts the last run read: `-u` and `--refresh` can't be used with it.
+- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours, `✓`
+  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`: the counts of
+  `gh pr-review status` without options, whatever options the run had (`--all`, a role, `--stale-days`). The run writes
+  that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always
+  describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
+  no cache. It prints the line of a cache from another version too: that version worked it out whole.
+
+Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
+`gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
+
+```sh
+# ~/.zshrc
+setopt prompt_subst
+RPROMPT='$(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+```
+
+```
+# ~/.tmux.conf
+set -g status-right '#(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+```
 
 ## Round 2 and later
 
@@ -288,7 +664,7 @@ Rounds are numbered in the order GitHub received them. Just before posting,
 the tool reads the rounds again and compares them, by GitHub review ID, with
 the rounds it started from: if someone posted one while this review ran (or a
 round was deleted, or edited so it is no longer one), it says who, posts
-nothing, keeps the session folder, and exits with code 6, in a terminal too:
+nothing, keeps its `run-<time>` folder, and exits with code 6, in a terminal too:
 run the review again to review on top of the rounds as they are now. If
 the rounds can't be read again (one retry), it posts nothing either, keeps
 the session, and exits with code 1. Two runs that post at the very same
@@ -320,6 +696,32 @@ record a preview, and exits with code 1. Another run's review on the same
 commit, by the same account, does not count. Run
 `gh pr-review rounds <PR>` before retrying, so the round is not posted twice.
 
+The reviewer (pi) works read-only, in both passes (the approach and the code
+review), in the review worktree. Its `git` is a wrapper that runs only the
+commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
+refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
+keeps its authenticated `gh` access (with `--user`, that account's token), so
+the wrapper is a guard rail against mistakes, not credential isolation. A
+snapshot of the review worktree (its HEAD, `git status`, its own refs and the
+PR's `refs/pr-review/…` refs) and of the clone it belongs to (its refs, HEAD
+and stash) is taken before and after each model call:
+
+- A change in the review worktree, its refs or the PR's refs, or a new stash
+  entry made in the review worktree (on its detached HEAD: the stash is shared
+  with your clone), is the reviewer's: the run stops before posting, says what
+  changed, keeps the session folder, and exits with code 4. The checkout is
+  left as it is; a stash entry stays in your stash list.
+- A change in your clone only (a commit, a branch, its HEAD, a stash entry on
+  your branch) may be your own work while the review runs: the run warns,
+  keeps the warning in the run folder's `warnings.txt`, and posts. A stash
+  entry made in your clone while it is detached at the PR head itself can't
+  be told from the reviewer's, and counts as the reviewer's.
+
+With `--fresh`, the clone and the review worktree are the same throwaway
+clone. A checkout the snapshot can't read (its HEAD, `git status` or stash
+fails), or a snapshot that can't be saved in the session folder, stops the run
+with code 4 too: a change would go unseen.
+
 `gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
 or 5 (no new commits); `--check --json` prints the decision as JSON for
 scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
@@ -329,6 +731,7 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 0 | Done |
 | 1 | Error |
 | 3 | Stopped by the loop check |
+| 4 | The reviewer changed the review checkout (its HEAD, its files, its refs or the PR's refs, or it stashed there), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
 
@@ -338,6 +741,17 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
   `--model github-copilot/gpt-5.5` (or any other model from `pi --list-models`).
 - **`gh not authenticated`** — `gh auth login`.
 - **Private repo clone fails** — export `GITHUB_TOKEN` with repo read access.
+- **`Note: skipping <clone>: …`** — the lookup can't use that clone: a shallow clone (`git fetch --unshallow`), a
+  partial or sparse one, one inside another clone's working tree, or one below a folder with a `.git`. It goes on to
+  the next one, or the cache clone. Point `--clone` or the config's `clones` at a full clone to use another.
+- **`… .reviews is not this tool's folder: …`** — something else is at `<clone>.reviews`: a symlink, someone
+  else's folder, a checkout, or a folder with a `.git` on the way. Nothing was changed in it. Move it away, or pass
+  `--fresh`.
+- **`another review of this PR is running (pid …)`** — wait for it. A lock whose holder can't be established is
+  refused with the `rm -rf -- <lock>` command that removes it: run it once you know no review of that PR is running.
+- **Exit code 4** — the reviewer changed the review checkout (or it could not be checked): nothing was posted. The
+  run says what changed, and its folder keeps the `tripwire/` snapshots. The next run resets the review worktree,
+  with a warning when it was dirty.
 - **Update the extension** — `gh extension upgrade pr-review`.
 
 ## Roadmap

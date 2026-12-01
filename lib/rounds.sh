@@ -11,16 +11,37 @@
 # Only trusted reviews are rounds (trusted_review in lib/records.jq): by an owner, member or collaborator of the repo,
 # or by <me>, the account running the tool (empty when unknown). The other generated reviews are left out, and listed
 # in <ignored-out> when given: a JSON array of {login, association} (ignored_line prints it for a person).
+# With <with-reviews> true, it prints {records, reviews} instead: the same array, and the trusted reviews it read them
+# from, one per round in round order. They stay in memory: no review body is written to a file.
 # Callers run it in conditions, where errexit is off: every step checks its own status, and the result is checked
 # (an array of records, each with a round number) before it is printed. Any failure prints nothing and returns 1.
-fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>]
+# <api-host> is the host gh is given (GH_API_HOST, gh_api_host); <host> the one the records name (pr.host), the PR's
+# host as given (GH_HOST_NAME), as in the record a run writes.
+fetch_round_records() { # <api-host> <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>]
+	local reviews api=$1
+	shift
+	reviews=$(fetch_reviews "$api" "$2" "$3" "$4") || return 1
+	round_records "$@" <<<"$reviews"
+}
+
+# Prints the PR's reviews as one JSON array of GitHub's REST review objects, every page, or fails (1) with an error.
+fetch_reviews() { # <host> <owner> <repo> <N>
+	gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/reviews" | jq -cs 'add // []' || {
+		echo "Error: could not fetch the reviews of $2/$3#$4 (check gh auth and network)." >&2
+		return 1
+	}
+}
+
+# fetch_round_records without the fetch: the PR's reviews come on stdin, as fetch_reviews prints them (status reads
+# them from its GraphQL query in that shape), so both give the same records for the same reviews.
+round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>] [<with-reviews>] <reviews-json on stdin>
 	local me="${5:-}" generated reviews pr records='[]' previous=null round=0 review record body facts marker complete
-	generated=$(gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/reviews" | jq -cs -L "${LIB_DIR:?}" '
+	generated=$(jq -c -L "${LIB_DIR:?}" '
 		include "records";
-		add // [] | map(select((.body | is_generated_review) and .state != "PENDING"))
+		map(select((.body | is_generated_review) and .state != "PENDING"))
 		| sort_by([.submitted_at // "", .id // 0])
 		| map({id, body, state, commit_id, submitted_at, author_association, user: {login: .user.login?}})') || {
-		echo "Error: could not fetch the reviews of $2/$3#$4 (check gh auth and network)." >&2
+		echo "Error: could not read the reviews of $2/$3#$4." >&2
 		return 1
 	}
 	reviews=$(jq -c -L "${LIB_DIR:?}" --arg me "$me" 'include "records"; .[] | select(trusted_review($me))' \
@@ -87,7 +108,11 @@ fetch_round_records() { # <host> <owner> <repo> <N> [<me>] [<ignored-out>]
 		echo "Error: could not read the rounds of $2/$3#$4 from their reviews." >&2
 		return 1
 	fi
-	printf '%s\n' "$records"
+	if [[ "${7:-}" == true ]]; then
+		printf '%s\n%s\n' "$records" "$reviews" | jq -cs '{records: .[0], reviews: .[1:]}' || return 1
+	else
+		printf '%s\n' "$records"
+	fi
 }
 
 # One line for a person about the generated reviews fetch_round_records left out (what it wrote to <ignored-out>), or
@@ -120,12 +145,7 @@ lifted_since() { # <host> <owner> <repo> <N> <time> <pr-author>
 			gh api --hostname "$1" --paginate "repos/$2/$3/pulls/$4/comments"
 	} | jq -s -L "${LIB_DIR:?}" --arg since "$5" --arg author "$6" '
 		include "records";
-		[.[] | .[]?] | any(.[];
-			((.submitted_at // .created_at // "") > $since)
-			and ((.user.type // "") != "Bot")
-			and ((.user.login // "") as $login
-				| $login != "" and $login != "ghost" and $login != $author and ($login | endswith("[bot]") | not))
-			and ((.body | is_generated_review) | not))'); then
+		[.[] | .[]?] | any(.[]; lifts_stop($since; $author))'); then
 		printf '%s\n' "$out"
 	else
 		echo "Warning: could not read the PR's comments; the loop check ignores them." >&2
@@ -135,11 +155,21 @@ lifted_since() { # <host> <owner> <repo> <N> <time> <pr-author>
 
 # The login of the account running the tool, read with one retry. Its own rounds count even where it is only a
 # contributor (fetch_round_records), so the history can't be checked without it: when both reads fail, it says so and
-# fails.
+# fails. gh's own message of the last try goes to stderr: it can say why (a host gh refuses: "invalid hostname"). Only
+# up to its first blank line: after a flag error, gh prints the command's usage there.
 operator_login() { # <host>
 	local login try
 	for try in 1 2; do
-		if login=$(gh api --hostname "$1" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
+		if [[ "$try" == 1 ]]; then
+			login=$(gh api --hostname "$1" user --jq .login 2>/dev/null) || login=""
+		else
+			# gh's output goes to fd 3, the captured one, and its errors through sed to stderr; gh's status is kept.
+			login=$({
+				gh api --hostname "$1" user --jq .login 2>&1 >&3 3>&- | sed '/^[[:space:]]*$/,$d' >&2
+				exit "${PIPESTATUS[0]}"
+			} 3>&1) || login=""
+		fi
+		if [[ -n "$login" ]]; then
 			printf '%s\n' "$login"
 			return 0
 		fi
@@ -149,8 +179,46 @@ operator_login() { # <host>
 	return 1
 }
 
+# Prints what `rounds --json` prints, {records, decision, ignored}, on one line, for the PR resolve_target set. Your own
+# rounds count even where you are only a contributor (fetch_round_records). With <with-reviews> true, it adds reviews:
+# the trusted review of each round, as fetch_round_records read it, kept in memory. Callers run it in conditions,
+# where errexit is off: every step checks its own status, and any failure prints nothing and returns 1.
+rounds_model() { # [<with-reviews>]
+	local me ignored_file ignored fetched records shape lifted=false decision model
+	me=$(operator_login "$GH_API_HOST") || return 1
+	ignored_file=$(mktemp) || return 1
+	if ! fetched=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file" \
+		"${1:-}"); then
+		rm -f "$ignored_file"
+		return 1
+	fi
+	ignored=$(cat "$ignored_file")
+	rm -f "$ignored_file"
+	[[ -n "$ignored" ]] || ignored='[]'
+	records="$fetched"
+	if [[ "${1:-}" == true ]]; then
+		records=$(jq -c .records <<<"$fetched") || return 1
+	fi
+	shape=$(fetch_pr_shape "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || {
+		echo "Error: could not read the size and head of $OWNER/$REPO#$PR_NUM (check gh auth and network)." >&2
+		return 1
+	}
+	if [[ $(jq 'length' <<<"$records") -gt 0 ]]; then
+		lifted=$(lifted_since "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" \
+			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
+	fi
+	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted") || return 1
+	model=$(jq -c --argjson decision "$decision" --argjson ignored "$ignored" \
+		'{records: ., decision: $decision, ignored: $ignored}' <<<"$records") || return 1
+	if [[ "${1:-}" == true ]]; then
+		printf '%s\n%s\n' "$model" "$fetched" | jq -cs '.[0] + {reviews: .[1].reviews}'
+	else
+		printf '%s\n' "$model"
+	fi
+}
+
 cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
-	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" records shape commits decision lifted me ignored_file ignored
+	local target="" as_json=false user="${GH_PR_REVIEW_USER:-}" model records commits decision ignored
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
@@ -192,31 +260,16 @@ cmd_rounds() { # <PR-URL | PR-number> [--json] [-u <login>]
 	use_gh_user "$user"
 	resolve_target "$target"
 
-	# Your own rounds count even where you are only a contributor (fetch_round_records).
-	me=$(operator_login "$GH_HOST_NAME") || return 1
-	ignored_file=$(mktemp)
-	if ! records=$(fetch_round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" "$ignored_file"); then
-		rm -f "$ignored_file"
-		return 1
-	fi
-	ignored=$(cat "$ignored_file")
-	rm -f "$ignored_file"
-	[[ -n "$ignored" ]] || ignored='[]'
-	shape=$(fetch_pr_shape "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM")
-	lifted=false
-	if [[ $(jq 'length' <<<"$records") -gt 0 ]]; then
-		lifted=$(lifted_since "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" \
-			"$(jq -r 'last.posted_at // ""' <<<"$records")" "$(jq -r '.author // ""' <<<"$shape")")
-	fi
-	decision=$(loop_decide_json "$records" "$shape" "$(jq -r '.head // ""' <<<"$shape")" "$lifted")
-
+	model=$(rounds_model) || return 1
 	if [[ "$as_json" == true ]]; then
-		jq --argjson decision "$decision" --argjson ignored "$ignored" \
-			'{records: ., decision: $decision, ignored: $ignored}' <<<"$records"
+		jq . <<<"$model"
 		return 0
 	fi
+	records=$(jq -c '.records' <<<"$model")
+	decision=$(jq -c '.decision' <<<"$model")
+	ignored=$(jq -c '.ignored' <<<"$model")
 
-	commits=$(gh api --hostname "$GH_HOST_NAME" --paginate "repos/$OWNER/$REPO/pulls/$PR_NUM/commits" |
+	commits=$(gh api --hostname "$GH_API_HOST" --paginate "repos/$OWNER/$REPO/pulls/$PR_NUM/commits" |
 		jq -cs '[add // [] | .[].commit.committer.date]')
 	echo "${OWNER}/${REPO}#${PR_NUM}"
 	if [[ $(jq 'length' <<<"$records") == 0 ]]; then

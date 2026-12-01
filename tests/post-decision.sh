@@ -4,14 +4,16 @@
 # empty by the time the post block runs).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stubs, nor a real gh by mistake.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 stub=$(mktemp -d)
 {
 	cat "$root"/lib/*.sh
-	sed -n '/^# ── post/,$p' "$root/gh-pr-review"
+	sed -n '/^# ── post/,/^# ── run folder/p' "$root/gh-pr-review"
 } >"$stub/post.sh"
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false
-trap '[[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
 check() { # name review author me decision approach-verdict expected-flag [code-review, default: review] [record: none]
@@ -34,7 +36,7 @@ S
 	# broken: the record is there when the run decides, and the final build of the posted record fails.
 	[[ "${9:-}" == broken ]] && echo 'not json' >"$record"
 	[[ "${9:-}" == empty ]] && : >"$record"
-	PATH="$stub:$PATH" LIB_DIR="$root/lib" bash -c 'set -euo pipefail; POST_TO_PR=true YES=true DECISION="$1" REVIEW="$2" CODE_REVIEW="$6" PR_AUTHOR="$3" APPROACH_VERDICT="$5" PR_NUM=1 GH_HOST_NAME=h OWNER=o REPO=r ROUND=1 ROUND_IDS="[]" HEAD_SHA=h1 RECORD_FILE="$7" SESSION_DIR="$8"; source "$4"' _ "$5" "$2" "$3" "$stub/post.sh" "$6" "${8-$2}" "$record" "$stub" >"$stub/out.log" 2>&1 &&
+	PATH="$stub:$PATH" LIB_DIR="$root/lib" bash -c 'set -euo pipefail; POST_TO_PR=true YES=true DECISION="$1" REVIEW="$2" CODE_REVIEW="$6" PR_AUTHOR="$3" APPROACH_VERDICT="$5" PR_NUM=1 GH_HOST_NAME=h GH_API_HOST=h OWNER=o REPO=r ROUND=1 ROUND_IDS="[]" HEAD_SHA=h1 RECORD_FILE="$7" SESSION_DIR="$8"; source "$4"' _ "$5" "$2" "$3" "$stub/post.sh" "$6" "${8-$2}" "$record" "$stub" >"$stub/out.log" 2>&1 &&
 		got=$(cat "$stub/flag" 2>/dev/null) || got="(exit failed)"
 	if [[ "$got" == "$7" ]]; then echo "ok   $1"; else
 		echo "FAIL $1: got '$got', want '$7'"
