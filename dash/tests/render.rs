@@ -702,7 +702,12 @@ mod actions {
         app.config_path = Some(config);
         press(&mut app, ":unmute");
         insta::assert_snapshot!("unmute_palette_120x40", text(&render(&mut app, 120, 40)));
-        press(&mut app, "\nj");
+        press(&mut app, "\n");
+        // The worker reads the list.
+        let Some(gh_pr_review_dash::app::Effect::Ignore(req)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let result = gh_pr_review_dash::actions_app::ignore_work(&req);
+        app.on_worker(gh_pr_review_dash::app::WorkerMsg::Ignore { id: req.id, op: req.op, result });
+        press(&mut app, "j");
         insta::assert_snapshot!("unmute_list_120x40", text(&render(&mut app, 120, 40)));
         let _ = std::fs::remove_dir_all(&dir);
     }

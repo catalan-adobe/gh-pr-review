@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
 use gh_pr_review_dash::actions;
 use gh_pr_review_dash::actions_app::{self, NeedsWorktree, Tools};
-use gh_pr_review_dash::app::{App, Effect, Mode};
+use gh_pr_review_dash::app::{App, Effect, Mode, WorkerMsg};
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::Config;
 use gh_pr_review_dash::handover::{self, Outcome, Screen};
@@ -416,8 +416,22 @@ fn browser_and_clipboard() {
     assert!(cli::run_detached(&["false".into()], None).unwrap_err().contains("exited with code 1"));
 }
 
+/// Runs the app's ignore-list requests as the worker does, and feeds it the answers; the other effects stay.
+fn run_ignore(app: &mut App) {
+    let effects = std::mem::take(&mut app.effects);
+    for effect in effects {
+        match effect {
+            Effect::Ignore(req) => {
+                let result = actions_app::ignore_work(&req);
+                app.on_worker(WorkerMsg::Ignore { id: req.id, op: req.op, result });
+            }
+            other => app.effects.push(other),
+        }
+    }
+}
+
 /// `x`: a confirm, then the key in the config's ignore list (the rest of the file as it was) and a refresh;
-/// `:unmute` lists the entries and removes the chosen one.
+/// `:unmute` lists the entries and removes the chosen one. The file is read and written by the worker, not by the key.
 #[test]
 fn mute_and_unmute() {
     let dir = Dir::new("mute");
@@ -429,32 +443,69 @@ fn mute_and_unmute() {
     press(&mut app, "\x1b");
     assert!(app.dialog.is_none() && !std::fs::read_to_string(&config).unwrap().contains(KEY_813));
     press(&mut app, "x\n");
+    // The key handler only asks the worker: the file is as it was, and no refresh yet.
+    assert!(matches!(app.effects.last(), Some(Effect::Ignore(_))));
+    assert!(!std::fs::read_to_string(&config).unwrap().contains(KEY_813));
+    run_ignore(&mut app);
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
         format!("{{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\", \"{KEY_813}\"]\n}}\n")
     );
     assert_eq!(app.effects.last(), Some(&Effect::Refresh));
     assert!(message(&app).starts_with("Muted widgets#813"), "{}", message(&app));
-    // Again: no duplicate.
+    // The refresh answers. Again: no duplicate, and no refresh (nothing changed).
+    app.effects.clear();
+    app.on_worker(WorkerMsg::Status { cached: false, result: fixtures().status(false) });
+    app.effects.clear();
     press(&mut app, "x\n");
+    run_ignore(&mut app);
     assert_eq!(message(&app), format!("{KEY_813} is in the ignore list already"));
+    assert!(app.effects.is_empty(), "{:?}", app.effects);
 
     press(&mut app, ":unmute\n");
+    assert!(matches!(app.dialog, Some(Dialog::Working { .. })), "the list is read behind a dialog");
+    assert_eq!(app.mode, Mode::Normal);
+    run_ignore(&mut app);
+    assert!(app.dialog.is_none());
     assert_eq!(app.mode, Mode::Unmute);
     assert_eq!(app.unmute_entries, ["acme/legacy", KEY_813]);
     press(&mut app, "j\n");
     assert_eq!(app.mode, Mode::Normal);
+    run_ignore(&mut app);
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
         "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"]\n}\n"
     );
     assert!(message(&app).starts_with(&format!("Unmuted {KEY_813}")), "{}", message(&app));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
 
-    // A config that is not JSON: refused, left as it is.
+    // A config that is not JSON: refused, left as it is, and no refresh.
+    app.effects.clear();
     std::fs::write(&config, "{ roots: [] }").unwrap();
     press(&mut app, "x\n");
+    run_ignore(&mut app);
     assert!(message(&app).contains("is not valid JSON"), "{}", message(&app));
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
+    assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// `:unmute` closed (esc) before the worker answers: the late answer opens nothing.
+#[test]
+fn a_dismissed_unmute_does_not_reopen() {
+    let dir = Dir::new("unmute-late");
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), r#"{"ignore": ["acme/legacy"]}"#).unwrap();
+    press(&mut app, ":unmute\n");
+    assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none());
+    run_ignore(&mut app);
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.dialog.is_none() && app.unmute_entries.is_empty());
+    // Asked again: it opens.
+    press(&mut app, ":unmute\n");
+    run_ignore(&mut app);
+    assert_eq!(app.mode, Mode::Unmute);
 }
 
 /// The loop check's stop offers "ask an agent": `a` there runs it (here: no worktree, so it says so).

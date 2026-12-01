@@ -89,6 +89,41 @@ pub struct Detached {
     pub what: String,
 }
 
+/// `x` and `:unmute`: what to do with the config's ignore list, in a worker (the disk may be slow: a home folder on a
+/// network volume).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IgnoreOp {
+    /// `x`: add the PR's key.
+    Add(String),
+    /// `:unmute`'s choice: remove the entry.
+    Remove(String),
+    /// `:unmute`: the entries, to choose from.
+    List,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreRequest {
+    pub id: u64,
+    pub path: PathBuf,
+    pub op: IgnoreOp,
+}
+
+/// What the worker did with the ignore list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IgnoreAnswer {
+    Edit(ignore::Edit),
+    Entries(Vec<String>),
+}
+
+/// Runs an ignore-list request: for the worker.
+pub fn ignore_work(req: &IgnoreRequest) -> Result<IgnoreAnswer, String> {
+    match &req.op {
+        IgnoreOp::Add(key) => ignore::add(&req.path, key).map(IgnoreAnswer::Edit),
+        IgnoreOp::Remove(entry) => ignore::remove(&req.path, entry).map(IgnoreAnswer::Edit),
+        IgnoreOp::List => ignore::entries(&req.path).map(IgnoreAnswer::Entries),
+    }
+}
+
 /// Why an action needs the review worktree, for the dialog that says there is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedsWorktree {
@@ -391,45 +426,88 @@ impl App {
         self.set_dialog(Some(Dialog::Mute { key, path: path.display().to_string(), selected: 0 }));
     }
 
+    /// The confirm's Mute: the worker adds the key; the answer says how it went (`ignore_answered`).
     pub(crate) fn mute(&mut self, key: &str) {
         let Some(path) = self.config_path.clone() else { return };
-        let short = PrRef::parse(key).short();
-        match ignore::add(&path, key) {
-            Ok(ignore::Edit::AlreadyThere) => self.info(format!("{key} is in the ignore list already")),
-            Ok(_) => {
-                self.info(format!("Muted {short}: {key} is in the ignore list of {} (:unmute undoes)", path.display()));
-                self.refresh_after_config();
-            }
-            Err(e) => self.warn(format!("Could not mute {short}: {e}")),
-        }
+        self.ignore_request(path, IgnoreOp::Add(key.to_string()));
     }
 
-    /// `:unmute`: the ignore list, to pick the entry to remove.
+    /// `:unmute`: the worker reads the ignore list (behind a dialog that Cancel closes), to pick the entry to remove.
     pub(crate) fn open_unmute(&mut self) {
         let Some(path) = self.config_path.clone() else {
             self.warn("No config file (HOME is not set)");
             return;
         };
-        match ignore::entries(&path) {
-            Ok(entries) if entries.is_empty() => self.info(format!("The ignore list of {} is empty", path.display())),
-            Ok(entries) => {
-                self.unmute_entries = entries;
-                self.unmute_selected = 0;
-                self.mode = Mode::Unmute;
-            }
-            Err(e) => self.warn(e),
-        }
+        let id = self.ignore_request(path.clone(), IgnoreOp::List);
+        self.set_dialog(Some(Dialog::Working {
+            id,
+            title: " Unmute ".into(),
+            text: format!("Reading the ignore list of {}{}", path.display(), self.theme.ellipsis()),
+        }));
     }
 
+    /// `:unmute`'s choice: the worker removes the entry.
     pub(crate) fn unmute(&mut self, entry: &str) {
         let Some(path) = self.config_path.clone() else { return };
-        match ignore::remove(&path, entry) {
-            Ok(ignore::Edit::Removed) => {
-                self.info(format!("Unmuted {entry}: the next refresh lists what it hid"));
-                self.refresh_after_config();
+        self.ignore_request(path, IgnoreOp::Remove(entry.to_string()));
+    }
+
+    fn ignore_request(&mut self, path: PathBuf, op: IgnoreOp) -> u64 {
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        self.effects.push(Effect::Ignore(IgnoreRequest { id, path, op }));
+        id
+    }
+
+    /// The worker's answer: a refresh only after an edit that changed the list. The list for `:unmute` opens only while
+    /// its dialog waits for it: once Cancel closed it, a late answer opens nothing.
+    fn ignore_answered(&mut self, id: u64, op: IgnoreOp, result: Result<IgnoreAnswer, String>) {
+        let path = self.config_path.clone().unwrap_or_default();
+        match (op, result) {
+            (IgnoreOp::List, result) => {
+                if !self.working_on(id) {
+                    return;
+                }
+                self.set_dialog(None);
+                match result {
+                    Ok(IgnoreAnswer::Entries(entries)) if entries.is_empty() => {
+                        self.info(format!("The ignore list of {} is empty", path.display()))
+                    }
+                    Ok(IgnoreAnswer::Entries(entries)) => {
+                        self.unmute_entries = entries;
+                        self.unmute_selected = 0;
+                        self.mode = Mode::Unmute;
+                    }
+                    Ok(IgnoreAnswer::Edit(_)) => {}
+                    Err(e) => self.warn(e),
+                }
             }
-            Ok(_) => self.info(format!("{entry} is not in the ignore list any more")),
-            Err(e) => self.warn(format!("Could not unmute {entry}: {e}")),
+            (IgnoreOp::Add(key), result) => {
+                let short = PrRef::parse(&key).short();
+                match result {
+                    Ok(IgnoreAnswer::Edit(ignore::Edit::AlreadyThere)) => {
+                        self.info(format!("{key} is in the ignore list already"))
+                    }
+                    Ok(IgnoreAnswer::Edit(ignore::Edit::Added)) => {
+                        self.info(format!(
+                            "Muted {short}: {key} is in the ignore list of {} (:unmute undoes)",
+                            path.display()
+                        ));
+                        self.refresh_after_config();
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.warn(format!("Could not mute {short}: {e}")),
+                }
+            }
+            (IgnoreOp::Remove(entry), result) => match result {
+                Ok(IgnoreAnswer::Edit(ignore::Edit::Removed)) => {
+                    self.info(format!("Unmuted {entry}: the next refresh lists what it hid"));
+                    self.refresh_after_config();
+                }
+                Ok(IgnoreAnswer::Edit(_)) => self.info(format!("{entry} is not in the ignore list any more")),
+                Ok(IgnoreAnswer::Entries(_)) => {}
+                Err(e) => self.warn(format!("Could not unmute {entry}: {e}")),
+            },
         }
     }
 
@@ -449,6 +527,7 @@ impl App {
             WorkerMsg::Brief { id, key, result } => self.brief_written(id, &key, result),
             WorkerMsg::Delta { id, result } => self.delta_read(id, result),
             WorkerMsg::Detached { what, result: Err(e) } => self.warn(format!("Could not {what}: {e}")),
+            WorkerMsg::Ignore { id, op, result } => self.ignore_answered(id, op, result),
             _ => {}
         }
     }

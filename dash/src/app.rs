@@ -5,7 +5,9 @@
 //! Jobs (`jobs_app.rs`) go to the jobs worker (`jobs_worker.rs`), which owns their files and processes. A PR's other
 //! actions are in `actions_app.rs`: the programs that take the terminal over are left in `handover`.
 
-use crate::actions_app::{BriefRequest, DeltaRequest, Detached, Handover, Tools};
+use crate::actions_app::{
+    BriefRequest, DeltaRequest, Detached, Handover, IgnoreAnswer, IgnoreOp, IgnoreRequest, Tools,
+};
 use crate::config::Config;
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
@@ -157,6 +159,8 @@ pub enum Effect {
     Delta(DeltaRequest),
     /// `o`, `y`: a program detached from the terminal.
     Detached(Detached),
+    /// `x`, `:unmute`: the config's ignore list, read or edited.
+    Ignore(IgnoreRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -214,6 +218,12 @@ pub enum WorkerMsg {
     Detached {
         what: String,
         result: Result<(), String>,
+    },
+    /// The answer to the ignore-list request `id`.
+    Ignore {
+        id: u64,
+        op: IgnoreOp,
+        result: Result<IgnoreAnswer, String>,
     },
 }
 
@@ -474,9 +484,10 @@ impl App {
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
-            msg @ (WorkerMsg::Brief { .. } | WorkerMsg::Delta { .. } | WorkerMsg::Detached { .. }) => {
-                self.actions_msg(msg)
-            }
+            msg @ (WorkerMsg::Brief { .. }
+            | WorkerMsg::Delta { .. }
+            | WorkerMsg::Detached { .. }
+            | WorkerMsg::Ignore { .. }) => self.actions_msg(msg),
             WorkerMsg::Show { id, key, result } => {
                 // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
                 // request made before the last refresh is taken for that list: it is read again.

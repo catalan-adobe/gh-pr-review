@@ -411,6 +411,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             };
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Delta { id: req.id, result }));
         }
+        Effect::Ignore(req) => {
+            let result = crate::actions_app::ignore_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Ignore { id: req.id, op: req.op, result }));
+        }
         Effect::Detached(d) => {
             let result = run_detached(&d.argv, d.stdin.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Detached { what: d.what, result }));
