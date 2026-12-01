@@ -124,6 +124,15 @@ fn status_json_reads_as_the_dashboard_expects() {
     assert_eq!(turn(5), (Who::Author, Label::Churning));
     assert_eq!(turn(6).1, Label::Unknown);
     assert_eq!(turn(8), (Who::Others, Label::New));
+    // The other loop labels, from rounds of the stub's reviews: blocking 5, 4, 1 converges; 3, 3, 3 is a nit loop (a
+    // warn); a PR another user reviewed without rounds is in review.
+    assert_eq!(turn(16), (Who::Author, Label::Converging));
+    assert_eq!(turn(17), (Who::Author, Label::NitLoop));
+    assert_eq!(
+        pr(&s, 17).loop_check.as_ref().and_then(|c| c.suggestion.as_deref()).map(|s| s.starts_with("Approve")),
+        Some(true)
+    );
+    assert_eq!(pr(&s, 18).label, Label::InReview);
     assert!(pr(&s, 8).draft);
 
     let t = &pr(&s, 4).threads;
@@ -161,6 +170,31 @@ fn status_json_reads_as_the_dashboard_expects() {
     let cached = status(dir, "status-cached.json");
     assert_eq!(cached.generated_at, s.generated_at);
     assert_eq!(cached.prs.len(), s.prs.len());
+}
+
+/// The labels the real CLI prints, over the samples, are the ones dash/README.md documents for `prs[].label`: every
+/// one comes from a real run, none is undocumented.
+#[test]
+fn every_documented_label_comes_from_the_cli() {
+    let Some(dir) = samples() else { return };
+    let mut emitted = BTreeSet::new();
+    for f in json_files(dir, "status") {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        for p in v["prs"].as_array().unwrap() {
+            emitted.insert(p["label"].as_str().unwrap_or_else(|| panic!("{}: {p}", f.display())).to_string());
+        }
+    }
+    let readme = std::fs::read_to_string(dash_dir().join("README.md")).unwrap();
+    let row = readme.lines().find(|l| l.starts_with("| `label` |")).expect("the README's label row");
+    let cell = row.split('|').nth(2).unwrap();
+    let documented: BTreeSet<String> =
+        cell.split('`').skip(1).step_by(2).filter(|w| !w.starts_with("--")).map(str::to_string).collect();
+    assert_eq!(emitted, documented);
+    // Each reads as its own label, none as Other.
+    for name in &emitted {
+        let label: Label = serde_json::from_value(Value::String(name.clone())).unwrap();
+        assert_ne!(label, Label::Other, "{name}");
+    }
 }
 
 #[test]

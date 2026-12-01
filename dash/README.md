@@ -272,14 +272,15 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-`tests/contract.rs` checks the JSON contract against the real CLI: `tests/contract.sh <dir>` runs `status --json` (three
-accounts, one failed; hidden bots, stale and ignored PRs; `gc_candidates` a number and `null`; field errors (a size
-count, a title, a date or `draft` `null` in one PR each); a PR superseded by its restart; `--all` and `--cached`) and
-`show --json` from the `gh-pr-review` script of this checkout, against the stub `gh` of `tests/status.sh` and
-`tests/show.sh` (`tests/lib/status-stub.sh` and `tests/lib/show-stub.sh`, which those tests source too), and writes what
-they print into `<dir>`. The test reads each file with the model and checks the fields the dashboard shows, and that the
-fixtures' objects have the keys the CLI prints. It needs bash, jq and the repo around `dash/`; without them `cargo test`
-skips it, unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
+`tests/contract.rs` checks the JSON contract against the real CLI: `tests/contract.sh <dir>` runs `status --json` (every
+label, three accounts, one failed; hidden bots, stale and ignored PRs; `gc_candidates` a number and `null`; field errors
+(a size count, a title, a date or `draft` `null` in one PR each); a PR superseded by its restart; `--all` and
+`--cached`) and `show --json` from the `gh-pr-review` script of this checkout, against the stub `gh` of
+`tests/status.sh` and `tests/show.sh` (`tests/lib/status-stub.sh` and `tests/lib/show-stub.sh`, which those tests source
+too), and writes what they print into `<dir>`. The test reads each file with the model and checks the fields the
+dashboard shows, that the labels the CLI prints are the ones the `label` row above documents, and that the fixtures'
+objects have the keys the CLI prints. It needs bash, jq and the repo around `dash/`; without them `cargo test` skips it,
+unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in
 `tests/snapshots/`. After a deliberate change to the screen, update them with `INSTA_UPDATE=always cargo test` (or

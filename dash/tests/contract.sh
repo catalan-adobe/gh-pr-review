@@ -3,9 +3,10 @@
 # run against the stub gh of tests/status.sh and tests/show.sh (tests/lib/status-stub.sh and tests/lib/show-stub.sh,
 # which those tests source too, so the samples follow the CLI's tests). tests/contract.rs parses each file with the
 # dashboard's model.
-#   status.json         three accounts, one failed; my turn, merge, author, others; Churning (a stop), Early, Unknown,
-#                       a Rethink round, flags; a PR superseded by its restart; hidden bots, stale and ignored; a
-#                       worktree; gc_candidates a number
+#   status.json         three accounts, one failed; my turn, merge, author, others; every label status lists without
+#                       --all: Ready, Early, Converging, Nit loop, Churning (a stop), Unknown, New, In review; a Rethink
+#                       round, flags; a PR superseded by its restart; hidden bots, stale and ignored; a worktree;
+#                       gc_candidates a number
 #   status-gc-null.json the same, gc_candidates null (its query failed)
 #   status-field-error.json
 #                       the same, one field of five PRs null (an error on its path): size counts, a title, a date, draft
@@ -59,7 +60,10 @@ setup 'def churning: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no")
 	pr(12; {updatedAt: ago(40 * 24)}),
 	pr(13; {repository: {nameWithOwner: "skip/x"}}),
 	pr(14; {createdAt: ago(100), title: "Fix the export", reviews: {nodes: [round(24; 3; "no")]}}),
-	pr(15; {createdAt: ago(50), title: "Export, again", body: "Replaces #14."})]'
+	pr(15; {createdAt: ago(50), title: "Export, again", body: "Replaces #14."}),
+	pr(16; bob + {roles: ["reviewed"], reviews: {nodes: [round(47; 5; "no"), round(46; 4; "no"), round(45; 1; "no")]}}),
+	pr(17; bob + {roles: ["reviewed"], reviews: {nodes: [round(47; 3; "no"), round(46; 3; "no"), round(45; 3; "no")]}}),
+	pr(18; {reviews: {nodes: [rv("bob"; "COMMENTED"; 20)]}})]'
 echo '{"hosts": {"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "state": "success"}],
 	"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "alt"}]}}' \
 	>"$stub/auth.json"
