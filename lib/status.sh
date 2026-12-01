@@ -3,6 +3,9 @@
 # turn it is. It takes no lock and makes no clone; it writes only its cache (status_cache_save). Functions only; the
 # rules are in lib/status.jq.
 
+# The days without an update after which a PR is stale, hidden unless --all: --stale-days's default.
+STATUS_STALE_DAYS=30
+
 # PRs per GraphQL query for their data.
 STATUS_BATCH=20
 
@@ -140,8 +143,8 @@ status_credential() { # <host> <login> <source>
 # again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer
 # needs (STATUS_OLDER).
 status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> < <cache>
-	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info id h o r n more cached
-	local reviews records worktree pr cursor merged
+	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info h o r n more cached
+	local reviews records worktree pr cursor merged read=false
 	STATUS_ERROR=""
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
@@ -220,7 +223,7 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 	jq -c 'select(.node != null)' "$tmp/found.jsonl" >"$tmp/nodes.jsonl"
 	while IFS= read -r batch; do
 		[[ -n "$batch" ]] || continue
-		rc=0
+		read=true rc=0
 		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
 			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
@@ -240,10 +243,20 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		fi
 	done < <(jq -c -s --argjson n "$STATUS_BATCH" 'map(select(.node == null) | .id)
 		| range(0; length; $n) as $i | .[$i:$i + $n]' "$tmp/found.jsonl")
+	# The PRs read again are joined to their cache entries by ID, in one pass over the cache: each gets the entry's
+	# reviews and records as prev (below, its records stand while its reviews are the same). When that pass fails, the
+	# records are worked out again.
+	# shellcheck disable=SC2016 # $c etc. are jq variables
+	if [[ "$read" == true && -s "$tmp/cached.jsonl" ]] && jq -n -c --slurpfile c "$tmp/cached.jsonl" '
+		(reduce $c[] as $e ({}; .[$e.node.id] = {reviews: $e.reviews, records: $e.records})) as $prev
+		| inputs | if has("records") then . else .prev = $prev[.node.id] end' "$tmp/nodes.jsonl" \
+		>"$tmp/joined.jsonl" 2>/dev/null; then
+		mv "$tmp/joined.jsonl" "$tmp/nodes.jsonl"
+	fi
 	while IFS= read -r entry <&3; do
-		info=$(jq -r 'has("records") as $c | .node | [.id, (.url | sub("^https?://"; "") | split("/") | .[0, 1, 2]),
+		info=$(jq -r 'has("records") as $c | .node | [(.url | sub("^https?://"; "") | split("/") | .[0, 1, 2]),
 			.number, (.reviews.totalCount > (.reviews.nodes | length)), $c] | @tsv' <<<"$entry") || continue
-		IFS=$'\t' read -r id h o r n more cached <<<"$info"
+		IFS=$'\t' read -r h o r n more cached <<<"$info"
 		worktree=$(status_worktree "$h" "$o" "$r" "$n")
 		# A cache entry that holds: its worktree may have changed, as pr.json says, and its checks may need older
 		# comments (STATUS_OLDER, below).
@@ -253,22 +266,28 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 				continue
 			}
 		else
+			# Records are a function of the reviews (round_records): the cache's (prev) stand while they are the same.
+			# Its reviews and those records, on two lines (one when they don't stand), in one call when the PR's first
+			# 100 reviews are all of them.
 			if [[ "$more" == true ]]; then
 				reviews=$(fetch_reviews "$h" "$o" "$r" "$n") || {
 					status_error "could not read the reviews of $o/$r#$n"
 					continue
 				}
+				printf '%s\n' "$reviews" >"$tmp/reviews"
+				records=$(jq -c --slurpfile rv "$tmp/reviews" '.prev | select(. != null and .reviews == $rv[0])
+					| .records' <<<"$entry" 2>/dev/null) || records=""
 			else
-				reviews=$(jq -c -L "${LIB_DIR:?}" 'include "status"; [.node.reviews.nodes[] | status_review]' \
-					<<<"$entry") || {
+				# shellcheck disable=SC2016 # $r is a jq variable
+				reviews=$(jq -c -L "${LIB_DIR:?}" 'include "status"; [.node.reviews.nodes[] | status_review] as $r
+					| $r, (.prev | select(. != null and .reviews == $r) | .records)' <<<"$entry") || {
 					status_error "could not read the reviews of $o/$r#$n"
 					continue
 				}
+				records=""
+				[[ "$reviews" != *$'\n'* ]] || records=${reviews#*$'\n'}
+				reviews=${reviews%%$'\n'*}
 			fi
-			# Records are a function of the reviews (round_records): the cache's stand while they are the same.
-			printf '%s\n' "$reviews" >"$tmp/reviews"
-			records=$(jq -c --arg id "$id" --slurpfile rv "$tmp/reviews" 'select(.node.id == $id and .reviews == $rv[0])
-				| .records' "$tmp/cached.jsonl" 2>/dev/null | head -n 1)
 			[[ -n "$records" ]] || records=$(round_records "$h" "$o" "$r" "$n" "$me" <<<"$reviews") || {
 				status_error "could not read the rounds of $o/$r#$n"
 				continue
@@ -565,18 +584,20 @@ status_write() { # <file> <content>
 # Writes the run's result to the cache (status_cache_file), one file renamed into place, so a reader sees one run's
 # result whole: {short, schema, tool, generated_at, gc_candidates, accounts (each account's data, status_account's)}.
 # short is the line --short prints: ⚑ the PRs whose turn is mine, ✓ those ready to merge, of the PRs status lists
-# without options; ✗ when an account failed. It is the first key, alone on the file's first line, which --short reads
-# without the rest (status_short). No token is in the cache: an account's source names where its token came from. A
-# failure is a warning only.
-status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore>
-	local file json short
+# without options (the default stale days too: the parts are worked out again when the run's <stale-days> differ); ✗
+# when an account failed. It is the first key, alone on the file's first line, which --short reads without the rest
+# (status_short). No token is in the cache: an account's source names where its token came from. A failure is a
+# warning only.
+status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore> <stale-days>
+	local file json short parts=$2
 	file=$(status_cache_file)
 	# shellcheck disable=SC2016 # $gc etc. are jq variables
-	if ! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
+	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" <<<"$1"); } ||
+		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
 		status_merge($gc; {all: false, ignore: $ignore, role: null})
 		| [(.prs | map(select(.turn.who == "me")) | length | select(. > 0) | "⚑\(.)"),
 			(.prs | map(select(.turn.who == "merge")) | length | select(. > 0) | "✓\(.)"),
-			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$2") ||
+			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$parts") ||
 		! json=$(printf '%s' "$1" | jq -j -s --argjson schema "$STATUS_CACHE_SCHEMA" \
 			--arg tool "$(status_cache_tool)" --arg at "$4" --argjson gc "$3" --arg short "$short" \
 			'{schema: $schema, tool: $tool, generated_at: $at, gc_candidates: $gc, accounts: .}
@@ -603,7 +624,8 @@ status_short() {
 
 # The status subcommand: the usage says its options.
 cmd_status() {
-	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" given=false refresh=false cached=false
+	local as_json=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}" given=false
+	local refresh=false cached=false
 	local ignore accounts h u src raw raws="" parts gc file state content="" reuse="" at="" status
 	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
 	usage+=" [--refresh | --cached] | --short"
@@ -739,7 +761,8 @@ cmd_status() {
 		--argjson role "$role" --arg at "$at" 'include "status";
 		status_merge($gc; {all: $all, ignore: $ignore, role: $role})
 		| if $at == "" then . else .generated_at = $at end' <<<"$parts") || return 1
-	[[ "$cached" == true ]] || status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore"
+	[[ "$cached" == true ]] ||
+		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days"
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
 	elif [[ "$cached" == true ]]; then

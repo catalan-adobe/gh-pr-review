@@ -554,10 +554,11 @@ is ignored with a warning, and every PR read.
   code: this version's rules over that version's rounds would print what neither would), it fails (exit 1), and says to
   run `gh pr-review status`. It prints the accounts the last run read: `-u` and `--refresh` can't be used with it.
 - `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours, `✓`
-  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`. The run writes that
-  line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always describe
-  the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is no cache.
-  It prints the line of a cache from another version too: that version worked it out whole.
+  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`: the counts of
+  `gh pr-review status` without options, whatever options the run had (`--all`, a role, `--stale-days`). The run writes
+  that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always
+  describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
+  no cache. It prints the line of a cache from another version too: that version worked it out whole.
 
 Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
 `gh pr-review status >/dev/null` from cron, or the dashboard's refresh:

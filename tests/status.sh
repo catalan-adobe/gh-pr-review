@@ -1137,6 +1137,67 @@ expect "another schema: a run says, on one line, that it ignores it, and reads e
 		$(cat "$stub/err") == "Warning: "*"format"*"$cache" ]]'
 warm=1 status --json
 expect "other code (control): the cache it wrote is reused, without a warning" '[[ ! -s "$stub/nodes.log" && ! -s "$stub/err" ]]'
+# ── --short: the counts of status without options, whatever the run's --stale-days ──
+rm -rf "$stub/state"
+setup '[pr(2; bob + {roles: ["reviewer"]})]'
+status --json --stale-days 0
+expect "--short --stale-days (control): the run hides the PR as stale" '[[ $(jq .hidden.stale <<<"$out") == 1 ]]'
+warm=1 status --short
+expect "--short: a run with --stale-days 0 still counts the default view: my turn on the review requested" \
+	'[[ $rc == 0 && "$out" == "⚑1" ]]'
+# ── The cache: the PRs read again are matched to their cache entries in one pass, however many ──
+rm -rf "$stub/state"
+setup '[range(1; 7) as $n | pr($n; {reviews: {nodes: [round(30; 2; "no")]}})]'
+status --json
+cp "$cache" "$stub/c0"
+# A jq that logs each call, one line each.
+mkdir "$stub/jqlog"
+printf '#!/usr/bin/env bash\necho "$*" | tr "\\n" " " >>%q\necho >>%q\nexec %q "$@"\n' "$stub/jq.log" "$stub/jq.log" \
+	"$(command -v jq)" >"$stub/jqlog/jq"
+chmod +x "$stub/jqlog/jq"
+reads() { # <N> → n: the calls that read the account's cache entries, on a run that reads its first N PRs again
+	jq --argjson n "$1" '(.accounts[0].prs[] | select(.node.number <= $n)) |= (.fetched_at = 0
+		| .records[0].approach = "kept")' "$stub/c0" >"$cache"
+	: >"$stub/jq.log"
+	PATH="$stub/jqlog:$PATH" warm=1 status --json
+	n=$(grep -c "cached.jsonl" "$stub/jq.log" || true)
+}
+reads 1
+one=$n
+expect "refetch join (control): one PR read again keeps its records" \
+	'[[ $(cat "$stub/nodes.log") == P1 && $(field 1 ".rounds[0].approach") == "\"kept\"" ]]'
+reads 6
+six=$n
+expect "refetch join (control): six PRs read again keep their records" \
+	'[[ $(cat "$stub/nodes.log") == P1,P2,P3,P4,P5,P6 && $(jq "[.prs[].rounds[0].approach] | unique" -c <<<"$out") == "[\"kept\"]" ]]'
+expect "refetch join: the cache's entries are read as often for six PRs read again as for one" \
+	'[[ $one == "$six" && $one -ge 1 ]]'
+rm -rf "$stub/jqlog" "$stub/jq.log" "$stub/c0"
+# Over 100 reviews (read from REST), and reviews that changed: the records stand only while the reviews are the same.
+rm -rf "$stub/state"
+setup '[pr(9; {reviews: {totalCount: 101, nodes: []}}), pr(10; {reviews: {nodes: [round(30; 2; "no")]}})]'
+jq -n -L "$stub" -L "$root/lib" 'include "t"; include "status"; {"9": [round(30; 2; "no") | status_review]}' \
+	>"$stub/rest.json"
+status --json
+expire() { # the cache's PRs read over an hour ago, their first round's approach "kept"
+	jq '.accounts[0].prs[] |= (.fetched_at = 0 | .records[0].approach = "kept")' "$cache" >"$stub/c" &&
+		mv "$stub/c" "$cache"
+}
+expire
+warm=1 status --json
+expect "refetch join (control): over 100 reviews, or not, the same reviews: the records stand" \
+	'[[ $(cat "$stub/nodes.log") == P10,P9 && $(field 9 ".rounds[0].approach") == "\"kept\"" &&
+		$(field 10 ".rounds[0].approach") == "\"kept\"" ]]'
+jq -L "$stub" -L "$root/lib" 'include "t"; include "status"; .["9"] += [rv("bob"; "COMMENTED"; 5) | status_review]' \
+	"$stub/rest.json" >"$stub/r" && mv "$stub/r" "$stub/rest.json"
+jq -L "$stub" 'include "t"; .P10.reviews.nodes += [rv("bob"; "COMMENTED"; 5)] | .P10.reviews.totalCount = 2' \
+	"$stub/prs.json" >"$stub/p" && mv "$stub/p" "$stub/prs.json"
+expire
+warm=1 status --json
+expect "refetch join (control): over 100 reviews, or not, a review more: the records are worked out again" \
+	'[[ $(cat "$stub/nodes.log") == P10,P9 && $(field 9 ".rounds[0].approach") == "\"sound\"" &&
+		$(field 10 ".rounds[0].approach") == "\"sound\"" ]]'
+rm -f "$stub/rest.json"
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \
