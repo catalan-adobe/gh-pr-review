@@ -20,9 +20,9 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a toast stays.
-const TOAST: Duration = Duration::from_secs(8);
-/// The most toasts on screen at once.
-const MAX_TOASTS: usize = 3;
+pub const TOAST: Duration = Duration::from_secs(8);
+/// The most toasts on screen at once; more wait their turn.
+pub const MAX_TOASTS: usize = 3;
 
 pub fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -37,11 +37,12 @@ pub struct JobsCtx {
 /// Numbers the jobs of this process: with its PID, a job ID no other dashboard (process) makes.
 static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// A toast on screen until `until`.
+/// A toast on screen until `until`; `job`: the job whose end it shows.
 #[derive(Debug, Clone)]
 pub struct ToastMsg {
     pub toast: Toast,
     pub until: Instant,
+    pub job: Option<String>,
 }
 
 /// A job's log, full screen.
@@ -355,29 +356,49 @@ impl App {
         }
     }
 
-    /// Shows a job's end and marks it shown in its record, so a later start does not show it again.
+    /// Shows a job's end; it is marked shown in its record once it is on screen.
     fn show_job_toast(&mut self, id: &str, with_status: bool) {
         let Some(job) = self.jobs.get(id).cloned() else { return };
-        let pr = self.status.as_ref().and_then(|s| s.find(&job.record.pr)).filter(|_| with_status);
-        self.push_toast(jobs::toast(&job, pr));
-        if let Some(job) = self.jobs.get_mut(id) {
-            job.record.notified = true;
+        if job.record.notified || self.toasts.iter().chain(&self.toast_queue).any(|t| t.job.as_deref() == Some(id)) {
+            return;
         }
-        self.send_job(JobCmd::Notified(id.to_string()));
+        let pr = self.status.as_ref().and_then(|s| s.find(&job.record.pr)).filter(|_| with_status);
+        self.queue_toast(jobs::toast(&job, pr), Some(id.to_string()));
     }
 
     pub fn push_toast(&mut self, toast: Toast) {
-        match self.config.notify {
-            Notify::Toast => {}
-            Notify::Bell => self.alerts.push("\x07".into()),
-            Notify::Desktop => {
-                let text: String = toast.text.chars().filter(|c| !c.is_control()).collect();
-                self.alerts.push(format!("\x1b]9;gh pr-review: {text}\x07"));
+        self.queue_toast(toast, None);
+    }
+
+    /// Queues a toast: it shows when fewer than `MAX_TOASTS` are on screen, else when one goes.
+    fn queue_toast(&mut self, toast: Toast, job: Option<String>) {
+        self.toast_queue.push_back(ToastMsg { toast, until: Instant::now(), job });
+        self.present_toasts(Instant::now());
+    }
+
+    /// Puts queued toasts on screen while there is room: each with its alert (`dash.notify`), and its job's record
+    /// marked shown.
+    pub(crate) fn present_toasts(&mut self, now: Instant) {
+        while self.toasts.len() < MAX_TOASTS
+            && let Some(mut t) = self.toast_queue.pop_front()
+        {
+            match self.config.notify {
+                Notify::Toast => {}
+                Notify::Bell => self.alerts.push("\x07".into()),
+                Notify::Desktop => {
+                    let text: String = t.toast.text.chars().filter(|c| !c.is_control()).collect();
+                    self.alerts.push(format!("\x1b]9;gh pr-review: {text}\x07"));
+                }
             }
+            t.until = now + TOAST;
+            if let Some(id) = &t.job {
+                if let Some(job) = self.jobs.get_mut(id) {
+                    job.record.notified = true;
+                }
+                self.send_job(JobCmd::Notified(id.clone()));
+            }
+            self.toasts.push(t);
         }
-        self.toasts.push(ToastMsg { toast, until: Instant::now() + TOAST });
-        let extra = self.toasts.len().saturating_sub(MAX_TOASTS);
-        self.toasts.drain(..extra);
     }
 
     // ── r and p ─────────────────────────────────────────────────────────────

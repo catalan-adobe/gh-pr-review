@@ -2,7 +2,7 @@
 //! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
 //! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
 //! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop, two dashboards on
-//! one folder, taking a job off the queue.
+//! one folder, taking a job off the queue, toasts that wait their turn.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -798,4 +798,30 @@ fn taking_a_job_off_the_queue_asks_and_never_stops_one_that_started() {
     assert_eq!(app.view, View::Jobs);
     assert!(app.log.is_none() && app.jobs.get(&id).is_none());
     assert_eq!(message(&app), "Took the job of #2 off the queue: its log closed");
+}
+
+/// Four jobs that ended while no dashboard ran: their toasts show three at a time, the fourth when one goes; each
+/// record is marked shown when its toast is on screen, not before.
+#[test]
+fn restored_ends_show_every_toast_in_turn() {
+    let fake = Fake::new("toasts");
+    let store = fake.store();
+    for (i, code) in [(1, "0"), (2, "1"), (3, "5"), (4, "1")] {
+        let id = format!("1-1-{i}");
+        store.save(&record(&id, i, JobKind::Preview, dead_pid())).unwrap();
+        std::fs::write(store.file(&id, "exit"), format!("{code}\n")).unwrap();
+    }
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "three toasts", |a| a.toasts.len() == 3);
+    assert_eq!(app.toast_queue.len(), 1);
+    let notified = || store.records().iter().filter(|r| r.notified).map(|r| r.id.clone()).collect::<Vec<_>>();
+    wait("three marked", || notified().len() == 3);
+    l.idle(&mut app, Duration::from_millis(300));
+    assert_eq!(notified(), ["1-1-1", "1-1-2", "1-1-3"], "the fourth is marked before it shows");
+    // The first three go; the fourth shows, and is marked.
+    app.tick(Instant::now() + Duration::from_secs(9));
+    assert_eq!(toasts(&app), ["Preview of #4 failed · see the log"]);
+    wait("four marked", || notified().len() == 4);
 }

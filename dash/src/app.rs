@@ -14,7 +14,7 @@ use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -255,8 +255,10 @@ pub struct App {
     /// The selected row of the Jobs view.
     pub jobs_selected: usize,
     pub log: Option<LogView>,
-    /// Job ends, newest last.
+    /// Job ends on screen, newest last.
     pub toasts: Vec<ToastMsg>,
+    /// Toasts waiting for room on screen, first in first out.
+    pub toast_queue: VecDeque<ToastMsg>,
     /// Jobs sent to the worker whose admission is not answered yet: (job ID, PR key, kind).
     pub(crate) admitting: Vec<(String, String, JobKind)>,
     /// The queued job being taken off the queue, and its PR's number.
@@ -321,6 +323,7 @@ impl App {
             jobs_selected: 0,
             log: None,
             toasts: Vec::new(),
+            toast_queue: VecDeque::new(),
             admitting: Vec::new(),
             unqueued_pr: None,
             closed_log: None,
@@ -458,6 +461,7 @@ impl App {
             self.message = None;
         }
         self.toasts.retain(|t| now < t.until);
+        self.present_toasts(now);
         if !self.refreshing && self.next_refresh.is_some_and(|t| now >= t) {
             self.refresh();
         }
