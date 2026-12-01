@@ -27,6 +27,8 @@ broken_key="url.file://$tmp/nowhere/.insteadOf" broken_value="https://h/"
 
 # shellcheck source=lib/delta.sh
 source "$root/lib/delta.sh"
+# shellcheck source=lib/clones.sh
+source "$root/lib/clones.sh"
 
 expect() { # name condition
 	if eval "$2"; then echo "ok   $1"; else
@@ -455,6 +457,24 @@ out=$(
 )
 expect "shallow: the fetch failing is full, quietly" \
 	'[[ $(jq -r .mode,.reason <<<"$out" | paste -sd, -) == "full,previous head ${prev_head:0:12} not found after fetch" ]]'
+# The fetches, and every other git command, run without the GitHub tokens of the environment and with no password
+# prompt: only GIT_AUTH's helper may give git a token.
+cat >"$tmp/logbin/git" <<S
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "\${GH_TOKEN-}\${GITHUB_TOKEN-}\${GH_ENTERPRISE_TOKEN-}\${GITHUB_ENTERPRISE_TOKEN-}" \
+	"\${GIT_ASKPASS-unset},\${SSH_ASKPASS-unset},\${GIT_TERMINAL_PROMPT-unset}" "\$*" >>"$tmp/git.log"
+exec "$real_git" "\$@"
+S
+repo=$(checkout 3)
+: >"$tmp/git.log"
+out=$(
+	PATH="$tmp/logbin:$PATH"
+	export GH_TOKEN=t1 GITHUB_TOKEN=t2 GH_ENTERPRISE_TOKEN=t3 GITHUB_ENTERPRISE_TOKEN=t4 GIT_ASKPASS=a SSH_ASKPASS=b
+	pick_delta "$repo" "$prev_head" "$prev_base" "$head" "$base"
+)
+expect "shallow: the fetch and every git command get no token, and no prompt" \
+	'[[ $(jq -r .mode <<<"$out") == incremental ]] && grep -q " fetch --quiet " "$tmp/git.log" &&
+		[[ $(cut -d"|" -f1,2 "$tmp/git.log" | sort -u) == "|,,0" ]]'
 
 finished=true
 exit "$fail"

@@ -4,15 +4,19 @@
 
 # Git against a clone, with the clone's hooks off (core.fsmonitor too, a hook that core.hooksPath leaves on) and no
 # automatic maintenance: a `gc --auto` (which a fetch starts) runs `git worktree prune`, which drops the registration
-# of a worktree of the user's on a volume that is not mounted. The fetches also say --no-auto-maintenance. rgit_net
-# adds GIT_AUTH, the per-command credential helper that the review run defines (unset: no extra options, as with
-# file:// remotes in the tests).
+# of a worktree of the user's on a volume that is not mounted. The fetches also say --no-auto-maintenance. Git runs
+# without the GitHub tokens of the environment (-u's, or the caller's) and with no password prompt (GIT_ASKPASS,
+# SSH_ASKPASS, the terminal): no credential helper, askpass adapter or Git LFS download that git starts can read the
+# token or ask for one. rgit_net adds GIT_AUTH, the per-command credential helper that the review run defines, the
+# only one that gets the token (unset: no extra options, as with file:// remotes in the tests): for every command that
+# may reach the network, a checkout too (Git LFS fetches the files it checks out).
 rgit() {
-	git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0 "$@"
+	env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN GIT_ASKPASS= SSH_ASKPASS= \
+		GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false \
+		-c gc.auto=0 "$@"
 }
 rgit_net() {
-	git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c maintenance.auto=false -c gc.auto=0 \
-		${GIT_AUTH[@]+"${GIT_AUTH[@]}"} "$@"
+	rgit ${GIT_AUTH[@]+"${GIT_AUTH[@]}"} "$@"
 }
 
 # Unsets the variables that send git to another repository, index or object store than the one -C names: a caller

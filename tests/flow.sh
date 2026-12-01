@@ -36,14 +36,38 @@ gh_hosts() { # <log>
 }
 
 # gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
-# github.com. alice is the only login, on github.com.
+# github.com. The logins: alice on github.com, on ghe.example.com, on ghe.local and on acme.ghe.com (a token each), ci
+# on github.com only.
 gh_auth_token='h=${GH_HOST:-github.com} u=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
 	shift
 done
-[[ "$u@$h" == alice@github.com ]] || { echo "no oauth token found for $h account $u" >&2; exit 1; }
-echo token-alice'
+case "$u@$h" in
+alice@github.com) echo token-alice ;;
+alice@ghe.example.com) echo token-alice-ghe ;;
+alice@ghe.local) echo token-alice-ghe-local ;;
+alice@acme.ghe.com) echo token-alice-acme ;;
+ci@github.com) echo token-ci ;;
+*) echo "no oauth token found for $h account $u" >&2; exit 1 ;;
+esac'
+# The host a gh call goes to (--hostname, or gh auth status's -h, else the host of --repo, else GH_HOST, else
+# github.com) and the token gh reads for it: GH_TOKEN, else GITHUB_TOKEN, for github.com and a GHE.com host
+# (*.ghe.com); GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for another host ("-": none, the stored login).
+gh_host_token='h=${GH_HOST:-github.com} prev=""
+for a in "$@"; do
+	case "$prev" in --hostname | -h) h=$a ;; --repo) h=${a%%/*} ;; esac
+	prev=$a
+done
+case "$h" in
+github.com | *.ghe.com) t=${GH_TOKEN:-${GITHUB_TOKEN:--}} ;;
+*) t=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:--}} ;;
+esac'
+# The gh calls in <log> (gh.hosts) to GitHub, each as <host>|<token> (gh_host_token), one line, without repeats: not gh
+# auth token's, which reads gh's own store.
+gh_host_tokens() { # <log>
+	grep -v '^[^|]*|[^|]*|auth token ' "$1" | cut -d'|' -f1,2 | sort -u | paste -sd' ' -
+}
 
 setup() { # approach-output code-review-output [discussion-exit-code] [failing-pass: owner|code]
 	stub=$(mktemp -d "$stubs/stub.XXXXXX")
@@ -61,6 +85,18 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	cat >"$stub/bin/gh" <<S
 #!/usr/bin/env bash
 printf '%s\n' "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.calls"
+# gh config get reads gh's own config, with no request: the login gh stores for a host (gh.stored: the hosts it stores
+# one for, default all). Not in gh.hosts, the calls to a host.
+if [[ "\$1 \$2 \$3 \$5" == "config get --host user" ]]; then
+	[[ ! -f "$stub/gh.stored" ]] || grep -qx "\$4" "$stub/gh.stored" || {
+		echo 'could not find key "user"' >&2
+		exit 1
+	}
+	echo me
+	exit 0
+fi
+$gh_host_token
+printf '%s|%s|%s\n' "\$h" "\$t" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.hosts"
 $gh_refuses
 case "\$*" in
 *"--method POST"*pulls/1/reviews*)
@@ -81,13 +117,39 @@ case "\$*" in
 	jq 'map(.author_association //= "MEMBER")' "$stub/rest-reviews.json" ;;
 *issues/1/comments*) cat "$stub/rest-comments.json" ;;
 *pulls/1/comments*) echo '[]' ;;
-*"auth status"*) exit 0 ;;
+*"auth status"*)
+	# gh auth status checks the host's accounts, as gh stores them: on a host it stores no login for (gh.stored: the
+	# hosts it does, default all), it fails unless GH_HOST names that host, whatever token the environment gives it;
+	# with an expired stored token on the host (gh.stale: those hosts, bob's), it fails too, whichever account the
+	# run uses. Then it checks the token it reads for the host with that host: the stored login's (-) passes, another
+	# host's fails.
+	if [[ -f "$stub/gh.stored" ]] && ! grep -qx "\$h" "$stub/gh.stored" && [[ "\${GH_HOST:-}" != "\$h" ]]; then
+		echo "You are not logged into any accounts on \$h" >&2
+		exit 1
+	fi
+	grep -qx "\$h" "$stub/gh.stale" 2>/dev/null && { echo "X Failed to log in to \$h account bob" >&2; exit 1; }
+	case "\$t@\$h" in
+	-@* | token-alice@github.com | token-ci@github.com | token-alice-ghe@ghe.example.com | \
+		token-alice-ghe-local@ghe.local | token-alice-acme@acme.ghe.com | token-env-ghe@ghe.example.com) exit 0 ;;
+	*) echo "X Failed to log in to \$h using token" >&2; exit 1 ;;
+	esac ;;
 "auth token "*)
 	$gh_auth_token ;;
 *"api"*user*)
 	# user.fail: how many reads of this account's login fail from now on.
 	n=\$(cat "$stub/user.fail" 2>/dev/null || echo 0)
 	[[ "\$n" -gt 0 ]] && { echo "\$((n - 1))" >"$stub/user.fail"; exit 1; }
+	# The host checks the token gh reads for it, and only that one: the stored login's (-) passes on a host gh stores
+	# one for (gh.stored), another host's token fails.
+	case "\$t@\$h" in
+	-@*) [[ ! -f "$stub/gh.stored" ]] || grep -qx "\$h" "$stub/gh.stored" || {
+		echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+		exit 4
+	} ;;
+	token-alice@github.com | token-ci@github.com | token-alice-ghe@ghe.example.com | \
+		token-alice-ghe-local@ghe.local | token-alice-acme@acme.ghe.com | token-env-ghe@ghe.example.com) ;;
+	*) echo "HTTP 401: Bad credentials (https://\$h/api/v3/user)" >&2; exit 1 ;;
+	esac
 	echo me ;;
 *graphql*) echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}' ;;
 *"--json comments,reviews"*) [[ "${3:-0}" == 0 ]] || exit ${3:-0}; cat "$stub/discussion.json" ;;
@@ -110,10 +172,31 @@ S
 	# git.retargeted exists. git.diff-fails makes `git diff` fail.
 	# git.far-base: no merge-base until a `fetch --deepen` (logged in git.deepened); "never": not even then.
 	# git.old: a git older than 2.31, which ignores the config in GIT_CONFIG_COUNT.
+	# git.env: each call's GitHub token variables (their names, none when git gets none), then | and its arguments.
+	# git.fill: a clone asks the real git (real-git) and gh (in real-gh-dir, with the empty config in gh-empty) for a
+	# login, as a fetch does, with the clone's options and its environment: for a mirror's URL (fill.mirror) and the
+	# clone's (fill.host), the password, if any.
 	cat >"$stub/bin/git" <<'S'
 #!/usr/bin/env bash
 s=$(cd "$(dirname "$0")/.." && pwd)
 printf '%s\n' "$*" >>"$s/git.calls"
+vars=""
+for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do [[ -z ${!v+x} ]] || vars+=" $v"; done
+printf '%s|%s\n' "${vars# }" "$*" >>"$s/git.env"
+if [[ -f "$s/git.fill" && " $* " == *" clone "* ]]; then
+	opts=()
+	for a in "$@"; do
+		[[ "$a" == clone ]] && break
+		opts+=("$a")
+	done
+	fill() { # <url>
+		printf 'url=%s\n\n' "$1" | GH_CONFIG_DIR="$s/gh-empty" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+			PATH="$(cat "$s/real-gh-dir"):$PATH" "$(cat "$s/real-git")" "${opts[@]}" credential fill 2>/dev/null |
+			sed -n 's/^password=//p'
+	}
+	fill https://mirror.example/o/r.git >"$s/fill.mirror"
+	fill "${@: -2:1}" >"$s/fill.host"
+fi
 H=$(head -1 "$s/heads" 2>/dev/null || echo aaaa) B=$(cat "$s/git.base" 2>/dev/null || echo bbbb)
 # A clone's arguments, one per NUL-terminated field, in clone.args: the -c options the run gives git, and its URL.
 for a in "$@"; do [[ "$a" == clone ]] && mkdir -p "${@: -1}" && printf '%s\0' "$@" >"$s/clone.args"; done
@@ -234,8 +317,8 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 
 fresh() { # each run starts with no model calls, nothing posted and no session
 	: >"$stub/pi.calls"
-	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/git.calls" \
-		"$stub/clone.args" "$stub/post.token"
+	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/gh.hosts" \
+		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token"
 	# lock.pid: a run of this PR holds the lock with that PID.
 	if [[ -f "$stub/lock.pid" ]]; then
 		mkdir -p "$(prdir)/lock"
@@ -279,14 +362,16 @@ expect "sound: code prompt says not to re-raise settled points" 'grep -q "new ev
 expect "sound: posts approach then review" '[[ $body == *"**Approach:** Sound"*"**Ready to merge?** Yes"* ]]'
 expect "sound: approves on bare yes" '[[ $flag == --approve ]]'
 
-# The password the real git and gh give for the URL the last clone was made from (clone.args), through the -c
+# What the real git and gh give for <url> (default: the URL the last clone was made from, clone.args) through the -c
 # options the run gave that clone (its credential helper, GIT_AUTH): git asks gh auth git-credential, as a fetch does.
-# Offline: gh's only login is the fixture's, a made-up token for ghe.example.com, in a config folder of the test's;
-# no setting or token of the caller's.
+# Prints git credential fill's username and password lines (none when no helper answers: no prompt either). Offline:
+# gh's only login is the fixture's, a made-up token for ghe.example.com, in a config folder of the test's; with
+# <env-token>, GH_ENTERPRISE_TOKEN is that made-up token too, as -u sets it for an Enterprise PR. No setting or token of
+# the caller's.
 real_git=$(command -v git)
 real_gh=$(command -v gh || true)
-clone_password() {
-	local a url="" sub=false next=false opts=()
+clone_fill() { # [<url>] [<env-token>]
+	local a url="" sub=false next=false opts=() token=()
 	# The options before the subcommand, and the argument after --end-of-options.
 	while IFS= read -r -d '' a; do
 		if [[ $next == true ]]; then
@@ -300,15 +385,18 @@ clone_password() {
 			next=true
 		fi
 	done <"$stub/clone.args"
+	url=${1:-$url}
 	[[ -n "$url" ]] || return 1
+	[[ -z "${2:-}" ]] || token=(GH_ENTERPRISE_TOKEN="$2")
 	mkdir -p "$stub/gh-config"
 	printf '%s\n' 'ghe.example.com:' '    users:' '        demo:' '            oauth_token: fixture-ghe-token' \
 		'    git_protocol: https' '    oauth_token: fixture-ghe-token' '    user: demo' >"$stub/gh-config/hosts.yml"
 	printf 'url=%s\n\n' "$url" | env -u GH_HOST -u GIT_ASKPASS -u SSH_ASKPASS -u GIT_CONFIG_PARAMETERS \
-		-u GIT_CONFIG_COUNT HOME="$stub/home" GH_CONFIG_DIR="$stub/gh-config" GIT_CONFIG_NOSYSTEM=1 \
-		GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 PATH="$(dirname "$real_gh"):$PATH" \
-		"$real_git" ${opts[@]+"${opts[@]}"} credential fill 2>/dev/null | sed -n 's/^password=//p'
+		-u GIT_CONFIG_COUNT ${token[@]+"${token[@]}"} HOME="$stub/home" GH_CONFIG_DIR="$stub/gh-config" \
+		GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 PATH="$(dirname "$real_gh"):$PATH" \
+		"$real_git" ${opts[@]+"${opts[@]}"} credential fill 2>/dev/null | sed -n '/^username=/p; /^password=/p'
 }
+clone_password() { clone_fill "$@" | sed -n 's/^password=//p'; }
 
 # A GitHub Enterprise PR URL with https's default port, or capitals: every gh call (and the gh command the approach
 # prompt suggests) gets the host as gh takes it, as host_key gives it (lowercase, no :443); the link the run prints
@@ -325,25 +413,172 @@ for case in GHE.example.com:443=GHE.example.com GHE.EXAMPLE.COM=GHE.EXAMPLE.COM;
 		'[[ $rc == 0 && $flag == --approve && $(gh_hosts "$stub/gh.calls") == ghe.example.com ]] &&
 			grep -qF -- "--repo ghe.example.com/o/r" "$stub/owner-prompt.txt" &&
 			grep -qF "Posted → https://$host/o/r/pull/1" "$stub/out.log"'
-	expect "$host: git clones and fetches https://$git_host/o/r.git" \
-		'[[ $(grep -o "https://[^ ]*" "$stub/git.calls" | sort -u) == "https://$git_host/o/r.git" ]] &&
+	expect "$host: git clones and fetches https://$git_host/o/r.git, with gh's credential helper for that host" \
+		'[[ $(sed "s/ credential\.https:[^ ]*//g" "$stub/git.calls" | grep -o "https://[^ ]*" | sort -u) == \
+			"https://$git_host/o/r.git" ]] &&
+			grep -qF "credential.https://$git_host.helper=!gh auth git-credential" "$stub/git.calls" &&
 			grep -qF "clone --quiet --depth 50 --end-of-options https://$git_host/o/r.git" "$stub/git.calls" &&
 			grep -qF -- "--end-of-options https://$git_host/o/r.git +refs/pull/1/head:" "$stub/git.calls"'
 	if [[ -n "$real_gh" ]]; then
 		expect "$host: real git and gh, offline: the clone's URL and credential helper get the fixture's login" \
 			'[[ $(clone_password) == fixture-ghe-token ]]'
+		# The token -u gives the run (GH_ENTERPRISE_TOKEN) goes to the PR's host only. gh auth git-credential answers
+		# any host but github.com with it: a mirror that an insteadOf rule of the user's sends the fetch to
+		# (url.https://mirror.example/.insteadOf), and which git asks the credential helper about under its own URL,
+		# gets nothing from the run's helper, nor a prompt.
+		expect "$host: real git and gh, offline: the PR's host gets the run's env token" \
+			'[[ $(clone_password "" fixture-env-token) == fixture-env-token ]]'
+		expect "$host: real git and gh, offline: a mirror the fetch is sent to gets no login, nor the run's env token" \
+			'[[ -z $(clone_fill https://mirror.example/o/r.git fixture-env-token) ]]'
 	else
-		echo "skip $host: real git and gh, offline: the clone's URL and credential helper get the fixture's login: gh" \
-			"is not installed"
+		for what in "the clone's URL and credential helper get the fixture's login" \
+			"the PR's host gets the run's env token" \
+			"a mirror the fetch is sent to gets no login, nor the run's env token"; do
+			echo "skip $host: real git and gh, offline: $what: gh is not installed"
+		done
 	fi
 done
 
-# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, and the review is
-# posted with its token.
+# -u selects a login of the PR URL's host (README): for a github.com PR, a github.com login, looked up there whatever
+# host GH_HOST names, and the review is posted with its token.
 GH_HOST=GHE.example.com:443 run -u alice
 expect "-u alice with GH_HOST=GHE.example.com:443: posted with the github.com login's token" \
 	'[[ $rc == 0 && $flag == --approve && $(cat "$stub/post.token") == token-alice ]] &&
 		grep -qx "auth token --hostname github.com --user alice " "$stub/gh.calls"'
+
+# A GitHub Enterprise PR, given with https's default port: alice's login there, whatever host GH_HOST names, and every
+# gh call of the run (the PR reads, the history, the login, the post) has its token, the one gh reads for that host.
+# The login gh has on github.com is not asked for.
+run_url() { # <PR URL> extra args...: run, for that PR
+	fresh
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		"$ext_bash" "$root/gh-pr-review" "$1" --fresh -y "${@:2}" >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+	collect
+}
+# The preflight reads the account's login there, with the token the run uses, and the round history's check uses that
+# login: one read.
+GH_HOST=github.com run_url https://GHE.example.com:443/o/r/pull/1 -u alice
+expect "-u alice, a PR on GHE.example.com:443: posted, every gh call with alice's ghe.example.com token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
+		! grep -q "auth status" "$stub/gh.calls" &&
+		grep -q "^ghe.example.com|token-alice-ghe|api --hostname ghe.example.com --method POST " "$stub/gh.hosts" &&
+		[[ $(grep -c "^ghe.example.com|token-alice-ghe|api --hostname ghe.example.com user " "$stub/gh.hosts") == \
+			1 ]] &&
+		[[ $(grep -c "|auth token " "$stub/gh.hosts") == 1 ]] &&
+		grep -qx "auth token --hostname ghe.example.com --user alice " "$stub/gh.calls"'
+fresh
+(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+	"$ext_bash" "$root/gh-pr-review" https://GHE.example.com:443/o/r/pull/1 --check --json -u alice \
+	>"$stub/check.json" 2>"$stub/out.log") && rc=0 || rc=$?
+collect
+expect "--check --json -u alice, a PR on GHE.example.com:443: the decision, every gh call with alice's GHE token" \
+	'[[ $rc == 0 && $calls == 0 && $(jq -r .decision "$stub/check.json") == run &&
+		$(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
+		grep -qx "auth token --hostname ghe.example.com --user alice " "$stub/gh.calls"'
+# A GHE.com PR: gh reads GH_TOKEN for it, as for github.com. The preflight's check of gh's login is of the PR's host:
+# github.com's, with alice's acme.ghe.com token, would fail.
+run_url https://acme.ghe.com/o/r/pull/1 -u alice
+expect "-u alice, a PR on acme.ghe.com: posted, every gh call with alice's acme.ghe.com token, the preflight's too" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "acme.ghe.com|token-alice-acme" ]] &&
+		[[ $(head -2 "$stub/gh.calls" | tail -1) == "api --hostname acme.ghe.com user --jq .login " ]]'
+# Git never gets the token -u gives the run in its environment (GH_TOKEN and GITHUB_TOKEN too, for a GHE.com host),
+# nor any password prompt: the caller's askpass adapter (GIT_ASKPASS) would give GITHUB_TOKEN to any host, a mirror
+# that an insteadOf rule of the user's sends the fetch to (and which git asks for a login under its own URL), and Git
+# LFS fetches a checkout's files with the helpers of the user's own config. Every git command, the checkout's
+# included, runs without the four token variables, the checkout with the run's credential helper; the PR's host
+# still gets alice's token, from the run's helper. Offline, with real git and gh: their only token is alice's
+# made-up one.
+cat >"$stub/askpass" <<S
+#!/usr/bin/env bash
+printf '%s\n' "\$1" >>"$stub/askpass.calls"
+printf '%s\n' "\${GITHUB_TOKEN:-}"
+S
+chmod +x "$stub/askpass"
+rm -f "$stub/askpass.calls" "$stub/fill.mirror" "$stub/fill.host"
+if [[ -n "$real_gh" ]]; then
+	mkdir -p "$stub/gh-empty"
+	printf '%s\n' "$real_git" >"$stub/real-git"
+	dirname "$real_gh" >"$stub/real-gh-dir"
+	touch "$stub/git.fill"
+fi
+GIT_ASKPASS="$stub/askpass" run_url https://acme.ghe.com/o/r/pull/1 -u alice
+rm -f "$stub/git.fill"
+expect "-u alice, a PR on acme.ghe.com: no git command gets a GitHub token in its environment, the checkout neither" \
+	'[[ $rc == 0 ]] && grep -q "^|.* checkout --quiet --detach " "$stub/git.env" && ! grep -qv "^|" "$stub/git.env"'
+expect "-u alice, a PR on acme.ghe.com: the checkout runs with the run's credential helper only" \
+	'grep -q "credential.helper= -c credential.https://acme.ghe.com.helper= .* checkout --quiet --detach " \
+		"$stub/git.calls"'
+if [[ -n "$real_gh" ]]; then
+	expect "-u alice, a PR on acme.ghe.com, real git and gh, offline: a mirror gets no token, askpass is not asked" \
+		'[[ -f "$stub/fill.mirror" && ! -s "$stub/fill.mirror" && ! -e "$stub/askpass.calls" ]]'
+	expect "-u alice, a PR on acme.ghe.com, real git and gh, offline: the helper gives the PR's host alice's token" \
+		'[[ $(cat "$stub/fill.host") == token-alice-acme ]]'
+else
+	for what in "a mirror gets no token, askpass is not asked" "the helper gives the PR's host alice's token"; do
+		echo "skip -u alice, a PR on acme.ghe.com, real git and gh, offline: $what: gh is not installed"
+	done
+fi
+# The preflight's check fails on the PR's host (a token gh reads for it that the host refuses): exit 1, the host
+# named, before any other gh call.
+GH_ENTERPRISE_TOKEN=refused run_url https://ghe.example.com/o/r/pull/1
+expect "gh's login refused on the PR's host: exit 1 at the preflight, the host named" \
+	'[[ $rc == 1 && $calls == 0 && $(paste -sd"|" "$stub/gh.calls") == \
+		"config get --host ghe.example.com user |api --hostname ghe.example.com user --jq .login " ]] &&
+		grep -qF "gh not authenticated on ghe.example.com" "$stub/out.log" &&
+		grep -qF "gh auth login --hostname ghe.example.com" "$stub/out.log"'
+# The preflight checks the credential the run uses on the PR's host, not every login gh stores there: alice's valid
+# token passes, though bob's stored token on that host has expired.
+echo ghe.example.com >"$stub/gh.stale"
+run_url https://ghe.example.com/o/r/pull/1 -u alice
+rm "$stub/gh.stale"
+expect "-u alice, a PR on ghe.example.com where bob's stored token has expired: posted with alice's token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]]'
+# An Enterprise token in the environment goes to a host bound to it apart from the PR's URL only: the host GH_HOST
+# names, or one gh stores a login for. gh would send it to whatever host --hostname names: for a PR on another host,
+# the run stops at the preflight, before any gh call to that host, and says how to bind it. gh's config is read with
+# gh config get, which sends no request.
+echo github.com >"$stub/gh.stored"
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=ghe.example.com run_url https://other.example/o/r/pull/1
+expect "an env token, GH_HOST=ghe.example.com, a PR on other.example: exit 1, no gh call to other.example" \
+	'[[ $rc == 1 && $calls == 0 && ! -e "$stub/clone.args" ]] && ! grep -qs "^other.example|" "$stub/gh.hosts" &&
+		[[ $(paste -sd"|" "$stub/gh.calls") == "config get --host other.example user " ]] &&
+		grep -qF "gh has no login for other.example" "$stub/out.log" &&
+		grep -qF "gh auth login --hostname other.example (or set GH_HOST=other.example" "$stub/out.log"'
+GH_ENTERPRISE_TOKEN=token-env-ghe run_url https://ghe.example.com/o/r/pull/1
+expect "an env token for ghe.example.com, no stored login there, no GH_HOST: exit 1, no gh call to that host" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "config get --host ghe.example.com user " ]] &&
+		grep -qF "gh has no login for ghe.example.com" "$stub/out.log"'
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=GHE.example.com:443 run_url https://ghe.example.com/o/r/pull/1
+expect "an env token, GH_HOST=GHE.example.com:443, a PR on ghe.example.com: posted with that token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-env-ghe" ]]'
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=ghe.local run_url https://ghe.example.com/o/r/pull/1 -u alice
+expect "an env token, GH_HOST=ghe.local, -u alice, a PR on ghe.example.com: posted with alice's token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
+		! grep -q "^config get " "$stub/gh.calls"'
+printf '%s\n' github.com ghe.example.com >"$stub/gh.stored"
+GH_HOST=ghe.local run_url https://ghe.example.com/o/r/pull/1
+expect "a login gh stores for ghe.example.com, GH_HOST=ghe.local, a PR on ghe.example.com: posted with that login" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|-" ]]'
+echo github.com >"$stub/gh.stored"
+# No login gh stores on that host, and no token: exit 1 at the preflight, the host named.
+run_url https://ghe.example.com/o/r/pull/1
+rm "$stub/gh.stored"
+expect "no login on ghe.example.com: exit 1 at the preflight, the host named" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "config get --host ghe.example.com user " ]] &&
+		grep -qF "gh has no login for ghe.example.com" "$stub/out.log" &&
+		grep -qF "gh auth login --hostname ghe.example.com" "$stub/out.log"'
+# A github.com PR (a control): alice's github.com login, and its token on every call.
+GH_HOST=GHE.example.com:443 run_url https://github.com/o/r/pull/1 -u alice
+expect "-u alice, a github.com PR: posted, every gh call with alice's github.com token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "github.com|token-alice" ]] &&
+		grep -qx "auth token --hostname github.com --user alice " "$stub/gh.calls"'
+# A login gh has on github.com only: for a PR on GHE.example.com:443 the run stops before any other gh call, clone or
+# model call, and says on which host the login is missing.
+run_url https://GHE.example.com:443/o/r/pull/1 -u ci
+expect "-u ci, a PR on GHE.example.com:443, where ci has no login: exit 1, the host named, nothing else run" \
+	'[[ $rc == 1 && $calls == 0 && ! -e "$stub/posted.json" && ! -e "$stub/git.calls" ]] &&
+		grep -qF "no gh login for '"'"'ci'"'"' on ghe.example.com" "$stub/out.log" &&
+		[[ $(grep -vc "^auth token " "$stub/gh.calls") == 0 ]]'
 
 setup $'### Approach\n**Approach:** Rethink — use lib/http' 'never used'
 run
@@ -428,7 +663,10 @@ setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 touch "$stub/git.far-base"
 run
 expect "merge-base past the depth: deepens the PR and the base once, then reviews" '[[ $rc == 0 && $calls == 2 && $(grep -c -- "--deepen 200" "$stub/git.deepened") == 2 ]] && grep -q "+refs/pull/1/head:refs/pr-review/github.com/o/r/1/head" "$stub/git.deepened" && grep -q "+refs/heads/main:refs/pr-review/github.com/o/r/1/base" "$stub/git.deepened"'
-expect "merge-base past the depth: the deepen uses the credential helper" '[[ $(grep -c "credential.helper=!gh auth git-credential" "$stub/git.deepened") == 2 ]]'
+expect "merge-base past the depth: the deepen uses the credential helper, for the PR's host only" \
+	'[[ $(grep -c " credential.helper= .*credential.https://github.com.helper=!gh auth git-credential" \
+		"$stub/git.deepened") == 2 ]] &&
+		! grep -q "credential.helper=!" "$stub/git.deepened"'
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 echo never >"$stub/git.far-base"
 run
@@ -810,20 +1048,26 @@ expect "trust: an outsider's generated review on this head: the review runs as r
 untrusted me CONTRIBUTOR head1 >"$stub/rest-reviews.json"
 run
 expect "trust: this account's review counts where it is only a contributor: nothing new" '[[ $rc == 5 && $calls == 0 ]]'
-# This account's login can't be read: its own rounds would be missed, so nothing runs (one retry first).
+# This account's login can't be read: its own rounds would be missed, so nothing runs. A review run reads it once, at
+# the preflight, on the PR's host: a failure stops the run there.
+echo 1 >"$stub/user.fail"
+run --check
+expect "trust: the login read fails: --check exits 1 at the preflight and says why" \
+	'[[ $rc == 1 && $calls == 0 ]] && no_session && grep -qF "gh not authenticated" "$stub/out.log" &&
+		! grep -q "Loop check" "$stub/out.log"'
 echo 1 >"$stub/user.fail"
 run
-expect "trust: the login read fails once: the retry reads it, and its own review still means nothing new" \
-	'[[ $rc == 5 && $calls == 0 ]]'
-login_error="could not read the account running the tool, so the round history can't be checked; check gh auth and network"
-echo 2 >"$stub/user.fail"
-run --check
-expect "trust: the login read fails twice: --check exits 1 and says why" \
-	'[[ $rc == 1 && $calls == 0 ]] && no_session && grep -qF "$login_error" "$stub/out.log" && ! grep -q "Loop check" "$stub/out.log"'
-echo 2 >"$stub/user.fail"
-run
-expect "trust: the login read fails twice: the review exits 1, with no clone and no model call" \
-	'[[ $rc == 1 && $calls == 0 && -z $flag ]] && no_session && grep -qF "$login_error" "$stub/out.log"'
+expect "trust: the login read fails: the review exits 1 at the preflight, with no clone and no model call" \
+	'[[ $rc == 1 && $calls == 0 && -z $flag ]] && no_session && grep -qF "gh not authenticated" "$stub/out.log" &&
+		[[ $(grep -c "api --hostname github.com user" "$stub/gh.calls") == 1 ]]'
+# rounds reads it with one retry.
+login_error="could not read the account running the tool, so the round history can't be checked; check gh auth and"
+login_error+=" network"
+echo 1 >"$stub/user.fail"
+(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1) && rc=0 || rc=$?
+expect "trust: the login read fails once: rounds' retry reads it" \
+	'[[ $rc == 0 ]] && ! grep -qF "$login_error" "$stub/out.log"'
 echo 2 >"$stub/user.fail"
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 >"$stub/out.log" 2>&1) && rc=0 || rc=$?
@@ -1815,7 +2059,11 @@ seed commit -q -am three
 seed push -q "$stub/remote.git" h h:refs/pull/1/head
 GH2=$(seed rev-parse h)
 echo "$GH2" >"$stub/heads"
-ghe_local ghe.local
+rm -f "$stub/gh.hosts"
+ghe_local ghe.local -u alice
+expect "-u alice, round 2 in a local clone, a PR on ghe.local: alice's token there, pr.json keeps the login" \
+	'[[ $rc == 0 && $(gh_host_tokens "$stub/gh.hosts") == "ghe.local|token-alice-ghe-local" &&
+		$(jq -r .user "$gdir/pr.json") == alice ]]'
 expect "one host, two spellings: round 2, given ghe.local, is incremental from round 1's pins" \
 	'[[ $rc == 0 && $(jq -r ".round, .mode, .previous_head_sha" <<<"$record" | paste -sd, -) == "2,incremental,$GH1" ]] &&
 		grep -qF "git diff --stat $GH1..$GH2" "$stub/code-prompt.txt"'
@@ -2208,6 +2456,10 @@ expect "doctor: the state folder, no config file, the default clone roots" \
 	'grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review" "$stub/out.log" &&
 	grep -qxF "  config file: none ($cfg/config.json is optional)" "$stub/out.log" &&
 	grep -qxF "  clone roots: ~/repos" "$stub/out.log"'
+expect "doctor: gh's login on the PR's host, as gh api reads it with the run's token" \
+	'grep -qxF "✓ gh authenticated on github.com as me" "$stub/out.log" &&
+		grep -qx "api --hostname github.com user --jq .login " "$stub/gh.calls" &&
+		! grep -q "auth status" "$stub/gh.calls"'
 mkdir -p "$cfg"
 echo '{"roots": ["~/src", "/work"], "clones": {"github.com/o/r": "~/src/r"}}' >"$cfg/config.json"
 run --doctor
@@ -2239,6 +2491,8 @@ mkdir -p "$stub/home/.local/state/gh-pr-review"
 chmod 600 "$stub/home/.local/state/gh-pr-review"
 doctor_only
 chmod 700 "$stub/home/.local/state/gh-pr-review"
+expect "doctor alone: gh's login on github.com" \
+	'[[ $rc == 0 ]] && grep -qxF "✓ gh authenticated on github.com as me" "$stub/out.log"'
 expect "doctor: a state folder that can't be searched, with a note" \
 	'[[ $rc == 0 ]] && grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review (note: not writable and searchable, so a review can'"'"'t keep its runs or take its lock)" "$stub/out.log"'
 rm -rf "$stub/home/.local/state"

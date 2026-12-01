@@ -29,7 +29,7 @@ pr_refs() { # <pr-key>
 	fi
 	enc=$(printf '%s\n' "$1" | sed -e 's/:/%3A/g' -e 's/\.\./.%2E/g' -e 's|^\.|%2E|' -e 's|/\.|/%2E|g' \
 		-e 's|\.lock/|%2Elock/|g' -e 's|\./|%2E/|g')
-	git check-ref-format "refs/pr-review/$enc/head" || {
+	rgit check-ref-format "refs/pr-review/$enc/head" || {
 		echo "Error: no ref folder for the PR: '$1'" >&2
 		return 1
 	}
@@ -43,7 +43,7 @@ pr_refs() { # <pr-key>
 fetch_pr() { # <clone> <url> <pr-key> <base-branch> [<depth>]
 	local depth=() err try refs n=${3##*/}
 	refs=$(pr_refs "$3") || return 1
-	if ! git check-ref-format "refs/heads/$4"; then
+	if ! rgit check-ref-format "refs/heads/$4"; then
 		echo "Error: not a base branch: '$4'" >&2
 		return 1
 	fi
@@ -396,7 +396,7 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		private_mkdir "$reviews" "$(dirname "$path")" || return 1
 		# Absolute links: relative ones (worktree.useRelativePaths) would upgrade the clone's repositoryformatversion
 		# and set extensions.relativeWorktrees in its config.
-		(umask 077 && rgit -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
+		(umask 077 && rgit_net -C "$clone" -c worktree.useRelativePaths=false worktree add --quiet --detach \
 			${force[@]+"${force[@]}"} --end-of-options "$path" "$4") || return 1
 		made=$4
 	else
@@ -417,7 +417,8 @@ review_worktree() { # <clone> <pr-key> <head-branch> <sha> [<warnings-file>]
 		# No --end-of-options: git 2.43's checkout takes it for a path. <sha> is a checked object ID, never an option.
 		# The entry it adds to the worktree's HEAD reflog says the run made it (REVIEW_REFLOG): gc tells the PR heads the
 		# run checked out from commits made there.
-		(umask 077 && GIT_REFLOG_ACTION=$REVIEW_REFLOG rgit -C "$path" checkout --quiet --detach --force "$4") || return 1
+		(umask 077 && GIT_REFLOG_ACTION=$REVIEW_REFLOG rgit_net -C "$path" checkout --quiet --detach --force "$4") ||
+			return 1
 		rgit -C "$path" clean -fdq || return 1
 	fi
 
@@ -466,7 +467,7 @@ fresh_checkout() { # <dir> <url> <pr-key> <base-branch>
 	refs=$(pr_refs "$3") || return 1
 	rgit_net clone --quiet --depth 50 --end-of-options "$2" "$1" || return 1
 	fetch_pr "$1" "$2" "$3" "$4" 50 || return 1
-	rgit -C "$1" checkout --quiet --detach "$refs/head"
+	rgit_net -C "$1" checkout --quiet --detach "$refs/head"
 }
 
 # --fresh only: a PR branched off more than 50 commits back has no merge-base in the shallow clone. Deepens both

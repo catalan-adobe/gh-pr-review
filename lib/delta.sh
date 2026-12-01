@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What changed since the last round: how to show it (pick_delta) and which files it touched (changed_files).
 # Functions only. Git runs quietly in the review checkout: stdout carries the JSON or the paths, nothing else.
+# Uses rgit and rgit_net (lib/clones.sh).
 
 # Prints `{mode, reason, commands, prev_head, prev_base, head, base}` as one compact JSON line. Modes:
 #   incremental  the previous head is an ancestor of the head: `git diff --stat` and `git diff` from it. When the
@@ -54,17 +55,17 @@ pick_delta() { # <repo-dir> <prev-head> <prev-base> <head> <base>
 		return 0
 	fi
 	delta_connect "$repo" "$prev_base" "$base"
-	if ! git -C "$repo" merge-base --is-ancestor "$prev_base" "$base" >/dev/null 2>&1; then
+	if ! rgit -C "$repo" merge-base --is-ancestor "$prev_base" "$base" >/dev/null 2>&1; then
 		delta_json full "the PR's base changed" "$prev_head" "$prev_base" "$head" "$base"
 		return 0
 	fi
 
-	if git -C "$repo" merge-base --is-ancestor "$prev_head" "$head" >/dev/null 2>&1; then
+	if rgit -C "$repo" merge-base --is-ancestor "$prev_head" "$head" >/dev/null 2>&1; then
 		# The author merged the base branch in since: a plain diff would show everything the base brought. Compare with
 		# the previous head merged onto the new base instead, which leaves the author's own changes.
 		if sha=$(delta_resolve "$repo" "$base") &&
-			! git -C "$repo" merge-base --is-ancestor "$sha" "$prev_head" >/dev/null 2>&1; then
-			if tree=$(git -C "$repo" -c core.hooksPath=/dev/null merge-tree --write-tree "$prev_head" "$sha" 2>/dev/null); then
+			! rgit -C "$repo" merge-base --is-ancestor "$sha" "$prev_head" >/dev/null 2>&1; then
+			if tree=$(rgit -C "$repo" merge-tree --write-tree "$prev_head" "$sha" 2>/dev/null); then
 				tree=${tree%%$'\n'*}
 				delta_json incremental "the base branch was merged in: compared with the previous head merged onto the new base" \
 					"$prev_head" "$prev_base" "$head" "$sha" "git diff --stat ${tree} ${head}" "git diff ${tree} ${head}" |
@@ -88,7 +89,7 @@ pick_delta() { # <repo-dir> <prev-head> <prev-base> <head> <base>
 	old="${prev_base}..${prev_head}"
 	new="${base}..${head}"
 	# Try it before handing it to the reviewer: a range it cannot walk (shallow history, odd ranges) fails here.
-	if git -C "$repo" range-diff --no-color "$old" "$new" >/dev/null 2>&1; then
+	if rgit -C "$repo" range-diff --no-color "$old" "$new" >/dev/null 2>&1; then
 		delta_json rebased "previous head is not an ancestor of the head (rebase or force-push)" \
 			"$prev_head" "$prev_base" "$head" "$base" "git range-diff $old $new"
 	else
@@ -160,7 +161,7 @@ delta_object_id() { # <value>
 # Prints the full SHA of a commit the checkout has. Fails when it is missing (or the SHA is empty).
 delta_resolve() { # <repo-dir> <sha>
 	[[ -n "$2" ]] || return 1
-	git -C "$1" rev-parse --verify --quiet --end-of-options "${2}^{commit}" 2>/dev/null
+	rgit -C "$1" rev-parse --verify --quiet --end-of-options "${2}^{commit}" 2>/dev/null
 }
 
 # Like delta_resolve, but a missing commit gets one fetch by SHA first. GitHub serves commits that are still in the
@@ -170,10 +171,10 @@ delta_find() { # <repo-dir> <sha>
 	local depth=()
 	# --depth only in a shallow clone: in a full one it would cut the history short.
 	if delta_shallow "$1"; then depth=(--depth 50); fi
-	# Same credentials as the clone (GIT_AUTH, when the script set it), no hooks, no automatic maintenance (it can prune
-	# the clone's other worktrees), quiet; errors only mean "missing".
+	# Same credentials as the clone (rgit_net: GIT_AUTH, when the script set it), no hooks, no automatic maintenance (it
+	# can prune the clone's other worktrees), quiet; errors only mean "missing".
 	# From DELTA_REMOTE, the PR's repository (in a local clone, origin may be a fork), and no FETCH_HEAD in the clone.
-	git -C "$1" ${GIT_AUTH[@]+"${GIT_AUTH[@]}"} -c core.hooksPath=/dev/null fetch --quiet --no-tags \
+	rgit_net -C "$1" fetch --quiet --no-tags \
 		--no-auto-maintenance --no-write-fetch-head ${depth[@]+"${depth[@]}"} --end-of-options "${DELTA_REMOTE:-origin}" "$2" >/dev/null 2>&1 || true
 	delta_resolve "$1" "$2"
 }
@@ -183,8 +184,8 @@ delta_find() { # <repo-dir> <sha>
 # see the link. Connected histories, or a full clone, need nothing.
 delta_connect() { # <repo-dir> <prev-head> <head>
 	delta_shallow "$1" || return 0
-	git -C "$1" merge-base "$2" "$3" >/dev/null 2>&1 && return 0
-	git -C "$1" ${GIT_AUTH[@]+"${GIT_AUTH[@]}"} -c core.hooksPath=/dev/null fetch --quiet --no-tags \
+	rgit -C "$1" merge-base "$2" "$3" >/dev/null 2>&1 && return 0
+	rgit_net -C "$1" fetch --quiet --no-tags \
 		--no-auto-maintenance --no-write-fetch-head --deepen 50 --end-of-options "${DELTA_REMOTE:-origin}" "$3" >/dev/null 2>&1 || true
 }
 
@@ -192,18 +193,18 @@ delta_connect() { # <repo-dir> <prev-head> <head>
 delta_names() { # <repo-dir> <from> <to>
 	(
 		set -o pipefail
-		git -C "$1" diff --name-only --no-renames -z "$2" "$3" | tr '\0' '\n'
+		rgit -C "$1" diff --name-only --no-renames -z "$2" "$3" | tr '\0' '\n'
 	)
 }
 
 delta_shallow() { # <repo-dir>
-	[[ "$(git -C "$1" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]
+	[[ "$(rgit -C "$1" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]
 }
 
 # A file's mode, type and blob ID in a commit, or nothing when the commit does not have it. Fails when git does.
 delta_blob() { # <repo-dir> <commit> <path>
 	(
 		set -o pipefail
-		git --literal-pathspecs -C "$1" ls-tree -z --full-tree "$2" -- "$3" | tr '\0' '\n' | awk -F '\t' 'NR == 1 { print $1 }'
+		rgit --literal-pathspecs -C "$1" ls-tree -z --full-tree "$2" -- "$3" | tr '\0' '\n' | awk -F '\t' 'NR == 1 { print $1 }'
 	)
 }

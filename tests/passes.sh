@@ -19,6 +19,7 @@ eq() { # name got want
 
 in_lib() { # script (runs with lib sourced and the stub pi on PATH)
 	PATH="$stub:$PATH" bash -c "set -euo pipefail; source '$stub/lib.sh'; source '$root/lib/guard.sh'
+		source '$root/lib/clones.sh'
 		SESSION_DIR='$stub' CLONE_DIR='$stub/repo' REVIEW_DIR='$stub/repo' PR_REFS=refs/pr-review/github.com/o/r/1 \
 		MODEL=m; $1" 2>&1 || echo "(exit $?)"
 }
