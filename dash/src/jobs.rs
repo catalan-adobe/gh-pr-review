@@ -9,12 +9,19 @@ use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef, parse_time};
 use serde::{Deserialize, Serialize};
 
 /// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits), the decision, and the account
-/// it ran as (`-u`; `None`: the active account), which the job then runs as.
+/// it ran as, which the job then runs as.
 #[derive(Debug, Clone)]
 pub struct CheckAnswer {
     pub code: i32,
     pub decision: LoopDecision,
+    /// The `-u` login the check ran with, and the job runs with; `None`: without `-u`.
     pub account: Option<String>,
+    /// Who that is on `host`, the PR's: the `-u` login, or the account gh uses there without one (`gh api user`).
+    pub login: String,
+    pub host: String,
+    /// The login asked for (the account that lists the PR) when gh stores none for it, so that the check ran without
+    /// `-u`, as `login`.
+    pub not_stored: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +60,10 @@ pub struct JobRecord {
     /// The wrapper's PID: the leader of the job's session and process group (0 while queued).
     pub pid: u32,
     pub pgid: u32,
+    /// The account the job runs as (on the PR's host), as the loop check found it: the `-u` login, or the one gh uses
+    /// without it.
+    #[serde(default)]
+    pub login: Option<String>,
     /// `K` asked for it to stop: an end without a usual exit code is that stop, not a failure.
     #[serde(default)]
     pub stop_requested: bool,
@@ -307,6 +318,7 @@ mod tests {
             started_at: 100,
             pid: 0,
             pgid: 0,
+            login: None,
             stop_requested: false,
             notified: false,
         }
@@ -457,7 +469,7 @@ mod tests {
         assert!(json.contains(r#""kind":"preview""#), "{json}");
         assert_eq!(serde_json::from_str::<JobRecord>(&json).unwrap(), r);
         // A record without the later fields reads too.
-        let old = json.replace(r#","stop_requested":false,"notified":false"#, "");
+        let old = json.replace(r#","login":null,"stop_requested":false,"notified":false"#, "");
         assert_eq!(serde_json::from_str::<JobRecord>(&old).unwrap(), r);
     }
 }

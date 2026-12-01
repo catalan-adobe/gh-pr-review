@@ -18,14 +18,14 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ People    by mira-dev · you: author · as mira-dev                            │
 │  OTHERS 6                                                                     │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                   │
 │  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ Dates     updated 1h ago · opened 2d ago                                     │
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ URL       https://github.com/acme/widgets/pull/823                           │
-│  ◇ New        docs#142        ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮                               │
-│  ◌ In review  widgets#801     │ PR       acme/widgets#823  Streaming export writers, take two                                │                               │
-│  ● Churning   widgets#813 14 …│ As       ana                                                                                 │and the CSV writer only;       │
-│  … Stale      legacy#12    1 █│ Loop     Early · blocking 9 7                                                                │                               │
-│                               │ Check    run                                                                                 │                               │
+│  ◇ New        cli#91          ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮/823                           │
+│  ◇ New        docs#142        │ PR       acme/widgets#823  Streaming export writers, take two                                │                               │
+│  ◌ In review  widgets#801     │ As       ana on github.com                                                                   │                               │
+│  ● Churning   widgets#813 14 …│ Loop     Early · blocking 9 7                                                                │and the CSV writer only;       │
+│  … Stale      legacy#12    1 █│ Check    run                                                                                 │                               │
 │                               │                                                                                              │                               │
 │                               │ It runs in the background and posts its review on the PR.                                    │                               │
+│                               │ Posts the review it writes; p previews it without posting.                                   │                               │
 │                               │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │                               │
 │                               │                                                                                              │                               │
 │                               │  Start    Cancel                                                                             │                               │

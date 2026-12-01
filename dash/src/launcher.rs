@@ -282,6 +282,7 @@ mod tests {
             pr: "h/o/r#1".into(),
             url: "https://h/o/r/pull/1".into(),
             account: None,
+            login: None,
             argv: argv.iter().map(|s| s.to_string()).collect(),
             started_at: 0,
             pid: 0,

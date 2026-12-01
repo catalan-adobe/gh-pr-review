@@ -183,10 +183,10 @@ pub enum WorkerMsg {
         key: String,
         result: Result<Show, String>,
     },
-    /// The answer to the loop check `id`.
+    /// The answer to the loop check `id` (boxed: the decision is large, and events move often).
     Check {
         id: u64,
-        result: Result<CheckAnswer, String>,
+        result: Box<Result<CheckAnswer, String>>,
     },
 }
 
@@ -409,7 +409,7 @@ impl App {
                 }
                 self.status_answered(ok);
             }
-            WorkerMsg::Check { id, result } => self.check_answered(id, result),
+            WorkerMsg::Check { id, result } => self.check_answered(id, *result),
             WorkerMsg::Show { id, key, result } => {
                 // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
                 // request made before the last refresh is taken for that list: it is read again.

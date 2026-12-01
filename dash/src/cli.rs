@@ -105,14 +105,20 @@ impl Source {
 
     /// `<PR> --check --json`, as `account` (`-u`) when it is given: the loop check before a round. It exits 0 (run),
     /// 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error. A login gh does not store
-    /// falls back to the active account, as `show` does, and the answer says which account it used.
+    /// falls back to the account gh uses without `-u`, as `show` does.
+    ///
+    /// The answer says who the job runs as, on the PR's host: the `-u` login, which the CLI looks up on that host; else
+    /// the account gh uses there without one (`gh api user --hostname <host>`, in the same environment as the job: the
+    /// tokens in it, or gh's active login for the host). When that can't be told, the check fails: a round is not
+    /// started under an account the dialog can't name.
     pub fn check(&self, key: &str, url: &str, account: Option<&str>) -> Result<CheckAnswer, String> {
         let argv = match self {
             Source::Fixtures(_) => return Err("the loop check needs the CLI, not --fixtures".into()),
             Source::Cli(argv) => argv,
         };
         let target = if url.is_empty() { pr_url(key) } else { url.to_string() };
-        let once = |login: Option<&str>| -> Result<CheckAnswer, String> {
+        let host = crate::model::PrRef::parse(key).host.to_ascii_lowercase();
+        let once = |login: Option<&str>| -> Result<(i32, LoopDecision), String> {
             let mut args = vec![target.as_str(), "--check", "--json"];
             if let Some(login) = login {
                 args.extend(["-u", login]);
@@ -122,19 +128,54 @@ impl Source {
                 Some(code @ (0 | 3 | 5)) => {
                     let decision: LoopDecision =
                         serde_json::from_str(out.stdout.trim()).map_err(|e| format!("invalid JSON: {e}"))?;
-                    Ok(CheckAnswer { code, decision, account: login.map(str::to_string) })
+                    Ok((code, decision))
                 }
                 _ => Err(out.failure.unwrap_or_else(|| "exited with code 0".into())),
             }
         };
+        let answer = |(code, decision): (i32, LoopDecision), used: Option<&str>, not_stored: Option<&str>| {
+            let login = match used {
+                Some(login) => login.to_string(),
+                None => active_login(argv, &host)?,
+            };
+            Ok(CheckAnswer {
+                code,
+                decision,
+                account: used.map(str::to_string),
+                login,
+                host: host.clone(),
+                not_stored: not_stored.map(str::to_string),
+            })
+        };
         match account.filter(|a| !a.is_empty()) {
-            None => once(None),
+            None => once(None).and_then(|d| answer(d, None, None)),
             Some(login) => match once(Some(login)) {
-                Err(e) if e.contains("no gh login for") => once(None),
-                other => other,
+                Err(e) if e.contains("no gh login for") => once(None).and_then(|d| answer(d, None, Some(login))),
+                other => other.and_then(|d| answer(d, Some(login), None)),
             },
         }
         .map_err(|e| format!("loop check: {e}"))
+    }
+}
+
+/// The gh that runs the CLI (`gh pr-review`: its `gh`), else `gh` from `PATH`.
+fn gh_program(argv: &[String]) -> Vec<String> {
+    match argv {
+        [gh, ext, ..] if ext == "pr-review" && Path::new(gh).file_name().is_some_and(|n| n == "gh") => {
+            vec![gh.clone()]
+        }
+        _ => vec!["gh".into()],
+    }
+}
+
+/// The account gh uses on `host` without `-u`, in this environment: `gh api user --hostname <host>`.
+fn active_login(argv: &[String], host: &str) -> Result<String, String> {
+    let gh = gh_program(argv);
+    let out = run(&gh, &["api", "user", "--hostname", host, "--jq", ".login"], Duration::from_secs(30))
+        .map_err(|e| format!("can't tell which account gh uses on {host}: {e}"))?;
+    match out.trim() {
+        "" => Err(format!("can't tell which account gh uses on {host}: gh api user printed nothing")),
+        login => Ok(login.to_string()),
     }
 }
 
@@ -335,7 +376,7 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         }
         Effect::Check(req) => {
             let result = source.check(&req.key, &req.url, req.account.as_deref());
-            let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result }));
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
         }
         // SIGTERM, then SIGKILL: the poll sees the end in the job's files.
         Effect::StopJob { pgid } => crate::launcher::stop(pgid, Duration::from_secs(5)),
@@ -525,34 +566,76 @@ mod tests {
         );
     }
 
-    /// The loop check: its JSON on 0, 3 and 5, as the account that listed the PR, or the active one when gh stores no
-    /// login for it; anything else is an error.
+    /// A fake `gh` in `dir`: `gh api user --hostname <h>` prints `dir/active.<h>` (fails without it); `gh pr-review
+    /// …` logs its arguments, fails for `-u nobody` as `use_gh_user` does for a login gh does not store, and answers the
+    /// loop check with `dir/code`.
+    #[cfg(unix)]
+    fn fake_gh(dir: &TempDir) -> Source {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            r#"#!/bin/sh
+            d='{d}'
+            if [ "$1" = api ]; then cat "$d/active.$4" 2>/dev/null || {{ echo "HTTP 401" >&2; exit 1; }}; exit 0; fi
+            shift
+            echo "$*" >>"$d/calls"
+            case " $* " in *" -u nobody "*) echo "Error: no gh login for 'nobody' on h — see: gh auth status" >&2; exit 1 ;; esac
+            code=$(cat "$d/code"); [ "$code" = 1 ] && {{ echo 'Error: down' >&2; exit 1; }}
+            echo '{{"next_round":3,"label":"churning","decision":"stop","reason":"two churning rounds"}}'; exit "$code""#,
+            d = dir.0.display()
+        );
+        let gh = dir.0.join("gh");
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Source::Cli(vec![gh.display().to_string(), "pr-review".into()])
+    }
+
+    /// The loop check: its JSON on 0, 3 and 5, as the account that listed the PR; anything else is an error.
     #[cfg(unix)]
     #[test]
     fn the_loop_check_answers_with_its_code_and_account() {
         let dir = TempDir::new("check");
-        let script = format!(
-            r#"echo "$*" >>'{d}/calls'
-            case " $* " in *" -u nobody "*) echo "Error: no gh login for 'nobody' — see: gh auth status" >&2; exit 1 ;; esac
-            code=$(cat '{d}/code'); [ "$code" = 1 ] && {{ echo 'Error: down' >&2; exit 1; }}
-            echo '{{"next_round":3,"label":"churning","decision":"stop","reason":"two churning rounds"}}'; exit "$code""#,
-            d = dir.0.display()
-        );
-        let src = Source::Cli(vec!["sh".into(), "-c".into(), script, "gh-pr-review".into()]);
+        let src = fake_gh(&dir);
         let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
         for code in [0, 3, 5] {
             std::fs::write(dir.0.join("code"), code.to_string()).unwrap();
             let a = src.check("h/o/r#1", "https://h/o/r/pull/1", Some("me")).unwrap();
             assert_eq!((a.code, a.account.as_deref(), a.decision.next_round), (code, Some("me"), Some(3)));
+            assert_eq!((a.login.as_str(), a.host.as_str(), a.not_stored), ("me", "h", None));
         }
         assert_eq!(calls().lines().last(), Some("https://h/o/r/pull/1 --check --json -u me"));
-        let a = src.check("h/o/r#1", "", Some("nobody")).unwrap();
-        assert_eq!(a.account, None);
-        assert_eq!(calls().lines().last(), Some("https://h/o/r/pull/1 --check --json"));
         std::fs::write(dir.0.join("code"), "1").unwrap();
+        std::fs::write(dir.0.join("active.h"), "octo\n").unwrap();
         assert_eq!(src.check("h/o/r#1", "", None).unwrap_err(), "loop check: exited with code 1: Error: down");
         let err = fixtures().check("h/o/r#1", "", None).unwrap_err();
         assert!(err.contains("--fixtures"), "{err}");
+    }
+
+    /// A login gh does not store on the PR's host: the check runs again without `-u`, and the answer names the account
+    /// gh uses there then (`gh api user --hostname`), not the login asked for; the job runs without `-u`, as that
+    /// account. When gh can't say who that is, the check fails: no round under an account nobody named.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_gh_does_not_store_runs_as_the_account_gh_names() {
+        let dir = TempDir::new("check-fallback");
+        let src = fake_gh(&dir);
+        std::fs::write(dir.0.join("code"), "0").unwrap();
+        let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
+        std::fs::write(dir.0.join("active.ghe.example.com"), "gm-active\n").unwrap();
+        let a = src.check("ghe.example.com/o/r#1", "https://ghe.example.com/o/r/pull/1", Some("nobody")).unwrap();
+        assert_eq!(a.account, None);
+        assert_eq!((a.login.as_str(), a.host.as_str()), ("gm-active", "ghe.example.com"));
+        assert_eq!(a.not_stored.as_deref(), Some("nobody"));
+        assert_eq!(calls().lines().last(), Some("https://ghe.example.com/o/r/pull/1 --check --json"));
+        // No account asked for: the one gh uses, named too.
+        let a = src.check("ghe.example.com/o/r#1", "", None).unwrap();
+        assert_eq!((a.account, a.login.as_str(), a.not_stored), (None, "gm-active", None));
+        // gh can't say: refused.
+        std::fs::remove_file(dir.0.join("active.ghe.example.com")).unwrap();
+        let err = src.check("ghe.example.com/o/r#1", "", Some("nobody")).unwrap_err();
+        assert!(err.starts_with("loop check: can't tell which account gh uses on ghe.example.com"), "{err}");
+        // The gh that runs the extension is the one asked.
+        assert_eq!(gh_program(&["/x/gh".into(), "pr-review".into()]), ["/x/gh"]);
+        assert_eq!(gh_program(&["/x/gh-pr-review".into()]), ["gh"]);
     }
 
     /// A folder for a test's files, removed at the end.

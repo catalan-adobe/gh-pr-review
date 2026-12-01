@@ -394,6 +394,7 @@ mod jobs {
                 pr: format!("github.com/acme/{pr}"),
                 url: String::new(),
                 account: Some("me".into()),
+                login: Some("me".into()),
                 argv: vec!["gh".into(), "pr-review".into()],
                 started_at,
                 pid: 0,
@@ -496,8 +497,15 @@ mod jobs {
             other => panic!("{other:?}"),
         };
         let decision: LoopDecision = serde_json::from_str(decision).unwrap();
-        let answer = CheckAnswer { code, decision, account: Some("ana".into()) };
-        app.on_worker(WorkerMsg::Check { id, result: Ok(answer) });
+        let answer = CheckAnswer {
+            code,
+            decision,
+            account: Some("ana".into()),
+            login: "ana".into(),
+            host: "github.com".into(),
+            not_stored: None,
+        };
+        app.on_worker(WorkerMsg::Check { id, result: Box::new(Ok(answer)) });
         app
     }
 
@@ -545,7 +553,10 @@ mod jobs {
             Some(gh_pr_review_dash::app::Effect::Check(req)) => req.id,
             other => panic!("{other:?}"),
         };
-        app.on_worker(WorkerMsg::Check { id, result: Err("loop check: exited with code 1: Error: no token".into()) });
+        app.on_worker(WorkerMsg::Check {
+            id,
+            result: Box::new(Err("loop check: exited with code 1: Error: no token".into())),
+        });
         let out = text(&render(&mut app, 80, 24));
         assert!(out.contains("Error: no token") && out.contains(" Close "), "{out}");
     }

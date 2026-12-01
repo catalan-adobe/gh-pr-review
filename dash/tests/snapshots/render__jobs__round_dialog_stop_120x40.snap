@@ -14,17 +14,17 @@ expression: "text(&render(&mut app, 120, 40))"
 │  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
 │  READY TO MERGE 1                                                                                                    │
 │  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
-│  OTHERS 6                                                                                                            │
-│  ○ Converg╭ Run round 15 on widgets#813 ─────────────────────────────────────────────────────────────────╮           │
-│  ◇ New    │ PR       acme/widgets#813  Rework the widget export pipeline around streaming w…             │           │
-│  ◇ New    │ As       ana                                                                                 │           │
-│  ◌ In revi│ Loop     Churning · blocking 9 12 8 11 9 10 10 11 12 8 10 10 9 12                            │           │
-│▌ ● Churnin│ Check    stop: the loop check stops this round                                               │ming writ… │
-├───────────│ Why      Churning in rounds 12 and 14: blocking findings do not go down                      │───────────┤
-│ acme/widge│ Next     Settle the approach before the next round: answer the approach questions            │           │
-│ 1 Overview│          a ask an agent: not in this version yet                                             │           │
-│           │                                                                                              │           │
-│ Loop      │ Run anyway: --force-round runs it past the check, and posts its review on the PR.            │           │
+│  OTHERS 6 ╭ Run round 15 on widgets#813 ─────────────────────────────────────────────────────────────────╮           │
+│  ○ Converg│ PR       acme/widgets#813  Rework the widget export pipeline around streaming w…             │           │
+│  ◇ New    │ As       ana on github.com                                                                   │           │
+│  ◇ New    │ Loop     Churning · blocking 9 12 8 11 9 10 10 11 12 8 10 10 9 12                            │           │
+│  ◌ In revi│ Check    stop: the loop check stops this round                                               │           │
+│▌ ● Churnin│ Why      Churning in rounds 12 and 14: blocking findings do not go down                      │ming writ… │
+├───────────│ Next     Settle the approach before the next round: answer the approach questions            │───────────┤
+│ acme/widge│          a ask an agent: not in this version yet                                             │           │
+│ 1 Overview│                                                                                              │           │
+│           │ Run anyway: --force-round runs it past the check, and posts its review on the PR.            │           │
+│ Loop      │ Posts the review it writes; p previews it without posting.                                   │           │
 │ Flags     │ $ gh pr-review https://github.com/acme/widgets/pull/813 -y -u ana --force-round              │           │
 │ Approach  │                                                                                              │           │
 │ Turn      │  Run anyway    Cancel                                                                        │           │

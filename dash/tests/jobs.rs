@@ -1,6 +1,7 @@
-//! Jobs end to end, through the real launcher, with a fake `gh-pr-review` (`tests/fake-gh-pr-review.sh`) that prints
-//! fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p` with their loop check and dialog, a job's
-//! end (toast and refresh), the queue, `K`, a job that outlives the dashboard, a lost job.
+//! Jobs end to end, through the real launcher, with a fake `gh` and `gh-pr-review` (`tests/fake-gh-pr-review.sh`)
+//! that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p` with their loop check and
+//! dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard, a lost job, the account a
+//! round posts as.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -12,6 +13,7 @@ use gh_pr_review_dash::jobs_app::{Dialog, unix_now};
 use gh_pr_review_dash::keys::Keymap;
 use gh_pr_review_dash::launcher::Store;
 use gh_pr_review_dash::theme::{Mode, Theme};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -34,7 +36,7 @@ const TWO_ROUNDS: &str =
 const THREE_ROUNDS: &str = r#"[{"round":1,"blocking":6,"at":"2026-01-01T00:00:00Z"},
     {"round":2,"blocking":4,"at":"2026-01-02T00:00:00Z"},{"round":3,"blocking":2,"at":"@NOW@"}]"#;
 
-/// A test's folder: the fake CLI and its answers, and the state folder.
+/// A test's folder: the fake gh and its answers, and the state folder.
 struct Fake(PathBuf);
 
 impl Fake {
@@ -42,8 +44,9 @@ impl Fake {
         let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-jobs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-gh-pr-review.sh"), dir.join("gh-pr-review"))
-            .unwrap();
+        let gh = dir.join("gh");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-gh-pr-review.sh"), &gh).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         let fake = Fake(dir);
         fake.set("status.json", &status(TWO_ROUNDS, "early"));
         fake.set("status-after.json", &status(THREE_ROUNDS, "converging"));
@@ -60,7 +63,7 @@ impl Fake {
     }
 
     fn source(&self) -> Source {
-        Source::Cli(vec!["sh".into(), self.0.join("gh-pr-review").display().to_string()])
+        Source::Cli(vec![self.0.join("gh").display().to_string(), "pr-review".into()])
     }
 
     fn store(&self) -> Store {
@@ -354,6 +357,7 @@ fn a_job_gone_without_an_exit_file_is_lost() {
         pr: "github.com/o/r#2".into(),
         url: "https://github.com/o/r/pull/2".into(),
         account: Some("me".into()),
+        login: Some("me".into()),
         argv: vec!["gh".into(), "pr-review".into()],
         started_at: unix_now() - 60,
         pid: dead.id(),
@@ -368,4 +372,56 @@ fn a_job_gone_without_an_exit_file_is_lost() {
     l.started(&mut app);
     assert_eq!(toasts(&app), ["Lost the preview of #2: it ended without an exit code · see the log"]);
     assert!(store.records()[0].notified);
+}
+
+/// A GHE PR whose listing account gh does not store on that host: the check falls back to the account gh uses there,
+/// and the dialog names that account (not the one asked for); the job runs without `-u`, as that same account. When gh
+/// can't say who that is, no round starts.
+#[test]
+fn the_dialog_names_the_account_the_round_posts_as() {
+    let fake = Fake::new("ghe");
+    let url = "https://ghe.example.com/o/r/pull/7";
+    fake.set(
+        "status.json",
+        &format!(
+            r#"{{"schema":1,"accounts":[{{"host":"ghe.example.com","user":"gm","ok":true}}],
+            "prs":[{{"key":"ghe.example.com/o/r#7","url":"{url}","account":"gm","turn":{{"who":"me"}},"label":"new"}}]}}"#
+        ),
+    );
+    fake.set("nologin.gm", "");
+    std::fs::remove_file(fake.0.join("status-after.json")).unwrap();
+    fake.set("active.ghe.example.com", "gm-bot\n");
+    fake.set("active.github.com", "someone-else\n");
+    let mut app = fake.app(Config::default());
+    let l = Loop::new(&fake);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+    term.draw(|f| gh_pr_review_dash::ui::draw(f, &mut app)).unwrap();
+    let buf = term.backend().buffer();
+    let screen: String = (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+        .collect();
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    let answer = launch.check.as_ref().unwrap();
+    assert_eq!((answer.login.as_str(), answer.host.as_str()), ("gm-bot", "ghe.example.com"));
+    assert_eq!(answer.account, None);
+    let argv = app.launch_argv(launch);
+    assert_eq!(&argv[2..], [url, "-y"]);
+    assert!(screen.contains("gm-bot on ghe.example.com"), "the dialog does not name the account:\n{screen}");
+    assert!(screen.contains("gh stores no login for gm there"), "{screen}");
+    press(&mut app, "\n");
+    l.until(&mut app, "done", |a| job_state(a, "ghe.example.com/o/r#7") == Some(JobState::Done));
+    assert_eq!(fake.read("posted-as"), "gm-bot\n", "the job ran as another account than the dialog named");
+    assert_eq!(fake.store().records()[0].login.as_deref(), Some("gm-bot"));
+    // gh can't say who it would be: no round.
+    std::fs::remove_file(fake.0.join("active.ghe.example.com")).unwrap();
+    l.until(&mut app, "refreshed", |a| !a.refreshing);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    let err = launch.check.as_ref().unwrap_err();
+    assert!(err.contains("can't tell which account gh uses on ghe.example.com"), "{err}");
+    assert_eq!(app.dialog.as_ref().unwrap().buttons().len(), 1, "only Close");
 }

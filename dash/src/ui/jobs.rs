@@ -293,8 +293,17 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
             return (title, lines);
         }
         Ok(a) => {
-            let account = a.account.clone().map_or("the active gh account".to_string(), |u| u.to_string());
-            lines.push(kv("As", vec![Span::raw(account)]));
+            // Who the job runs as, on the PR's host: the account that posts the round.
+            let mut who = vec![Span::styled(a.login.clone(), t.bold()), Span::raw(format!(" on {}", a.host))];
+            match (&a.account, &a.not_stored) {
+                (None, Some(asked)) => who.push(Span::styled(
+                    format!(" (gh stores no login for {asked} there: the account gh uses)"),
+                    t.warn(),
+                )),
+                (None, None) => who.push(Span::styled(" (the account gh uses)", t.muted())),
+                (Some(_), _) => {}
+            }
+            lines.push(kv("As", who));
             let d = &a.decision;
             let label = d.label.map(|l| l.name().to_string()).unwrap_or_else(|| "no rounds yet".into());
             let series: Vec<String> = d.series.iter().map(|b| b.map_or("-".into(), |n| n.to_string())).collect();
@@ -333,6 +342,10 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     };
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(what, t.muted())));
+    if l.kind.name() == "round" {
+        // The review does not exist before the round writes it: a preview shows it first.
+        lines.push(Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())));
+    }
     let cmd = shell_line(&app.launch_argv(l));
     lines.push(Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(cmd, t.accent())]));
     (title, lines)
