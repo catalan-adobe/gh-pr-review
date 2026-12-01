@@ -855,7 +855,7 @@ fn findings(t: &Theme, show: &Detail, cursor: usize, focused: bool, width: usize
     let listed = listed_findings(latest);
     let id_width = listed.iter().map(|(_, f)| super::width(f.id.as_deref().unwrap_or_default()) + 1).max().unwrap_or(0);
     let id_width = id_width.max(4);
-    let cursor = cursor.min(listed.len().saturating_sub(1));
+    let cursor = crate::app::cursor_within(cursor, listed.len());
     let mut selected = None;
     for (i, (group, f)) in listed.iter().enumerate() {
         if i == 0 || listed[i - 1].0 != *group {

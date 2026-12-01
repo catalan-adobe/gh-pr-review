@@ -234,6 +234,11 @@ pub struct Message {
     pub until: Option<Instant>,
 }
 
+/// A cursor on a list of `len` rows: on its last row when it is past it (0 for an empty list).
+pub fn cursor_within(cursor: usize, len: usize) -> usize {
+    cursor.min(len.saturating_sub(1))
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DetailState {
     pub scroll: u16,
@@ -453,6 +458,10 @@ impl App {
             Err(e) => entry.error = Some(e),
         }
         entry.answered = Some((generation, account));
+        // The selected PR's detail replaced: its cursor stays on a row it has.
+        if self.selected.as_deref() == Some(key) {
+            self.clamp_detail_cursor();
+        }
     }
 
     pub fn on_worker(&mut self, msg: WorkerMsg) {
@@ -931,12 +940,29 @@ impl App {
         }
     }
 
-    fn detail_move(&mut self, delta: isize) {
-        let cursor_over = match self.tab {
+    /// The finding the Findings tab's cursor is on, as drawn and as `e` opens it: the cursor, within the list.
+    pub fn finding_cursor(&self) -> usize {
+        cursor_within(self.detail.cursor, self.finding_count())
+    }
+
+    /// The rows the detail's cursor moves over in this tab: the rounds, or the findings.
+    fn cursor_rows(&self) -> Option<usize> {
+        match self.tab {
             Tab::Rounds if self.detail.round_view.is_none() => Some(self.round_numbers().len()),
             Tab::Findings => Some(self.finding_count()),
             _ => None,
-        };
+        }
+    }
+
+    /// Keeps the detail's cursor on a row of this tab's list (a new detail may list fewer).
+    fn clamp_detail_cursor(&mut self) {
+        if let Some(n) = self.cursor_rows() {
+            self.detail.cursor = cursor_within(self.detail.cursor, n);
+        }
+    }
+
+    fn detail_move(&mut self, delta: isize) {
+        let cursor_over = self.cursor_rows();
         if let Some(n) = cursor_over {
             if n > 0 {
                 self.detail.cursor = (self.detail.cursor as isize + delta).clamp(0, n as isize - 1) as usize;

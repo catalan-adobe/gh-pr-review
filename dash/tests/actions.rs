@@ -610,3 +610,33 @@ fn a_w_and_e_run_through_the_session() {
     assert_eq!(dir.read("editor.out.cwd").trim(), dir.path("worktree").display().to_string());
     assert_eq!(message(&app), format!("Back from the editor · {}", actions_app::EDITOR_NOTE));
 }
+
+/// A new detail with fewer findings than the cursor's row (a later round fixed most): the cursor is on the last one,
+/// the one drawn as selected, and `e` opens that one, not "No finding selected".
+#[test]
+fn the_finding_cursor_after_a_shorter_detail() {
+    let dir = Dir::new("cursor");
+    let mut app = app(&dir);
+    let editor = dir.fake("editor", 0, false);
+    app.tools.editor = Some(actions::shell_quote(&editor.display().to_string()));
+    press(&mut app, &format!("{ON_813}3\t"));
+    press(&mut app, &"j".repeat(30));
+    let before = app.detail.cursor;
+    assert!(before > 1, "{before}");
+    // The same PR's detail again, its last code review down to one finding: F127, docs/export.md:282.
+    let mut show = fixtures().show(KEY_813, URL_813, None).unwrap();
+    let latest = show.rounds.iter_mut().rev().find(|r| r.is_code_review()).unwrap();
+    latest.findings = Some(latest.findings().iter().filter(|f| f.id.as_deref() == Some("F127")).cloned().collect());
+    latest.later.clear();
+    app.set_show(KEY_813, Ok(show));
+    assert_eq!(app.detail.cursor, 0, "the cursor is clamped to the list");
+    assert_eq!(app.selected_finding().unwrap().id.as_deref(), Some("F127"));
+    let mut screen = TestScreen::new();
+    let frame = screen.draw(&mut app);
+    let row = frame.lines().find(|l| l.contains("F127")).expect("F127 drawn");
+    assert!(row.contains(app.theme.bar()), "the drawn cursor is on F127: {row}");
+    std::fs::create_dir_all(dir.path("worktree/docs")).unwrap();
+    std::fs::write(dir.path("worktree/docs/export.md"), "x").unwrap();
+    press(&mut app, "e");
+    assert!(app.handover.is_some(), "{}", message(&app));
+}

@@ -307,7 +307,7 @@ impl App {
     pub fn selected_finding(&self) -> Option<Finding> {
         let Some(crate::app::ShowState::Loaded(show, _)) = self.selected_show() else { return None };
         let latest = show.latest_code_review()?;
-        listed_findings(latest).into_iter().nth(self.detail.cursor).map(|(_, f)| f)
+        listed_findings(latest).into_iter().nth(self.finding_cursor()).map(|(_, f)| f)
     }
 
     /// `e`: `$EDITOR` on the selected finding's file and line, in the review worktree.
