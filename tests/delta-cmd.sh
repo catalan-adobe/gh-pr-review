@@ -135,6 +135,40 @@ expect "a rebase: a range-diff" \
 	'[[ $rc == 0 && $(sed -n 1p <<<"$out") == *" -> ${r2:0:12}" ]] && grep -q "^rebased: " <<<"$out" &&
 		grep -q "^-:  -------* > 2:  .* r2$" <<<"$out"'
 
+# A clone with a caching text-conversion driver for its .txt files: a diff that honored it would write
+# refs/notes/textconv/up into the clone, its commit in the temporary object folder, gone after. None of the comparisons
+# (range-diff and its check, merge-tree and the diff of a merged-in base, the plain diff) uses the driver: the refs stay
+# byte for byte, the clone stays whole, and the text is git's own, not the driver's.
+git_c config diff.up.textconv 'tr a-z A-Z <'
+git_c config diff.up.cachetextconv true
+printf '*.txt diff=up\n' >"$clone/.gitattributes"
+refs_before=$(git_c for-each-ref 2>&1)
+run "$url"
+expect "a textconv driver: the rebase's range-diff, without it" \
+	'[[ $rc == 0 ]] && grep -q "^rebased: " <<<"$out" && grep -q "## b.txt (new) ##" <<<"$out" &&
+		! grep -q "FIRST\|THIRD" <<<"$out"'
+git_c update-ref "$refs/head" "$f3"
+git_c update-ref "$refs/base" "$m2"
+run "$url"
+expect "a textconv driver: the merged-in base's diff, without it" \
+	'[[ $rc == 0 ]] && grep -q "the base branch was merged in" <<<"$out" && grep -q "^+mine" <<<"$out" &&
+		! grep -q "MINE" <<<"$out"'
+git_c update-ref -d "$refs/round-1-base"
+run "$url"
+expect "a textconv driver: the plain diff, without it" \
+	'[[ $rc == 0 ]] && grep -q "^A plain diff of the two heads" <<<"$out" && grep -q "^+mine" <<<"$out" &&
+		! grep -q "MINE" <<<"$out"'
+git_c update-ref "$refs/round-1-base" "$m1"
+git_c update-ref "$refs/head" "$r2"
+out=$(git_c for-each-ref 2>&1) || true
+expect "a textconv driver: the clone's refs byte for byte as they were, no textconv notes" \
+	'[[ "$out" == "$refs_before" && -z "$(git_c for-each-ref refs/notes/ 2>&1)" ]]'
+out=$(git_c fsck --connectivity-only --no-progress 2>&1) && rc=0 || rc=$?
+expect "a textconv driver: the clone is whole (fsck --connectivity-only)" '[[ $rc == 0 && -z $out ]]'
+rm -f "$clone/.gitattributes"
+git_c config --unset diff.up.textconv
+git_c config --unset diff.up.cachetextconv
+
 # No base for the round (refs from an older version): a plain diff of the heads, said so.
 git_c update-ref -d "$refs/round-1-base"
 run "$url"

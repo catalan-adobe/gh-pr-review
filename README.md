@@ -482,7 +482,8 @@ are not in it: a new round or preview fetches them. It shows the delta as round 
 merged onto the new base when the author merged the base in), or a `git range-diff` after a rebase. When it can't
 narrow the delta to the PR's own changes (the PR's base changed, or the round's base is unknown), it prints a plain
 diff of the two heads, and says so. Git writes nothing into the clone: the tree a merged-in base needs goes to a
-temporary object folder. `--color` colors git's output. No clone, no round ref or no head ref: an error (exit 1)
+temporary object folder, and the clone's diff drivers are not used (no text conversion, no external diff: a cached text
+conversion would write a `refs/notes/textconv/*` ref into the clone), so the text is git's own. `--color` colors git's output. No clone, no round ref or no head ref: an error (exit 1)
 that says which.
 
 ## Status

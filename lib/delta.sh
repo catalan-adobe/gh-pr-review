@@ -217,7 +217,8 @@ delta_blob() { # <repo-dir> <commit> <path>
 # from this machine), the head <pr_refs>/head, as the last round or preview fetched it: nothing is fetched, so commits
 # pushed since are not in it. pick_delta picks how to show it (a diff, or a range-diff after a rebase) with its network
 # off (rgit_net fails), and git writes nothing into the clone: the tree a merged-in base needs goes to a temporary object
-# folder. A delta it can't narrow to the PR's own changes (full) is a plain diff of the two heads, and says so.
+# folder, and no comparison uses the clone's diff drivers (delta_no_drivers), whose cache would write a ref there.
+# A delta it can't narrow to the PR's own changes (full) is a plain diff of the two heads, and says so.
 # --color colors git's output. Fails (1) with a message when there is no clone, no round ref or no head ref.
 cmd_delta() { # <PR-URL> [--color]
 	local target="" color=() usage host key refs clone ref k="" n head prev_head prev_base base
@@ -297,6 +298,7 @@ cmd_delta() { # <PR-URL> [--color]
 		trap 'rm -rf "$objects"' EXIT
 		common=$(cd "$clone" && cd "$(rgit rev-parse --git-common-dir)" && pwd -P) || exit 1
 		export GIT_OBJECT_DIRECTORY="$objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects"
+		delta_no_drivers "$clone"
 		delta=$(pick_delta "$clone" "$prev_head" "$prev_base" "$head" "$base") || exit 1
 		if [[ "$(jq -r .mode <<<"$delta")" == full ]]; then
 			echo "A plain diff of the two heads: what the base brought is in it too ($(jq -r .reason <<<"$delta"))."
@@ -308,9 +310,35 @@ cmd_delta() { # <PR-URL> [--color]
 		fi
 		for line in "${commands[@]}"; do
 			echo ""
-			# Each command is git, a subcommand and options or object IDs: no spaces inside a word.
+			# Each command is git, a subcommand and options or object IDs: no spaces inside a word. A diff converts
+			# no text and runs no external diff (delta_no_drivers says why).
 			read -r -a words <<<"$line"
-			rgit -C "$clone" "${words[1]}" ${color[@]+"${color[@]}"} "${words[@]:2}" || exit 1
+			drivers=()
+			[[ "${words[1]}" != diff ]] || drivers=(--no-textconv --no-ext-diff)
+			rgit -C "$clone" "${words[1]}" ${drivers[@]+"${drivers[@]}"} ${color[@]+"${color[@]}"} "${words[@]:2}" ||
+				exit 1
 		done
 	)
+}
+
+# Turns the text conversions of the clone <repo>'s diff drivers off for every git command this shell runs from now on.
+# A driver with a text conversion (diff.<driver>.textconv) and its cache (cachetextconv) would write
+# refs/notes/textconv/<driver> into the clone, its commit in the temporary object folder that is gone after: a broken
+# ref. `git diff --no-textconv --no-ext-diff` (cmd_delta's diffs) uses no driver, but the `git log -p` range-diff runs
+# (its check in pick_delta, and the one cmd_delta prints) takes no such option: every driver the config defines, at any
+# level, gets cachetextconv=false and `cat` as its conversion (the text as it is), in git's environment config
+# (GIT_CONFIG_COUNT, after the pairs already there), which the config files can't override and range-diff passes on to
+# its `git log`. External diff drivers run in `git diff` only, and merge-tree uses no diff driver.
+delta_no_drivers() { # <repo>
+	local n=${GIT_CONFIG_COUNT:-0} name driver
+	[[ "$n" =~ ^[0-9]+$ ]] || n=0
+	while IFS= read -r -d '' name; do
+		driver=${name#diff.}
+		driver=${driver%.*}
+		export "GIT_CONFIG_KEY_$n=diff.$driver.cachetextconv" "GIT_CONFIG_VALUE_$n=false"
+		n=$((n + 1))
+		export "GIT_CONFIG_KEY_$n=diff.$driver.textconv" "GIT_CONFIG_VALUE_$n=cat"
+		n=$((n + 1))
+	done < <(rgit -C "$1" config -z --name-only --get-regexp '^diff\..*\.(textconv|cachetextconv)$' 2>/dev/null || true)
+	export GIT_CONFIG_COUNT=$n
 }
