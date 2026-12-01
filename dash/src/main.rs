@@ -32,6 +32,8 @@ Environment:
   GH_PR_REVIEW_BIN  The CLI to run (default: gh pr-review)
   NO_COLOR          No colors
   XDG_CONFIG_HOME   The config is ${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json
+  GH_PR_REVIEW_STATE, XDG_STATE_HOME
+                    The CLI's state folder: jobs keep their files in its jobs/ folder
 
 Keys: ? in the dashboard lists them all.
 ";
