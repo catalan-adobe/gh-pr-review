@@ -22,8 +22,9 @@ unsafe extern "C" {
     fn tcsetattr(fd: i32, action: i32, termios: *const Termios) -> i32;
 }
 
-/// flock(2)'s exclusive lock: the same value on Linux and macOS (`<sys/file.h>`).
+/// flock(2)'s exclusive lock, and its "do not wait": the same values on Linux and macOS (`<sys/file.h>`).
 const LOCK_EX: i32 = 2;
+const LOCK_NB: i32 = 4;
 
 pub const SIGTERM: i32 = 15;
 pub const SIGKILL: i32 = 9;
@@ -119,6 +120,22 @@ pub fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
         let e = std::io::Error::last_os_error();
         if e.kind() != std::io::ErrorKind::Interrupted {
             return Err(e);
+        }
+    }
+}
+
+/// Tries to take an exclusive flock(2) on `file` without waiting: false when another open file holds it.
+pub fn try_lock_exclusive(file: &std::fs::File) -> std::io::Result<bool> {
+    loop {
+        // SAFETY: as above.
+        if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        let e = std::io::Error::last_os_error();
+        match e.kind() {
+            std::io::ErrorKind::Interrupted => continue,
+            std::io::ErrorKind::WouldBlock => return Ok(false),
+            _ => return Err(e),
         }
     }
 }

@@ -254,9 +254,12 @@ the review worktree with your rights: the reviewer's read-only rules do not appl
 **The ignore list.** `x` and `:unmute` change only the `ignore` value of the config file: the rest of its text stays
 as it is, byte for byte, and the list is written on one line (`["owner/repo", "github.com/acme/widgets#813"]`). An
 entry already there (compared in lowercase, as the CLI compares them) is not added again. A file that is not valid
-JSON, not one object, or whose `ignore` is not a list of strings is refused, with a message, and never written. The new
-text goes to a temporary file next to the file (next to the one a symlink points at: the link stays), with the file's
-mode, then is renamed over it; a file made new is 0600.
+JSON, not one object, or whose `ignore` is not a list of strings (`null` neither: only a missing `ignore` is an empty
+list) is refused, with a message, and never written. The new text goes to a temporary file next to the file (next to
+the one a symlink points at: the link stays), with the file's mode, then is renamed over it; a file made new is 0600.
+A symlink whose target can't be resolved (a dotfiles volume not mounted) is refused, and stays as it is. An edit (read,
+check, change, rename) holds an flock(2) on `.config.json.lock` next to that file (0600; it stays there), so two
+dashboards that mute at once both keep their entry; the kernel drops the lock with its process, so none is ever stale.
 
 ## Screen
 

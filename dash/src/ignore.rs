@@ -3,8 +3,13 @@
 //!
 //! The file is the CLI's too, and may be the user's handwriting: only the `ignore` value changes, the rest of the text
 //! stays as it is, byte for byte (the list itself is written on one line). A file that is not one JSON object, or whose
-//! `ignore` is not a list of strings, is refused and left as it is. The new text goes to a temporary file next to the
-//! file (the one a symlink points at), with the file's mode, then is renamed over it; a file made new is 0600.
+//! `ignore` is not a list of strings (`null` neither: only a missing key is an empty list), is refused and left as it
+//! is. The new text goes to a temporary file next to the file (the one a symlink points at), with the file's mode,
+//! then is renamed over it; a file made new is 0600. A symlink whose target can't be resolved (a volume not mounted) is
+//! refused, and stays. Each edit (read, check, change, rename) holds an flock(2) on `.<name>.lock` next to that file
+//! (made 0600, and left there: removing it would let two writers lock two files): two dashboards never lose each
+//! other's edit. flock, not a lock file made with O_EXCL: the kernel drops it with its process, so no lock is ever
+//! stale.
 
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -21,12 +26,15 @@ pub enum Edit {
 
 /// The `ignore` entries; none when the file or the key is missing.
 pub fn entries(path: &Path) -> Result<Vec<String>, String> {
-    Ok(read(path)?.map(|(_, list)| list).unwrap_or_default())
+    let target = target(path)?;
+    Ok(read(path, &target)?.map(|(_, list)| list).unwrap_or_default())
 }
 
 /// Adds `entry` to the list (made when missing, with the file).
 pub fn add(path: &Path, entry: &str) -> Result<Edit, String> {
-    let text = match read(path)? {
+    let target = target(path)?;
+    let _lock = lock(path, &target)?;
+    let text = match read(path, &target)? {
         None => format!("{{\n  \"ignore\": {}\n}}\n", array(&[entry.to_string()])),
         Some((_, list)) if list.iter().any(|e| e.eq_ignore_ascii_case(entry)) => return Ok(Edit::AlreadyThere),
         Some((text, mut list)) => {
@@ -34,24 +42,67 @@ pub fn add(path: &Path, entry: &str) -> Result<Edit, String> {
             splice(&text, &list)?
         }
     };
-    write(path, &text)?;
+    write(path, &target, &text)?;
     Ok(Edit::Added)
 }
 
 /// Removes `entry` from the list (each one equal to it in lowercase).
 pub fn remove(path: &Path, entry: &str) -> Result<Edit, String> {
-    let Some((text, list)) = read(path)? else { return Ok(Edit::NotThere) };
+    let target = target(path)?;
+    let _lock = lock(path, &target)?;
+    let Some((text, list)) = read(path, &target)? else { return Ok(Edit::NotThere) };
     let kept: Vec<String> = list.iter().filter(|e| !e.eq_ignore_ascii_case(entry)).cloned().collect();
     if kept.len() == list.len() {
         return Ok(Edit::NotThere);
     }
-    write(path, &splice(&text, &kept)?)?;
+    write(path, &target, &splice(&text, &kept)?)?;
     Ok(Edit::Removed)
 }
 
+/// The file `path` names: its real path, symlinks resolved, when it is there; `path` when it is not (no entry at all:
+/// the file is made there). A symlink whose target can't be resolved is refused: writing there would replace the link.
+fn target(path: &Path) -> Result<PathBuf, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(m) => std::fs::canonicalize(path).map_err(|e| {
+            if m.file_type().is_symlink() {
+                format!("{} is a symlink whose target can't be resolved ({e}): it was left as it is", path.display())
+            } else {
+                format!("{}: {e}", path.display())
+            }
+        }),
+    }
+}
+
+/// The edit's lock: an exclusive flock(2) on `.<name>.lock` next to `target` (the file a symlink points at), made 0600
+/// when missing, with the folder. Held until the returned file is dropped. Waits for another edit, 10 s at most.
+fn lock(path: &Path, target: &Path) -> Result<std::fs::File, String> {
+    let fail = |e: std::io::Error| format!("could not lock {}: {e}", path.display());
+    let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(fail)?;
+    let name = target.file_name().map_or("config.json".into(), |n| n.to_string_lossy().into_owned());
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join(format!(".{name}.lock")))
+        .map_err(fail)?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !crate::sys::try_lock_exclusive(&file).map_err(fail)? {
+        if std::time::Instant::now() >= until {
+            return Err(format!("{} is being edited by another process: try again", path.display()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(file)
+}
+
 /// The file's text and its list; `None` when there is no file.
-fn read(path: &Path) -> Result<Option<(String, Vec<String>)>, String> {
-    let text = match std::fs::read_to_string(path) {
+fn read(path: &Path, target: &Path) -> Result<Option<(String, Vec<String>)>, String> {
+    let text = match std::fs::read_to_string(target) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -62,7 +113,7 @@ fn read(path: &Path) -> Result<Option<(String, Vec<String>)>, String> {
         return Err(format!("{} is not one JSON object: it was left as it is", path.display()));
     };
     let list = match obj.get("ignore") {
-        None | Some(serde_json::Value::Null) => Vec::new(),
+        None => Vec::new(),
         Some(serde_json::Value::Array(items)) if items.iter().all(serde_json::Value::is_string) => {
             items.iter().filter_map(|v| v.as_str().map(String::from)).collect()
         }
@@ -169,20 +220,19 @@ fn splice(text: &str, list: &[String]) -> Result<String, String> {
             let sep = if sep.is_empty() { " " } else { sep };
             format!("{},{sep}\"ignore\": {value}{}", &text[..end], &text[end..])
         }
-        (None, None) => format!("{}\"ignore\": {value}{}", &text[..open + 1], &text[i..]),
+        (None, None) => {
+            // An empty object: its whitespace stays; laid out on lines, the member gets a line of its own.
+            let lead = if text[open + 1..i].contains('\n') { "\n  " } else { "" };
+            format!("{}{lead}\"ignore\": {value}{}", &text[..open + 1], &text[open + 1..])
+        }
     })
 }
 
-/// Writes `text` to the file `path` names (through a symlink), as a whole: a temporary file next to it, with its mode
-/// (0600 for a new file), renamed over it.
-fn write(path: &Path, text: &str) -> Result<(), String> {
+/// Writes `text` to the file `target` (`path`'s, through a symlink: `target`), as a whole: a temporary file next to it,
+/// with its mode (0600 for a new file), renamed over it.
+fn write(path: &Path, target: &Path, text: &str) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("could not write {}: {e}", path.display());
-    let target: PathBuf = match std::fs::canonicalize(path) {
-        Ok(p) => p,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(e) => return Err(fail(e)),
-    };
-    let mode = std::fs::metadata(&target).map_or(0o600, |m| m.permissions().mode() & 0o7777);
+    let mode = std::fs::metadata(target).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(fail)?;
     let tmp = dir.join(format!(".config.json.tmp.{}", std::process::id()));
@@ -191,7 +241,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
-        std::fs::rename(&tmp, &target)
+        std::fs::rename(&tmp, target)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -248,7 +298,11 @@ mod tests {
         assert_eq!(add(&path, "GitHub.com/Acme/Widgets#813").unwrap(), Edit::AlreadyThere);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
         assert_eq!(entries(&path).unwrap(), ["owner/repo", "x/*", KEY]);
-        assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "no temporary file left");
+        let mut names: Vec<String> =
+            std::fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, [".config.json.lock", "config.json"], "no temporary file left; the lock stays");
+        assert_eq!(mode(&d.0.join(".config.json.lock")), 0o600);
     }
 
     #[test]
@@ -263,8 +317,10 @@ mod tests {
             ("{\n  \"roots\": []\n}\n", "{\n  \"roots\": [],\n  \"ignore\": [\"k\"]\n}\n"),
             ("{\"roots\":[],\"x\":{\"ignore\":[]}}", "{\"roots\":[],\"x\":{\"ignore\":[]}, \"ignore\": [\"k\"]}"),
             ("{}", "{\"ignore\": [\"k\"]}"),
-            (" { } ", " {\"ignore\": [\"k\"]} "),
-            ("{\"ignore\": null}", "{\"ignore\": [\"k\"]}"),
+            (" { } ", " {\"ignore\": [\"k\"] } "),
+            // An empty object laid out on lines: its whitespace stays, the member on a line of its own.
+            ("{\n}\n", "{\n  \"ignore\": [\"k\"]\n}\n"),
+            ("{\n\n  }", "{\n  \"ignore\": [\"k\"]\n\n  }"),
         ] {
             std::fs::write(&path, before).unwrap();
             assert_eq!(add(&path, "k").unwrap(), Edit::Added, "{before}");
@@ -281,7 +337,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ignore\": [\"a/b\", \"c/*\"], \"accounts\": []}");
         assert_eq!(remove(&path, "h/o/r#1").unwrap(), Edit::NotThere);
         assert_eq!(remove(&d.0.join("missing.json"), "x").unwrap(), Edit::NotThere);
-        for bad in ["[1]", "{\"ignore\": \"a/b\"}", "{\"ignore\": [1]}", ""] {
+        // An explicit null is no list either: only a missing key is an empty list.
+        for bad in ["[1]", "{\"ignore\": \"a/b\"}", "{\"ignore\": [1]}", "", "{\"ignore\": null}"] {
             std::fs::write(&path, bad).unwrap();
             assert!(add(&path, "x").is_err(), "{bad}");
             assert!(remove(&path, "a/b").is_err(), "{bad}");
@@ -301,5 +358,62 @@ mod tests {
         assert_eq!(add(&link, "k").unwrap(), Edit::Added);
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"ignore\": [\"k\"]}");
+    }
+
+    /// A config that is a symlink whose target is missing (a dotfiles volume not mounted): refused, and the link stays
+    /// as it is; no file is made at either end.
+    #[test]
+    fn a_dangling_symlink_is_refused_and_left() {
+        let d = Dir::new("dangling");
+        let real = d.0.join("unmounted").join("config.json");
+        let link = d.0.join("config.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = add(&link, "k").unwrap_err();
+        assert!(err.contains("is a symlink whose target can't be resolved"), "{err}");
+        assert!(remove(&link, "k").is_err());
+        assert!(entries(&link).is_err());
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
+        assert_eq!(std::fs::read_link(&link).unwrap(), real);
+        assert!(!real.exists() && !d.0.join("unmounted").exists());
+        assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "nothing else made");
+    }
+
+    /// Two writers at once (two dashboards): each read–change–rename happens under the lock beside the file, so no
+    /// edit is lost.
+    #[test]
+    fn two_writers_lose_no_edit() {
+        let d = Dir::new("writers");
+        let path = d.0.join("config.json");
+        std::fs::write(&path, "{\"roots\": [\"~/repos\"]}\n").unwrap();
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|w| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for i in 0..40 {
+                        assert_eq!(add(&path, &format!("{w}/r#{i}")).unwrap(), Edit::Added);
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        let list = entries(&path).unwrap();
+        assert_eq!(list.len(), 80, "{list:?}");
+        // And a remove against an add.
+        let (p1, p2) = (path.clone(), path.clone());
+        let r = std::thread::spawn(move || {
+            (0..40).for_each(|i| assert_eq!(remove(&p1, &format!("a/r#{i}")).unwrap(), Edit::Removed))
+        });
+        let a = std::thread::spawn(move || {
+            (0..40).for_each(|i| assert_eq!(add(&p2, &format!("c/r#{i}")).unwrap(), Edit::Added))
+        });
+        r.join().unwrap();
+        a.join().unwrap();
+        let list = entries(&path).unwrap();
+        assert_eq!(list.len(), 80, "{list:?}");
+        assert!(list.iter().all(|e| !e.starts_with("a/")));
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with("{\"roots\": [\"~/repos\"], \"ignore\": ["));
     }
 }
