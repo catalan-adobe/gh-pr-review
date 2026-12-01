@@ -392,7 +392,7 @@ fn mode_short(mode: Option<&str>) -> &str {
     }
 }
 
-/// One table row of the Rounds tab, from the full record or the list summary.
+/// One table row of the Rounds tab, from the full record or, until the detail loads, the list summary.
 struct RoundRow {
     round: u32,
     at: Option<String>,
@@ -411,9 +411,8 @@ struct RoundRow {
 }
 
 fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
-    if let Ok(Some(s)) = show
-        && !s.rounds.is_empty()
-    {
+    // A loaded detail is the truth, without rounds too: the list's summaries are only for while it loads.
+    if let Ok(Some(s)) = show {
         return s
             .rounds
             .iter()
@@ -1003,6 +1002,26 @@ mod tests {
         };
         assert_eq!(size(r#"{"additions":null,"deletions":2,"files":null}"#), ["Size      +? -2 · ? files"]);
         assert_eq!(size(r#"{"additions":1200,"deletions":0,"files":7}"#), ["Size      +1,200 -0 · 7 files"]);
+    }
+
+    /// The Rounds table of a detail loaded without rounds lists none: the list's cached summaries do not come back.
+    #[test]
+    fn an_empty_detail_has_an_empty_rounds_table() {
+        use crate::config::Config;
+        use crate::keys::Keymap;
+        use crate::theme::{Mode, Theme};
+        let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+        let status = r#"{"schema":1,"prs":[{"key":"h/o/r#1","rounds":[{"round":1,"blocking":2,"approach":"sound"}]}]}"#;
+        app.set_status(crate::model::parse_status(status).unwrap());
+        let pr = app.status.as_ref().unwrap().prs[0].clone();
+        let lines = |show: &Detail| -> Vec<String> {
+            let text = rounds_table(&app, &pr, show, false, 100);
+            text.lines.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect()).collect()
+        };
+        let empty = crate::model::parse_show(r#"{"schema":1,"key":"h/o/r#1","rounds":[]}"#).unwrap();
+        assert_eq!(lines(&Ok(Some(Rc::new(empty)))), ["No gh-pr-review rounds on this PR yet."]);
+        // Loading: the list's summary of round 1.
+        assert!(lines(&Ok(None)).iter().any(|l| l.contains("Sound")));
     }
 
     #[test]

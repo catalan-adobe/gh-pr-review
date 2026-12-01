@@ -610,11 +610,10 @@ impl App {
         }
     }
 
-    /// Round numbers of the selected PR, oldest first: from the detail when loaded, else the list.
+    /// Round numbers of the selected PR, oldest first: from the detail when loaded (none when it has none), else the
+    /// list's summaries.
     pub fn round_numbers(&self) -> Vec<u32> {
-        if let Some(ShowState::Loaded(show)) = self.selected_show()
-            && !show.rounds.is_empty()
-        {
+        if let Some(ShowState::Loaded(show)) = self.selected_show() {
             return show.rounds.iter().map(|r| r.round).collect();
         }
         self.selected_pr().map(|p| p.rounds.iter().map(|r| r.round).collect()).unwrap_or_default()
@@ -927,6 +926,21 @@ mod tests {
         assert!(!app.refreshing);
         assert_eq!(app.status_error.as_deref(), Some("boom"));
         assert!(app.status.is_some(), "old data stays on screen");
+    }
+
+    /// A loaded detail without rounds is the truth: the Rounds tab offers none, whatever the cached list summarised.
+    #[test]
+    fn an_empty_detail_has_no_rounds() {
+        let mut app = app();
+        // api#504 has rounds in the list.
+        let key = app.selected.clone().unwrap();
+        assert!(!app.round_numbers().is_empty());
+        let show = crate::model::parse_show(&format!(r#"{{"schema":1,"key":"{key}","rounds":[]}}"#)).unwrap();
+        app.set_show(&key, Ok(show));
+        assert_eq!(app.round_numbers(), Vec::<u32>::new());
+        // Until the detail loads, the list's summaries stand.
+        app.set_show(&key, Err("down".into()));
+        assert!(!app.round_numbers().is_empty());
     }
 
     #[test]
