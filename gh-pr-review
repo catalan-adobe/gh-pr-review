@@ -6,6 +6,8 @@
 #   gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 #   gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 #   gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+#                       [--refresh | --cached]
+#   gh pr-review status --short
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review --doctor
 #
@@ -53,6 +55,16 @@ while [[ -L "$SELF" ]]; do
 	if [[ "$LINK" == /* ]]; then SELF="$LINK"; else SELF="$(dirname "$SELF")/$LINK"; fi
 done
 LIB_DIR="$(cd "$(dirname "$SELF")" && pwd)/lib"
+# `status --short` prints the line the last status run left, with the two libraries it needs only: a shell prompt or a
+# status bar runs it, and waits for it.
+if [[ $# -eq 2 && "$1" == status && "$2" == --short ]]; then
+	# shellcheck source=lib/state.sh
+	source "$LIB_DIR/state.sh"
+	# shellcheck source=lib/status.sh
+	source "$LIB_DIR/status.sh"
+	status_short
+	exit 0
+fi
 for LIB_FILE in "$LIB_DIR"/*.sh; do
 	# shellcheck source=/dev/null
 	source "$LIB_FILE"

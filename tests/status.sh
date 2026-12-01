@@ -21,7 +21,8 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 # prs.json: ID → GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it;
 # an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
 # GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
-# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments.
+# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments,
+# nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json.
 # auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
 # <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
 # can read (another gets NOT_FOUND on the repository; with error: "FORBIDDEN", FORBIDDEN on the pull request); gc.log
@@ -79,12 +80,13 @@ case "$*" in
 	*author:*) role=author ;;
 	esac
 	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
-	respond "$(jq -c --arg r "$role" --argjson teams "$teams" \
+	respond "$(jq -c --arg r "$role" --argjson teams "$teams" --slurpfile p "$stub/prs.json" \
 		--arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" \
 		--arg n "$( [[ -e "$stub/count.$role" ]] && cat "$stub/count.$role")" '
 		((.[$r] // []) + (if $teams then .team // [] else [] end)) as $ids
 		| {data: {search: {issueCount: ($n | tonumber? // ($ids | length)), pageInfo: {hasNextPage: false, endCursor: null},
-			nodes: ($ids | map({id: .}) + [{}])}}}
+			nodes: ($ids | map(. as $i | {id: $i}
+				+ ($p[0][$i] | if type == "object" then {updatedAt, commits} else {} end))) + [{}]}}}
 		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$search")" ;;
 *graphql*--input*)
 	in=$(cat)
@@ -119,6 +121,7 @@ case "$*" in
 		respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'
 			.variables as $v | {data: {node: {comments: ($p[0][$v.id] | page($v.before))}}}' <<<"$in")"
 	fi
+	jq -r '.variables.ids | join(",")' <<<"$in" >>"$stub/nodes.log"
 	respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'[.variables.ids | to_entries[] | .value as $i
 		| {i: .key, id: $i, v: $p[0][$i]}] as $r
 		| {data: {nodes: [$r[] | .v | if type == "object" then .comments = page(null) else null end]}}
@@ -171,10 +174,14 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
 		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
-status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state)
+status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state); its cache is
+	# removed first unless $warm is set
 	: >"$stub/calls.log"
 	: >"$stub/pages.log"
 	: >"$stub/gc.log"
+	: >"$stub/nodes.log"
+	local dir=${statedir:-$stub/state}
+	[[ -n "${warm:-}" ]] || rm -f "$dir/status-cache.json" "$dir/status-short.txt" 2>/dev/null || true
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \
 		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
 }
@@ -190,6 +197,8 @@ expect() { # name condition
 		fail=1
 	fi
 }
+# The state folder below its root, without status's cache.
+tree() { find "$stub/state" -mindepth 1 ! -name status-cache.json ! -name status-short.txt -exec ls -ld {} + | sort; }
 turn() { jq -r --arg k "github.com/o/r#$1" '.prs[] | select(.key == $k) | "\(.turn.who): \(.turn.reason)"' <<<"$out"; }
 field() { jq -c --arg k "github.com/o/r#$1" ".prs[] | select(.key == \$k) | $2" <<<"$out"; }
 
@@ -400,12 +409,12 @@ expect "--stale-days: a number" '[[ $rc == 1 ]]'
 # ── The review worktree: from pr.json, read only ──
 mkdir -p "$stub/state/github.com/o/r/32" "$stub/state/github.com/o/r/31"
 echo '{"worktree": "/repos/o/r.reviews/pr-32/32", "clone": "/repos/o/r"}' >"$stub/state/github.com/o/r/32/pr.json"
-before=$(find "$stub/state" -exec ls -ld {} + | sort)
+before=$(tree)
 status --json --all
 want="[[\"30\",null],[\"31\",null],[\"32\",\"/repos/o/r.reviews/pr-32/32\"]]"
 expect "worktree: from the PR's pr.json, else null" \
 	'[[ $(jq -c "[.prs[] | [(.key | sub(\".*#\"; \"\")), .worktree]] | sort" <<<"$out") == "$want" ]]'
-expect "read-only: the state folder is unchanged" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
+expect "read-only: the state folder is unchanged, but for status's cache" '[[ $(tree) == "$before" ]]'
 
 # ── Rounds: the same records as rounds --json, from the same reviews ──
 nl=$'\n'
@@ -652,7 +661,7 @@ pr_state ghe.example.com/o/r/20
 echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "CLOSED", "github.com/o/r#12": "OPEN",
 	"github.com/o/r#14": "MERGED", "github.com/o/r#18": {"state": "MERGED", "login": "alt"},
 	"ghe.example.com/o/r#16": "MERGED", "ghe.example.com/o/r#20": "CLOSED"}' >"$stub/states.json"
-before=$(find "$stub/state" -exec ls -ld {} + | sort)
+before=$(tree)
 status --json
 expect "gc_candidates: merged and closed, with a worktree; open, listed open, gone or no worktree are not" \
 	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 5 ]]'
@@ -660,7 +669,7 @@ expect "gc_candidates: one query per host for the PRs not listed open; one more 
 	'[[ $(cat "$stub/gc.log") == "ghe.example.com token=tok-gm ghe.example.com/o/r#16,ghe.example.com/o/r#20
 github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#12,github.com/o/r#18
 github.com token=tok-alt github.com/o/r#18" ]]'
-expect "gc_candidates: read-only" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
+expect "gc_candidates: read-only, but for status's cache" '[[ $(tree) == "$before" ]]'
 status
 gcline="5 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes"
 expect "table: the gc line, which leaves gc to decide" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · $gcline" ]]'
@@ -786,6 +795,7 @@ mv "$stub/elsewhere/o" "$stub/state/github.com/o"
 rm -rf "$stub/elsewhere" "$stub/state/github.com/o.old"
 statedir="$stub/nowhere" status --json
 expect "gc root (control): no state folder, 0 and no warning" '[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 0 && ! -s "$stub/err" ]]'
+rm -rf "$stub/nowhere"
 ln -s "$stub/nowhere" "$stub/state-dangling"
 statedir="$stub/state-dangling" status --json
 expect "gc root: a link to no folder is there, and can't be entered: null, a warning" \
@@ -848,6 +858,138 @@ status --json
 expect "gc aliases (control): all read by the first account: one query" \
 	'[[ $(jq .gc_candidates <<<"$out") == 3 && $(wc -l <"$stub/gc.log") -eq 1 ]]'
 rm -rf "$stub/state" "$stub/wt"
+
+# ── The cache: <state>/status-cache.json, by account and PR ID + updatedAt ──
+rm -rf "$stub/state"
+cache=$stub/state/status-cache.json
+nojson() { jq -S 'del(.generated_at)' <<<"$1"; }
+setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),
+	pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}),
+	pr(4; {reviews: {nodes: [round(30; 2; "no")]}}), pr(5; {author: {__typename: "Bot", login: "ci"}})]'
+status --json
+cold=$out
+expect "cache: a cold run reads every PR, and writes the cache" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" && -f "$cache" ]]'
+expect "cache: mode 0600, and no temporary file left" \
+	'[[ $(ls -l "$cache" | cut -c1-10) == "-rw-------" && -z $(find "$stub/state" -name ".status-*") ]]'
+warm=1 status --json
+expect "cache: a warm run reads no PR's data again: the searches only" \
+	'[[ $rc == 0 && ! -s "$stub/nodes.log" && $(wc -l <"$stub/calls.log") -eq 5 ]]'
+expect "cache: the warm run prints what the cold one did" '[[ "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+status
+cold=$out
+warm=1 status
+expect "cache: the same table, warm or cold" '[[ $rc == 0 && ! -s "$stub/nodes.log" && "$out" == "$cold" ]]'
+jq '.P2 |= (.updatedAt = (now | floor | todate) | .title = "PR 2, new") | .P1.title = "PR 1, new"
+	| .P3.commits.nodes[0].commit.statusCheckRollup.state = "FAILURE"' "$stub/prs.json" >"$stub/p" &&
+	mv "$stub/p" "$stub/prs.json"
+warm=1 status --json
+expect "cache: a PR whose updatedAt moved is read again, and only it" \
+	'[[ $(cat "$stub/nodes.log") == "P2" && $(field 2 .title) == "\"PR 2, new\"" ]]'
+expect "cache: its checks come from the search, fresh: they don't move updatedAt" \
+	'[[ $(field 1 .title) == "\"PR 1\"" && $(field 3 .checks) == "\"failure\"" && $(turn 3) == "me: checks fail" ]]'
+jq '.P3.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS"' "$stub/prs.json" >"$stub/p" &&
+	mv "$stub/p" "$stub/prs.json"
+jq '(.accounts[0].prs[] | select(.node.id == "P4")) |= (.fetched_at = 0 | .records[0].approach = "kept")' "$cache" \
+	>"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "cache: a PR read over an hour ago is read again; its records stay while its reviews are the same" \
+	'[[ $(cat "$stub/nodes.log") == "P4" && $(field 4 ".rounds[0].approach") == "\"kept\"" ]]'
+warm=1 status --json --refresh
+expect "--refresh: every PR read again, the cache rewritten" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" && $(field 1 .title) == "\"PR 1, new\"" &&
+		$(field 4 ".rounds[0].approach") == "\"sound\"" &&
+		$(jq -r "[.accounts[0].prs[].node.title] | sort | .[0]" "$cache") == "PR 1, new" ]]'
+last=$out
+warm=1 status --json --cached
+expect "--cached: the last result, with its time, and no gh call" \
+	'[[ $rc == 0 && ! -s "$stub/calls.log" && "$(nojson "$out")" == "$(nojson "$last")" &&
+		$(jq -r .generated_at <<<"$out") == "$(jq -r .generated_at "$cache")" ]]'
+warm=1 status --json --cached --all
+expect "--cached --all: the hidden PRs too" '[[ $rc == 0 && ! -s "$stub/calls.log" && $(field 5 .key) != "" ]]'
+warm=1 status --json --cached --reviewing
+expect "--cached --reviewing: the filter applies" \
+	'[[ $(jq -c "[.prs[].key | sub(\".*#\"; \"\")]" <<<"$out") == "[\"2\"]" ]]'
+warm=1 status --cached
+expect "--cached: the table says when it was made, on its last line" \
+	'[[ $rc == 0 && ! -s "$stub/calls.log" &&
+		$(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · cached, from "* ]]'
+warm=1 status --short
+expect "--short: my turn and ready to merge, from the cache, no gh call" \
+	'[[ $rc == 0 && ! -s "$stub/calls.log" && "$out" == "⚑2 ✓1" && ! -s "$stub/err" ]]'
+warm=1 status --json --cached --stale-days 0
+expect "--cached: stale is told when printed" \
+	'[[ $(jq -c .hidden <<<"$out") == "{\"bots\":1,\"stale\":4,\"ignored\":0}" ]]'
+warm=1 status --json --stale-days 0
+expect "cache: stale is told when printed, on a warm run too" \
+	'[[ ! -s "$stub/nodes.log" && $(jq -c .hidden <<<"$out") == "{\"bots\":1,\"stale\":4,\"ignored\":0}" ]]'
+warm=1 status --cached -u me
+expect "--cached: -u can't be used with it" '[[ $rc == 1 && ! -s "$stub/calls.log" ]]'
+expect "cache: no token in it" '[[ -z $(grep -l -E "tok-|env-" "$stub/state"/status-*) ]]'
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "tokenSource": "GH_TOKEN"}]}}' >"$stub/auth.json"
+GH_TOKEN=env-me status --json
+expect "cache: an environment token is named, not written" \
+	'[[ $rc == 0 && $(grep -c "env-me" "$stub/calls.log") -ge 3 &&
+		-z $(grep -l -E "tok-|env-" "$stub/state"/status-*) &&
+		$(jq -r ".accounts[0].source" "$cache") == GH_TOKEN ]]'
+rm "$stub/auth.json"
+echo '{"accounts": [' >"$cache"
+warm=1 status --json
+expect "cache: a corrupt one is ignored with a warning, and rewritten" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" && $(cat "$stub/err") == "Warning: "*"$cache"* &&
+		$(jq -r .schema "$cache") == 1 ]]'
+echo '{"accounts": [' >"$cache"
+warm=1 status --cached
+expect "--cached: a corrupt cache is an error" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: "*"$cache"* ]]'
+status --json
+jq '.schema = 99' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "cache: one of another schema is ignored" '[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" ]]'
+jq '.schema = 99' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json --cached
+expect "--cached: a cache of another schema is an error" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: "* ]]'
+status --json
+jq '.tool = "other"' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "cache: one from other code (lib/) is not reused" '[[ $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" ]]'
+rm -f "$cache"
+mkdir "$cache"
+warm=1 status --json
+expect "cache: a write that fails is a warning, and leaves no file" \
+	'[[ $rc == 0 && $(cat "$stub/err") == "Warning: "*"$cache"* && -z $(ls -A "$cache") &&
+		-z $(find "$stub/state" -name ".status-*") ]]'
+rmdir "$cache"
+status --json
+chmod 500 "$stub/state"
+cp "$cache" "$stub/c"
+warm=1 status --json --refresh
+expect "cache: a state folder it can't write to: a warning, the cache as it was" \
+	'[[ $rc == 0 && $(cat "$stub/err") == "Warning: "* && $(cat "$cache") == "$(cat "$stub/c")" ]]'
+chmod 700 "$stub/state"
+rm -f "$stub/c"
+touch "$stub/fail.author"
+status --json
+warm=1 status --short
+expect "--short: an account that failed is marked" '[[ "$out" == *"✗" ]]'
+setup '[pr(80; {comments: {nodes: ([{createdAt: ago(30), body: "hm", author: {__typename: "User", login: "carol"}}]
+	+ [range(100) | {createdAt: ago(10), body: "hm", author: {__typename: "User", login: "me"}}])},
+	commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "FAILURE"}}}]}})]'
+status --json
+jq '.P80.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS"' "$stub/prs.json" >"$stub/p" &&
+	mv "$stub/p" "$stub/prs.json"
+warm=1 status --json
+expect "cache: checks that pass now, on a PR from the cache, read the older comments its turn needs" \
+	'[[ ! -s "$stub/nodes.log" && $(cut -d" " -f1 "$stub/pages.log") == P80 &&
+		$(turn 80) == "me: carol commented after your last push" ]]'
+rm -rf "$stub/state"
+warm=1 status --short
+expect "--short: nothing without a cache, no gh call" \
+	'[[ $rc == 0 && -z "$out" && ! -s "$stub/err" && ! -s "$stub/calls.log" ]]'
+warm=1 status --cached
+expect "--cached: no cache is an error" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: "* && ! -s "$stub/calls.log" ]]'
 
 finished=true
 exit "$fail"
