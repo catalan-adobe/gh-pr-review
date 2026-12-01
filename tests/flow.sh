@@ -36,8 +36,8 @@ gh_hosts() { # <log>
 }
 
 # gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
-# github.com. The logins: alice on github.com, on ghe.example.com and on ghe.local (a token each), ci on github.com
-# only.
+# github.com. The logins: alice on github.com, on ghe.example.com, on ghe.local and on acme.ghe.com (a token each), ci
+# on github.com only.
 gh_auth_token='h=${GH_HOST:-github.com} u=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
@@ -47,15 +47,16 @@ case "$u@$h" in
 alice@github.com) echo token-alice ;;
 alice@ghe.example.com) echo token-alice-ghe ;;
 alice@ghe.local) echo token-alice-ghe-local ;;
+alice@acme.ghe.com) echo token-alice-acme ;;
 ci@github.com) echo token-ci ;;
 *) echo "no oauth token found for $h account $u" >&2; exit 1 ;;
 esac'
-# The host a gh call goes to (--hostname, else the host of --repo, else GH_HOST, else github.com) and the token gh
-# reads for it: GH_TOKEN, else GITHUB_TOKEN, for github.com and a GHE.com host (*.ghe.com); GH_ENTERPRISE_TOKEN, else
-# GITHUB_ENTERPRISE_TOKEN, for another host ("-": none).
+# The host a gh call goes to (--hostname, or gh auth status's -h, else the host of --repo, else GH_HOST, else
+# github.com) and the token gh reads for it: GH_TOKEN, else GITHUB_TOKEN, for github.com and a GHE.com host
+# (*.ghe.com); GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for another host ("-": none, the stored login).
 gh_host_token='h=${GH_HOST:-github.com} prev=""
 for a in "$@"; do
-	case "$prev" in --hostname) h=$a ;; --repo) h=${a%%/*} ;; esac
+	case "$prev" in --hostname | -h) h=$a ;; --repo) h=${a%%/*} ;; esac
 	prev=$a
 done
 case "$h" in
@@ -63,9 +64,9 @@ github.com | *.ghe.com) t=${GH_TOKEN:-${GITHUB_TOKEN:--}} ;;
 *) t=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:--}} ;;
 esac'
 # The gh calls in <log> (gh.hosts) to GitHub, each as <host>|<token> (gh_host_token), one line, without repeats: not gh
-# auth's (the login's token, and the preflight's check of github.com's login).
+# auth token's, which reads gh's own store.
 gh_host_tokens() { # <log>
-	grep -v '^[^|]*|[^|]*|auth ' "$1" | cut -d'|' -f1,2 | sort -u | paste -sd' ' -
+	grep -v '^[^|]*|[^|]*|auth token ' "$1" | cut -d'|' -f1,2 | sort -u | paste -sd' ' -
 }
 
 setup() { # approach-output code-review-output [discussion-exit-code] [failing-pass: owner|code]
@@ -106,7 +107,13 @@ case "\$*" in
 	jq 'map(.author_association //= "MEMBER")' "$stub/rest-reviews.json" ;;
 *issues/1/comments*) cat "$stub/rest-comments.json" ;;
 *pulls/1/comments*) echo '[]' ;;
-*"auth status"*) exit 0 ;;
+*"auth status"*)
+	# gh checks the token it reads for the host with that host: the stored login's (-) passes, another host's fails.
+	case "\$t@\$h" in
+	-@* | token-alice@github.com | token-ci@github.com | token-alice-ghe@ghe.example.com | \
+		token-alice-ghe-local@ghe.local | token-alice-acme@acme.ghe.com) exit 0 ;;
+	*) echo "X Failed to log in to \$h using token" >&2; exit 1 ;;
+	esac ;;
 "auth token "*)
 	$gh_auth_token ;;
 *"api"*user*)
@@ -382,6 +389,7 @@ run_url() { # <PR URL> extra args...: run, for that PR
 GH_HOST=github.com run_url https://GHE.example.com:443/o/r/pull/1 -u alice
 expect "-u alice, a PR on GHE.example.com:443: posted, every gh call with alice's ghe.example.com token" \
 	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
+		grep -qx "auth status -h ghe.example.com " "$stub/gh.calls" &&
 		grep -q "^ghe.example.com|token-alice-ghe|api --hostname ghe.example.com --method POST " "$stub/gh.hosts" &&
 		grep -q "^ghe.example.com|token-alice-ghe|api --hostname ghe.example.com user " "$stub/gh.hosts" &&
 		[[ $(grep -c "|auth token " "$stub/gh.hosts") == 1 ]] &&
@@ -395,6 +403,19 @@ expect "--check --json -u alice, a PR on GHE.example.com:443: the decision, ever
 	'[[ $rc == 0 && $calls == 0 && $(jq -r .decision "$stub/check.json") == run &&
 		$(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
 		grep -qx "auth token --hostname ghe.example.com --user alice " "$stub/gh.calls"'
+# A GHE.com PR: gh reads GH_TOKEN for it, as for github.com. The preflight's check of gh's login is of the PR's host:
+# github.com's, with alice's acme.ghe.com token, would fail.
+run_url https://acme.ghe.com/o/r/pull/1 -u alice
+expect "-u alice, a PR on acme.ghe.com: posted, every gh call with alice's acme.ghe.com token, the preflight's too" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "acme.ghe.com|token-alice-acme" ]] &&
+		grep -qx "auth status -h acme.ghe.com " "$stub/gh.calls"'
+# The preflight's check fails on the PR's host (a token gh reads for it that the host refuses): exit 1, the host
+# named, before any other gh call.
+GH_ENTERPRISE_TOKEN=refused run_url https://ghe.example.com/o/r/pull/1
+expect "gh's login refused on the PR's host: exit 1 at the preflight, the host named" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "auth status -h ghe.example.com " ]] &&
+		grep -qF "gh not authenticated on ghe.example.com" "$stub/out.log" &&
+		grep -qF "gh auth login --hostname ghe.example.com" "$stub/out.log"'
 # A github.com PR (a control): alice's github.com login, and its token on every call.
 GH_HOST=GHE.example.com:443 run_url https://github.com/o/r/pull/1 -u alice
 expect "-u alice, a github.com PR: posted, every gh call with alice's github.com token" \

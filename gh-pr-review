@@ -382,10 +382,18 @@ run_preflight() {
 		pf_fail "jq not found" "macOS: brew install jq · Linux: apt/dnf install jq"
 	fi
 
-	if gh auth status -h github.com &>/dev/null; then
+	# gh's login on the PR URL's host (github.com for a bare PR number, or --doctor alone), with -u that account's token
+	# (use_gh_user). Not github.com's for every PR: for a GHE.com PR, -u's token is in GH_TOKEN, which gh would check
+	# with github.com, and refuse.
+	local gh_host
+	gh_host=$(url_api_host "$TARGET")
+	gh_host=${gh_host:-github.com}
+	if gh auth status -h "$gh_host" &>/dev/null; then
 		pf_ok "gh authenticated"
-	else
+	elif [[ "$gh_host" == github.com ]]; then
 		pf_fail "gh not authenticated" "run: gh auth login"
+	else
+		pf_fail "gh not authenticated on $gh_host" "run: gh auth login --hostname $gh_host"
 	fi
 
 	# --check reads GitHub only: it needs no model.
