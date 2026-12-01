@@ -153,7 +153,7 @@ def status_facts:
     + "(#[0-9]+(?!\\w)|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+(?!\\w))") as $re
   | (.pr.key | rindex("#")) as $hash
   | {key: .pr.key, group: [(.pr.key[:$hash] | ascii_downcase), (.pr.author | ascii_downcase)],
-    n: (.pr.key[$hash + 1:] | tonumber), at: (.pr.created_at // ""), ghost: (.pr.author == "ghost"),
+    n: (.pr.key[$hash + 1:] | tonumber), at: (.pr.created_at // ""),
     title: (.pr.title // "" | gsub("^\\s+|\\s+$"; "")),
     url: (.pr.url // "" | ascii_downcase | ltrimstr("https://") | ltrimstr("http://")),
     refs: ([.body // "" | ascii_downcase | scan($re) | .[0]
@@ -168,20 +168,21 @@ def status_same_title($a; $b):
   else $b.title | test("\\A" + ($a.title | gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)")) + "\\z"; "i") end;
 
 # Superseded and restarts among status_pr's {body, pr}, one per PR: {<key in lowercase>: {superseded_by, restart_of}}
-# for each PR related to another, a key each. B supersedes A when B is newer (created later), by the same author, in
-# the same repo, and has the same title or a description that says it replaces A (status_facts). A's superseded_by is
-# the newest of the PRs that supersede it, B's restart_of the most recent of those it supersedes, by creation then
-# number. The PRs are grouped by repo and author, and each group indexes its titles (by bucket) and references, so a
-# PR is compared only with the ones whose title may be its own (status_same_title) and the ones it names.
+# for each PR related to another, a key each. B supersedes A when B is newer (created later), by the same author (in any
+# case, never ghost, GitHub's deleted account), in the same repo, and has the same title or a description that says it
+# replaces A (status_facts). A's superseded_by is the newest of the PRs that supersede it, B's restart_of the most
+# recent of those it supersedes, by creation then number. The PRs are grouped by repo and author, and each group indexes
+# its titles (by bucket) and references, so a PR is compared only with the ones whose title may be its own
+# (status_same_title) and the ones it names.
 def status_relations:
-  [map(status_facts) | group_by(.group)[] | select(length > 1)
+  [map(status_facts | select(.group[1] != "ghost")) | group_by(.group)[] | select(length > 1)
     | (reduce .[] as $f ({}; .[$f.key] = $f)) as $by
     | (reduce .[] as $f ({}; .[$f.bucket] += [$f.key])) as $titles
     | (reduce .[] as $f ({}; .["#\($f.n)"] += [$f.key] | .[$f.url] += [$f.key])) as $refs
     | .[] as $b
     | ([$titles[$b.bucket][] | $by[.] | select(.key != $b.key and .at < $b.at and status_same_title(.; $b))]
       + [$b.refs[] | $refs[.][]? | $by[.] | select(.key != $b.key and .at < $b.at)])
-    | unique_by(.key)[] | select(.ghost | not) | {a: ., b: $b}] as $pairs
+    | unique_by(.key)[] | {a: ., b: $b}] as $pairs
   | ($pairs | group_by(.a.key) | map({key: (.[0].a.key | ascii_downcase),
     value: {superseded_by: (max_by([.b.at, .b.n]) | .b.key)}}) | from_entries)
   * ($pairs | group_by(.b.key) | map({key: (.[0].b.key | ascii_downcase),

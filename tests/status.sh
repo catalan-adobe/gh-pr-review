@@ -436,7 +436,11 @@ setup 'def at($h; $t): {createdAt: ago($h), title: $t};
 	pr(64; at(100; "Straße")), pr(65; at(90; "STRASSE")),
 	pr(66; at(100; "ö a.b(c)")), pr(67; at(90; "Ö aXb(c)")),
 	pr(68; at(100; "É a.b(c)")), pr(69; at(90; "é A.B(C)")),
-	pr(70; at(100; "a.b(c)")), pr(71; at(90; "aXb(c)"))]'
+	pr(70; at(100; "a.b(c)")), pr(71; at(90; "aXb(c)")),
+	def by($l): {author: {__typename: "User", login: $l}, roles: ["reviewed"]};
+	pr(72; by("Ghost") + at(100; "Gone")), pr(73; by("ghost") + at(90; "gone")),
+	pr(74; by("ghost") + at(100; "Left")), pr(75; by("Ghost") + at(90; "left")),
+	pr(76; by("Bob") + at(100; "Bob work")), pr(77; by("bob") + at(90; "bob work"))]'
 status --json --all
 while IFS='~' read -r n want why; do
 	expect "superseded: $why: #$n: $want" '[[ $rc == 0 && $(field "$n" "$links" | tr -d \") == "$want" ]]'
@@ -454,6 +458,9 @@ done <<'T'
 66~- -~a title is not a regex (ö a.b(c), Ö aXb(c); control: b54cd28 compared in ASCII lowercase)
 68~#69 -~the same title in any case, with what a regex treats as special (É a.b(c), é A.B(C))
 70~- -~a title is not a regex, ASCII only (control)
+72~- -~never ghost, in any case (Ghost, then ghost)
+74~- -~never ghost, in any case (ghost, then Ghost; control)
+76~#77 -~the same author in any case (Bob, then bob; control)
 T
 
 # ── Superseded: what the matcher costs, 200 PRs in 10 repos, 20 by one author in each, none related: it compares only
