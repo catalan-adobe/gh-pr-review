@@ -14,7 +14,7 @@
 #
 # Options:
 #   --model <id>    Pi model ID (default: github-copilot/gpt-5.6-sol)
-#   -u, --user <login>  gh account to use for this run only (global gh auth is untouched)
+#   -u, --user <login>  gh account to use for this run only, a login of the PR's host (global gh auth is untouched)
 #   --no-post       Print review but don't post to GitHub
 #   --skip-approach Skip the maintainer's approach pass; run the code review only
 #   --instructions <text>  Extra guidance for both passes (a file: "$(cat notes.md)")
@@ -223,7 +223,10 @@ exec 3>&1
 [[ "$CHECK_JSON" == "true" ]] && exec 1>&2
 
 # ── per-run gh account (env token only; never runs `gh auth switch`) ─────────
-use_gh_user "$GH_USER"
+# The login of the PR's host, as show and rounds take it: a github.com one for a bare number. Every gh call of the run
+# (the PR reads, the history, the account's login, the post) and git's credential helper then use its token for that
+# host; pr.json saves the login as given, which gc looks up on the PR's host too.
+use_gh_user "$GH_USER" "$(url_api_host "$TARGET")"
 
 # ── pr context ─────────────────────────────────────────────────────────────────────
 # The author's description and the discussion, as files both passes read after forming their own view.
@@ -353,6 +356,8 @@ assemble_review() { # <loop/head lines> <approach> <code-review>
 # ── preflight ────────────────────────────────────────────────────────────────
 PI_AUTH_FILE="${HOME}/.pi/agent/auth.json"
 PREFLIGHT_FAILURES=0
+# The login of the account the run uses, and its host, as the preflight read them: none yet (not the environment's).
+PREFLIGHT_LOGIN="" PREFLIGHT_HOST=""
 
 pf_ok() {
 	[[ "$DOCTOR" == "true" ]] && echo "✓ $1"
@@ -363,6 +368,17 @@ pf_fail() {
 	echo "✗ $1" >&2
 	echo "  → $2" >&2
 	PREFLIGHT_FAILURES=$((PREFLIGHT_FAILURES + 1))
+}
+
+# 0 when the run may send a token to <host> (as gh_api_host gives it), which the PR's URL names: a host bound to the
+# token apart from that URL. github.com; the host -u found the account's login on (use_gh_user stops the run without
+# one); the host GH_HOST names, for a token in the environment; or a host gh stores a login for, which gh config get
+# reads in gh's own config (hosts.yml), with no request and no token. Not gh auth status: it contacts every host it
+# knows. Else gh would send an Enterprise token of the environment (GH_ENTERPRISE_TOKEN) to whatever host the URL names.
+host_bound() { # <host>
+	[[ "$1" == github.com || (-n "$GH_USER" && "$1" == "$(url_api_host "$TARGET")") ]] && return 0
+	[[ -n "${GH_HOST:-}" && "$(gh_api_host "$GH_HOST")" == "$1" ]] && return 0
+	[[ -n "$(gh config get --host "$1" user 2>/dev/null)" ]]
 }
 
 run_preflight() {
@@ -379,10 +395,27 @@ run_preflight() {
 		pf_fail "jq not found" "macOS: brew install jq · Linux: apt/dnf install jq"
 	fi
 
-	if gh auth status -h github.com &>/dev/null; then
-		pf_ok "gh authenticated"
-	else
+	# gh's login on the PR URL's host (github.com for a bare PR number, or --doctor alone), read with the token the run
+	# uses there: with -u that account's (use_gh_user), else the one gh reads for the host, an environment variable's or
+	# the stored login's. Not github.com's for every PR: for a GHE.com PR, -u's token is in GH_TOKEN, which gh would
+	# check with github.com, and refuse. Not gh auth status either: it checks every login gh stores for the host
+	# (another account's expired token fails it) and, without GH_HOST naming the host, no token the environment gives
+	# for a host it stores no login for. The login is the round history's (PREFLIGHT_LOGIN, on PREFLIGHT_HOST). Only
+	# on a host bound to the token apart from the URL (host_bound): no gh call before this one sends a token to it. A
+	# bare number's host is the one gh repo view finds among the hosts gh knows (resolve_target).
+	local gh_host login
+	gh_host=$(url_api_host "$TARGET")
+	gh_host=${gh_host:-github.com}
+	if ! host_bound "$gh_host"; then
+		pf_fail "gh has no login for $gh_host" \
+			"run: gh auth login --hostname $gh_host (or set GH_HOST=$gh_host for a token in GH_ENTERPRISE_TOKEN)"
+	elif login=$(gh api --hostname "$gh_host" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
+		PREFLIGHT_LOGIN=$login PREFLIGHT_HOST=$gh_host
+		pf_ok "gh authenticated on $gh_host as $login"
+	elif [[ "$gh_host" == github.com ]]; then
 		pf_fail "gh not authenticated" "run: gh auth login"
+	else
+		pf_fail "gh not authenticated on $gh_host" "run: gh auth login --hostname $gh_host"
 	fi
 
 	# --check reads GitHub only: it needs no model.
@@ -514,8 +547,13 @@ echo ""
 HEAD_OID=$(echo "$PR_JSON" | jq -r '.headRefOid // empty')
 # Only trusted reviews are rounds: by an owner, member or collaborator of the repo, or by this account (ROUNDS_ME, the
 # same login for the final re-read). The others are named once, here. Without this account's login its own rounds
-# would be missed: the run stops here, before any clone or model call.
-ME=$(operator_login "$GH_API_HOST") || exit 1
+# would be missed: the run stops here, before any clone or model call. The preflight read it on the PR's host, with the
+# same token, unless that host was only known now (a bare PR number in a clone of another host than github.com).
+if [[ -n "$PREFLIGHT_LOGIN" && "$PREFLIGHT_HOST" == "$GH_API_HOST" ]]; then
+	ME=$PREFLIGHT_LOGIN
+else
+	ME=$(operator_login "$GH_API_HOST") || exit 1
+fi
 ROUNDS_ME="$ME"
 IGNORED_FILE=$(mktemp)
 RECORDS=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$ROUNDS_ME" \
@@ -607,6 +645,8 @@ pr_lock || exit 1
 SESSION_DIR=$(run_dir_new) || exit 1
 # The clone's lock for the PR, once taken (clone_lock): runs with other state folders use the same clone.
 CLONE_LOCK=""
+# The folder of the file git's credential helper reads the run's token from, once made (GIT_AUTH), removed at the end.
+TOKEN_DIR=""
 # From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure), and
 # releases the locks. The exit status stays.
 run_exit() {
@@ -617,6 +657,7 @@ run_exit() {
 		echo "    Session: ${SESSION_DIR}" >&2 || true
 	fi
 	[[ -z "$CLONE_LOCK" ]] || lock_release "$CLONE_LOCK" || true
+	[[ -z "$TOKEN_DIR" ]] || rm -rf "$TOKEN_DIR" || true
 	pr_unlock || true
 }
 trap run_exit EXIT
@@ -626,9 +667,33 @@ APPROACH_FILE="${SESSION_DIR}/approach.md"
 
 # Per-command credential helper: the token never lands in a clone's .git/config. GIT_AUTH and DELTA_REMOTE are read
 # by lib/clones.sh and lib/delta.sh. The URL's host is git_url_host's: without :443, for gh to find the host's login.
+# Every other helper is cleared, and gh's is set for the PR's HTTPS host only (git compares the host without case, and
+# the port): gh auth git-credential answers any host but github.com with GH_ENTERPRISE_TOKEN, the token -u gives the
+# run, and git asks for the URL an insteadOf rule of the user's rewrites the clone's to, a mirror's.
+# Git runs without the environment's tokens (rgit), so the token gh reads for the PR's host (-u's, or the caller's:
+# GH_TOKEN or GITHUB_TOKEN for github.com and *.ghe.com, GH_ENTERPRISE_TOKEN or GITHUB_ENTERPRISE_TOKEN for another
+# host) goes to that helper only, in a file only this user can read, removed when the run ends: never in git's
+# environment, nor in a command line. Without such a token, gh uses its stored login, as before.
+GIT_URL_HOST=$(git_url_host "$GH_HOST_NAME")
+case "$GH_API_HOST" in
+github.com | *.ghe.com) GIT_TOKEN=${GH_TOKEN:-${GITHUB_TOKEN:-}} ;;
+*) GIT_TOKEN=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:-}} ;;
+esac
+GIT_HELPER='!gh auth git-credential'
+if [[ -n "$GIT_TOKEN" ]]; then
+	if ! TOKEN_DIR=$(mktemp -d) || ! (umask 077 && printf '%s\n' "$GIT_TOKEN" >"$TOKEN_DIR/token"); then
+		echo "Error: could not write the token file for git's credential helper" >&2
+		exit 1
+	fi
+	# shellcheck disable=SC2016 # expanded by the shell git runs the helper with
+	GIT_HELPER=$(printf '!f() { t=$(cat %q) && GH_TOKEN=$t GH_ENTERPRISE_TOKEN=$t gh auth git-credential "$@"; }; f' \
+		"$TOKEN_DIR/token")
+fi
+GIT_TOKEN=""
 # shellcheck disable=SC2034
-GIT_AUTH=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
-CLONE_URL="https://$(git_url_host "$GH_HOST_NAME")/${OWNER}/${REPO}.git"
+GIT_AUTH=(-c credential.helper= -c "credential.https://$GIT_URL_HOST.helper="
+	-c "credential.https://$GIT_URL_HOST.helper=$GIT_HELPER")
+CLONE_URL="https://$GIT_URL_HOST/${OWNER}/${REPO}.git"
 # The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
 PR_KEY=$(pr_key "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 PR_REFS=$(pr_refs "$PR_KEY") || exit 1

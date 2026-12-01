@@ -2,6 +2,7 @@
 # The reviewer's git sandbox: a read-only git on pi's PATH, no git credential helper or prompt, no hooks, and a
 # tripwire on the review worktree around each pi call. A guard rail, not credential isolation: pi keeps its gh access.
 # Functions only.
+# Uses rgit (lib/clones.sh).
 
 # Puts lib/git-ro in <dir> as `git`, for pi_env.
 pi_bin() { # <dir>
@@ -12,10 +13,12 @@ pi_bin() { # <dir>
 
 # 0 when git reads config from the environment (GIT_CONFIG_COUNT: git 2.31 and later). pi_env turns credentials and
 # hooks off that way; an older git ignores it. The probe runs without GIT_CONFIG (`git config` would read that file
-# only) and without a parent git's -c settings (GIT_CONFIG_PARAMETERS, which win).
+# only), without a parent git's -c settings (GIT_CONFIG_PARAMETERS, which win) and, as rgit (lib/clones.sh), without
+# the GitHub tokens of the environment.
 git_env_config() {
-	[[ $(env -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gh-pr-review.probe \
-		GIT_CONFIG_VALUE_0=ok git config --get gh-pr-review.probe 2>/dev/null) == ok ]]
+	[[ $(env -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN \
+		-u GITHUB_ENTERPRISE_TOKEN GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gh-pr-review.probe GIT_CONFIG_VALUE_0=ok \
+		git config --get gh-pr-review.probe 2>/dev/null) == ok ]]
 }
 
 # Runs a command (pi) in the sandbox: the wrapper in <bin-dir> first on PATH, the real git (the git on PATH now) in
@@ -62,21 +65,21 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir> [<own-refs>]
 	local g=(--no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false) ok=0 head branch status clone code=0
 	local refs stash own=()
 	[[ -z "${4:-}" ]] || own=("$4/")
-	head=$(git -C "$2" "${g[@]}" rev-parse --verify HEAD 2>&1) || ok=1
-	branch=$(git -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1) || code=$?
+	head=$(rgit -C "$2" "${g[@]}" rev-parse --verify HEAD 2>&1) || ok=1
+	branch=$(rgit -C "$2" "${g[@]}" symbolic-ref -q HEAD 2>&1) || code=$?
 	[[ $code -le 1 ]] || ok=1
-	status=$(git -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
+	status=$(rgit -C "$2" "${g[@]}" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
 		status+="${status:+$'\n'}status failed: $?"
 		ok=1
 	}
-	refs=$(git -C "$2" "${g[@]}" for-each-ref --format='ref %(objectname) %(refname)' refs/worktree/ refs/bisect/ \
+	refs=$(rgit -C "$2" "${g[@]}" for-each-ref --format='ref %(objectname) %(refname)' refs/worktree/ refs/bisect/ \
 		refs/rewritten/ ${own[@]+"${own[@]}"} 2>&1) || {
 		refs+="${refs:+$'\n'}for-each-ref failed: $?"
 		ok=1
 	}
 	# %P: the parents, the first one the HEAD the entry was made on; %s: the entry's commit's subject, which `git stash`
 	# writes as "WIP on <branch>: …" or "On <branch>: …" (a message given to `stash store` is the reflog's, not this).
-	stash=$(git -C "$2" "${g[@]}" -c log.showSignature=false stash list --no-color --format='%H %P%x09%s' 2>&1) || {
+	stash=$(rgit -C "$2" "${g[@]}" -c log.showSignature=false stash list --no-color --format='%H %P%x09%s' 2>&1) || {
 		status+="${status:+$'\n'}stash list failed: $?"
 		ok=1
 		stash=""
@@ -84,10 +87,11 @@ tripwire_snapshot() { # <clone> <worktree> <out-dir> [<own-refs>]
 	stash=$(printf '%s\n' "$stash" | awk -v h="$head" -F '\t' \
 		'{ split($1, c, " ") } c[2] == h && ($2 ~ /^WIP on \(no branch\): / || $2 ~ /^On \(no branch\): /)')
 	clone=$(
-		{ git -C "$1" "${g[@]}" for-each-ref --format='%(objectname) %(refname)' 2>&1 || echo "for-each-ref failed"; } |
+		{ rgit -C "$1" "${g[@]}" for-each-ref --format='%(objectname) %(refname)' 2>&1 ||
+			echo "for-each-ref failed"; } |
 			{ grep -v ' refs/pr-review/' || true; }
-		echo "HEAD $(git -C "$1" "${g[@]}" rev-parse HEAD 2>&1) $(git -C "$1" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
-		git -C "$1" "${g[@]}" stash list 2>&1 || echo "stash list failed: $?"
+		echo "HEAD $(rgit -C "$1" "${g[@]}" rev-parse HEAD 2>&1) $(rgit -C "$1" "${g[@]}" symbolic-ref -q HEAD 2>&1)"
+		rgit -C "$1" "${g[@]}" stash list 2>&1 || echo "stash list failed: $?"
 	)
 	if ! mkdir -p "$3" ||
 		! printf 'HEAD %s\nbranch %s\n%s%s' "$head" "$branch" "${status:+$status$'\n'}" "${refs:+$refs$'\n'}" \

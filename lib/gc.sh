@@ -15,8 +15,8 @@ gc_usage() {
 	echo "Removes the review worktree and the private refs of each merged or closed PR in the state folder. The PR's"
 	echo "state folder (its review history) stays."
 	echo "  --dry-run   print what it would do, and change nothing"
-	echo "  -u <login>  the gh account that reads the PRs' states (default: the one in the PR's pr.json, else"
-	echo "              GH_PR_REVIEW_USER, else the active one)"
+	echo "  -u <login>  the gh account that reads the PRs' states, a login of each PR's host (default: the one in the"
+	echo "              PR's pr.json, else GH_PR_REVIEW_USER, else the active one)"
 }
 
 # The first error line of a message (else its first line), without its "Error: ": a lock taken over prints a note
@@ -588,9 +588,11 @@ gc_report() { # <label> <status> <state> [<reason>]
 # (gc_report). A folder whose names are not a PR's is passed over, and so is one without a pr.json that is a file, gh
 # not asked: --fresh runs write none, as they leave nothing but history. The PR's state comes from gh, with the account
 # that -u names, else pr.json's `user` (the run's -u or GH_PR_REVIEW_USER), else GH_PR_REVIEW_USER, selected as the run
-# does (use_gh_user). An open PR is kept. A merged or closed one is cleaned up under its lock (the one a review of the
-# PR holds), and then the clone's lock for it (gc_clone): a PR either lock of which a live run holds is skipped. A
-# state that can't be read is a skip, and an error (exit 1).
+# does (use_gh_user): a login of the PR's host, <host>. A pr.json an earlier version wrote for a PR on another host than
+# github.com may hold a github.com login: when gh has no such login on the PR's host, the PR is skipped, saying so. An
+# open PR is kept. A merged or closed one is cleaned up under its lock (the one a review of the PR holds), and then the
+# clone's lock for it (gc_clone): a PR either lock of which a live run holds is skipped. A state that can't be read (the
+# login missing on the PR's host too) is a skip, and an error (exit 1).
 gc_pr() { # <dir>
 	local dir=$1 rel host owner repo n key label user="" state pid err clone="" saved="" made=""
 	rel=${dir#"$GC_ROOT/"}
@@ -606,9 +608,13 @@ gc_pr() { # <dir>
 	fi
 	[[ -z "$GC_USER" ]] || user=$GC_USER
 	[[ -n "$user" ]] || user=${GH_PR_REVIEW_USER:-}
-	if ! state=$( (use_gh_user "$user" && gh pr view "$n" --repo "$host/$owner/$repo" --json state --jq .state) \
+	if ! state=$( (use_gh_user "$user" "$host" && gh pr view "$n" --repo "$host/$owner/$repo" --json state --jq .state) \
 		2>"$GC_ERR"); then
-		err=$(sed -e '/^[[:space:]]*$/d' -e 's/^Error: //' "$GC_ERR" | paste -sd ';' - | sed 's/;/; /g')
+		# No such login on the PR's host: use_gh_user's line names both, and gh's own line before it ("no oauth token
+		# found for <host> account <login>") says it again, so that one is dropped. gh's other lines stay, before it:
+		# they say why when it is something else (a config gh can't read).
+		err=$(sed -e '/^[[:space:]]*$/d' -e '/^no oauth token found for /d' -e 's/^Error: //' "$GC_ERR" |
+			paste -sd ';' - | sed 's/;/; /g')
 		GC_RC=1
 		gc_report "$label" skipped "" "could not read its state: ${err:-gh failed}"
 		return 0
