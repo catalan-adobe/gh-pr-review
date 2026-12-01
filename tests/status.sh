@@ -1061,6 +1061,25 @@ expect "partial batch: gh failed without errors: the next run reads every PR of 
 	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P1,P3 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 warm=1 status --json
 expect "partial node (control): a run without errors is reused by the next" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
+# ── The cache: a PR more than one search finds: their updatedAt differ, it is read again; else the last one's checks ──
+rm -rf "$stub/state"
+setup '[pr(6; {roles: ["author", "reviewed"], reviewDecision: "APPROVED",
+	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+status --json
+expect "searches (control): approved, checks green" '[[ $rc == 0 && $(turn 6) == "merge: approved by bob · checks green" ]]'
+jq '{P6: .P6 | {updatedAt, commits}}' "$stub/prs.json" >"$stub/seen.author.json"
+jq '.P6 |= (.updatedAt = (now | floor | todate) | .commits.nodes[0].commit.statusCheckRollup.state = "FAILURE")' \
+	"$stub/prs.json" >"$stub/p" && mv "$stub/p" "$stub/prs.json"
+warm=1 status --json
+warmout=$out warmrc=$rc
+status --json
+expect "searches: the author search sees the old updatedAt, a later one the new: the PR is read again, as cold" \
+	'[[ $warmrc == "$rc" && $(turn 6) == "me: checks fail" && "$(nojson "$warmout")" == "$(nojson "$out")" ]]'
+jq '{P6: .P6 | {commits: (.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS")}}' "$stub/prs.json" \
+	>"$stub/seen.author.json"
+warm=1 status --json
+expect "searches: the same updatedAt, other checks: not read again, the last search's checks" \
+	'[[ $rc == 0 && ! -s "$stub/nodes.log" && $(turn 6) == "me: checks fail" ]]'
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \
