@@ -80,8 +80,9 @@ pub struct Status {
     pub accounts: Vec<Account>,
     #[serde(default, deserialize_with = "nullable")]
     pub hidden: Hidden,
-    #[serde(default, deserialize_with = "nullable")]
-    pub gc_candidates: u32,
+    /// The review worktrees of merged or closed PRs; `None` when the CLI could not tell (`null`), never 0.
+    #[serde(default)]
+    pub gc_candidates: Option<u32>,
     #[serde(default, deserialize_with = "nullable")]
     pub prs: Vec<Pr>,
 }
@@ -921,6 +922,15 @@ mod tests {
         assert_eq!(show.label_of(3), Some(Label::Unknown));
         assert_eq!(show.label_of(4), None);
         assert_eq!(show.ignored[0].login.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn gc_candidates_null_is_unknown_not_zero() {
+        let gc = |json: &str| parse_status(json).unwrap().gc_candidates;
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":3}"#), Some(3));
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":0}"#), Some(0));
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":null}"#), None);
+        assert_eq!(gc(r#"{"schema":1}"#), None);
     }
 
     #[test]
