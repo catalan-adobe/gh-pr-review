@@ -1,12 +1,18 @@
-//! The few Unix calls the dashboard makes without a crate: kill(2) and setsid(2).
+//! The few Unix calls the dashboard makes without a crate: kill(2), setsid(2) and flock(2).
 //!
 //! Declared here once, for the CLI runner (`cli`, process groups with deadlines) and the job launcher (`launcher`, jobs
-//! in sessions of their own). Both are plain integer calls that touch no memory of ours.
+//! in sessions of their own, and the jobs folder's lock). All are plain integer calls that touch no memory of ours.
+
+use std::os::fd::AsRawFd;
 
 unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn setsid() -> i32;
+    fn flock(fd: i32, operation: i32) -> i32;
 }
+
+/// flock(2)'s exclusive lock: the same value on Linux and macOS (`<sys/file.h>`).
+const LOCK_EX: i32 = 2;
 
 pub const SIGTERM: i32 = 15;
 pub const SIGKILL: i32 = 9;
@@ -41,4 +47,19 @@ pub fn process_exists(pid: u32) -> bool {
 pub fn new_session() -> std::io::Result<()> {
     // SAFETY: setsid(2) takes nothing and returns an integer.
     if unsafe { setsid() } == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Takes an exclusive flock(2) on `file`, waiting for it. It is held until the file is closed (by any process that
+/// shares the open file, none here), and is released if this process dies.
+pub fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    loop {
+        // SAFETY: flock(2) takes a descriptor that `file` keeps open, and an integer.
+        if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
 }

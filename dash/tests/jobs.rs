@@ -1,7 +1,7 @@
 //! Jobs end to end, through the jobs worker and the real launcher, with a fake `gh` and `gh-pr-review`
 //! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
 //! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
-//! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop.
+//! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop, two dashboards on one folder.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -690,4 +690,49 @@ fn a_stop_found_at_start_is_finished() {
     use std::os::unix::process::ExitStatusExt;
     assert_eq!(status.signal(), Some(9), "SIGKILL ended it");
     assert!(start.elapsed() >= Duration::from_secs(4), "SIGKILL came before the grace");
+}
+
+/// Two dashboards on one jobs folder share `dash.max_jobs` and the one-job-per-PR rule: admission reads the records
+/// under the folder's lock. With one job at most, the second dashboard's job waits for the first's; on the same PR,
+/// the second refuses.
+#[test]
+fn two_dashboards_share_the_limit_and_the_pr_rule() {
+    let fake = Fake::new("two");
+    fake.set("job.sleep", "2");
+    let config = || Config { max_jobs: 1, ..Config::default() };
+    let (la, lb) = (Loop::new(&fake), Loop::new(&fake));
+    let (mut a, mut b) = (fake.app(config(), &la), fake.app(config(), &lb));
+    la.started(&mut a);
+    lb.started(&mut b);
+    // A runs a round on #1.
+    press(&mut a, "r");
+    la.until(&mut a, "checked", launch_dialog);
+    press(&mut a, "\n");
+    la.until(&mut a, "running", running("github.com/o/r#1"));
+    // B, opened before: a preview of #2 waits, as one job runs.
+    press(&mut b, "jp");
+    lb.until(&mut b, "checked", launch_dialog);
+    press(&mut b, "\n");
+    lb.until(&mut b, "admitted", |b| !message(b).starts_with("Starting"));
+    assert_eq!(job_state(&b, "github.com/o/r#2"), Some(JobState::Queued));
+    assert_eq!(message(&b), "The preview of #2 is queued: 1 jobs run (dash.max_jobs)");
+    // B on #1: refused, A runs one.
+    press(&mut b, "kr");
+    lb.until(&mut b, "checked", launch_dialog);
+    press(&mut b, "\n");
+    lb.until(&mut b, "refused", |b| message(b).contains("already has a round running"));
+    assert_eq!(message(&b), "Did not start the round of #1: r#1 already has a round running (another dashboard)");
+    assert_eq!(job_state(&b, "github.com/o/r#1"), None);
+    // A's ends: B's starts, after it.
+    lb.until(&mut b, "started", |b| job_state(b, "github.com/o/r#2") != Some(JobState::Queued));
+    la.until(&mut a, "A's ended", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Done));
+    lb.until(&mut b, "B's ended", |b| job_state(b, "github.com/o/r#2") == Some(JobState::Done));
+    let store = fake.store();
+    let records = store.records();
+    let (ra, rb) = (
+        records.iter().find(|r| r.kind == JobKind::Round).unwrap(),
+        records.iter().find(|r| r.kind == JobKind::Preview).unwrap(),
+    );
+    assert!(store.exit(&ra.id).unwrap().1 <= rb.started_at, "B's job started while A's ran");
+    assert_eq!(fake.job_calls().len(), 2);
 }

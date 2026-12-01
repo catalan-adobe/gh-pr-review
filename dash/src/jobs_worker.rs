@@ -27,7 +27,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often the worker reads the running jobs' files.
 const POLL: Duration = Duration::from_millis(200);
-/// How often a job this dashboard did not start (found at start) has its process verified.
+/// How often a job this dashboard did not start (found at start) has its process verified, and queued jobs try to
+/// start while other dashboards' jobs fill the limit.
 const SLOW_POLL: Duration = Duration::from_secs(1);
 /// SIGTERM to SIGKILL; and how long a quit waits for the stops under way, in all.
 pub const GRACE: Duration = Duration::from_secs(5);
@@ -61,7 +62,7 @@ pub enum JobCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Admission {
     Running,
-    /// Waiting: this many jobs run.
+    /// Waiting: this many jobs run, in all the dashboards that share the jobs folder.
     Queued(usize),
     /// Refused, with why; empty when it could not start (a `Warn` said why).
     Refused(String),
@@ -154,6 +155,7 @@ struct Worker {
     verified: HashMap<String, (Instant, bool)>,
     /// The log open in the app, and its size when last sent.
     log: Option<(String, Option<u64>)>,
+    last_admit: Option<Instant>,
     changed: bool,
 }
 
@@ -170,6 +172,7 @@ impl Worker {
             stops: HashMap::new(),
             verified: HashMap::new(),
             log: None,
+            last_admit: None,
             changed: false,
         }
     }
@@ -313,7 +316,7 @@ impl Worker {
             }
         }
         self.advance_stops(false);
-        self.start_queued();
+        self.admit_queued();
         if !ended.is_empty() {
             self.publish();
             self.send(JobsMsg::Ended(ended));
@@ -390,7 +393,8 @@ impl Worker {
         }
     }
 
-    /// Queues a job: refused while its PR has one queued or running; started at once when fewer than the limit run.
+    /// Queues a job: refused while its PR has one queued or running, here or in another dashboard; started at once
+    /// when fewer than the limit run.
     fn enqueue(&mut self, record: JobRecord) {
         let id = record.id.clone();
         if let Err(e) = self.jobs.enqueue(record) {
@@ -398,25 +402,92 @@ impl Worker {
             return;
         }
         self.changed = true;
-        self.start_queued();
-        let admission = match self.jobs.get(&id).map(|j| j.state) {
-            Some(JobState::Queued) => Admission::Queued(self.jobs.running()),
-            Some(JobState::Running) => Admission::Running,
-            _ => Admission::Refused(String::new()),
+        let (refused, running) = self.admit_queued_now();
+        let admission = match (refused.iter().find(|(r, _)| *r == id), self.jobs.get(&id).map(|j| j.state)) {
+            (Some((_, why)), _) => Admission::Refused(why.clone()),
+            (None, Some(JobState::Queued)) => Admission::Queued(running),
+            (None, Some(JobState::Running)) => Admission::Running,
+            (None, _) => Admission::Refused(String::new()),
         };
         self.publish();
         self.send(JobsMsg::Admitted { id, admission });
     }
 
-    /// Starts queued jobs, first in first out, while fewer than `dash.max_jobs` run.
-    fn start_queued(&mut self) {
-        while let Some(id) = self.jobs.next_to_start(self.max).map(|j| j.id().to_string()) {
-            let store = self.store().clone();
-            let job = self.jobs.get_mut(&id).expect("queued");
+    /// The queued jobs try to start, at most once per `SLOW_POLL` while some wait.
+    fn admit_queued(&mut self) {
+        if self.jobs.queued() == 0 || self.last_admit.is_some_and(|t| t.elapsed() < SLOW_POLL) {
+            return;
+        }
+        let (refused, _) = self.admit_queued_now();
+        for (_, why) in refused {
+            self.send(JobsMsg::Warn(why));
+        }
+    }
+
+    /// The records of running jobs: this dashboard's (as it knows them) and the others' (verified).
+    fn live_records(&self) -> Vec<JobRecord> {
+        let store = self.store();
+        store
+            .records()
+            .into_iter()
+            .filter(|r| store.exit(&r.id).is_none())
+            .filter(|r| match self.jobs.get(&r.id) {
+                Some(j) => j.state == JobState::Running,
+                None => live(r),
+            })
+            .collect()
+    }
+
+    /// Starts queued jobs, first in first out, while fewer than the limit run in all the dashboards that share the
+    /// folder: under its lock, counted from the records read then. A queued job whose PR has a job running from
+    /// another dashboard is dropped first. Gives those, (job ID, why), and how many jobs run.
+    fn admit_queued_now(&mut self) -> (Vec<(String, String)>, usize) {
+        self.last_admit = Some(Instant::now());
+        let mut refused = Vec::new();
+        let store = self.store().clone();
+        let _lock = match store.lock() {
+            Ok(lock) => lock,
+            Err(e) => {
+                let path = store.dir().join(".lock");
+                self.send(JobsMsg::Warn(format!("Jobs wait: can't lock {}: {e}", path.display())));
+                return (refused, self.jobs.running());
+            }
+        };
+        let mut live = self.live_records();
+        // A queued job whose PR has a job running from another dashboard: refused.
+        let clashes: Vec<(String, String)> = self
+            .jobs
+            .jobs
+            .iter()
+            .filter(|j| j.state == JobState::Queued)
+            .filter_map(|j| {
+                let other = live.iter().find(|r| r.pr == j.record.pr)?;
+                let short = PrRef::parse(&j.record.pr).short();
+                let why = format!(
+                    "Did not start {}: {short} already has a {} running (another dashboard)",
+                    what(&j.record),
+                    other.kind.name()
+                );
+                Some((j.id().to_string(), why))
+            })
+            .collect();
+        if !clashes.is_empty() {
+            self.jobs.jobs.retain(|j| !clashes.iter().any(|(id, _)| id == j.id()));
             self.changed = true;
-            match launcher::launch(&store, &mut job.record, unix_now()) {
+            refused = clashes;
+        }
+        while live.len() < self.max
+            && let Some(id) = self.jobs.jobs.iter().find(|j| j.state == JobState::Queued).map(|j| j.id().to_string())
+        {
+            let mut record = self.jobs.get(&id).expect("queued").record.clone();
+            let launched = launcher::launch(&store, &mut record, unix_now());
+            self.changed = true;
+            let job = self.jobs.get_mut(&id).expect("queued");
+            job.record = record;
+            match launched {
                 Ok(child) => {
                     job.state = JobState::Running;
+                    live.push(job.record.clone());
                     self.children.insert(id, child);
                 }
                 Err(e) => {
@@ -428,6 +499,7 @@ impl Worker {
                 }
             }
         }
+        (refused, live.len())
     }
 
     /// Stops a running job: its process verified, its record says so (so its end reads as stopped, not failed or

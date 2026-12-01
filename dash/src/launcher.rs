@@ -19,6 +19,9 @@
 //! is left (the jobs worker, `jobs_worker.rs`). The wrapper traps SIGTERM (the command does not inherit a trap), so it
 //! outlives the command and records how it ended. A wrapper killed outright (SIGKILL, a reboot) leaves no exit file: a
 //! job whose process is gone without one is lost.
+//!
+//! The jobs folder's lock (`.lock`, flock(2)) serializes the admission of jobs between dashboards that share the
+//! folder: one at a time reads the records, counts the running jobs and starts one.
 
 use crate::jobs::JobRecord;
 use std::ffi::OsStr;
@@ -166,6 +169,16 @@ impl Store {
         }
     }
 
+    /// The folder's lock, held until the guard is dropped: admission (reading the records, counting the running jobs,
+    /// starting one) takes it, so that dashboards sharing the folder admit one job at a time. Blocks while another
+    /// holds it.
+    pub fn lock(&self) -> io::Result<FolderLock> {
+        let file =
+            OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(self.dir.join(".lock"))?;
+        crate::sys::lock_exclusive(&file)?;
+        Ok(FolderLock(file))
+    }
+
     /// The last `bytes` of the log, from a line start.
     pub fn log_tail(&self, id: &str, bytes: u64) -> String {
         let Ok(mut f) = fs::File::open(self.file(id, "log")) else { return String::new() };
@@ -188,6 +201,10 @@ impl Store {
         self.log_tail(id, 4096).lines().rev().map(clean_line).find(|l| !l.trim().is_empty())
     }
 }
+
+/// The jobs folder's lock (`Store::lock`): released when dropped.
+#[derive(Debug)]
+pub struct FolderLock(#[allow(dead_code)] fs::File);
 
 /// A log line as the screen can show it: what a `\r` redraw left, without escape sequences and control characters.
 pub fn clean_line(line: &str) -> String {
@@ -651,5 +668,23 @@ mod tests {
         child.wait().unwrap();
         assert!(store.exit("j-4").is_none());
         assert_eq!(state(&store, &r), JobState::Lost);
+    }
+
+    /// The folder's lock is one at a time, across open files (and so across dashboards).
+    #[test]
+    fn the_folder_lock_is_one_at_a_time() {
+        let tmp = TempDir::new("lock");
+        let a = Store::open(tmp.0.clone()).unwrap();
+        let b = Store::open(tmp.0.clone()).unwrap();
+        let held = a.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            let _lock = b.lock().unwrap();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "both held the lock");
+        drop(held);
+        rx.recv_timeout(Duration::from_secs(5)).expect("the lock was not released");
+        t.join().unwrap();
     }
 }
