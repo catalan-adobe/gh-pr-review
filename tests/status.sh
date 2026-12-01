@@ -683,6 +683,26 @@ expect "at once: ^C while each account reads its PRs' data: exit 130, nothing le
 	'[[ $started == 12 && $(grep -c " nodes$" "$stub/searches.log") == 3 && $rc == 130 &&
 		$(wc -l <"$stub/pids.log") -eq 6 && $alive == 0 && $ends == 9 && -z $(ls -A "$stub/tmp") ]]'
 
+# One copy of the cache in a run: the run's snapshot, which each account reads, keeping its own entries only. While the
+# 9 searches of a warm run sleep, the temporary folder holds one file with the cache's content.
+status --json
+echo 3 >"$stub/search.sleep"
+: >"$stub/searches.log"
+TMPDIR=$stub/tmp warm=1 status --json &
+pid=$!
+for _ in $(seq 1 100); do
+	[[ $(grep -c "^start " "$stub/searches.log") -lt 9 ]] || break
+	sleep 0.1
+done
+copies=0
+while IFS= read -r f; do
+	! cmp -s "$f" "$stub/state/status-cache.json" || copies=$((copies + 1))
+done < <(find "$stub/tmp" -type f)
+wait "$pid"
+rm "$stub/search.sleep"
+expect "at once: one copy of the cache in the temporary folder, not one per account" \
+	'[[ $(grep -c "^start " "$stub/searches.log") == 9 && $copies == 1 && -z $(ls -A "$stub/tmp") ]]'
+
 # ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
 # account's; --mine and --reviewing keep an account's row only when its own roles match ──
 setup 'def p6: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};

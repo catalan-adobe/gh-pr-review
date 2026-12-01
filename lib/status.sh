@@ -163,7 +163,7 @@ status_call() { # <command> [<arg>...]
 # account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
 # (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
 # it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
-# and what could be read is still printed. A PR whose entry in the cache on stdin (the content of a status_cache_state
+# and what could be read is still printed. A PR whose entry in <cache> (a file: the content of a status_cache_state
 # ok, or nothing: none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read
 # again: its entry is kept, with the checks the search gives and its worktree read again; the records of one read again
 # are kept when its reviews are the same. Runs as a background job, a process of its own (status_read): the account's
@@ -175,16 +175,15 @@ status_call() { # <command> [<arg>...]
 # comments a PR's answer needs (STATUS_OLDER).
 # A function with a { } body: a background job that runs one with a ( ) body is two processes, and its PID is the one
 # without the trap.
-status_account() { # <host> <user, empty: the active account> <token source, from gh auth status> <folder> < <cache>
-	local given=$1 me=$2 source=$3 tmp=$4 host cred token role q rc failure count batch entry info h o r n more cached
-	local reviews records worktree pr cursor merged read=false i roles qs searches=()
+status_account() { # <host> <user, empty: the active account> <token source, from gh auth status> <folder> <cache>
+	local given=$1 me=$2 source=$3 tmp=$4 cache=$5 host cred token role q rc failure count batch entry info h o r n
+	local more cached reviews records worktree pr cursor merged read=false i roles qs searches=()
 	STATUS_ERROR="" STATUS_CALL="" STATUS_SEARCHES=""
 	trap 'trap "" TERM; status_stop $STATUS_CALL $STATUS_SEARCHES; exit 143' TERM
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
 	host=$(host_key "$given") || host=$given
-	# The cache this run read, then nothing on stdin: no call of the account's reads it.
-	cat >"$tmp/cache.json"
+	# Nothing on stdin: no call of the account's reads it.
 	exec </dev/null
 	: >"$tmp/roles.jsonl"
 	: >"$tmp/cached.jsonl"
@@ -239,9 +238,9 @@ status_account() { # <host> <user, empty: the active account> <token source, fro
 				status_error "too many PRs to list for the $role role on $host: $failure"
 			fi
 		done
-		# The cache's entries of this account's PRs: the same host and login.
+		# The cache's entries of this account's PRs: the same host and login, read from the run's one copy of it.
 		if ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me) | .prs[]' \
-			"$tmp/cache.json" >"$tmp/cached.jsonl" 2>/dev/null; then
+			"$cache" >"$tmp/cached.jsonl" 2>/dev/null; then
 			status_cache_ignored "$me" "$host"
 			: >"$tmp/cached.jsonl"
 		fi
@@ -391,11 +390,11 @@ status_read_stop() { # <signal: INT or TERM>
 }
 
 # Prints each account's data (status_account's), one per line, in the order of <accounts> (status_accounts'), from the
-# cache on stdin (status_account's), read once. The accounts are read at the same time, STATUS_JOBS at once, each a
-# background job with its own token, its data, its stderr and its files in a private temporary folder (in TMPDIR,
-# removed when the run ends): then each account's stderr, whole, and its data, in the accounts' order, as one account
-# after the other prints them. An account that prints nothing is one that could not be read. API calls:
-# status_account's.
+# cache on stdin, read once into one file that each account reads (status_account's <cache>). The accounts are read at
+# the same time, STATUS_JOBS at once, each a background job with its own token, its data, its stderr and its files in a
+# private temporary folder (in TMPDIR, removed when the run ends): then each account's stderr, whole, and its data, in
+# the accounts' order, as one account after the other prints them. An account that prints nothing is one that could
+# not be read. API calls: status_account's.
 #
 # Interrupted, by SIGINT (^C) or SIGTERM (the dashboard's stop, to the run's process group), it stops its workers and
 # waits for them, then removes the folder, and dies of the same signal; cmd_status waits for it, then dies of it too
@@ -415,7 +414,7 @@ status_read() ( # <accounts> < <cache>
 	cat >"$dir/cache"
 	while IFS=$'\t' read -r h u src; do
 		mkdir "$dir/$i" || exit 1
-		status_account "$h" "$u" "$src" "$dir/$i" <"$dir/cache" >"$dir/$i.out" 2>"$dir/$i.err" &
+		status_account "$h" "$u" "$src" "$dir/$i" "$dir/cache" >"$dir/$i.out" 2>"$dir/$i.err" &
 		STATUS_WORKERS="$STATUS_WORKERS $!"
 		i=$((i + 1))
 		[[ $((i % STATUS_JOBS)) != 0 ]] || {

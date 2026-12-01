@@ -459,15 +459,18 @@ gh pr-review status --short
 and those you reviewed, each once. It takes no lock and makes no clone; it writes only its cache (below). A review
 requested from a team you are in, and not from you, does not list the PR yet.
 
-It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
-else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
-lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on
-github.com or the host `GH_HOST` names. Each account is read with its own token, and only on its host: the token `gh`
-stores for the login (`gh auth token --user`), or, for a login whose token `gh auth status` says comes from the
-environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that
-variable's token. A login that `-u` or the config's list names is read with its stored token only, and `gh auth status`
-is not asked: one that only an environment token gives fails (read it without `-u` or a config list). An account that
-fails is listed in `--json`'s `accounts` with its error; the others are still read, and the exit status is 1.
+It reads its accounts: the config's `accounts` list in its order (`host` defaults to github.com), else every login that
+`gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh lists none, or has no
+`--json`, the active account). It reads three accounts at the same time, and each account's three searches at the same
+time: at most nine requests at once. The accounts' order, not the one they are read in, decides the output's (their
+errors, `--json`'s `accounts`) and breaks ties (below). Ctrl-C stops every request of the run before it exits.
+`-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on github.com or the host `GH_HOST` names. Each account
+is read with its own token, and only on its host: the token `gh` stores for the login (`gh auth token --user`), or, for
+a login whose token `gh auth status` says comes from the environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`,
+`GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that variable's token. A login that `-u` or the config's list names
+is read with its stored token only, and `gh auth status` is not asked: one that only an environment token gives fails
+(read it without `-u` or a config list). An account that fails is listed in `--json`'s `accounts` with its error; the
+others are still read, and the exit status is 1.
 
 `--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
 is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
