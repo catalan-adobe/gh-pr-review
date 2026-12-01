@@ -162,11 +162,19 @@ impl Store {
         Some((text, at))
     }
 
-    /// Removes the job's files.
-    pub fn remove(&self, id: &str) {
-        for ext in ["json", "log", "exit", "exit.tmp"] {
-            let _ = fs::remove_file(self.file(id, ext));
+    /// Removes the job's files: the record last, so that a job whose other files could not go keeps the record that
+    /// lists it (and `c` can try again). A file already gone is no error.
+    pub fn remove(&self, id: &str) -> io::Result<()> {
+        if !valid_id(id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad job id {id:?}")));
         }
+        for ext in ["exit.tmp", "exit", "log", "json"] {
+            match fs::remove_file(self.file(id, ext)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// The folder's lock, held until the guard is dropped: admission (reading the records, counting the running jobs,
@@ -486,8 +494,10 @@ mod tests {
         assert!(store.save(&record("../x", &["true"])).is_err());
         fs::write(store.dir().join("junk.json"), "{").unwrap();
         assert_eq!(store.records().len(), 1);
-        store.remove("j-1");
+        store.remove("j-1").unwrap();
         assert!(store.records().is_empty());
+        // Gone already: no error.
+        store.remove("j-1").unwrap();
     }
 
     #[test]
@@ -657,17 +667,21 @@ mod tests {
         assert!(!store.file("j-7", "log").exists() && !store.file("j-7", "exit").exists());
     }
 
-    /// A wrapper killed outright leaves no exit file: once its process is gone, the job is lost.
+    /// The record goes last: a job whose log can't be deleted keeps its record, and the error says why.
     #[test]
-    fn a_job_without_an_exit_file_whose_process_is_gone_is_lost() {
-        let tmp = TempDir::new("lost");
+    fn remove_deletes_the_record_last() {
+        let tmp = TempDir::new("remove");
         let store = Store::open(tmp.0.clone()).unwrap();
-        let mut r = record("j-4", &["sleep", "30"]);
-        let mut child = launch(&store, &mut r, 0).unwrap();
-        crate::sys::signal_group(r.pgid, SIGKILL);
-        child.wait().unwrap();
-        assert!(store.exit("j-4").is_none());
-        assert_eq!(state(&store, &r), JobState::Lost);
+        store.save(&record("j-8", &["true"])).unwrap();
+        fs::write(store.file("j-8", "exit"), "0\n").unwrap();
+        // A log that remove_file can't delete: a folder with a file in it.
+        fs::create_dir(store.file("j-8", "log")).unwrap();
+        fs::write(store.file("j-8", "log").join("x"), "").unwrap();
+        assert!(store.remove("j-8").is_err());
+        assert_eq!(store.records().len(), 1, "the record went before the log");
+        fs::remove_dir_all(store.file("j-8", "log")).unwrap();
+        store.remove("j-8").unwrap();
+        assert!(store.records().is_empty() && !store.file("j-8", "exit").exists());
     }
 
     /// The folder's lock is one at a time, across open files (and so across dashboards).
@@ -686,5 +700,18 @@ mod tests {
         drop(held);
         rx.recv_timeout(Duration::from_secs(5)).expect("the lock was not released");
         t.join().unwrap();
+    }
+
+    /// A wrapper killed outright leaves no exit file: once its process is gone, the job is lost.
+    #[test]
+    fn a_job_without_an_exit_file_whose_process_is_gone_is_lost() {
+        let tmp = TempDir::new("lost");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let mut r = record("j-4", &["sleep", "30"]);
+        let mut child = launch(&store, &mut r, 0).unwrap();
+        crate::sys::signal_group(r.pgid, SIGKILL);
+        child.wait().unwrap();
+        assert!(store.exit("j-4").is_none());
+        assert_eq!(state(&store, &r), JobState::Lost);
     }
 }

@@ -2,7 +2,7 @@
 //! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
 //! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
 //! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop, two dashboards on
-//! one folder, taking a job off the queue, toasts that wait their turn.
+//! one folder, taking a job off the queue, toasts that wait their turn, a folder that can't be cleared.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -824,4 +824,34 @@ fn restored_ends_show_every_toast_in_turn() {
     app.tick(Instant::now() + Duration::from_secs(9));
     assert_eq!(toasts(&app), ["Preview of #4 failed · see the log"]);
     wait("four marked", || notified().len() == 4);
+}
+
+/// `c` in a folder where files can't be deleted: the jobs stay, listed and on disk, and the message names them.
+#[test]
+fn clearing_says_which_jobs_could_not_be_cleared() {
+    if Command::new("id").arg("-u").output().is_ok_and(|o| o.stdout.starts_with(b"0\n")) {
+        eprintln!("skipped: root deletes files in a read-only folder");
+        return;
+    }
+    let fake = Fake::new("clear");
+    let store = fake.store();
+    store.save(&record("1-1-1", 2, JobKind::Preview, dead_pid())).unwrap();
+    std::fs::write(store.file("1-1-1", "exit"), "0\n").unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "done", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Done));
+    std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    press(&mut app, "Jc");
+    l.until(&mut app, "answered", |a| message(a).starts_with("Cleared"));
+    std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let text = message(&app);
+    assert!(text.starts_with("Cleared 0 finished jobs; could not clear the preview of #2 ("), "{text}");
+    assert!(app.message.as_ref().unwrap().error);
+    assert_eq!(app.jobs.jobs.len(), 1);
+    assert_eq!(store.records().len(), 1);
+    assert!(store.file("1-1-1", "exit").exists());
+    press(&mut app, "c");
+    l.until(&mut app, "cleared", |a| message(a) == "Cleared 1 finished job");
+    assert!(app.jobs.jobs.is_empty() && store.records().is_empty());
 }

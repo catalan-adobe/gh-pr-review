@@ -96,6 +96,8 @@ pub enum JobsMsg {
     },
     Cleared {
         cleared: Vec<String>,
+        /// (job ID, why).
+        failed: Vec<(String, String)>,
     },
     /// The open log's end, cleaned for the screen, and its size.
     Log {
@@ -550,13 +552,16 @@ impl Worker {
         }
     }
 
-    /// Deletes the finished jobs' files.
+    /// Deletes the finished jobs' files, the record last; a job whose files could not all go stays listed.
     fn clear(&mut self, ids: Vec<String>) {
-        let mut cleared = Vec::new();
+        let (mut cleared, mut failed) = (Vec::new(), Vec::new());
         for id in ids {
-            if self.jobs.get(&id).is_some_and(|j| !j.state.is_active()) {
-                self.store().remove(&id);
-                cleared.push(id);
+            let Some(job) = self.jobs.get(&id).filter(|j| !j.state.is_active()) else { continue };
+            // A job that never started has no files.
+            let result = if job.record.pid == 0 { Ok(()) } else { self.store().remove(&id) };
+            match result {
+                Ok(()) => cleared.push(id),
+                Err(e) => failed.push((id, e.to_string())),
             }
         }
         self.jobs.jobs.retain(|j| !cleared.contains(&j.record.id));
@@ -565,7 +570,7 @@ impl Worker {
         }
         self.changed = true;
         self.publish();
-        self.send(JobsMsg::Cleared { cleared });
+        self.send(JobsMsg::Cleared { cleared, failed });
     }
 
     /// Sends the open log when it changed (or `now`).

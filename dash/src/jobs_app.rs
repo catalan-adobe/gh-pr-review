@@ -301,14 +301,27 @@ impl App {
                 self.info(format!("Stopping {what}"));
             }
             JobsMsg::StopRefused { why, .. } => self.warn(why),
-            JobsMsg::Cleared { cleared } => {
+            JobsMsg::Cleared { cleared, failed } => {
                 self.awaiting.retain(|(id, _)| !cleared.contains(id));
                 if self.log.as_ref().is_some_and(|l| cleared.contains(&l.id)) {
                     self.log = None;
                     self.view = View::Jobs;
                 }
                 let n = cleared.len();
-                self.info(format!("Cleared {n} finished job{}", if n == 1 { "" } else { "s" }));
+                let mut text = format!("Cleared {n} finished job{}", if n == 1 { "" } else { "s" });
+                if failed.is_empty() {
+                    self.info(text);
+                } else {
+                    let names: Vec<String> = failed
+                        .iter()
+                        .map(|(id, e)| {
+                            let name = self.jobs.get(id).map(what).unwrap_or_else(|| id.clone());
+                            format!("{name} ({e})")
+                        })
+                        .collect();
+                    text.push_str(&format!("; could not clear {}", names.join(", ")));
+                    self.warn(text);
+                }
             }
             JobsMsg::Log { id, lines, size } => {
                 if let Some(log) = self.log.as_mut().filter(|l| l.id == id) {
