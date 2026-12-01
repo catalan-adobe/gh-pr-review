@@ -11,7 +11,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
 │  WAITING ON AUTHOR 3                                                          │ OPEN 7                                                                       │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ ▌ I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   I F127 docs/export.md:282  Error message names the wrong option r12        │
 │  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
 │  READY TO MERGE 1                                                             │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
@@ -45,5 +45,5 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  J jobs  ? help  q quit  / filter  : palette  R refresh                                                 gc: 3 worktrees │
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  w worktree  d delta  o browser  y copy  x mute  / filter  : palette   gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

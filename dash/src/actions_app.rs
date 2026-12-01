@@ -1,0 +1,363 @@
+//! The app's side of a PR's actions: `a` (a brief, then the agent), `w` (a shell), `d` (the delta in the pager), `e`
+//! (the finding in the editor), `o` (the browser), `y` (the clipboard), `x` and `:unmute` (the config's ignore list).
+//!
+//! The programs that take the terminal over (`a`, `w`, `d`, `e`) are left in `App::handover` for the event loop, which
+//! hands the terminal to them (`handover.rs`) and tells the app how they ended (`handover_done`). What needs the CLI or
+//! a file (the brief: `show --json`, then the file; the delta: `gh pr-review delta`) runs in a worker first, behind a
+//! dialog that Cancel closes; the browser and the clipboard run in a worker, detached from the terminal.
+
+use crate::actions;
+use crate::app::{App, Effect, Mode, Tab, WorkerMsg};
+use crate::handover::{Outcome, Program};
+use crate::ignore;
+use crate::jobs_app::Dialog;
+use crate::model::{Finding, Pr, PrRef, listed_findings};
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// The programs a PR's actions run, from the environment: `$SHELL`, `$EDITOR`, `$PAGER`, the OS (for the browser) and
+/// `PATH` (for the clipboard).
+#[derive(Debug, Clone, Default)]
+pub struct Tools {
+    pub shell: Option<String>,
+    pub editor: Option<String>,
+    pub pager: Option<String>,
+    pub os: String,
+    pub path: Option<OsString>,
+}
+
+impl Tools {
+    pub fn from_env() -> Tools {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Tools {
+            shell: var("SHELL"),
+            editor: var("EDITOR"),
+            pager: var("PAGER"),
+            os: std::env::consts::OS.into(),
+            path: std::env::var_os("PATH"),
+        }
+    }
+}
+
+/// A program for the event loop to hand the terminal to; `what` names it in the message after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handover {
+    pub program: Program,
+    pub what: String,
+}
+
+/// `a`: the brief to write for the agent (`show --json` as the PR's account, then the file in the PR's folder).
+#[derive(Debug, Clone)]
+pub struct BriefRequest {
+    pub id: u64,
+    pub pr: Box<Pr>,
+    /// The PR's folder in the state folder.
+    pub dir: PathBuf,
+    pub now: i64,
+}
+
+impl PartialEq for BriefRequest {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for BriefRequest {}
+
+/// `d`: `gh pr-review delta <url> --color`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaRequest {
+    pub id: u64,
+    pub key: String,
+    pub url: String,
+}
+
+/// A program that runs detached from the terminal (the browser, the clipboard), with `stdin` as its input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detached {
+    pub argv: Vec<String>,
+    pub stdin: Option<String>,
+    /// For the message when it fails: "open the browser".
+    pub what: String,
+}
+
+/// Why an action needs the review worktree, for the dialog that says there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedsWorktree {
+    Agent,
+    Shell,
+    Editor,
+}
+
+impl NeedsWorktree {
+    pub fn what(self) -> &'static str {
+        match self {
+            NeedsWorktree::Agent => "ask an agent",
+            NeedsWorktree::Shell => "open a shell",
+            NeedsWorktree::Editor => "open the finding",
+        }
+    }
+}
+
+impl App {
+    /// The PR's review worktree, when it is there; else the dialog that says why the action can't run.
+    fn worktree_or_say(&mut self, key: &str, need: NeedsWorktree) -> Option<(Pr, PathBuf)> {
+        let pr = self.status.as_ref()?.find(key)?.clone();
+        match pr.worktree.as_deref().map(PathBuf::from) {
+            Some(path) if path.is_dir() => Some((pr, path)),
+            path => {
+                let path = path.map(|p| p.display().to_string());
+                self.set_dialog(Some(Dialog::NoWorktree { key: pr.key.clone(), need, path }));
+                None
+            }
+        }
+    }
+
+    // ── a ───────────────────────────────────────────────────────────────────
+
+    /// `a` on the selected PR.
+    pub(crate) fn ask_agent(&mut self) {
+        let Some(key) = self.selected.clone() else { return };
+        self.ask_agent_for(&key);
+    }
+
+    /// `a`, also from the loop check's stop: the brief (behind a dialog), then the agent, in the review worktree.
+    pub(crate) fn ask_agent_for(&mut self, key: &str) {
+        let Some((pr, _)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
+        let Some(root) = self.state_root.clone() else {
+            self.warn("No state folder (HOME is not set): nowhere to write the brief");
+            return;
+        };
+        let dir = match actions::pr_state_dir(&root, &pr.key) {
+            Ok(d) => d,
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+        };
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        let short = pr.pr_ref().short();
+        self.set_dialog(Some(Dialog::Working {
+            id,
+            title: format!(" Ask an agent about {short} "),
+            text: format!("Reading the PR's history (show --json) and writing the brief{}", self.theme.ellipsis()),
+        }));
+        let now = crate::jobs_app::unix_now();
+        self.effects.push(Effect::Brief(BriefRequest { id, pr: Box::new(pr), dir, now }));
+    }
+
+    /// The brief is written (or not): the agent takes the terminal, in the review worktree.
+    fn brief_written(&mut self, id: u64, key: &str, result: Result<PathBuf, String>) {
+        if !self.working_on(id) {
+            return;
+        }
+        self.set_dialog(None);
+        let brief = match result {
+            Ok(path) => path,
+            Err(e) => {
+                self.warn(format!("Could not write the brief: {e}"));
+                return;
+            }
+        };
+        let Some((pr, worktree)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
+        let argv = actions::agent_command(&self.config.agent.command, &brief, &worktree, &pr.key, &pr.url);
+        let what = format!("the agent (brief: {})", brief.display());
+        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+    }
+
+    /// Whether the dialog on screen waits for the worker's answer `id`.
+    fn working_on(&self, id: u64) -> bool {
+        matches!(&self.dialog, Some(Dialog::Working { id: current, .. }) if *current == id)
+    }
+
+    // ── w and e ─────────────────────────────────────────────────────────────
+
+    /// `w`: `$SHELL` in the review worktree.
+    pub(crate) fn open_shell(&mut self) {
+        let Some(key) = self.selected.clone() else { return };
+        let Some((_, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Shell) else { return };
+        let argv = actions::shell_argv(self.tools.shell.as_deref());
+        let what = "the shell".to_string();
+        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+    }
+
+    /// The finding the Findings tab's cursor is on.
+    pub fn selected_finding(&self) -> Option<Finding> {
+        let Some(crate::app::ShowState::Loaded(show, _)) = self.selected_show() else { return None };
+        let latest = show.latest_code_review()?;
+        listed_findings(latest).into_iter().nth(self.detail.cursor).map(|(_, f)| f)
+    }
+
+    /// `e`: `$EDITOR` on the selected finding's file and line, in the review worktree.
+    pub(crate) fn edit_finding(&mut self) {
+        if self.tab != Tab::Findings || !self.detail_visible() {
+            self.info("e opens the selected finding: 3 shows the Findings tab, tab then j/k selects one");
+            return;
+        }
+        let Some(finding) = self.selected_finding() else {
+            self.info("No finding selected");
+            return;
+        };
+        let Some(path) = finding.file.clone().filter(|f| !f.is_empty()) else {
+            self.info(format!("{} names no file", finding.id.as_deref().unwrap_or("This finding")));
+            return;
+        };
+        let Some(file) = actions::worktree_file(&path) else {
+            self.warn(format!("{path} is not a path inside the review worktree: not opened"));
+            return;
+        };
+        let Some(key) = self.selected.clone() else { return };
+        let Some((_, worktree)) = self.worktree_or_say(&key, NeedsWorktree::Editor) else { return };
+        let argv = actions::editor_argv(self.tools.editor.as_deref(), &file, finding.line);
+        let what = "the editor".to_string();
+        self.handover = Some(Handover { program: Program { argv, cwd: Some(worktree), ..Program::default() }, what });
+    }
+
+    // ── d ───────────────────────────────────────────────────────────────────
+
+    /// `d`: `gh pr-review delta` (behind a dialog), then the pager.
+    pub(crate) fn show_delta(&mut self) {
+        let Some(pr) = self.selected_pr() else { return };
+        if pr.rounds.is_empty() {
+            let short = pr.pr_ref().short();
+            self.info(format!("{short} has no round yet: no delta"));
+            return;
+        }
+        let (key, url, short) = (pr.key.clone(), pr.url.clone(), pr.pr_ref().short());
+        let url = if url.is_empty() { crate::cli::pr_url(&key) } else { url };
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        self.set_dialog(Some(Dialog::Working {
+            id,
+            title: format!(" Delta of {short} "),
+            text: format!("Reading what changed since the last round (gh pr-review delta){}", self.theme.ellipsis()),
+        }));
+        self.effects.push(Effect::Delta(DeltaRequest { id, key, url }));
+    }
+
+    fn delta_read(&mut self, id: u64, result: Result<String, String>) {
+        if !self.working_on(id) {
+            return;
+        }
+        self.set_dialog(None);
+        match result {
+            Ok(text) => {
+                let argv = actions::pager_argv(self.tools.pager.as_deref());
+                let program = Program { argv, stdin: Some(text.into_bytes()), ..Program::default() };
+                self.handover = Some(Handover { program, what: "the pager".into() });
+            }
+            Err(e) => self.warn(e),
+        }
+    }
+
+    // ── o and y ─────────────────────────────────────────────────────────────
+
+    fn selected_url(&self) -> Option<String> {
+        let pr = self.selected_pr()?;
+        Some(if pr.url.is_empty() { crate::cli::pr_url(&pr.key) } else { pr.url.clone() })
+    }
+
+    /// `o`: the PR in the browser, detached.
+    pub(crate) fn open_browser(&mut self) {
+        let Some(url) = self.selected_url() else { return };
+        let Some(argv) = actions::open_argv(&self.tools.os, &url) else {
+            self.warn(format!("Not a web address: {url}"));
+            return;
+        };
+        self.info(format!("Opening {url}"));
+        self.effects.push(Effect::Detached(Detached { argv, stdin: None, what: "open the browser".into() }));
+    }
+
+    /// `y`: the PR's URL to the clipboard: OSC 52 to the terminal, and the clipboard command when there is one.
+    pub(crate) fn copy_url(&mut self) {
+        let Some(url) = self.selected_url() else { return };
+        self.alerts.push(actions::osc52(&url));
+        let path = self.tools.path.clone();
+        if let Some(argv) = actions::copy_argv(|c| actions::on_path(c, path.as_deref())) {
+            let what = format!("copy with {}", argv[0]);
+            self.effects.push(Effect::Detached(Detached { argv, stdin: Some(url.clone()), what }));
+        }
+        self.push_toast(crate::jobs::Toast { text: format!("Copied {url}"), level: crate::jobs::Level::Good });
+    }
+
+    // ── x and :unmute ───────────────────────────────────────────────────────
+
+    /// `x`: asks before adding the PR to the config's ignore list.
+    pub(crate) fn ask_mute(&mut self) {
+        let Some(key) = self.selected.clone() else { return };
+        let Some(path) = self.config_path.clone() else {
+            self.warn("No config file (HOME is not set)");
+            return;
+        };
+        self.set_dialog(Some(Dialog::Mute { key, path: path.display().to_string(), selected: 0 }));
+    }
+
+    pub(crate) fn mute(&mut self, key: &str) {
+        let Some(path) = self.config_path.clone() else { return };
+        let short = PrRef::parse(key).short();
+        match ignore::add(&path, key) {
+            Ok(ignore::Edit::AlreadyThere) => self.info(format!("{key} is in the ignore list already")),
+            Ok(_) => {
+                self.info(format!("Muted {short}: {key} is in the ignore list of {} (:unmute undoes)", path.display()));
+                self.refresh_after_config();
+            }
+            Err(e) => self.warn(format!("Could not mute {short}: {e}")),
+        }
+    }
+
+    /// `:unmute`: the ignore list, to pick the entry to remove.
+    pub(crate) fn open_unmute(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            self.warn("No config file (HOME is not set)");
+            return;
+        };
+        match ignore::entries(&path) {
+            Ok(entries) if entries.is_empty() => self.info(format!("The ignore list of {} is empty", path.display())),
+            Ok(entries) => {
+                self.unmute_entries = entries;
+                self.unmute_selected = 0;
+                self.mode = Mode::Unmute;
+            }
+            Err(e) => self.warn(e),
+        }
+    }
+
+    pub(crate) fn unmute(&mut self, entry: &str) {
+        let Some(path) = self.config_path.clone() else { return };
+        match ignore::remove(&path, entry) {
+            Ok(ignore::Edit::Removed) => {
+                self.info(format!("Unmuted {entry}: the next refresh lists what it hid"));
+                self.refresh_after_config();
+            }
+            Ok(_) => self.info(format!("{entry} is not in the ignore list any more")),
+            Err(e) => self.warn(format!("Could not unmute {entry}: {e}")),
+        }
+    }
+
+    /// The ignore list changed: `status` reads it again (after the one running, if any).
+    fn refresh_after_config(&mut self) {
+        if self.refreshing {
+            self.refresh_again = true;
+        } else {
+            self.start_refresh();
+        }
+    }
+
+    // ── what the workers and the handover tell ──────────────────────────────
+
+    pub(crate) fn actions_msg(&mut self, msg: WorkerMsg) {
+        match msg {
+            WorkerMsg::Brief { id, key, result } => self.brief_written(id, &key, result),
+            WorkerMsg::Delta { id, result } => self.delta_read(id, result),
+            WorkerMsg::Detached { what, result: Err(e) } => self.warn(format!("Could not {what}: {e}")),
+            _ => {}
+        }
+    }
+
+    /// The program the terminal was handed to has ended: say how.
+    pub fn handover_done(&mut self, what: &str, outcome: &Outcome) {
+        let (text, error) = outcome.describe(what);
+        if error { self.warn(text) } else { self.info(text) }
+    }
+}

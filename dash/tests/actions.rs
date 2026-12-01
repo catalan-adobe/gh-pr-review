@@ -1,0 +1,421 @@
+//! A PR's actions end to end: the keys, the workers (`show --json` from the fixtures, a fake CLI for `delta`), the
+//! handover helper with a screen drawn on Ratatui's TestBackend, and fake programs (agent, `$SHELL`, `$EDITOR`,
+//! `$PAGER`, `pbcopy`) that record their arguments, folder and environment and exit with a chosen code. After each
+//! program the dashboard draws again, whole, and says how the program ended.
+#![cfg(unix)]
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use gh_pr_review_dash::Event;
+use gh_pr_review_dash::actions;
+use gh_pr_review_dash::actions_app::Tools;
+use gh_pr_review_dash::app::{App, Effect, Mode};
+use gh_pr_review_dash::cli::{self, Source};
+use gh_pr_review_dash::config::Config;
+use gh_pr_review_dash::handover::{self, Outcome, Screen};
+use gh_pr_review_dash::jobs::{CheckAnswer, Level};
+use gh_pr_review_dash::jobs_app::Dialog;
+use gh_pr_review_dash::keys::Keymap;
+use gh_pr_review_dash::model::LoopDecision;
+use gh_pr_review_dash::theme::{Mode as ThemeMode, Theme};
+use gh_pr_review_dash::ui;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const KEY_813: &str = "github.com/acme/widgets#813";
+const URL_813: &str = "https://github.com/acme/widgets/pull/813";
+/// Selects widgets#813: the last but one row.
+const ON_813: &str = "Gk";
+
+/// A folder for a test's files, removed at the end. Its name has a space and a quote, as a user's paths may.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("gh-pr-review-dash-actions-{name}-{} it's", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d.canonicalize().unwrap())
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// A program that records its arguments, folder and `DASH_SEEN` (the environment), reads its stdin when
+    /// `stdin` is set, and exits with `code`.
+    fn fake(&self, name: &str, code: i32, stdin: bool) -> PathBuf {
+        let out = self.path(&format!("{name}.out"));
+        let read = if stdin { "cat >\"$out.stdin\"" } else { ":" };
+        let script = format!(
+            "#!/bin/sh\nout='{}'\nprintf '%s\\n' \"$@\" >\"$out.args\"\npwd -P >\"$out.cwd\"\n{read}\nexit {code}\n",
+            out.display().to_string().replace('\'', r"'\''")
+        );
+        let path = self.path(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.path(name)).unwrap_or_default()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixtures() -> Source {
+    Source::Fixtures(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")))
+}
+
+/// The fixtures' app, with widgets#813's review worktree at `worktree` and the state folder at `state`.
+fn app(dir: &Dir) -> App {
+    let src = fixtures();
+    let mut status = src.status(true).unwrap();
+    let worktree = dir.path("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    status.prs.iter_mut().find(|p| p.key == KEY_813).unwrap().worktree = Some(worktree.display().to_string());
+    let mut app = App::new(Config::default(), Theme::new(ThemeMode::Dark, "cyan", true, false), Keymap::default());
+    let show = src.show(KEY_813, URL_813, None);
+    app.set_status(status);
+    app.set_show(KEY_813, show);
+    app.state_root = Some(dir.path("state"));
+    app.config_path = Some(dir.path("config.json"));
+    app.tools = Tools { os: "linux".into(), ..Tools::default() };
+    app
+}
+
+fn press(app: &mut App, keys: &str) {
+    for c in keys.chars() {
+        let ev = match c {
+            '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            '\x1b' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+        };
+        app.handle_key(ev);
+    }
+}
+
+/// Runs the app's effects in worker threads and feeds it their answers until `done`, for at most 10 s.
+fn pump(app: &mut App, source: &Source, done: impl Fn(&App) -> bool) {
+    let (tx, rx) = mpsc::channel();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done(app) {
+        assert!(Instant::now() < until, "not done in 10 s");
+        for effect in app.effects.drain(..) {
+            cli::spawn(source, effect, tx.clone());
+        }
+        if let Ok(Event::Worker(msg)) = rx.recv_timeout(Duration::from_millis(20)) {
+            app.on_worker(msg);
+        }
+    }
+}
+
+/// The dashboard's screen on a TestBackend: leaving and entering are recorded, and entering clears it, as the real
+/// one does, so that the next frame is drawn whole.
+struct TestScreen {
+    terminal: Terminal<TestBackend>,
+    calls: Vec<&'static str>,
+}
+
+impl TestScreen {
+    fn new() -> TestScreen {
+        TestScreen { terminal: Terminal::new(TestBackend::new(120, 40)).unwrap(), calls: Vec::new() }
+    }
+
+    fn draw(&mut self, app: &mut App) -> String {
+        app.size = (120, 40);
+        self.terminal.draw(|f| ui::draw(f, app)).unwrap();
+        let buf = self.terminal.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+}
+
+impl Screen for TestScreen {
+    fn leave(&mut self) -> std::io::Result<()> {
+        self.calls.push("leave");
+        Ok(())
+    }
+
+    fn enter(&mut self) -> std::io::Result<()> {
+        self.calls.push("enter");
+        self.terminal.clear().map_err(|e| std::io::Error::other(e.to_string()))
+    }
+}
+
+/// What the event loop does with `app.handover`: hands the terminal over, says how the program ended, draws again.
+fn hand_over(app: &mut App, screen: &mut TestScreen) -> (Outcome, String) {
+    let h = app.handover.take().expect("a program to hand the terminal to");
+    screen.draw(app);
+    let outcome = handover::hand_over(screen, &h.program).unwrap();
+    app.handover_done(&h.what, &outcome);
+    let frame = screen.draw(app);
+    assert_eq!(screen.calls[screen.calls.len() - 2..], ["leave", "enter"]);
+    (outcome, frame)
+}
+
+fn message(app: &App) -> String {
+    app.message.as_ref().map(|m| m.text.clone()).unwrap_or_default()
+}
+
+/// The brief for widgets#813, from its `show --json` fixture.
+#[test]
+fn the_brief_from_show_json() {
+    let src = fixtures();
+    let status = src.status(true).unwrap();
+    let pr = status.find(KEY_813).unwrap();
+    let show = src.show(KEY_813, URL_813, None).unwrap();
+    insta::assert_snapshot!("brief_813", actions::brief(pr, &show, 1_795_684_320));
+}
+
+/// `a`: the brief (show --json as the PR's account, the file in the PR's folder, 0600), then the agent of
+/// `dash.agent.command` in the review worktree, its placeholders quoted; it fails, and the dashboard comes back.
+#[test]
+fn ask_an_agent() {
+    let dir = Dir::new("agent");
+    let mut app = app(&dir);
+    let agent = dir.fake("agent", 3, false);
+    app.config.agent.command = format!(
+        "{} \"Read {{brief}}\" {{pr}} N={{number}} {{url}} '{{worktree}}'",
+        actions::shell_quote(&agent.display().to_string())
+    );
+    press(&mut app, ON_813);
+    press(&mut app, "a");
+    assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
+    assert!(matches!(app.effects.last(), Some(Effect::Brief(_))));
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(app.dialog.is_none(), "{}", message(&app));
+
+    let pr_dir = dir.path("state/github.com/acme/widgets/813");
+    let briefs: Vec<PathBuf> = std::fs::read_dir(&pr_dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(briefs.len(), 1);
+    let brief = &briefs[0];
+    let name = brief.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("brief-") && name.ends_with(".md"), "{name}");
+    assert_eq!(std::fs::metadata(brief).unwrap().permissions().mode() & 0o777, 0o600);
+    let text = std::fs::read_to_string(brief).unwrap();
+    assert!(
+        text.starts_with("# What next for acme/widgets#813?") && text.ends_with(&format!("{}\n", actions::QUESTION))
+    );
+
+    let mut screen = TestScreen::new();
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(3));
+    let worktree = dir.path("worktree");
+    assert_eq!(
+        dir.read("agent.out.args"),
+        format!("Read {}\n{KEY_813}\nN=813\n{URL_813}\n{}\n", brief.display(), worktree.display())
+    );
+    assert_eq!(dir.read("agent.out.cwd").trim(), worktree.display().to_string());
+    assert!(message(&app).ends_with("it exited with code 3"), "{}", message(&app));
+    assert!(frame.contains("gh pr-review") && frame.contains("widgets#813"), "the dashboard is drawn again:\n{frame}");
+    assert!(frame.contains("it exited with code 3"), "{frame}");
+}
+
+/// `w`: `$SHELL` in the review worktree, killed: the dashboard comes back and says so.
+#[test]
+fn a_shell_in_the_worktree() {
+    let dir = Dir::new("shell");
+    let mut app = app(&dir);
+    let shell = dir.path("shell");
+    std::fs::write(&shell, "#!/bin/sh\npwd -P >\"$(dirname \"$0\")/shell.cwd\"\nkill -KILL $$\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    app.tools.shell = Some(shell.display().to_string());
+    press(&mut app, &format!("{ON_813}w"));
+    let program = &app.handover.as_ref().unwrap().program;
+    assert_eq!(program.argv, [shell.display().to_string()]);
+    let mut screen = TestScreen::new();
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Signaled(9));
+    assert_eq!(dir.read("shell.cwd").trim(), dir.path("worktree").display().to_string());
+    assert_eq!(message(&app), "Back from the shell: signal 9 ended it");
+    assert!(frame.contains("Back from the shell: signal 9 ended it"), "{frame}");
+    // A program that can't start: the dashboard comes back too.
+    app.tools.shell = Some(dir.path("no-such-shell").display().to_string());
+    press(&mut app, "w");
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert!(matches!(outcome, Outcome::Failed(_)));
+    assert!(frame.contains("Could not run the shell: cannot run"), "{frame}");
+}
+
+/// `e`: only from the Findings tab, on the selected finding: `$EDITOR +<line> <file>` in the review worktree.
+#[test]
+fn edit_the_selected_finding() {
+    let dir = Dir::new("editor");
+    let mut app = app(&dir);
+    let editor = dir.fake("editor", 0, false);
+    app.tools.editor = Some(format!("{} --wait", actions::shell_quote(&editor.display().to_string())));
+    press(&mut app, &format!("{ON_813}e"));
+    assert!(app.handover.is_none());
+    assert!(message(&app).starts_with("e opens the selected finding"), "{}", message(&app));
+    // The Findings tab, the detail focused, the second finding: F127 docs/export.md:282.
+    press(&mut app, "3\tj");
+    assert_eq!(app.selected_finding().unwrap().id.as_deref(), Some("F127"));
+    press(&mut app, "e");
+    let mut screen = TestScreen::new();
+    let (outcome, _) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(0));
+    assert_eq!(dir.read("editor.out.args"), "--wait\n+282\ndocs/export.md\n");
+    assert_eq!(dir.read("editor.out.cwd").trim(), dir.path("worktree").display().to_string());
+    assert_eq!(message(&app), "Back from the editor");
+    // enter opens it too.
+    press(&mut app, "\n");
+    assert!(app.handover.is_some());
+}
+
+/// A fake CLI for `delta`: prints a diff for `delta <url> --color`, or fails as the CLI does without a round.
+fn delta_cli(dir: &Dir, fail: bool) -> Source {
+    let script = dir.path(if fail { "cli-fail" } else { "cli" });
+    let body = if fail {
+        "echo 'Error: no round of acme/widgets#813 was posted from this machine: nothing to compare with' >&2; exit 1"
+    } else {
+        "[ \"$1 $3\" = 'delta --color' ] || exit 9; printf 'Delta of %s\\n+new line\\n' \"$2\""
+    };
+    std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Source::Cli(vec![script.display().to_string()])
+}
+
+/// `d`: `gh pr-review delta <url> --color`, then `$PAGER` reading it; a delta the CLI can't give is a message.
+#[test]
+fn the_delta_in_the_pager() {
+    let dir = Dir::new("delta");
+    let mut app = app(&dir);
+    let pager = dir.fake("pager", 0, true);
+    app.tools.pager = Some(actions::shell_quote(&pager.display().to_string()));
+    press(&mut app, &format!("{ON_813}d"));
+    assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
+    pump(&mut app, &delta_cli(&dir, false), |a| a.handover.is_some() || a.message.is_some());
+    let mut screen = TestScreen::new();
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(0));
+    assert_eq!(dir.read("pager.out.stdin"), format!("Delta of {URL_813}\n+new line\n"));
+    assert!(frame.contains("Back from the pager"), "{frame}");
+
+    press(&mut app, "d");
+    pump(&mut app, &delta_cli(&dir, true), |a| a.dialog.is_none());
+    assert!(app.handover.is_none());
+    assert_eq!(
+        message(&app),
+        "No delta: no round of acme/widgets#813 was posted from this machine: nothing to compare with"
+    );
+    // Without a round, nothing to ask.
+    press(&mut app, "gg");
+    let mut app2 = self::app(&dir);
+    press(&mut app2, "jjjd");
+    assert!(app2.effects.is_empty() && message(&app2).ends_with("has no round yet: no delta"));
+}
+
+/// `o`: the browser by platform, detached; `y`: OSC 52, the clipboard command found on PATH, and a toast.
+#[test]
+fn browser_and_clipboard() {
+    let dir = Dir::new("open");
+    let mut app = app(&dir);
+    press(&mut app, &format!("{ON_813}o"));
+    let Some(Effect::Detached(d)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+    assert_eq!((d.argv, d.stdin), (vec!["xdg-open".to_string(), URL_813.into()], None));
+    app.tools.os = "macos".into();
+    press(&mut app, "o");
+    let Some(Effect::Detached(d)) = app.effects.pop() else { panic!() };
+    assert_eq!(d.argv, ["open", URL_813]);
+
+    // No clipboard command on PATH: OSC 52 only.
+    app.tools.path = Some(dir.path("bin").into_os_string());
+    press(&mut app, "y");
+    assert!(app.effects.is_empty());
+    assert_eq!(app.alerts.pop().unwrap(), actions::osc52(URL_813));
+    let toast = &app.toasts.last().unwrap().toast;
+    assert_eq!((toast.text.as_str(), toast.level), (format!("Copied {URL_813}").as_str(), Level::Good));
+    // pbcopy on PATH: it gets the URL on stdin.
+    std::fs::create_dir_all(dir.path("bin")).unwrap();
+    let out = dir.path("copied");
+    std::fs::write(
+        dir.path("bin/pbcopy"),
+        format!("#!/bin/sh\ncat >'{}'\n", out.display().to_string().replace('\'', r"'\''")),
+    )
+    .unwrap();
+    std::fs::set_permissions(dir.path("bin/pbcopy"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    press(&mut app, "y");
+    let Some(Effect::Detached(d)) = app.effects.pop() else { panic!() };
+    assert_eq!((d.argv.as_slice(), d.stdin.as_deref()), (["pbcopy".to_string()].as_slice(), Some(URL_813)));
+    let pbcopy = dir.path("bin/pbcopy").display().to_string();
+    cli::run_detached(&[pbcopy], d.stdin.as_deref()).unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), URL_813);
+    assert!(cli::run_detached(&["false".into()], None).unwrap_err().contains("exited with code 1"));
+}
+
+/// `x`: a confirm, then the key in the config's ignore list (the rest of the file as it was) and a refresh;
+/// `:unmute` lists the entries and removes the chosen one.
+#[test]
+fn mute_and_unmute() {
+    let dir = Dir::new("mute");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"]\n}\n").unwrap();
+    press(&mut app, &format!("{ON_813}x"));
+    assert!(matches!(&app.dialog, Some(Dialog::Mute { key, .. }) if key == KEY_813));
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none() && !std::fs::read_to_string(&config).unwrap().contains(KEY_813));
+    press(&mut app, "x\n");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        format!("{{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\", \"{KEY_813}\"]\n}}\n")
+    );
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+    assert!(message(&app).starts_with("Muted widgets#813"), "{}", message(&app));
+    // Again: no duplicate.
+    press(&mut app, "x\n");
+    assert_eq!(message(&app), format!("{KEY_813} is in the ignore list already"));
+
+    press(&mut app, ":unmute\n");
+    assert_eq!(app.mode, Mode::Unmute);
+    assert_eq!(app.unmute_entries, ["acme/legacy", KEY_813]);
+    press(&mut app, "j\n");
+    assert_eq!(app.mode, Mode::Normal);
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"]\n}\n"
+    );
+    assert!(message(&app).starts_with(&format!("Unmuted {KEY_813}")), "{}", message(&app));
+
+    // A config that is not JSON: refused, left as it is.
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "x\n");
+    assert!(message(&app).contains("is not valid JSON"), "{}", message(&app));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
+}
+
+/// The loop check's stop offers "ask an agent": `a` there runs it (here: no worktree, so it says so).
+#[test]
+fn the_loop_checks_stop_asks_an_agent() {
+    let dir = Dir::new("stop");
+    let mut app = app(&dir);
+    let (tx, _) = mpsc::channel();
+    app.enable_jobs(PathBuf::from("/dev/null/jobs"), vec!["gh".into(), "pr-review".into()], tx);
+    press(&mut app, &format!("{ON_813}r"));
+    let Some(Effect::Check(req)) = app.effects.pop() else { panic!() };
+    let decision: LoopDecision = serde_json::from_str(r#"{"next_round":15,"decision":"stop"}"#).unwrap();
+    let answer = CheckAnswer { code: 3, decision, login: "ana".into(), host: "github.com".into() };
+    app.on_worker(gh_pr_review_dash::app::WorkerMsg::Check { id: req.id, result: Box::new(Ok(answer)) });
+    let Some(dialog) = &app.dialog else { panic!() };
+    assert_eq!(dialog.buttons().iter().map(|b| b.0).collect::<Vec<_>>(), ["Run anyway", "Ask an agent", "Cancel"]);
+    assert_eq!(dialog.selected(), 2, "Cancel is the default");
+    press(&mut app, "a");
+    assert!(matches!(app.dialog, Some(Dialog::Working { .. })));
+    assert!(matches!(app.effects.last(), Some(Effect::Brief(_))));
+    // Without the worktree: the dialog that says so.
+    std::fs::remove_dir_all(dir.path("worktree")).unwrap();
+    press(&mut app, "\x1b");
+    press(&mut app, "a");
+    assert!(matches!(&app.dialog, Some(Dialog::NoWorktree { path: Some(_), .. })));
+}

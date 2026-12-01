@@ -244,13 +244,19 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
 
-    let hints = footer_line(app, footer.width as usize);
+    // The gc count on the right: on the dashboard 100 columns wide or more, room is kept for it (the keys get the
+    // rest); elsewhere it shows when the keys leave room.
+    let gc = gc_line(app);
+    let keep = match &gc {
+        Some(gc) if app.view == View::Dashboard && footer.width >= 100 => gc.width() as u16 + 2,
+        _ => 0,
+    };
+    let hints = footer_line(app, footer.width.saturating_sub(keep) as usize);
     let hints_width = hints.width() as u16;
     frame.render_widget(Paragraph::new(hints), footer);
-    if let Some(gc) = gc_line(app) {
-        // On the right of the key hints, when there is room for both.
+    if let Some(gc) = gc {
         let w = gc.width() as u16;
-        if hints_width + w + 2 <= footer.width {
+        if keep > 0 || hints_width + w + 2 <= footer.width {
             frame.render_widget(Paragraph::new(gc), Rect::new(footer.right() - w, footer.y, w, 1));
         }
     }
@@ -260,6 +266,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     match app.mode {
         Mode::Help => help::render(frame, app, area),
         Mode::Palette => palette::render(frame, app, area),
+        Mode::Unmute => palette::render_unmute(frame, app, area),
         _ => {}
     }
     jobs::render_dialog(frame, app, area);
@@ -477,6 +484,11 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (Some("esc".into()), "close"),
         ],
         Mode::Help => vec![(pair(Action::MoveDown, Action::MoveUp), "scroll"), (Some("esc".into()), "close")],
+        Mode::Unmute => vec![
+            (Some(up_down.into()), "move"),
+            (Some(enter.into()), "remove the entry"),
+            (Some("esc".into()), "close"),
+        ],
         Mode::Normal if app.focus == Focus::Detail && app.detail_visible() => {
             let in_rounds = app.tab == crate::app::Tab::Rounds && app.detail.round_view.is_none();
             let mut v = vec![
@@ -487,6 +499,9 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
                 v.push((hint(Action::Open), "review"));
             } else if app.tab == crate::app::Tab::Threads {
                 v.push((hint(Action::Open), "fold"));
+            } else if app.tab == crate::app::Tab::Findings && app.finding_count() > 0 {
+                v[0].1 = "finding";
+                v.push((hint(Action::EditFinding), "edit"));
             }
             v.extend([
                 (hint(Action::Back), "back"),
@@ -501,9 +516,15 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::Open), "open"),
             (hint(Action::RunRound), "round"),
             (hint(Action::Preview), "preview"),
+            (hint(Action::AskAgent), "agent"),
             (hint(Action::Jobs), "jobs"),
             (hint(Action::Help), "help"),
             (hint(Action::Quit), "quit"),
+            (hint(Action::Worktree), "worktree"),
+            (hint(Action::Delta), "delta"),
+            (hint(Action::OpenBrowser), "browser"),
+            (hint(Action::CopyUrl), "copy"),
+            (hint(Action::Mute), "mute"),
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),
             (hint(Action::Refresh), "refresh"),

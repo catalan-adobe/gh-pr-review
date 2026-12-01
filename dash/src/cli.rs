@@ -103,6 +103,19 @@ impl Source {
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
 
+    /// `delta <PR> --color`: what changed since the last round, from the PR's clone (no GitHub call, no `-u`). An error
+    /// names what is missing (no clone, no round ref), as the CLI says it.
+    pub fn delta(&self, url: &str) -> Result<String, String> {
+        let argv = match self {
+            Source::Fixtures(_) => return Err("the delta needs the CLI, not --fixtures".into()),
+            Source::Cli(argv) => argv,
+        };
+        run(argv, &["delta", url, "--color"], Duration::from_secs(60)).map_err(|e| match e.split_once(": Error: ") {
+            Some((_, why)) => format!("No delta: {why}"),
+            None => format!("delta: {e}"),
+        })
+    }
+
     /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
     /// 0 (run), 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error.
     ///
@@ -342,7 +355,48 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.check(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
         }
+        Effect::Brief(req) => {
+            let pr = &req.pr;
+            let result = source.show(&pr.key, &pr.url, pr.account.as_deref()).and_then(|show| {
+                let text = crate::actions::brief(pr, &show, req.now);
+                crate::actions::write_brief(&req.dir, req.now, &text).map_err(|e| format!("{}: {e}", req.dir.display()))
+            });
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Brief { id: req.id, key: req.pr.key.clone(), result }));
+        }
+        Effect::Delta(req) => {
+            let result = source.delta(&req.url);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Delta { id: req.id, result }));
+        }
+        Effect::Detached(d) => {
+            let result = run_detached(&d.argv, d.stdin.as_deref());
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Detached { what: d.what, result }));
+        }
     });
+}
+
+/// Runs a program away from the terminal (the browser, the clipboard): no terminal for stdin, stdout or stderr, a
+/// process group of its own; `stdin` is its input. Waits for it: an error when it can't start or fails.
+pub fn run_detached(argv: &[String], stdin: Option<&str>) -> Result<(), String> {
+    use std::io::Write;
+    let (prog, args) = argv.split_first().ok_or("no command")?;
+    let mut cmd = Command::new(prog);
+    cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run {prog}: {e}"))?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let _ = pipe.write_all(text.as_bytes());
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{prog} exited with {}", status.code().map_or("a signal".into(), |c| format!("code {c}"))))
+    }
 }
 
 #[cfg(test)]

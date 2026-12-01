@@ -24,5 +24,5 @@ expression: "text(&render(&mut app, 80, 24))"
 │  ● Churning   wi│ ■ Loop check stopped #790 · churning · see the diagnosis │ │
 │  … Stale      le╰──────────────────────────────────────────────────────────╯ │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  J jobs  ? help  q quit  / filter       │
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit        │
 ╰──────────────────────────────────────────────────────────────────────────────╯

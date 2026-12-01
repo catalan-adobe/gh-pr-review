@@ -36,14 +36,14 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ ⏎                 Open the detail / the round                                            │irst.                            │
 │                                 │ r                 Run a review round                                                     │                                 │
 │                                 │ p                 Preview a round                                                        │                                 │
+│                                 │ a                 Ask an agent                                                           │                                 │
+│                                 │ w                 Shell in the review worktree                                           │                                 │
+│                                 │ d                 Delta since the last round                                             │                                 │
+│                                 │ e                 Open the finding in $EDITOR                                            │                                 │
+│                                 │ o                 Open in the browser                                                    │                                 │
+│                                 │ y                 Copy the PR URL                                                        │                                 │
+│                                 │ x                 Mute the PR (the config's ignore list)                                 │                                 │
 │                                 │                                                                                          │                                 │
-│                                 │ Jobs                                                                                     │                                 │
-│                                 │ K                 Stop the job (or unqueue it)                                           │                                 │
-│                                 │ c                 Clear finished jobs                                                    │                                 │
-│                                 │ F                 Follow the log on or off                                               │                                 │
-│                                 │                                                                                          │                                 │
-│                                 │ In the filter and the palette                                                            │                                 │
-│                                 │ type              Match repo, number, title, author, label                               │                                 │
-├─────────────────────────────────│ ↑ ↓               Move the selection                                                     │─────────────────────────────────┤
+├─────────────────────────────────│ Jobs                                                                                     │─────────────────────────────────┤
 │ j/k scroll  esc close           ╰──────────────────────────────────────────────────────────────────────────────────────────╯                 gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

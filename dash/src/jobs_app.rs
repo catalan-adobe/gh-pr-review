@@ -78,6 +78,10 @@ pub enum Choice {
     /// Take a queued job off the queue.
     Unqueue,
     Quit,
+    /// Ask an agent about the PR instead (the loop check's stop).
+    AskAgent,
+    /// Add the PR to the config's ignore list.
+    Mute,
     Cancel,
 }
 
@@ -100,6 +104,24 @@ pub enum Dialog {
         selected: usize,
     },
     Quit {
+        selected: usize,
+    },
+    /// A worker prepares an action (`a`: the brief; `d`: the delta); `id` tells its answer from an earlier one's.
+    Working {
+        id: u64,
+        title: String,
+        text: String,
+    },
+    /// The action needs the PR's review worktree, and there is none (`path`: the one the CLI named, gone since).
+    NoWorktree {
+        key: String,
+        need: crate::actions_app::NeedsWorktree,
+        path: Option<String>,
+    },
+    /// `x`: add the PR's key to the ignore list of the config file `path`.
+    Mute {
+        key: String,
+        path: String,
         selected: usize,
     },
 }
@@ -146,28 +168,38 @@ impl Dialog {
             Dialog::Checking { .. } => vec![("Cancel", Choice::Cancel)],
             Dialog::Launch(l) => match &l.check {
                 Err(_) => vec![("Close", Choice::Cancel)],
+                Ok(a) if a.code == 3 => vec![
+                    ("Run anyway", Choice::Start { force: true }),
+                    ("Ask an agent", Choice::AskAgent),
+                    ("Cancel", Choice::Cancel),
+                ],
                 Ok(_) if l.forced() => vec![("Run anyway", Choice::Start { force: true }), ("Cancel", Choice::Cancel)],
                 Ok(_) => vec![("Start", Choice::Start { force: false }), ("Cancel", Choice::Cancel)],
             },
             Dialog::StopJob { queued: true, .. } => vec![("Remove", Choice::Unqueue), ("Cancel", Choice::Cancel)],
             Dialog::StopJob { .. } => vec![("Stop", Choice::Stop), ("Cancel", Choice::Cancel)],
             Dialog::Quit { .. } => vec![("Quit", Choice::Quit), ("Cancel", Choice::Cancel)],
+            Dialog::Working { .. } => vec![("Cancel", Choice::Cancel)],
+            Dialog::NoWorktree { .. } => vec![("Close", Choice::Cancel)],
+            Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
         }
     }
 
     pub fn selected(&self) -> usize {
         match self {
-            Dialog::Checking { .. } => 0,
+            Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => 0,
             Dialog::Launch(l) => l.selected,
-            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } => *selected,
+            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } | Dialog::Mute { selected, .. } => *selected,
         }
     }
 
     fn select(&mut self, i: usize) {
         match self {
-            Dialog::Checking { .. } => {}
+            Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => {}
             Dialog::Launch(l) => l.selected = i,
-            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } => *selected = i,
+            Dialog::StopJob { selected, .. } | Dialog::Quit { selected } | Dialog::Mute { selected, .. } => {
+                *selected = i
+            }
         }
     }
 }
@@ -478,12 +510,14 @@ impl App {
         let (kind, key) = (*kind, key.clone());
         let url = self.status.as_ref().and_then(|s| s.find(&key)).map(|p| p.url.clone()).unwrap_or_default();
         let url = if url.is_empty() { pr_url(&key) } else { url };
-        let mut launch = Launch { kind, key, url, check, selected: 0 };
-        // Past a stop or on the same commit, Cancel is the default.
-        if launch.forced() {
-            launch.selected = 1;
+        let launch = Launch { kind, key, url, check, selected: 0 };
+        let mut dialog = Dialog::Launch(Box::new(launch));
+        // Past a stop or on the same commit, Cancel (the last button) is the default.
+        if matches!(&dialog, Dialog::Launch(l) if l.forced()) {
+            let last = dialog.buttons().len() - 1;
+            dialog.select(last);
         }
-        self.set_dialog(Some(Dialog::Launch(Box::new(launch))));
+        self.set_dialog(Some(dialog));
     }
 
     /// The command the dialog's job would run.
@@ -544,6 +578,8 @@ impl App {
             KeyCode::Enter => Some(buttons[dialog.selected().min(n - 1)].1),
             // `y`: the dialog's action, whichever button is selected.
             KeyCode::Char('y') => Some(buttons[0].1),
+            // `a`: ask an agent, where the dialog offers it.
+            KeyCode::Char('a') if buttons.iter().any(|b| b.1 == Choice::AskAgent) => Some(Choice::AskAgent),
             KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                 dialog.select((dialog.selected() + 1) % n);
                 None
@@ -587,6 +623,8 @@ impl App {
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
             (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
+            (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
+            (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             _ => {}
         }
     }

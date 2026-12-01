@@ -8,6 +8,7 @@
 compile_error!("gh-pr-review-dash runs on Unix (macOS, Linux)");
 
 pub mod actions;
+pub mod actions_app;
 pub mod app;
 pub mod cli;
 pub mod config;
