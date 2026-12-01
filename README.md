@@ -785,8 +785,11 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 
 - **Empty review** — pi may have failed or timed out; retry with
   `--model github-copilot/gpt-5.5` (or any other model from `pi --list-models`).
-- **`gh not authenticated`** — `gh auth login`. A run checks `gh`'s login on the PR URL's host (with `--user`, that
-  login's): **`gh not authenticated on <host>`** — `gh auth login --hostname <host>`.
+- **`gh not authenticated`** — `gh auth login`. A run checks `gh`'s login on the PR URL's host by reading the account
+  there (`gh api --hostname <host> user`) with the token the run uses: with `--user`, that login's, else the one `gh`
+  reads for the host (an environment token's, or the stored login's), so another login's expired token on that host
+  does not fail it. **`gh not authenticated on <host>`** — `gh auth login --hostname <host>`. The check needs the
+  network, as `gh auth status` does.
 - **Private repo clone fails** — export `GITHUB_TOKEN` with repo read access.
 - **`Note: skipping <clone>: …`** — the lookup can't use that clone: a shallow clone (`git fetch --unshallow`), a
   partial or sparse one, one inside another clone's working tree, or one below a folder with a `.git`. It goes on to

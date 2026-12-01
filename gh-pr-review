@@ -356,6 +356,8 @@ assemble_review() { # <loop/head lines> <approach> <code-review>
 # ── preflight ────────────────────────────────────────────────────────────────
 PI_AUTH_FILE="${HOME}/.pi/agent/auth.json"
 PREFLIGHT_FAILURES=0
+# The login of the account the run uses, and its host, as the preflight read them: none yet (not the environment's).
+PREFLIGHT_LOGIN="" PREFLIGHT_HOST=""
 
 pf_ok() {
 	[[ "$DOCTOR" == "true" ]] && echo "✓ $1"
@@ -382,14 +384,18 @@ run_preflight() {
 		pf_fail "jq not found" "macOS: brew install jq · Linux: apt/dnf install jq"
 	fi
 
-	# gh's login on the PR URL's host (github.com for a bare PR number, or --doctor alone), with -u that account's token
-	# (use_gh_user). Not github.com's for every PR: for a GHE.com PR, -u's token is in GH_TOKEN, which gh would check
-	# with github.com, and refuse.
-	local gh_host
+	# gh's login on the PR URL's host (github.com for a bare PR number, or --doctor alone), read with the token the run
+	# uses there: with -u that account's (use_gh_user), else the one gh reads for the host, an environment variable's or
+	# the stored login's. Not github.com's for every PR: for a GHE.com PR, -u's token is in GH_TOKEN, which gh would
+	# check with github.com, and refuse. Not gh auth status either: it checks every login gh stores for the host
+	# (another account's expired token fails it) and, without GH_HOST naming the host, no token the environment gives
+	# for a host it stores no login for. The login is the round history's (PREFLIGHT_LOGIN, on PREFLIGHT_HOST).
+	local gh_host login
 	gh_host=$(url_api_host "$TARGET")
 	gh_host=${gh_host:-github.com}
-	if gh auth status -h "$gh_host" &>/dev/null; then
-		pf_ok "gh authenticated"
+	if login=$(gh api --hostname "$gh_host" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
+		PREFLIGHT_LOGIN=$login PREFLIGHT_HOST=$gh_host
+		pf_ok "gh authenticated on $gh_host as $login"
 	elif [[ "$gh_host" == github.com ]]; then
 		pf_fail "gh not authenticated" "run: gh auth login"
 	else
@@ -525,8 +531,13 @@ echo ""
 HEAD_OID=$(echo "$PR_JSON" | jq -r '.headRefOid // empty')
 # Only trusted reviews are rounds: by an owner, member or collaborator of the repo, or by this account (ROUNDS_ME, the
 # same login for the final re-read). The others are named once, here. Without this account's login its own rounds
-# would be missed: the run stops here, before any clone or model call.
-ME=$(operator_login "$GH_API_HOST") || exit 1
+# would be missed: the run stops here, before any clone or model call. The preflight read it on the PR's host, with the
+# same token, unless that host was only known now (a bare PR number in a clone of another host than github.com).
+if [[ -n "$PREFLIGHT_LOGIN" && "$PREFLIGHT_HOST" == "$GH_API_HOST" ]]; then
+	ME=$PREFLIGHT_LOGIN
+else
+	ME=$(operator_login "$GH_API_HOST") || exit 1
+fi
 ROUNDS_ME="$ME"
 IGNORED_FILE=$(mktemp)
 RECORDS=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$ROUNDS_ME" \
