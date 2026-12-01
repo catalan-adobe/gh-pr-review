@@ -6,7 +6,7 @@ use gh_pr_review_dash::app::App;
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::{self, ThemeMode};
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::launcher::{self, Store};
+use gh_pr_review_dash::launcher;
 use gh_pr_review_dash::theme::Theme;
 use gh_pr_review_dash::ui;
 use std::io::Write;
@@ -110,18 +110,20 @@ fn main() {
         app.warn(w);
     }
     app.start();
-    // Jobs run the CLI and keep their files in its state folder: not with fixtures.
+    let (tx, rx) = mpsc::channel::<Event>();
+    // Jobs run the CLI and keep their files in its state folder: not with fixtures. The jobs worker makes the folder.
     if let Source::Cli(argv) = &source {
-        match launcher::state_root().map(|root| Store::open(root.join("jobs"))) {
-            Some(Ok(store)) => app.enable_jobs(store, argv.clone()),
-            Some(Err(e)) => app.warn(format!("No jobs: the jobs folder can't be made: {e}")),
+        match launcher::state_root() {
+            Some(root) => app.enable_jobs(root.join("jobs"), argv.clone(), tx.clone()),
             None => app.warn("No jobs: no state folder (HOME is not set)"),
         }
     }
 
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut app, &source);
+    let result = run(&mut terminal, &mut app, &source, tx, rx);
     ratatui::restore();
+    // The jobs go on; the jobs worker stops.
+    app.shutdown_jobs();
     // The CLI calls still running, with every process they started, end with the dashboard.
     cli::stop_all();
     if let Err(e) = result {
@@ -130,9 +132,13 @@ fn main() {
     }
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, source: &Source) -> std::io::Result<()> {
-    let (tx, rx) = mpsc::channel::<Event>();
-
+fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    source: &Source,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+) -> std::io::Result<()> {
     // Terminal events.
     let input_tx = tx.clone();
     thread::spawn(move || {

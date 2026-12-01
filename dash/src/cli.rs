@@ -378,8 +378,6 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.check(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
         }
-        // SIGTERM, then SIGKILL: the poll sees the end in the job's files.
-        Effect::StopJob { pgid } => crate::launcher::stop(pgid, Duration::from_secs(5)),
     });
 }
 

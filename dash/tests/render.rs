@@ -373,15 +373,14 @@ mod jobs {
     use gh_pr_review_dash::app::{View, WorkerMsg};
     use gh_pr_review_dash::jobs::{CheckAnswer, Job, JobKind, JobRecord, JobState, Level, Toast};
     use gh_pr_review_dash::jobs_app::LogView;
-    use gh_pr_review_dash::launcher::Store;
     use gh_pr_review_dash::model::LoopDecision;
 
-    /// The fixtures' app with jobs on: an empty jobs folder of its own, and `gh pr-review` as the CLI.
-    fn app(name: &str) -> App {
+    /// The fixtures' app with jobs on, `gh pr-review` as the CLI: its jobs worker has no folder (one under
+    /// `/dev/null` can't be made), so that nothing these tests do runs a job. The jobs are put in by hand.
+    fn app(_name: &str) -> App {
         let mut app = super::app(&DARK);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("render-jobs-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        app.enable_jobs(Store::open(dir).unwrap(), vec!["gh".into(), "pr-review".into()]);
+        let (tx, _) = std::sync::mpsc::channel();
+        app.enable_jobs(PathBuf::from("/dev/null/jobs"), vec!["gh".into(), "pr-review".into()], tx);
         app
     }
 

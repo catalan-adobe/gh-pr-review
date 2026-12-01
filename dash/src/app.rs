@@ -2,10 +2,10 @@
 //!
 //! The state is pure: key handling returns nothing and pushes `Effect`s (refresh, load a PR's
 //! detail, a loop check) that the event loop runs in worker threads. Tests drive it without a terminal.
-//! Jobs (`jobs_app.rs`) are the exception: starting one and reading its files on the tick are quick
-//! file and process calls, made here.
+//! Jobs (`jobs_app.rs`) go to the jobs worker (`jobs_worker.rs`), which owns their files and processes.
 
 use crate::config::Config;
+use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
 use crate::jobs_app::{Dialog, JobsCtx, LogView, ToastMsg};
 use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
@@ -146,8 +146,6 @@ pub enum Effect {
     LoadShow(ShowRequest),
     /// `<PR> --check --json`, before a job.
     Check(CheckRequest),
-    /// Stops a job's process group: SIGTERM, then SIGKILL.
-    StopJob { pgid: u32 },
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -188,6 +186,8 @@ pub enum WorkerMsg {
         id: u64,
         result: Box<Result<CheckAnswer, String>>,
     },
+    /// The jobs worker.
+    Jobs(crate::jobs_worker::JobsMsg),
 }
 
 #[derive(Debug, Clone)]
@@ -257,6 +257,12 @@ pub struct App {
     pub log: Option<LogView>,
     /// Job ends, newest last.
     pub toasts: Vec<ToastMsg>,
+    /// Jobs sent to the worker whose admission is not answered yet: (job ID, PR key, kind).
+    pub(crate) admitting: Vec<(String, String, JobKind)>,
+    /// The queued job being taken off the queue, and its PR's number.
+    pub(crate) unqueued_pr: Option<(String, String)>,
+    /// The job whose log closed because it went from the list.
+    pub(crate) closed_log: Option<String>,
     /// What `dash.notify` writes to the terminal on a job's end (a bell, an OSC 9): the event loop writes it.
     pub alerts: Vec<String>,
     /// The jobs folder and the CLI; `None`: no jobs (fixtures).
@@ -315,6 +321,9 @@ impl App {
             jobs_selected: 0,
             log: None,
             toasts: Vec::new(),
+            admitting: Vec::new(),
+            unqueued_pr: None,
+            closed_log: None,
             alerts: Vec::new(),
             jobs_ctx: None,
             next_check_id: 1,
@@ -410,6 +419,7 @@ impl App {
                 self.status_answered(ok);
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
+            WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
             WorkerMsg::Show { id, key, result } => {
                 // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
                 // request made before the last refresh is taken for that list: it is read again.
@@ -448,7 +458,6 @@ impl App {
             self.message = None;
         }
         self.toasts.retain(|t| now < t.until);
-        self.poll_jobs();
         if !self.refreshing && self.next_refresh.is_some_and(|t| now >= t) {
             self.refresh();
         }

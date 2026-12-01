@@ -1,41 +1,41 @@
-//! The app's side of jobs: `r` and `p` (the loop check, then a confirm dialog), the queue, the Jobs view and the log,
-//! `K`, `c`, quitting with jobs running, and what a job's end does (a toast, a refresh).
+//! The app's side of jobs: `r` and `p` (the loop check, then a confirm dialog), the Jobs view and the log, `K`, `c`,
+//! quitting with jobs running, and what a job's end does (a toast, a refresh).
 //!
-//! The tick reads the jobs' files (`poll_jobs`): an `.exit` file ends a job; a job whose process is gone without one
-//! is lost. A job's end refreshes the status, so the PR's list row and its detail are read again; a posted round's
-//! toast waits for a status started after the round ended, as its numbers come from there.
+//! The jobs worker (`jobs_worker.rs`) owns the jobs folder and the processes: this side sends it commands and keeps
+//! what it tells (`JobsMsg`): the jobs, their ends, the open log. No file or process call for jobs runs on the UI
+//! thread. A job's end refreshes the status, so the PR's list row and its detail are read again; a posted round's toast
+//! waits for a status started after the round ended, as its numbers come from there.
 
+use crate::Event;
 use crate::app::{App, CheckRequest, Effect, View};
 use crate::cli::pr_url;
 use crate::config::Notify;
 use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, Toast};
+use crate::jobs_worker::{Admission, JobCmd, JobsHandle, JobsMsg};
 use crate::keys::Action;
-use crate::launcher::{self, Store};
 use crate::model::PrRef;
 use crossterm::event::{KeyCode, KeyEvent};
-use std::collections::HashMap;
-use std::process::Child;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a toast stays.
 const TOAST: Duration = Duration::from_secs(8);
 /// The most toasts on screen at once.
 const MAX_TOASTS: usize = 3;
-/// How much of a log the log view reads: its end.
-const LOG_BYTES: u64 = 512 * 1024;
 
 pub fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-/// What jobs need: where their files go, the CLI they run, and the processes this dashboard started (reaped on the
-/// tick, so that an ended one is seen gone).
+/// What jobs need: the worker, and the CLI they run.
 pub struct JobsCtx {
-    pub store: Store,
+    pub handle: JobsHandle,
     pub cli: Vec<String>,
-    children: HashMap<String, Child>,
-    next_seq: u64,
 }
+
+/// Numbers the jobs of this process: with its PID, a job ID no other dashboard (process) makes.
+static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A toast on screen until `until`.
 #[derive(Debug, Clone)]
@@ -49,7 +49,7 @@ pub struct ToastMsg {
 pub struct LogView {
     pub id: String,
     pub lines: Vec<String>,
-    /// The log's size when it was read: it is read again when that changes.
+    /// The log's size when it was read.
     pub size: u64,
     pub scroll: usize,
     /// At the end, and kept there as lines come.
@@ -184,74 +184,111 @@ fn number(key: &str) -> String {
     format!("#{}", PrRef::parse(key).number)
 }
 
+/// `the round of #823`.
+fn what(job: &Job) -> String {
+    format!("the {} of {}", job.record.kind.name(), number(&job.record.pr))
+}
+
 impl App {
-    /// Turns jobs on: `store` is the jobs folder, `cli` the CLI's argv. The jobs found in the folder are tracked: the
-    /// tick tells the running ones from the ended ones, whose end shows once. Call it after `start`, so that the first
-    /// refresh counts for the jobs that ended while no dashboard ran.
-    pub fn enable_jobs(&mut self, store: Store, cli: Vec<String>) {
-        for record in store.records() {
-            if self.jobs.get(&record.id).is_none() {
-                // Running until the files say otherwise.
-                self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
-            }
-        }
-        self.jobs_ctx = Some(JobsCtx { store, cli, children: HashMap::new(), next_seq: 1 });
-        self.poll_jobs();
+    /// Turns jobs on: `dir` is the jobs folder, `cli` the CLI's argv; the jobs worker answers on `events`. It reads the
+    /// jobs found in the folder: the running ones, and the ended ones whose end shows once. Call it after `start`, so
+    /// that the first refresh counts for the jobs that ended while no dashboard ran.
+    pub fn enable_jobs(&mut self, dir: PathBuf, cli: Vec<String>, events: Sender<Event>) {
+        let handle = JobsHandle::spawn(dir, self.config.max_jobs, events);
+        self.jobs_ctx = Some(JobsCtx { handle, cli });
     }
 
     pub fn jobs_enabled(&self) -> bool {
         self.jobs_ctx.is_some()
     }
 
-    // ── the files ───────────────────────────────────────────────────────────
-
-    /// Reads the running jobs' files: ends, last log lines; then starts queued jobs, and reads the open log again.
-    pub(crate) fn poll_jobs(&mut self) {
-        let Some(ctx) = self.jobs_ctx.as_mut() else { return };
-        // Reap the jobs started here that ended: their PID is gone then.
-        ctx.children.retain(|_, child| !matches!(child.try_wait(), Ok(Some(_)) | Err(_)));
-        let mut ended = Vec::new();
-        for job in self.jobs.jobs.iter_mut().filter(|j| j.state == JobState::Running) {
-            let r = &job.record;
-            let alive = ctx.children.contains_key(&r.id) || launcher::alive(r);
-            // The exit file is read after the liveness check too: the wrapper writes it just before it exits.
-            let exit = ctx.store.exit(&r.id).or_else(|| if alive { None } else { ctx.store.exit(&r.id) });
-            let state = JobState::from_files(exit.as_ref().map(|(t, _)| t.as_str()), alive, r.stop_requested);
-            if state == JobState::Running {
-                job.last_line = ctx.store.last_line(&r.id);
-            } else {
-                job.state = state;
-                job.ended_at = Some(exit.map_or_else(unix_now, |(_, at)| at));
-                ended.push(r.id.clone());
-            }
+    fn send_job(&self, cmd: JobCmd) {
+        if let Some(ctx) = &self.jobs_ctx {
+            ctx.handle.send(cmd);
         }
-        for id in ended {
-            self.job_ended(&id);
-        }
-        self.start_queued();
-        self.read_log();
     }
 
-    /// Starts queued jobs while fewer than `dash.max_jobs` run.
-    fn start_queued(&mut self) {
-        let max = self.config.max_jobs;
-        while let Some(id) = self.jobs.next_to_start(max).map(|j| j.id().to_string()) {
-            let Some(ctx) = self.jobs_ctx.as_mut() else { return };
-            let Some(job) = self.jobs.get_mut(&id) else { return };
-            match launcher::launch(&ctx.store, &mut job.record, unix_now()) {
-                Ok(child) => {
-                    job.state = JobState::Running;
-                    ctx.children.insert(id, child);
-                }
-                Err(e) => {
-                    job.state = JobState::Failed(None);
-                    job.ended_at = Some(unix_now());
-                    job.record.notified = true;
-                    let what = format!("the {} of {}", job.record.kind.name(), number(&job.record.pr));
-                    self.warn(format!("Could not start {what}: {e}"));
+    /// On quit: stops the jobs worker (the jobs go on). True when it answered.
+    pub fn shutdown_jobs(&mut self) -> bool {
+        self.jobs_ctx.as_ref().is_none_or(|ctx| ctx.handle.shutdown(Duration::from_secs(2)))
+    }
+
+    // ── what the worker tells ───────────────────────────────────────────────
+
+    pub(crate) fn jobs_msg(&mut self, msg: JobsMsg) {
+        match msg {
+            JobsMsg::Jobs(jobs) => {
+                self.jobs.jobs = jobs;
+                self.jobs_selected = self.jobs_selected.min(self.jobs.jobs.len().saturating_sub(1));
+                if let Some(id) = self.log.as_ref().map(|l| l.id.clone())
+                    && self.jobs.get(&id).is_none()
+                {
+                    self.close_log("Closed the log: that job is gone");
+                    self.closed_log = Some(id);
                 }
             }
+            JobsMsg::Ended(ids) => {
+                for id in ids {
+                    self.job_ended(&id);
+                }
+            }
+            JobsMsg::Admitted { id, admission } => {
+                let Some(pos) = self.admitting.iter().position(|(i, _, _)| *i == id) else { return };
+                let (_, key, kind) = self.admitting.remove(pos);
+                let what = format!("The {} of {}", kind.name(), number(&key));
+                match admission {
+                    Admission::Running => self.info(format!("{what} runs · J shows the jobs")),
+                    Admission::Queued(n) => self.info(format!("{what} is queued: {n} jobs run (dash.max_jobs)")),
+                    Admission::Refused(why) if why.is_empty() => {}
+                    Admission::Refused(why) => self.warn(why),
+                }
+            }
+            JobsMsg::Unqueued { id } => {
+                let pr = self.unqueued_pr.take().filter(|(i, _)| *i == id).map(|(_, pr)| pr).unwrap_or_default();
+                let text = format!("Took the job of {pr} off the queue");
+                if self.closed_log.take().is_some_and(|l| l == id) {
+                    self.info(format!("{text}: its log closed"));
+                } else {
+                    self.info(text);
+                }
+            }
+            JobsMsg::NotQueued { state, .. } => match state {
+                Some(JobState::Running) => self.info("That job has started: K again stops it"),
+                Some(_) => self.info("That job has ended"),
+                None => {}
+            },
+            JobsMsg::Stopping { id } => {
+                let what = self.jobs.get(&id).map(what).unwrap_or_else(|| "the job".into());
+                self.info(format!("Stopping {what}"));
+            }
+            JobsMsg::StopRefused { why, .. } => self.warn(why),
+            JobsMsg::Cleared { cleared } => {
+                self.awaiting.retain(|(id, _)| !cleared.contains(id));
+                if self.log.as_ref().is_some_and(|l| cleared.contains(&l.id)) {
+                    self.log = None;
+                    self.view = View::Jobs;
+                }
+                let n = cleared.len();
+                self.info(format!("Cleared {n} finished job{}", if n == 1 { "" } else { "s" }));
+            }
+            JobsMsg::Log { id, lines, size } => {
+                if let Some(log) = self.log.as_mut().filter(|l| l.id == id) {
+                    log.lines = lines;
+                    log.size = size;
+                }
+            }
+            JobsMsg::Warn(text) => self.warn(text),
         }
+    }
+
+    /// Leaves the log view for the Jobs view, saying why.
+    fn close_log(&mut self, why: &str) {
+        self.log = None;
+        if self.view == View::Log {
+            self.view = View::Jobs;
+        }
+        self.send_job(JobCmd::WatchLog(None));
+        self.info(why.to_string());
     }
 
     /// A job ended: refresh the status, and show its end once, a posted round's after that refresh.
@@ -308,13 +345,8 @@ impl App {
         self.push_toast(jobs::toast(&job, pr));
         if let Some(job) = self.jobs.get_mut(id) {
             job.record.notified = true;
-            if let Some(ctx) = &self.jobs_ctx
-                && let Err(e) = ctx.store.save(&job.record)
-            {
-                let e = format!("Could not save {}: {e}", ctx.store.file(id, "json").display());
-                self.warn(e);
-            }
         }
+        self.send_job(JobCmd::Notified(id.to_string()));
     }
 
     pub fn push_toast(&mut self, toast: Toast) {
@@ -333,6 +365,18 @@ impl App {
 
     // ── r and p ─────────────────────────────────────────────────────────────
 
+    pub(crate) fn set_dialog(&mut self, dialog: Option<Dialog>) {
+        self.dialog = dialog;
+    }
+
+    /// The PR's job, queued or running, or being admitted: (kind, state title).
+    fn pr_job(&self, key: &str) -> Option<(JobKind, String)> {
+        if let Some(j) = self.jobs.active_for(key) {
+            return Some((j.record.kind, j.state.title()));
+        }
+        self.admitting.iter().find(|(_, k, _)| k == key).map(|(_, _, kind)| (*kind, "starting".to_string()))
+    }
+
     /// `r` and `p`: the loop check first, in the dialog.
     pub(crate) fn start_job_dialog(&mut self, kind: JobKind) {
         if !self.jobs_enabled() {
@@ -341,14 +385,14 @@ impl App {
         }
         let Some(pr) = self.selected_pr() else { return };
         let (key, url, account) = (pr.key.clone(), pr.url.clone(), pr.account.clone());
-        if let Some(j) = self.jobs.active_for(&key) {
-            let text = format!("{} already has a {} {}", pr.pr_ref().short(), j.record.kind.name(), j.state.title());
+        if let Some((kind, state)) = self.pr_job(&key) {
+            let text = format!("{} already has a {} {state}", pr.pr_ref().short(), kind.name());
             self.warn(text);
             return;
         }
         let id = self.next_check_id;
         self.next_check_id += 1;
-        self.dialog = Some(Dialog::Checking { id, kind, key: key.clone() });
+        self.set_dialog(Some(Dialog::Checking { id, kind, key: key.clone() }));
         self.effects.push(Effect::Check(CheckRequest { id, key, url, account }));
     }
 
@@ -365,7 +409,7 @@ impl App {
         if launch.forced() {
             launch.selected = 1;
         }
-        self.dialog = Some(Dialog::Launch(Box::new(launch)));
+        self.set_dialog(Some(Dialog::Launch(Box::new(launch))));
     }
 
     /// The command the dialog's job would run.
@@ -377,16 +421,23 @@ impl App {
 
     fn launch(&mut self, launch: Launch) {
         let argv = self.launch_argv(&launch);
-        let Some(ctx) = self.jobs_ctx.as_mut() else { return };
-        let id = format!("{}-{}-{}", unix_now(), std::process::id(), ctx.next_seq);
-        ctx.next_seq += 1;
+        if let Some((kind, state)) = self.pr_job(&launch.key) {
+            self.warn(format!("{} already has a {} {state}", PrRef::parse(&launch.key).short(), kind.name()));
+            return;
+        }
+        if self.jobs_ctx.is_none() {
+            return;
+        }
+        let seq = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = format!("{}-{}-{seq}", unix_now(), std::process::id());
+        let answer = launch.check.as_ref().ok();
         let record = JobRecord {
-            id,
+            id: id.clone(),
             kind: launch.kind,
             pr: launch.key.clone(),
             url: launch.url.clone(),
-            account: launch.check.as_ref().ok().and_then(|a| a.account.clone()),
-            login: launch.check.as_ref().ok().map(|a| a.login.clone()),
+            account: answer.and_then(|a| a.account.clone()),
+            login: answer.map(|a| a.login.clone()),
             argv,
             started_at: unix_now(),
             pid: 0,
@@ -394,19 +445,9 @@ impl App {
             stop_requested: false,
             notified: false,
         };
-        if let Err(e) = self.jobs.enqueue(record) {
-            self.warn(e);
-            return;
-        }
-        self.start_queued();
-        let what = format!("The {} of {}", launch.kind.name(), number(&launch.key));
-        match self.jobs.active_for(&launch.key).map(|j| j.state) {
-            Some(JobState::Running) => self.info(format!("{what} runs · J shows the jobs")),
-            Some(JobState::Queued) => {
-                self.info(format!("{what} is queued: {} jobs run (dash.max_jobs)", self.jobs.running()))
-            }
-            _ => {}
-        }
+        self.admitting.push((id, launch.key.clone(), launch.kind));
+        self.send_job(JobCmd::Enqueue(record));
+        self.info(format!("Starting the {} of {}{}", launch.kind.name(), number(&launch.key), self.theme.ellipsis()));
     }
 
     // ── dialogs ─────────────────────────────────────────────────────────────
@@ -434,7 +475,7 @@ impl App {
         let Some(dialog) = self.dialog.take() else { return };
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
-            (Choice::Stop, Dialog::StopJob { id, .. }) => self.stop_job(&id),
+            (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
             _ => {}
         }
@@ -443,7 +484,7 @@ impl App {
     /// `q`: with jobs running or queued, ask first; running ones keep running.
     pub(crate) fn quit(&mut self) {
         if self.jobs.running() + self.jobs.queued() > 0 {
-            self.dialog = Some(Dialog::Quit { selected: 0 });
+            self.set_dialog(Some(Dialog::Quit { selected: 0 }));
         } else {
             self.should_quit = true;
         }
@@ -452,6 +493,9 @@ impl App {
     // ── the Jobs view and the log ───────────────────────────────────────────
 
     pub(crate) fn open_jobs_view(&mut self) {
+        if self.view == View::Log {
+            self.send_job(JobCmd::WatchLog(None));
+        }
         self.view = View::Jobs;
         self.log = None;
         self.pending.clear();
@@ -494,6 +538,7 @@ impl App {
                     }
                 }
                 Back => {
+                    self.send_job(JobCmd::WatchLog(None));
                     self.view = View::Jobs;
                     self.log = None;
                 }
@@ -519,16 +564,11 @@ impl App {
             Back | Jobs => {
                 self.view = View::Dashboard;
             }
-            StopJob => match self.selected_job().map(|j| (j.id().to_string(), j.state)) {
-                Some((id, JobState::Running)) => self.ask_stop(&id),
-                Some((id, JobState::Queued)) => {
-                    let pr = self.jobs.get(&id).map(|j| number(&j.record.pr)).unwrap_or_default();
-                    self.jobs.jobs.retain(|j| j.id() != id);
-                    self.info(format!("Took the job of {pr} off the queue"));
+            StopJob => {
+                if let Some(id) = self.selected_job().map(|j| j.id().to_string()) {
+                    self.ask_stop(&id);
                 }
-                Some(_) => self.info("That job has ended: c clears the finished jobs"),
-                None => {}
-            },
+            }
             ClearJobs => self.clear_finished(),
             FollowLog => self.open_log(),
             _ => {}
@@ -538,24 +578,10 @@ impl App {
 
     fn open_log(&mut self) {
         let Some(job) = self.selected_job() else { return };
-        let follow = job.state.is_active();
-        self.log = Some(LogView { id: job.id().to_string(), follow, ..LogView::default() });
+        let (id, follow) = (job.id().to_string(), job.state.is_active());
+        self.log = Some(LogView { id: id.clone(), follow, ..LogView::default() });
         self.view = View::Log;
-        self.read_log();
-    }
-
-    /// Reads the open log again when it changed.
-    fn read_log(&mut self) {
-        let (Some(ctx), Some(log)) = (self.jobs_ctx.as_ref(), self.log.as_mut()) else { return };
-        let size = std::fs::metadata(ctx.store.file(&log.id, "log")).map_or(0, |m| m.len());
-        if size == log.size && !log.lines.is_empty() {
-            return;
-        }
-        log.size = size;
-        log.lines = ctx.store.log_tail(&log.id, LOG_BYTES).lines().map(launcher::clean_line).collect();
-        if log.follow {
-            log.scroll = log.max_scroll();
-        }
+        self.send_job(JobCmd::WatchLog(Some(id)));
     }
 
     fn scroll_log(&mut self, delta: isize) {
@@ -570,49 +596,28 @@ impl App {
 
     // ── K and c ─────────────────────────────────────────────────────────────
 
+    /// `K`: a confirm for a running job; a queued one goes off the queue.
     pub(crate) fn ask_stop(&mut self, id: &str) {
-        match self.jobs.get(id).map(|j| j.state) {
-            Some(JobState::Running) => self.dialog = Some(Dialog::StopJob { id: id.to_string(), selected: 0 }),
-            Some(JobState::Queued) => {
-                self.jobs.jobs.retain(|j| j.id() != id);
-                self.info("Took the job off the queue");
+        match self.jobs.get(id).map(|j| (j.state, number(&j.record.pr))) {
+            Some((JobState::Running, _)) => self.set_dialog(Some(Dialog::StopJob { id: id.to_string(), selected: 0 })),
+            Some((JobState::Queued, pr)) => {
+                self.unqueued_pr = Some((id.to_string(), pr));
+                self.send_job(JobCmd::Unqueue(id.to_string()));
             }
-            Some(_) => self.info("That job has ended"),
+            Some(_) => self.info("That job has ended: c clears the finished jobs"),
             None => {}
         }
     }
 
-    /// Stops a running job: its record says so first (so its end reads as stopped, not failed or lost), then its
-    /// process group gets SIGTERM, then SIGKILL, in a worker.
-    fn stop_job(&mut self, id: &str) {
-        let Some(job) = self.jobs.get_mut(id).filter(|j| j.state == JobState::Running) else { return };
-        job.record.stop_requested = true;
-        let (pgid, record) = (job.record.pgid, job.record.clone());
-        if let Some(ctx) = &self.jobs_ctx {
-            let _ = ctx.store.save(&record);
-        }
-        self.effects.push(Effect::StopJob { pgid });
-        self.info(format!("Stopping the {} of {}", record.kind.name(), number(&record.pr)));
-    }
-
-    /// `c`: forgets the finished jobs and deletes their files.
+    /// `c`: forgets the finished jobs and deletes their files (the worker says which it could not).
     pub(crate) fn clear_finished(&mut self) {
         let finished: Vec<String> =
             self.jobs.jobs.iter().filter(|j| !j.state.is_active()).map(|j| j.id().to_string()).collect();
-        if let Some(ctx) = &self.jobs_ctx {
-            for id in &finished {
-                ctx.store.remove(id);
-            }
+        if finished.is_empty() {
+            self.info("No finished jobs to clear");
+            return;
         }
-        self.jobs.jobs.retain(|j| j.state.is_active());
-        self.awaiting.retain(|(id, _)| !finished.contains(id));
-        self.jobs_selected = self.jobs_selected.min(self.jobs.jobs.len().saturating_sub(1));
-        if self.log.as_ref().is_some_and(|l| finished.contains(&l.id)) {
-            self.log = None;
-            self.view = View::Jobs;
-        }
-        let n = finished.len();
-        self.info(format!("Cleared {n} finished job{}", if n == 1 { "" } else { "s" }));
+        self.send_job(JobCmd::Clear(finished));
     }
 }
 
@@ -624,6 +629,7 @@ mod tests {
     use crate::keys::Keymap;
     use crate::theme::{Mode, Theme};
     use crossterm::event::KeyModifiers;
+    use std::time::{Duration, Instant};
 
     fn app() -> App {
         let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
@@ -648,13 +654,24 @@ mod tests {
         assert!(app.should_quit);
     }
 
+    /// Feeds the app the jobs worker's messages until `done`, for at most 10 s.
+    fn pump(app: &mut App, rx: &std::sync::mpsc::Receiver<Event>, done: impl Fn(&App) -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done(app) {
+            assert!(Instant::now() < until, "timed out");
+            if let Ok(Event::Worker(msg)) = rx.recv_timeout(Duration::from_millis(20)) {
+                app.on_worker(msg);
+            }
+        }
+    }
+
     /// A posted round that ends while a refresh runs, one that started before its end: its toast waits for the refresh
     /// after that one, which starts when it answers.
     #[test]
     fn a_rounds_toast_waits_for_a_status_read_after_its_end() {
         let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-jobs-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(dir.clone()).unwrap();
+        let store = crate::launcher::Store::open(dir.clone()).unwrap();
         let mut dead = std::process::Command::new("true").spawn().unwrap();
         dead.wait().unwrap();
         let record = JobRecord {
@@ -677,7 +694,9 @@ mod tests {
         app.start();
         // The refresh running began before the job ended.
         app.refresh_started_at = 0;
-        app.enable_jobs(store.clone(), vec!["gh".into()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.enable_jobs(dir.clone(), vec!["gh".into()], tx);
+        pump(&mut app, &rx, |a| !a.awaiting.is_empty());
         assert_eq!(app.jobs.jobs[0].state, JobState::Done);
         assert!(app.toasts.is_empty());
         let status = app.status.clone().unwrap();
@@ -687,7 +706,11 @@ mod tests {
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
         assert_eq!(app.toasts.len(), 1);
         assert_eq!(app.toasts[0].toast.text, "Round 1 posted · #1 · blocking 3 · early");
-        assert!(store.records()[0].notified);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !store.records()[0].notified {
+            assert!(Instant::now() < until, "not marked shown");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
