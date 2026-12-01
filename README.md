@@ -69,7 +69,7 @@ install it.
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `--model <id>` | `github-copilot/gpt-5.6-sol` | Any pi model ID |
-| `-u`, `--user <login>` | active `gh` account | Use another logged-in `gh` account for this run only; global `gh auth` is not changed |
+| `-u`, `--user <login>` | active `gh` account | Use another logged-in `gh` account for this run only, a login of the PR URL's host (see GitHub Enterprise below); global `gh auth` is not changed |
 | `--no-post` | posting on (with confirm) | Print the review only |
 | `--instructions <text>` | none | Extra guidance for both passes, for example `"Focus on db/; skip style nits"`. For a file: `--instructions "$(cat notes.md)"`. The tool does not post them, and the reviewer is told not to quote them, but the review can still reflect them: use `--no-post` to preview a review shaped by sensitive notes |
 | `--skip-approach` | off | Skip the maintainer's approach pass and run the code review only, for example when the approach is already agreed |
@@ -90,11 +90,14 @@ review), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
 suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
-after `gh auth login --hostname git.example.com`. `--user` selects a github.com
-account, looked up on github.com whatever host `GH_HOST` names; Enterprise hosts use
-their own stored `gh` login. Two exceptions: `status`'s `-u` is a login on the host it
-reads, and `show` and `rounds` given a PR URL look the login up on the PR's host and
-use its token for every call there (a bare PR number: a github.com login, as above).
+after `gh auth login --hostname git.example.com`. Without `--user`, each host uses
+its own stored `gh` login. `--user` (or `GH_PR_REVIEW_USER`) selects a login of the
+PR URL's host, whatever host `GH_HOST` names: a review run (`--check` included),
+`rounds` and `show` look it up on that host (`gh auth token --hostname <host> --user
+<login>`) and use its token for every call there, the post included, and a run with
+no such login there stops before anything else, naming the host. A bare PR number
+selects a github.com login. `gc` looks the login up on each PR's host too (see
+[Cleaning up](#cleaning-up)). `status`'s `-u` is a login on the host it reads (below).
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.
@@ -199,7 +202,8 @@ folders are readable by you only (`0700`), whatever the umask. It holds:
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree and the commit the run made it at
-  (`worktree_sha`), its head branch, and the `gh` account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any
+  (`worktree_sha`), its head branch, and the `gh` account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any:
+  the login as given, a login of the PR's host
 
 A run folder holds:
 
@@ -276,8 +280,13 @@ gh pr-review gc [--dry-run] [-u <login>]
 
 For each PR in the state folder with a `pr.json` (`<host>/<owner>/<repo>/<N>`, a repo whose name starts with a dot, such
 as `.github`, included), `gc` asks GitHub the PR's state, with the `gh` account that `-u` names, else the one in
-`pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it (a github.com account). An
-open PR is kept. For a merged or closed one, it takes the PR's lock, then the clone's lock for the PR, and:
+`pr.json`, else `GH_PR_REVIEW_USER`, else the active one, selected as a review run selects it: a login of the PR's host
+(the `<host>` of its state folder), its token used for that host. A `pr.json` written before this rule, for a PR on
+another host than github.com, may hold a github.com login: when `gh` has no such login on the PR's host, the PR is
+skipped (`skipped: could not read its state: no gh login for '<login>' on <host>`), as any PR whose state can't be
+read: the other PRs are still done, and the exit status is 1. Log that login in on that host, or pass `-u` a login it
+has (`-u` names the login for every PR). An open PR is kept. For a merged or closed one, it takes the PR's lock, then
+the clone's lock for the PR, and:
 
 - removes the review worktree, only when it is clean: `git status`, with untracked and ignored files and submodule
   changes, prints nothing (with the fsmonitor and the untracked cache off, and each file's stat data checked in full,
