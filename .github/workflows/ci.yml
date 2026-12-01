@@ -20,9 +20,9 @@ jobs:
       - name: Install shfmt
         run: sudo apt-get update && sudo apt-get install -y shfmt
       - name: shellcheck
-        run: shellcheck gh-pr-review lib/*.sh lib/git-ro tests/*.sh
+        run: shellcheck gh-pr-review lib/*.sh lib/git-ro tests/*.sh dash/tests/*.sh
       - name: shfmt
-        run: shfmt -d gh-pr-review lib/*.sh lib/git-ro tests/*.sh
+        run: shfmt -d gh-pr-review lib/*.sh lib/git-ro tests/*.sh dash/tests/*.sh
       - name: tests
         run: for t in tests/*.sh; do bash "$t" || exit 1; done
 
@@ -50,7 +50,10 @@ jobs:
         run: cargo fmt --check
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+      # tests/contract.rs runs the CLI of this checkout (bash and jq, from the runner image) against the stub gh of
+      # tests/status.sh and tests/show.sh, and reads its JSON with the dashboard's model: required here, not skipped.
       - name: cargo test
         run: cargo test --locked
         env:
           INSTA_UPDATE: "no"
+          GH_PR_REVIEW_DASH_CONTRACT: require
