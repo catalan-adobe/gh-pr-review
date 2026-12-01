@@ -98,6 +98,9 @@ PR URL's host, whatever host `GH_HOST` names: a review run (`--check` included),
 no such login there stops before anything else, naming the host. A bare PR number
 selects a github.com login. `gc` looks the login up on each PR's host too (see
 [Cleaning up](#cleaning-up)). `status`'s `-u` is a login on the host it reads (below).
+Git's clones and fetches for a review run ask `gh auth git-credential` for a login on
+the PR's host only (its HTTPS URL), with no other credential helper: a mirror that an
+`insteadOf` rule of yours sends them to gets no token from the run.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.

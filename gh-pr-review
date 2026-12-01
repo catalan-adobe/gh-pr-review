@@ -637,9 +637,14 @@ APPROACH_FILE="${SESSION_DIR}/approach.md"
 
 # Per-command credential helper: the token never lands in a clone's .git/config. GIT_AUTH and DELTA_REMOTE are read
 # by lib/clones.sh and lib/delta.sh. The URL's host is git_url_host's: without :443, for gh to find the host's login.
+# Every other helper is cleared, and gh's is set for the PR's HTTPS host only (git compares the host without case, and
+# the port): gh auth git-credential answers any host but github.com with GH_ENTERPRISE_TOKEN, the token -u gives the
+# run, and git asks for the URL an insteadOf rule of the user's rewrites the clone's to, a mirror's.
+GIT_URL_HOST=$(git_url_host "$GH_HOST_NAME")
 # shellcheck disable=SC2034
-GIT_AUTH=(-c credential.helper= -c "credential.helper=!gh auth git-credential")
-CLONE_URL="https://$(git_url_host "$GH_HOST_NAME")/${OWNER}/${REPO}.git"
+GIT_AUTH=(-c credential.helper= -c "credential.https://$GIT_URL_HOST.helper="
+	-c "credential.https://$GIT_URL_HOST.helper=!gh auth git-credential")
+CLONE_URL="https://$GIT_URL_HOST/${OWNER}/${REPO}.git"
 # The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
 PR_KEY=$(pr_key "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
 PR_REFS=$(pr_refs "$PR_KEY") || exit 1

@@ -311,14 +311,16 @@ expect "sound: code prompt says not to re-raise settled points" 'grep -q "new ev
 expect "sound: posts approach then review" '[[ $body == *"**Approach:** Sound"*"**Ready to merge?** Yes"* ]]'
 expect "sound: approves on bare yes" '[[ $flag == --approve ]]'
 
-# The password the real git and gh give for the URL the last clone was made from (clone.args), through the -c
+# What the real git and gh give for <url> (default: the URL the last clone was made from, clone.args) through the -c
 # options the run gave that clone (its credential helper, GIT_AUTH): git asks gh auth git-credential, as a fetch does.
-# Offline: gh's only login is the fixture's, a made-up token for ghe.example.com, in a config folder of the test's;
-# no setting or token of the caller's.
+# Prints git credential fill's username and password lines (none when no helper answers: no prompt either). Offline:
+# gh's only login is the fixture's, a made-up token for ghe.example.com, in a config folder of the test's; with
+# <env-token>, GH_ENTERPRISE_TOKEN is that made-up token too, as -u sets it for an Enterprise PR. No setting or token of
+# the caller's.
 real_git=$(command -v git)
 real_gh=$(command -v gh || true)
-clone_password() {
-	local a url="" sub=false next=false opts=()
+clone_fill() { # [<url>] [<env-token>]
+	local a url="" sub=false next=false opts=() token=()
 	# The options before the subcommand, and the argument after --end-of-options.
 	while IFS= read -r -d '' a; do
 		if [[ $next == true ]]; then
@@ -332,15 +334,18 @@ clone_password() {
 			next=true
 		fi
 	done <"$stub/clone.args"
+	url=${1:-$url}
 	[[ -n "$url" ]] || return 1
+	[[ -z "${2:-}" ]] || token=(GH_ENTERPRISE_TOKEN="$2")
 	mkdir -p "$stub/gh-config"
 	printf '%s\n' 'ghe.example.com:' '    users:' '        demo:' '            oauth_token: fixture-ghe-token' \
 		'    git_protocol: https' '    oauth_token: fixture-ghe-token' '    user: demo' >"$stub/gh-config/hosts.yml"
 	printf 'url=%s\n\n' "$url" | env -u GH_HOST -u GIT_ASKPASS -u SSH_ASKPASS -u GIT_CONFIG_PARAMETERS \
-		-u GIT_CONFIG_COUNT HOME="$stub/home" GH_CONFIG_DIR="$stub/gh-config" GIT_CONFIG_NOSYSTEM=1 \
-		GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 PATH="$(dirname "$real_gh"):$PATH" \
-		"$real_git" ${opts[@]+"${opts[@]}"} credential fill 2>/dev/null | sed -n 's/^password=//p'
+		-u GIT_CONFIG_COUNT ${token[@]+"${token[@]}"} HOME="$stub/home" GH_CONFIG_DIR="$stub/gh-config" \
+		GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 PATH="$(dirname "$real_gh"):$PATH" \
+		"$real_git" ${opts[@]+"${opts[@]}"} credential fill 2>/dev/null | sed -n '/^username=/p; /^password=/p'
 }
+clone_password() { clone_fill "$@" | sed -n 's/^password=//p'; }
 
 # A GitHub Enterprise PR URL with https's default port, or capitals: every gh call (and the gh command the approach
 # prompt suggests) gets the host as gh takes it, as host_key gives it (lowercase, no :443); the link the run prints
@@ -357,16 +362,29 @@ for case in GHE.example.com:443=GHE.example.com GHE.EXAMPLE.COM=GHE.EXAMPLE.COM;
 		'[[ $rc == 0 && $flag == --approve && $(gh_hosts "$stub/gh.calls") == ghe.example.com ]] &&
 			grep -qF -- "--repo ghe.example.com/o/r" "$stub/owner-prompt.txt" &&
 			grep -qF "Posted → https://$host/o/r/pull/1" "$stub/out.log"'
-	expect "$host: git clones and fetches https://$git_host/o/r.git" \
-		'[[ $(grep -o "https://[^ ]*" "$stub/git.calls" | sort -u) == "https://$git_host/o/r.git" ]] &&
+	expect "$host: git clones and fetches https://$git_host/o/r.git, with gh's credential helper for that host" \
+		'[[ $(sed "s/ credential\.https:[^ ]*//g" "$stub/git.calls" | grep -o "https://[^ ]*" | sort -u) == \
+			"https://$git_host/o/r.git" ]] &&
+			grep -qF "credential.https://$git_host.helper=!gh auth git-credential" "$stub/git.calls" &&
 			grep -qF "clone --quiet --depth 50 --end-of-options https://$git_host/o/r.git" "$stub/git.calls" &&
 			grep -qF -- "--end-of-options https://$git_host/o/r.git +refs/pull/1/head:" "$stub/git.calls"'
 	if [[ -n "$real_gh" ]]; then
 		expect "$host: real git and gh, offline: the clone's URL and credential helper get the fixture's login" \
 			'[[ $(clone_password) == fixture-ghe-token ]]'
+		# The token -u gives the run (GH_ENTERPRISE_TOKEN) goes to the PR's host only. gh auth git-credential answers
+		# any host but github.com with it: a mirror that an insteadOf rule of the user's sends the fetch to
+		# (url.https://mirror.example/.insteadOf), and which git asks the credential helper about under its own URL,
+		# gets nothing from the run's helper, nor a prompt.
+		expect "$host: real git and gh, offline: the PR's host gets the run's env token" \
+			'[[ $(clone_password "" fixture-env-token) == fixture-env-token ]]'
+		expect "$host: real git and gh, offline: a mirror the fetch is sent to gets no login, nor the run's env token" \
+			'[[ -z $(clone_fill https://mirror.example/o/r.git fixture-env-token) ]]'
 	else
-		echo "skip $host: real git and gh, offline: the clone's URL and credential helper get the fixture's login: gh" \
-			"is not installed"
+		for what in "the clone's URL and credential helper get the fixture's login" \
+			"the PR's host gets the run's env token" \
+			"a mirror the fetch is sent to gets no login, nor the run's env token"; do
+			echo "skip $host: real git and gh, offline: $what: gh is not installed"
+		done
 	fi
 done
 
@@ -512,7 +530,10 @@ setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 touch "$stub/git.far-base"
 run
 expect "merge-base past the depth: deepens the PR and the base once, then reviews" '[[ $rc == 0 && $calls == 2 && $(grep -c -- "--deepen 200" "$stub/git.deepened") == 2 ]] && grep -q "+refs/pull/1/head:refs/pr-review/github.com/o/r/1/head" "$stub/git.deepened" && grep -q "+refs/heads/main:refs/pr-review/github.com/o/r/1/base" "$stub/git.deepened"'
-expect "merge-base past the depth: the deepen uses the credential helper" '[[ $(grep -c "credential.helper=!gh auth git-credential" "$stub/git.deepened") == 2 ]]'
+expect "merge-base past the depth: the deepen uses the credential helper, for the PR's host only" \
+	'[[ $(grep -c " credential.helper= .*credential.https://github.com.helper=!gh auth git-credential" \
+		"$stub/git.deepened") == 2 ]] &&
+		! grep -q "credential.helper=!" "$stub/git.deepened"'
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes'
 echo never >"$stub/git.far-base"
 run
