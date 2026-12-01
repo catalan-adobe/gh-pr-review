@@ -102,12 +102,13 @@ itself (shepherd drafts, in D3). A round's review does not exist before the roun
 command, the account and what the loop check says, and says that the round posts the review it writes; `p` runs the
 same round with `--no-post`, to read the review first.
 
-**The account.** The dialog names the account the round posts as, and its host: the login that listed the PR (`-u`),
-which the CLI looks up on the PR's host; or, when gh stores no login of that name there (an environment token's), the
-account gh uses on that host without `-u`, which the dashboard asks gh for (`gh api user --hostname <host>`, in the
-environment the job gets), and says so. When gh can't say who that is, the dialog shows the error and starts nothing.
+**The account.** The dialog names the account the round posts as, and its host: the login that listed the PR, which
+the check and the job both get as `-u`, and which the CLI looks up on the PR's host. When gh stores no login of that
+name there (an environment token's), `-u` can't name it, and without `-u` the round would post as whichever account gh
+uses when it runs, which can be another one by then: the dialog says so ("no stored gh login for <login> on <host>:
+the round could post as another account; run gh auth login --hostname <host>"), with only Close, and starts nothing.
 
-A job is one command: `gh pr-review <PR-URL> -y [-u <login>] [--model <id>] [--no-post] [--force-round]`. `-y`
+A job is one command: `gh pr-review <PR-URL> -y -u <login> [--model <id>] [--no-post] [--force-round]`. `-y`
 makes a loop-check stop exit 3 instead of asking. It runs as the account the dialog names, with the CLI's model unless
 `dash.model` sets one. At most `dash.max_jobs` run at once, counted over every dashboard that shares the jobs folder;
 more wait in a queue, first in first out. A PR has one job at a time: `r` or `p` on a PR whose job is queued or running
@@ -128,7 +129,7 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round` or `preview`), `pr` (the key), `url`, `account` (the `-u` login, or `null`), `login` (who that is on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round` or `preview`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
 | `<id>.log` | stdout and stderr |
 | `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
@@ -407,14 +408,14 @@ objects have the keys the CLI prints. It needs bash, jq and the repo around `das
 unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
 
 `tests/jobs.rs` runs jobs end to end through the jobs worker and the real launcher, against
-`tests/fake-gh-pr-review.sh`: a fake `gh` and CLI that print a status and a loop check, name the account gh uses on a
-host, sleep, write a log and exit with the code a test chooses. It covers a round's end (toast and refresh),
+`tests/fake-gh-pr-review.sh`: a fake `gh` and CLI that print a status and a loop check, refuse a login gh does not
+store, sleep, write a log and exit with the code a test chooses. It covers a round's end (toast and refresh),
 `--force-round` after a stop, the queue and the one-job-per-PR rule, `K` (nothing of the job's group is left; nothing
 sent to a job another dashboard started, even when its process is verified), a job that outlives the dashboard (its
-toast shows once on the next start), a lost job, a jobs folder whose reads block (the keys and the screen go on), the
-account an Enterprise round posts as, a quit during a stop (in a dashboard process of its own), a stop not resumed on
-the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a folder
-that can't be cleared.
+toast shows once on the next start), a lost job, a jobs folder whose reads block (the keys and the screen go on), no
+round for an Enterprise login gh does not store, a quit during a stop (in a dashboard process of its own), a stop not
+resumed on the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a
+folder that can't be cleared.
 `tests/contract.rs` also checks that the dashboard finds the state folder by the CLI's rule (`lib/state.sh`).
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in

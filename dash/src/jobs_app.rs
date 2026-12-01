@@ -489,7 +489,7 @@ impl App {
     /// The command the dialog's job would run.
     pub fn launch_argv(&self, launch: &Launch) -> Vec<String> {
         let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
-        let account = launch.check.as_ref().ok().and_then(|a| a.account.as_deref());
+        let account = launch.check.as_ref().ok().map(|a| a.login.as_str());
         job_argv(&cli, &launch.url, account, self.config.model.as_deref(), launch.kind, launch.forced())
     }
 
@@ -510,7 +510,7 @@ impl App {
             kind: launch.kind,
             pr: launch.key.clone(),
             url: launch.url.clone(),
-            account: answer.and_then(|a| a.account.clone()),
+            account: answer.map(|a| a.login.clone()),
             login: answer.map(|a| a.login.clone()),
             argv,
             started_at: unix_now(),

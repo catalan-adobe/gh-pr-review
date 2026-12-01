@@ -497,14 +497,7 @@ mod jobs {
             other => panic!("{other:?}"),
         };
         let decision: LoopDecision = serde_json::from_str(decision).unwrap();
-        let answer = CheckAnswer {
-            code,
-            decision,
-            account: Some("ana".into()),
-            login: "ana".into(),
-            host: "github.com".into(),
-            not_stored: None,
-        };
+        let answer = CheckAnswer { code, decision, login: "ana".into(), host: "github.com".into() };
         app.on_worker(WorkerMsg::Check { id, result: Box::new(Ok(answer)) });
         app
     }

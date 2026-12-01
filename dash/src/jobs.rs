@@ -14,14 +14,9 @@ use serde::{Deserialize, Serialize};
 pub struct CheckAnswer {
     pub code: i32,
     pub decision: LoopDecision,
-    /// The `-u` login the check ran with, and the job runs with; `None`: without `-u`.
-    pub account: Option<String>,
-    /// Who that is on `host`, the PR's: the `-u` login, or the account gh uses there without one (`gh api user`).
+    /// Who the job runs as on `host`, the PR's: the `-u` login the check ran with, and the job runs with.
     pub login: String,
     pub host: String,
-    /// The login asked for (the account that lists the PR) when gh stores none for it, so that the check ran without
-    /// `-u`, as `login`.
-    pub not_stored: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,7 +46,7 @@ pub struct JobRecord {
     /// The PR key, `host/owner/repo#N`.
     pub pr: String,
     pub url: String,
-    /// The `-u` login, or `None` for the active account.
+    /// The `-u` login (a job always has one; `None` in an older record: the active account).
     pub account: Option<String>,
     /// The exact command, program first.
     pub argv: Vec<String>,
@@ -64,8 +59,7 @@ pub struct JobRecord {
     /// group, what tells the wrapper from a later process that has its PID. `None` while queued.
     #[serde(default)]
     pub proc_start: Option<String>,
-    /// The account the job runs as (on the PR's host), as the loop check found it: the `-u` login, or the one gh uses
-    /// without it.
+    /// The account the job runs as (on the PR's host), as the loop check named it: the `-u` login.
     #[serde(default)]
     pub login: Option<String>,
     /// `K` asked for it to stop: an end without a usual exit code is that stop, not a failure.

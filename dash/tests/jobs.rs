@@ -604,10 +604,11 @@ fn a_stop_found_at_start_sends_nothing() {
     leader.wait().unwrap();
 }
 
-/// A GHE PR whose listing account gh does not store on that host: the check falls back to the account gh uses there,
-/// and the dialog names that account (not the one asked for); the job runs without `-u`, as that same account.
+/// A GHE PR whose listing account gh does not store on that host: `-u` can't name it, and without `-u` the round
+/// could post as whichever account gh uses when it runs (another one by then). No job starts: the dialog says why,
+/// with only Close. Once gh stores the login, the job runs with `-u <login>`, as the account the dialog names.
 #[test]
-fn the_dialog_names_the_account_the_round_posts_as() {
+fn no_round_without_a_stored_login_for_the_prs_account() {
     let fake = Fake::new("ghe");
     let url = "https://ghe.example.com/o/r/pull/7";
     fake.set(
@@ -620,7 +621,6 @@ fn the_dialog_names_the_account_the_round_posts_as() {
     fake.set("nologin.gm", "");
     std::fs::remove_file(fake.0.join("status-after.json")).unwrap();
     fake.set("active.ghe.example.com", "gm-bot\n");
-    fake.set("active.github.com", "someone-else\n");
     let l = Loop::new(&fake);
     let mut app = fake.app(Config::default(), &l);
     l.started(&mut app);
@@ -628,26 +628,31 @@ fn the_dialog_names_the_account_the_round_posts_as() {
     l.until(&mut app, "checked", launch_dialog);
     let screen = l.screen();
     let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
-    let answer = launch.check.as_ref().unwrap();
-    assert_eq!((answer.login.as_str(), answer.host.as_str()), ("gm-bot", "ghe.example.com"));
-    assert_eq!(answer.account, None);
-    let argv = app.launch_argv(launch);
-    assert_eq!(&argv[2..], [url, "-y"]);
-    assert!(screen.contains("gm-bot on ghe.example.com"), "the dialog does not name the account");
-    assert!(screen.contains("gh stores no login for gm there"));
-    press(&mut app, "\n");
-    l.until(&mut app, "done", |a| job_state(a, "ghe.example.com/o/r#7") == Some(JobState::Done));
-    assert_eq!(fake.read("posted-as"), "gm-bot\n", "the job ran as another account than the dialog named");
-    assert_eq!(fake.store().records()[0].login.as_deref(), Some("gm-bot"));
-    // gh can't say who it would be: no round.
-    std::fs::remove_file(fake.0.join("active.ghe.example.com")).unwrap();
-    l.until(&mut app, "refreshed", |a| !a.refreshing);
+    assert_eq!(
+        launch.check.as_ref().unwrap_err(),
+        "no stored gh login for gm on ghe.example.com: the round could post as another account; \
+         run gh auth login --hostname ghe.example.com"
+    );
+    assert_eq!(app.dialog.as_ref().unwrap().buttons().len(), 1, "only Close");
+    assert!(screen.contains("no stored gh login for gm on ghe.example.com"), "the dialog does not say why");
+    press(&mut app, "y");
+    assert!(app.dialog.is_none());
+    l.idle(&mut app, Duration::from_millis(500));
+    assert!(app.jobs.jobs.is_empty() && fake.store().records().is_empty(), "a job started");
+    assert!(fake.job_calls().is_empty() && fake.read("posted-as").is_empty());
+    // gh stores the login now: the job runs with -u, as that account.
+    std::fs::remove_file(fake.0.join("nologin.gm")).unwrap();
     press(&mut app, "r");
     l.until(&mut app, "checked", launch_dialog);
+    let screen = l.screen();
     let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
-    let err = launch.check.as_ref().unwrap_err();
-    assert!(err.contains("can't tell which account gh uses on ghe.example.com"), "{err}");
-    assert_eq!(app.dialog.as_ref().unwrap().buttons().len(), 1, "only Close");
+    assert_eq!(&app.launch_argv(launch)[2..], [url, "-y", "-u", "gm"]);
+    assert!(screen.contains("gm on ghe.example.com"), "the dialog does not name the account");
+    press(&mut app, "\n");
+    l.until(&mut app, "done", |a| job_state(a, "ghe.example.com/o/r#7") == Some(JobState::Done));
+    assert_eq!(fake.read("posted-as"), "gm\n", "the job ran as another account than the dialog named");
+    let record = &fake.store().records()[0];
+    assert_eq!((record.account.as_deref(), record.login.as_deref()), (Some("gm"), Some("gm")));
 }
 
 /// Run by `quitting_finishes_a_stop_under_way` in a process of its own (the variable names the fake's folder): a

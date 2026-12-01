@@ -355,15 +355,7 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
         }
         Ok(a) => {
             // Who the job runs as, on the PR's host: the account that posts the round.
-            let mut who = vec![Span::styled(a.login.clone(), t.bold()), Span::raw(format!(" on {}", a.host))];
-            match (&a.account, &a.not_stored) {
-                (None, Some(asked)) => who.push(Span::styled(
-                    format!(" (gh stores no login for {asked} there: the account gh uses)"),
-                    t.warn(),
-                )),
-                (None, None) => who.push(Span::styled(" (the account gh uses)", t.muted())),
-                (Some(_), _) => {}
-            }
+            let who = vec![Span::styled(a.login.clone(), t.bold()), Span::raw(format!(" on {}", a.host))];
             lines.push(kv("As", who));
             let d = &a.decision;
             let label = d.label.map(|l| l.name().to_string()).unwrap_or_else(|| "no rounds yet".into());
