@@ -96,5 +96,7 @@ check "yes, unknown counts: comment" "$y" bob me '' '' --comment "$y" \
 check "yes with fixes, record overridden: comment" "$ywf" bob me '' '' --comment "$ywf" \
 	'{"schema":1,"round":1,"ready_overridden":true,"counts":{"open_blocking":1,"critical":1,"important":0}}'
 check "explicit approve with a Critical open stays" 'x' bob me approve '' --approve x "$crit"
+# The template's alternatives echoed without a choice are no verdict, even with a known zero.
+check "unselected alternatives: comment" '**Ready to merge?** Yes | No | Yes with fixes' bob me '' '' --comment
 finished=true
 exit "$fail"

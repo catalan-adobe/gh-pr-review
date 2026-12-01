@@ -1108,7 +1108,7 @@ landed() { # id state time -> appends the last posted review to the stub's histo
 		"$stub/rest-reviews.json" >"$stub/r.json"
 	mv "$stub/r.json" "$stub/rest-reviews.json"
 }
-landed 11 COMMENTED 2026-05-01T10:00:00Z
+landed 11 APPROVED 2026-05-01T10:00:00Z
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: rounds --json reads the posted record back" \
@@ -1384,12 +1384,14 @@ expect "the ready_overridden lookup fails, 1 Critical open: comments, not approv
 cat >"$stub/bin/jq" <<S
 #!/usr/bin/env bash
 for a in "\$@"; do [[ "\$a" == '.ready_overridden == true' ]] && exit 5; done
-if [[ "\$*" == *'.counts.open_blocking == 0'* && "\${*: -1}" == *round.json ]]; then exit 0; fi
+if [[ "\$*" == *'(\$c.critical | type)'* && "\${*: -1}" == *round.json ]]; then touch "$stub/forced"; exit 0; fi
 exec "$(command -v jq)" "\$@"
 S
+rm -f "$stub/forced"
 run
-expect "only the pre-post check sees the 1 open blocker: event, marker and round.json all say comment" \
-	'[[ $rc == 0 && $flag == --comment &&
+expect "only the pre-post check sees the 1 open Critical: event, marker and round.json all say comment" \
+	'[[ $rc == 0 && $flag == --comment && -f $stub/forced &&
+		$(grep -c "Critical findings are still open: posting as comment" "$stub/out.log") == 1 &&
 		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -c "[.decision, .counts.open_blocking]") == "[\"comment\",1]" &&
 		$(jq -c "[.decision, .preview]" <<<"$record") == "[\"comment\",false]" ]]'
 rm "$stub/bin/jq"

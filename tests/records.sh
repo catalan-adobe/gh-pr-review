@@ -577,7 +577,7 @@ check "entry_outcome: the first entry for an ID is the one stored" \
 # ── normalize_ready ─────────────────────────────────────────────────────────
 for pair in "Yes=yes" "yes.=yes" "Yes with fixes=yes-with-fixes" "Yes, with fixes=yes-with-fixes" \
 	"Yes (with fixes)=yes-with-fixes" "yes — with fixes=yes-with-fixes" "No — see Critical=no" "no.=no" \
-	"=unknown" "[Yes | No | Yes with fixes]=unknown"; do
+	"=unknown" "[Yes | No | Yes with fixes]=unknown" "Yes | No | Yes with fixes=unknown" "**Yes | No**=unknown"; do
 	check "normalize_ready '${pair%%=*}'" "$(normalize_ready "${pair%%=*}")" "${pair#*=}"
 done
 
@@ -861,6 +861,20 @@ check "backfill after backfill: IDs continue, previous head kept" \
 check "backfill bullets: ready" "$(jq -r .ready <<<"$rec")" yes-with-fixes
 has_list() { jq -L "$LIB_DIR" 'include "records"; has_findings_list' <<<"$1"; }
 check "backfill: a standalone review keeps its findings list" "$(has_list "$rec")" true
+
+# A later round read back without a marker: a yes is overridden only by blockers that may be Critical. One visible
+# Important and "open blocking: 1": nothing hidden, so the yes stands. The same Markdown with "open blocking: 2": one
+# blocker is hidden, its severity unknown, so the yes is overridden.
+markerless() { # open-blocking
+	local b=$'### Round 2 · since round 1\n\n'"1 still open · open blocking: $1 · loop: early"
+	b+=$'\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
+	b+=$'- **F1 · `a.ts:1`** — One.\n\n#### 💡 Minor (Nice to Have)\n\n*(none found)*\n\n### Assessment\n\n**Ready to merge?** Yes\n'
+	backfill_record "$(jq -n --arg body "$b" '{body: $body, commit_id: "bbb", user: {login: "rev"}, state: "APPROVED"}')" \
+		"$(jq -nc '{round: 1, head_sha: "aaa"}')" 2 "$pr" | jq -c '[.counts.open_blocking, .counts.important, .ready_overridden]'
+}
+check "markerless later round: one visible Important, 1 open blocker: the yes stands" "$(markerless 1)" '[1,1,false]'
+check "markerless later round: one visible Important, 2 open blockers: one may be Critical, overridden" \
+	"$(markerless 2)" '[2,1,true]'
 
 # A later round posted without its marker: its record carried an Important finding the body does not show (omitted
 # by the model, so not re-checked). Read back from the Markdown alone, it must not look like a verified empty list.

@@ -106,9 +106,10 @@ expect "rounds: runs" '[[ $rc == 0 ]]'
 expect "rounds: header" 'grep -q "^ROUND .*LABEL .*SOURCE" <<<"$out"'
 expect "rounds: the plain review is not a round" '[[ $(grep -cE "^[0-9]+ " <<<"$out") == 3 ]]'
 expect "rounds: round 1 is backfilled from the Markdown" '[[ $(row 1) == "1 01-02 10:00 aaaaaaa 1 questionable no 1 2 0 early backfill" ]]'
-expect "rounds: round 2 comes from its marker" '[[ $(row 2) == "2 01-03 10:00 bbbbbbb 2 sound yes-with-fixes 0 1 1 early model" ]]'
+# Yes with fixes, 0 Critical and no override: ready, as an approve with its Important finding as a follow-up.
+expect "rounds: round 2 comes from its marker" '[[ $(row 2) == "2 01-03 10:00 bbbbbbb 2 sound yes-with-fixes 0 1 1 ready model" ]]'
 expect "rounds: a Rethink round has no counts" '[[ $(row 3) == "3 01-04 10:00 ddddddd 1 rethink unknown – – – rethink backfill" ]]'
-expect "rounds: the next-round line" 'grep -q "^next round: run · early" <<<"$out"'
+expect "rounds: the next-round line" 'grep -q "^next round: run · ready" <<<"$out"'
 
 # A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
 # (lowercase, no :443), and a backfilled record names the host as given, as the record a run writes does. Another

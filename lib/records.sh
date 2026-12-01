@@ -36,11 +36,13 @@ parse_findings() { # <markdown-file>
 	jq -c -Rs -L "${LIB_DIR:?}" 'include "records"; parse_findings' "$1"
 }
 
-# A "Ready to merge?" value as yes, yes-with-fixes (any qualified yes), no, or unknown.
+# A "Ready to merge?" value as yes, yes-with-fixes (any qualified yes), no, or unknown. A value that lists the
+# alternatives ("Yes | No | Yes with fixes", the template echoed without a choice) is unknown: it chose nothing.
 normalize_ready() { # <text>
 	local v
 	v=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[*_`]//g; s/^[[:space:]]*//; s/[[:space:]]*$//')
 	v=${v%.}
+	[[ "$v" == *"|"* ]] && v=""
 	case "$v" in
 	yes | yes!) echo yes ;;
 	yes[[:space:],\;:\(—–-]*) echo yes-with-fixes ;;

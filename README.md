@@ -679,6 +679,11 @@ Before a round, the tool reads the PR's earlier rounds and decides whether
 another one is worth running. It counts the blocking findings (Critical and
 Important) of each round:
 
+- **Ready:** the review said Yes (or Yes with fixes), no Critical finding
+  is open, and the record did not override it: the rule that approves, so an
+  approved PR with Important follow-ups is Ready, and `status` says merge. A
+  round posted before that rule keeps the override it was posted with (a Yes
+  with any blocking finding open).
 - **Converging:** the count drops (to 1 or less, or by 30% over two rounds).
   The round runs.
 - **Nit loop** (3 or fewer, no Critical) or **Churning** (anything else) after

@@ -16,6 +16,13 @@ def loop_blocking: if loop_code_review then (.counts.open_blocking | numbers) //
 
 def loop_bad: . == "nit-loop" or . == "churning";
 
+# Ready, as posting decides an approve: a yes (bare or with fixes), no open Critical finding, and no override by the
+# record. Open Important and Minor findings are follow-ups. A record without a Critical count is ready only when its
+# blocking count (Critical plus Important) is 0.
+def loop_ready:
+  (.ready == "yes" or .ready == "yes-with-fixes") and .ready_overridden != true
+  and (if (.counts.critical | type) == "number" then .counts.critical == 0 else loop_blocking == 0 end);
+
 # One label per record. N and B(K−2) count code-review rounds only, so a Rethink round neither breaks nor extends
 # a run of bad rounds. A code-review round whose blocking count is unknown is "unknown": never ready, never bad, and
 # no B(K−2) for the round two later.
@@ -32,7 +39,7 @@ def loop_labels($p):
       | .b = $bs
       | .labels += [
         if $b == null then "unknown"
-        elif $b == 0 and ($r.ready == "yes" or $r.ready == "yes-with-fixes") then "ready"
+        elif ($r | loop_ready) then "ready"
         elif $n < $q.min_rounds then "early"
         elif $b <= 1 or ($b2 != null and $b <= $q.converge_ratio * $b2 + 1e-9) then "converging"
         elif $b <= $q.nit_max_blocking and (($r.counts.critical // 0) == 0) then "nit-loop"

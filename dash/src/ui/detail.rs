@@ -563,7 +563,7 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
         notes.push("? unknown count".to_string());
     }
     if rows.iter().any(|r| r.ready_overridden) {
-        notes.push("* said ready with a Critical open".to_string());
+        notes.push("* said ready, the record overrode it".to_string());
     }
     if !notes.is_empty() {
         lines.push(Line::from(Span::styled(notes.join(&format!(" {} ", t.dot())), t.muted())));
@@ -595,7 +595,19 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
     Text::from(lines)
 }
 
-/// The Ready column: five characters, `*` when the review said ready with a Critical finding open.
+/// Why the record overrode a review's yes. A Critical count above 0 names it; otherwise (a round posted when any
+/// open blocker overrode a yes, or one read back with blockers of unknown severity) the open blockers.
+fn override_reason(r: &RoundRecord) -> String {
+    match (r.counts.critical, r.counts.open_blocking) {
+        (Some(1), _) => "a Critical finding is open".to_string(),
+        (Some(c), _) if c > 1 => format!("{c} Critical findings are open"),
+        (_, Some(1)) => "a blocking finding was open".to_string(),
+        (_, Some(b)) if b > 1 => format!("{b} blocking findings were open"),
+        _ => "blocking findings were open".to_string(),
+    }
+}
+
+/// The Ready column: five characters, `*` when the review said ready and the record overrode it.
 fn ready_short(r: Option<&str>, overridden: bool) -> &'static str {
     match (r, overridden) {
         (Some("yes"), true) => "Yes*",
@@ -696,8 +708,9 @@ fn round_facts(t: &Theme, show: &Show, r: &RoundRecord, width: usize) -> Vec<Lin
             "Ready",
             vec![Span::styled(
                 format!(
-                    "the review said {}, but a Critical finding is open: the record wins",
-                    ready_name(r.ready.as_deref())
+                    "the review said {}, but {}: the record wins",
+                    ready_name(r.ready.as_deref()),
+                    override_reason(r)
                 ),
                 t.warn(),
             )],
@@ -1074,5 +1087,20 @@ mod tests {
         assert_eq!(short_date(Some("2026-11-24T08:37:12Z")), "11-24 08:37");
         assert_eq!(short_date(Some("2026-11-2é08:37:12Z")), "2026-11-2é08:37:12Z");
         assert_eq!(short_date(Some("soon")), "soon");
+    }
+
+    #[test]
+    fn an_override_names_a_critical_only_when_the_record_counts_one() {
+        use crate::model::Counts;
+        let rec = |critical, open_blocking| RoundRecord {
+            counts: Counts { critical, open_blocking, ..Counts::default() },
+            ..RoundRecord::default()
+        };
+        assert_eq!(override_reason(&rec(Some(1), Some(3))), "a Critical finding is open");
+        assert_eq!(override_reason(&rec(Some(2), Some(2))), "2 Critical findings are open");
+        // Posted when any open blocker overrode a yes: 0 Critical, 1 Important.
+        assert_eq!(override_reason(&rec(Some(0), Some(1))), "a blocking finding was open");
+        assert_eq!(override_reason(&rec(None, Some(4))), "4 blocking findings were open");
+        assert_eq!(override_reason(&rec(None, None)), "blocking findings were open");
     }
 }

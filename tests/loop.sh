@@ -27,7 +27,8 @@ rep() { # word n
 
 # Prints a records array, oldest first. Each list holds one value per round, separated by spaces; a blocking
 # value of `null` is a Rethink round (no code review, null counts). Approach letters: q questionable, s sound,
-# r rethink, - skipped. Round K has head "sha<K>".
+# r rethink, - skipped. Round K has head "sha<K>". These are rounds posted before an approve needed only 0 open
+# Critical findings: each carries ready_overridden as it was posted then, true for a yes with any blocker open.
 records() { # blocking critical ready approach-letters
 	jq -cn --arg b "$1" --arg c "$2" --arg r "$3" --arg a "$4" '
 		($b | split(" ")) as $b | ($c | split(" ")) as $c | ($r | split(" ")) as $r | ($a | split("")) as $a
@@ -37,6 +38,8 @@ records() { # blocking critical ready approach-letters
 			head_sha: "sha\($i + 1)",
 			approach: $approach[$a[$i]],
 			ready: $r[$i],
+			ready_overridden: ($b[$i] != "null" and ($r[$i] == "yes" or $r[$i] == "yes-with-fixes")
+				and ($b[$i] | tonumber) > 0),
 			code_review: ($b[$i] != "null"),
 			counts: (if $b[$i] == "null" then {open_blocking: null, critical: null}
 				else {open_blocking: ($b[$i] | tonumber), critical: ($c[$i] | tonumber)} end)
@@ -157,6 +160,16 @@ eq "unknown count: not ready, series null" "$(jq -c '[.decision, .label, .series
 recs=$(unknown_at "$(records "9 12 8 10 9" "1 1 1 1 1" "no no no no no" sssss)" 2)
 eq "unknown count: counts as a round, no B(K-2) from it" "$(letters "$recs")" "ee?CC"
 eq "unknown count: two bad rounds after it still stop" "$(stop_round "$recs")" 6
+# Rounds posted with Critical-only approval: a yes with only Important findings open is Ready, as posting approves it
+# (so status says merge); a yes with a Critical open, or one the record overrode, is not.
+now=$(jq -c 'map(.ready_overridden = false)' <<<"$(records "6 4 2" "1 0 0" "no yes-with-fixes yes" sss)")
+eq "Critical-only: a yes with Important open is ready" "$(letters "$now")" "eRR"
+now=$(jq -c '.[1].ready_overridden = true' <<<"$now")
+eq "Critical-only: an overridden yes is not ready" "$(letters "$now")" "eeR"
+now=$(jq -c 'map(.ready_overridden = false) | .[2].counts.critical = 1' <<<"$(records "6 4 2" "1 0 0" "no yes yes" sss)")
+eq "Critical-only: a yes with a Critical open is not ready" "$(letters "$now")" "eRc"
+now=$(jq -c 'map(.ready_overridden = false | del(.counts.critical))' <<<"$(records "2 0" "0 0" "yes yes" ss)")
+eq "Critical-only: without a Critical count, ready needs 0 blocking" "$(letters "$now")" "eR"
 eq "unknown count: the loop text shows a dash" \
 	"$(loop_text "$(loop_decide_json "$recs" '{}' new false)" | sed -n 3p)" "  blocking  9 12 - 10 9"
 
