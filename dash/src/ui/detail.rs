@@ -307,6 +307,9 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     if let Some(by) = &pr.superseded_by {
         lines.extend(kv(t, "Replaced", vec![Span::styled(format!("by {}", linked(app, pr, by)), t.warn())], width));
     }
+    if let Some(job) = app.jobs.active_for(&pr.key) {
+        lines.extend(kv(t, "Job", super::jobs::job_summary(app, job), width));
+    }
     lines.push(Line::raw(""));
 
     let mut size = Vec::new();

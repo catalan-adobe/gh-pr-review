@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                  │ acme/widgets#823  Streaming export writers, take two                         │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│▌ ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │ Flags     ⚑ too-big                                                          │
+│  WAITING ON AUTHOR 3                                                          │ Approach  Questionable ×2                                                    │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Turn      yours: 2 commits since round 2                                     │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │ Restart   of #813 (14 rounds, Churning)                                      │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │                                                                              │
+│  READY TO MERGE 1                                                             │ Size      +2,939 -215 · 62 files · checks success                            │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ People    by mira-dev · you: author · as mira-dev                            │
+│  OTHERS 6                                                                     │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                   │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ Dates     updated 1h ago · opened 2d ago                                     │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ URL       https://github.com/acme/widgets/pull/823                           │
+│  ◇ New        docs#142        ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮                               │
+│  ◌ In review  widgets#801     │ PR       acme/widgets#823  Streaming export writers, take two                                │                               │
+│  ● Churning   widgets#813 14 …│ As       ana                                                                                 │and the CSV writer only;       │
+│  … Stale      legacy#12    1 █│ Loop     Early · blocking 9 7                                                                │                               │
+│                               │ Check    run                                                                                 │                               │
+│                               │                                                                                              │                               │
+│                               │ It runs in the background and posts its review on the PR.                                    │                               │
+│                               │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │                               │
+│                               │                                                                                              │                               │
+│                               │  Start    Cancel                                                                             │                               │
+│                               ╰──────────────────────────────────────────────────────────────────────────────────────────────╯                               │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ ⏎ choose  tab move  y yes  esc cancel                                                                                                        gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

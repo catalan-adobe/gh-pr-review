@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ──────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  JOBS  2 running · 1 queued · 7 finished                                                                             │
+│    KIND    PR                STARTED  TIME     STATE                                                                 │
+│  ⟳ round   widgets#813       4m ago   4m 10s   running                    Pass 2/2: code review (reading the diff)   │
+│▌ ⟳ preview api#504           1m ago   1m 05s   running                    Pass 2/2: code review (reading the diff)   │
+│  ◌ round   widgets#823       -        -        queued                     as me                                      │
+│  ✗ round   api#486           45m ago  10m 00s  failed: rounds changed     as me                                      │
+│  ✗ preview cli#91            41m ago  1m 40s   lost                       as me                                      │
+│  ■ round   docs#142          43m ago  30s      stopped                    as me                                      │
+│  ✗ round   cli#88            46m ago  1m 20s   failed (exit 1)            as me                                      │
+│  ■ preview api#512           48m ago  9s       nothing to review          as me                                      │
+│  ■ round   widgets#790       50m ago  12s      stopped by the loop check  as me                                      │
+│  ✓ round   api#331           1h ago   7m 00s   done                       as me                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ log  K stop  c clear finished  esc back  ? help  q quit                                  gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
