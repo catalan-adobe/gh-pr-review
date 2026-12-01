@@ -5,7 +5,7 @@
 #   gh pr-review <PR-URL | PR-number> [options]
 #   gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 #   gh pr-review show <PR-URL | PR-number> --json [-u <login>]
-#   gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]
+#   gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review --doctor
 #

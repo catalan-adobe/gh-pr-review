@@ -14,16 +14,22 @@ trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the
 fail=0
 unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 
-# The stub logs each call with the token it got: its own dummy (tok-<login>), none, or "other", never another value. search.json: role → PR IDs; prs.json: ID → GraphQL PR, or "forbidden"
-# for one the token can't read (a null node and an error, as GitHub gives it; an ID it lacks is NOT_FOUND). rest.json:
-# number → REST reviews. fail.<role> fails that search, errors.<role> adds a GraphQL error to its data, count.<role> sets
-# its issueCount (else the IDs it has), fail.pages the older comments, token.fail the token, user.fail the login. pages.log logs each read of older comments. A response
-# with GraphQL errors prints them on stderr and exits 1, as gh does.
+# The stub logs each call with the token it got, as gh picks it for the host (GH_TOKEN, else GITHUB_TOKEN, for
+# github.com; GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for another host): its own dummies, tok-<login> (a
+# stored token, as gh auth token prints it) or env-<login> (one a test puts in the environment), none, or "other", never
+# another value. search.json: role → PR IDs, for me (or no token); search.<login>.json for another login (none: no PRs).
+# prs.json: ID → GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it;
+# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
+# GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
+# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments.
+# auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
+# <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
+# can read (another gets NOT_FOUND on the repository; with error: "FORBIDDEN", FORBIDDEN on the pull request); gc.log
+# logs each such query (host, token, PRs), fail.gc fails it, gc.limit adds an error on the whole query (no path) to its
+# data. A response with GraphQL errors prints them on stderr and exits 1, as gh does.
 cat >"$stub/gh" <<'S'
 #!/usr/bin/env bash
 stub=$(dirname "$0")
-case "${GH_TOKEN:-}" in "") token=none ;; tok-*) token=$GH_TOKEN ;; *) token=other ;; esac
-echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 q=""
 host=""
 for a in "$@"; do
@@ -31,6 +37,12 @@ for a in "$@"; do
 	[[ "$host" != next ]] || host=$a
 	[[ "$a" != --hostname ]] || host=next
 done
+case "$host" in
+"" | github.com) t=${GH_TOKEN:-${GITHUB_TOKEN:-}} ;;
+*) t=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:-}} ;;
+esac
+case "$t" in "") token=none ;; tok-* | env-*) token=$t ;; *) token=other ;; esac
+echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 # What gh's own check refuses: a host with a port or a path.
 case "$host" in *:* | */*)
 	echo "error parsing --hostname: invalid hostname" >&2
@@ -44,8 +56,18 @@ respond() {
 	jq -r '"gh: " + (.errors | map(.message) | join("\n"))' <<<"$1" >&2
 	exit 1
 }
+login=${token#tok-}
+login=${login#env-}
+search=$stub/search.json
+[[ "$token" == none || "$login" == me ]] || search=$stub/search.$login.json
+[[ -e "$search" ]] || search=$stub/empty.json
 case "$*" in
-*"auth token"*) [[ -e "$stub/token.fail" ]] && exit 1; echo "tok-${*: -1}" ;;
+*"auth token"*) [[ -e "$stub/token.fail" || -e "$stub/notoken.${*: -1}" ]] && exit 1; echo "tok-${*: -1}" ;;
+"auth status --json hosts")
+	[[ -e "$stub/auth.fail" ]] && exit 1
+	if [[ -e "$stub/auth.json" ]]; then cat "$stub/auth.json"; else
+		echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true, "state": "success"}]}}'
+	fi ;;
 *" user --jq"*) [[ -e "$stub/user.fail" ]] && exit 1; echo me ;;
 *graphql*--paginate*)
 	# review-requested: also matches the requests of my teams (search.json's "team"), user-review-requested: does not.
@@ -63,13 +85,34 @@ case "$*" in
 		((.[$r] // []) + (if $teams then .team // [] else [] end)) as $ids
 		| {data: {search: {issueCount: ($n | tonumber? // ($ids | length)), pageInfo: {hasNextPage: false, endCursor: null},
 			nodes: ($ids | map({id: .}) + [{}])}}}
-		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$stub/search.json")" ;;
+		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$search")" ;;
 *graphql*--input*)
 	in=$(cat)
 	# A PR's comments are its whole list in prs.json: a query gets the last 100 before the cursor (an index).
 	page='def page($before): (.comments.nodes // []) as $c | ($before // ($c | length) | tonumber) as $end
 		| ([$end - 100, 0] | max) as $start
 		| {pageInfo: {hasPreviousPage: ($start > 0), startCursor: "\($start)"}, nodes: $c[$start:$end]};'
+	if jq -e '.query | test("repository\\(")' <<<"$in" >/dev/null; then
+		# The PRs it asks about, alias → <host>/<owner>/<repo>#N.
+		asked=$(jq -c --arg h "$host" '[.query | scan("(p[0-9]+): repository\\(owner: \"([^\"]+)\", name: \"([^\"]+)\"\\)"
+			+ " \\{ pullRequest\\(number: ([0-9]+)\\)") | {key: .[0], value: "\($h)/\(.[1])/\(.[2])#\(.[3])"}]
+			| from_entries' <<<"$in")
+		echo "$host token=$token $(jq -r '[.[]] | join(",")' <<<"$asked")" >>"$stub/gc.log"
+		[[ -e "$stub/fail.gc" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+		limit=false
+		[[ ! -e "$stub/gc.limit" ]] || limit=true
+		respond "$(jq -c --arg login "$login" --slurpfile s "$stub/states.json" --argjson limit "$limit" '
+			map_values($s[0][.] | if type == "object" then
+				(if .login == $login then .state else {error: (.error // "NOT_FOUND")} end) else . end) as $st
+			| {data: ($st | map_values(if type == "string" then {pullRequest: {state: .}}
+				elif .error == "FORBIDDEN" then {pullRequest: null} else null end))}
+			+ ([($st | to_entries[] | select(.value | type != "string")
+				| if .value.error == "FORBIDDEN" then {type: "FORBIDDEN", path: [.key, "pullRequest"],
+					message: "Resource not accessible by personal access token"}
+				else {type: "NOT_FOUND", path: [.key], message: "Could not resolve to a Repository"} end),
+				(select($limit) | {type: "RATE_LIMITED", message: "API rate limit exceeded"})]
+				| if . == [] then {} else {errors: .} end)' <<<"$asked")"
+	fi
 	if jq -e '.variables.id' <<<"$in" >/dev/null; then
 		jq -r '"\(.variables.id) \(.variables.before)"' <<<"$in" >>"$stub/pages.log"
 		[[ -e "$stub/fail.pages" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
@@ -91,6 +134,7 @@ case "$*" in
 esac
 S
 chmod +x "$stub/gh"
+echo '{}' >"$stub/empty.json"
 
 # Test data: times are hours ago; every PR's last push is 48 hours ago.
 cat >"$stub/t.jq" <<'J'
@@ -111,20 +155,32 @@ def pr($n; $o): {id: "P\($n)", number: $n, url: "https://github.com/o/r/pull/\($
 	roles: ["author"]} * $o | .reviews.totalCount //= (.reviews.nodes | length);
 def bob: {author: {__typename: "User", login: "bob"}};
 J
-setup() { # jq expression: the PRs, each with its roles
+setup() { # jq expression: the PRs, each with its roles, and the login whose searches find it (default me)
+	local login
 	jq -n -L "$stub" "include \"t\"; $1" >"$stub/all.json"
-	jq 'map({key: .id, value: (if .forbidden then "forbidden" else del(.roles) end)}) | from_entries' "$stub/all.json" \
-		>"$stub/prs.json"
-	jq '[.[] | .id as $i | .roles[] | {r: ., i: $i}] | group_by(.r) | map({key: .[0].r, value: map(.i)})
-		| from_entries' "$stub/all.json" >"$stub/search.json"
+	jq 'map({key: .id, value: (if .forbidden then "forbidden" else del(.roles, .login) end)}) | from_entries' \
+		"$stub/all.json" >"$stub/prs.json"
+	rm -f "$stub"/search*.json
+	for login in $(jq -r 'map(.login // "me") | unique[]' "$stub/all.json"); do
+		jq --arg l "$login" '[.[] | select((.login // "me") == $l) | .id as $i | .roles[] | {r: ., i: $i}] | group_by(.r)
+			| map({key: .[0].r, value: map(.i)}) | from_entries' "$stub/all.json" \
+			>"$stub/search$([[ $login == me ]] || echo ".$login").json"
+	done
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
-	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub/token.fail" "$stub/user.fail"
+	echo '{}' >"$stub/states.json"
+	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
+		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
-status() { # args → out, rc; stderr in $stub/err
+status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state)
 	: >"$stub/calls.log"
 	: >"$stub/pages.log"
-	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
-		bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
+	: >"$stub/gc.log"
+	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \
+		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
+}
+config() { # JSON: the config file
+	mkdir -p "$stub/config/gh-pr-review"
+	printf '%s\n' "$1" >"$stub/config/gh-pr-review/config.json"
 }
 expect() { # name condition
 	if eval "$2"; then echo "ok   $1"; else
@@ -149,7 +205,8 @@ expect "selection: one search per role, open PRs only" \
 	'[[ $(grep -c "is:pr is:open archived:false author:me " "$stub/calls.log") == 1 &&
 		$(grep -c "user-review-requested:me " "$stub/calls.log") == 1 &&
 		$(grep -c "reviewed-by:me " "$stub/calls.log") == 1 ]]'
-expect "selection: API calls: the login, 3 searches, 1 batch" '[[ $(wc -l <"$stub/calls.log") -eq 5 ]]'
+expect "selection: calls: gh auth status, the token, 3 searches, 1 batch" \
+	'[[ $(wc -l <"$stub/calls.log") -eq 6 && $(grep -c "^auth status --json hosts " "$stub/calls.log") == 1 ]]'
 
 # ── Review requests: only the direct ones; one asked of a team I am in is not mine ──
 setup '[pr(43; bob + {roles: ["team"], reviewRequests: {nodes: [{requestedReviewer: {slug: "core"}}]}}),
@@ -283,7 +340,7 @@ json=$out
 status
 header=$(head -1 <<<"$out" | tr -s ' ')
 expect "table: the columns" '[[ $header == "TURN PR LABEL ROUNDS BLOCKING APPROACH SIZE AGE TITLE" ]]'
-want="$(jq -r "[.prs[].key | sub(\"^[^/]*/\"; \"\")] | join(\",\")" <<<"$json")"
+want="$(jq -r "[.prs[].key | sub(\"^github\\\\.com/\"; \"\")] | join(\",\")" <<<"$json")"
 expect "table: the rows in the JSON order" \
 	'[[ $(awk "NR > 1 && \$1 != \"↳\" {print \$2}" <<<"$out" | paste -sd, -) == "$want" ]]'
 expect "table: my turn first, then Churning, Nit loop, Converging, Early, Ready and the rest" \
@@ -441,14 +498,15 @@ expect "search cap: over 1,000 matches is the account's error, with the role and
 echo 1000 >"$stub/count.author"
 status --json
 expect "search cap (control): 1,000 matches can all be read" '[[ $rc == 0 && $(jq ".accounts[0].ok" <<<"$out") == true ]]'
-touch "$stub/user.fail"
+touch "$stub/auth.fail" "$stub/user.fail"
 status --json
-expect "failure: no login, no search" \
+expect "failure: no account from gh auth status, then no active login: no search" \
 	'[[ $rc == 1 && $(jq -c "[.accounts[0].ok, .accounts[0].user, .prs]" <<<"$out") == "[false,null,[]]" &&
 		$(grep -c graphql "$stub/calls.log") == 0 ]]'
 
 # ── -u and the host ──
-setup '[pr(70; {author: {__typename: "User", login: "alt"}, repository: {nameWithOwner: "Acme/Widgets"}})]'
+setup '[pr(70; {login: "alt", author: {__typename: "User", login: "alt"},
+	repository: {nameWithOwner: "Acme/Widgets"}})]'
 host=GHE.example.com:443 status --json -u alt
 expect "-u: its token, its login, the GH_HOST host, without its default port and lowercase for gh" \
 	'[[ $rc == 0 &&
@@ -467,6 +525,329 @@ touch "$stub/token.fail"
 status --json -u nobody
 expect "-u: an account without a login fails, still prints" \
 	'[[ $rc == 1 && $(jq -c "[.accounts[0].user, .accounts[0].ok, .prs]" <<<"$out") == "[\"nobody\",false,[]]" ]]'
+
+# ── Accounts: every login gh auth status knows, on every host; or the config's list ──
+auth='{"hosts": {"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "state": "success"}],
+	"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "alt"}]}}'
+accounts='[.accounts[] | "\(.host)/\(.user)/\(.ok)"] | join(",")'
+keys='[.prs[] | "\(.key | sub("/o/r#"; "#")) \(.account) \(.roles | join("+"))"] | sort | join(",")'
+setup '[pr(1; {}), pr(2; {}), pr(3; bob + {roles: ["reviewed"]}), pr(2; bob + {login: "alt", roles: ["reviewer"]}),
+	pr(4; {login: "alt"}), pr(5; {login: "gm"})]'
+echo "$auth" >"$stub/auth.json"
+status --json
+expect "accounts: each one gh auth status lists, in its order, each ok" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true,github.com/me/true,github.com/alt/true" ]]'
+expect "accounts: each with its own token on its own host" \
+	'[[ $(grep -c "graphql --hostname ghe.example.com .*token=tok-gm" "$stub/calls.log") == 4 &&
+		$(grep -c "graphql --hostname github.com .*token=tok-me" "$stub/calls.log") == 4 &&
+		$(grep -c "graphql --hostname github.com .*token=tok-alt" "$stub/calls.log") == 4 &&
+		$(grep -c "auth token --hostname ghe.example.com --user gm" "$stub/calls.log") == 1 ]]'
+want="github.com#2 alt author+reviewer,github.com#3 me reviewed,github.com#4 alt author"
+expect "accounts: a PR seen by two accounts is one row, roles merged, under the account whose turn it is" \
+	'[[ $(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 me author,$want" ]]'
+status
+want="ghe.example.com/o/r#5,o/r#1,o/r#2,o/r#3,o/r#4"
+expect "table: a PR's host before owner/repo#N, but github.com's" \
+	'[[ $(awk "NR > 1 && NF > 0 && \$1 != \"↳\" {print \$2}" <<<"$out" | sort | paste -sd, -) == "$want" ]]'
+touch "$stub/notoken.alt"
+status --json
+expect "accounts: one that fails is listed with its error, the others still are, exit 1" \
+	'[[ $rc == 1 && $(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/true,github.com/me/true,github.com/alt/false" &&
+		$(jq -r ".accounts[2].error" <<<"$out") == "no stored gh login for '"'"'alt'"'"' on github.com"* &&
+		$(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 me author,github.com#2 me author,github.com#3 me reviewed" ]]'
+rm "$stub/notoken.alt"
+config '{"accounts": [{"user": "alt"}, {"host": "GHE.example.com:443", "user": "gm"}]}'
+status --json
+expect "accounts: the config's list, host default github.com; gh auth status is not asked" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true,GHE.example.com:443/gm/true" &&
+		$(grep -c "auth status" "$stub/calls.log") == 0 && $(grep -c "token=tok-me" "$stub/calls.log") == 0 &&
+		$(grep -c "graphql --hostname ghe.example.com .*token=tok-gm" "$stub/calls.log") == 4 ]]'
+expect "accounts: the config's order decides the account of a PR" \
+	'[[ $(jq -r "[.prs[] | select(.key == \"github.com/o/r#2\") | .account, (.roles | join(\"+\"))] | join(\" \")" \
+		<<<"$out") == "alt reviewer" ]]'
+config '{"accounts": "me"}'
+status --json
+expect "accounts: a config list that is not one is an error" '[[ $rc == 1 && $(cat "$stub/err") == *accounts* ]]'
+rm "$stub/config/gh-pr-review/config.json"
+status --json -u alt
+expect "-u: keeps that account only, gh auth status not asked" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
+		$(jq -r "$keys" <<<"$out") == "github.com#2 alt reviewer,github.com#4 alt author" ]]'
+
+# ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
+# account's; --mine and --reviewing keep an account's row only when its own roles match ──
+setup 'def p6: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
+	[pr(6; p6), pr(6; p6 + {login: "alt", roles: ["reviewer"]}),
+	pr(7; bob + {roles: ["reviewed"]}), pr(7; bob + {login: "alt", roles: ["reviewed"]})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+row='[.prs[] | select(.key == $k) | "\(.account) \(.roles | join("+")) \(.turn.who)"] | join(",")'
+pick() { jq -r --arg k "github.com/o/r#$1" "$row" <<<"$out"; }
+status --json
+expect "shared PR: my PR, alt's review requested: alt's row (its turn is me), with the roles of both" \
+	'[[ $rc == 0 && $(pick 6) == "alt author+reviewer me" ]]'
+expect "shared PR (control): the same turn for both, the first account's row" '[[ $(pick 7) == "me reviewed others" ]]'
+status --json --reviewing
+expect "shared PR: --reviewing shows alt's row, the reviewer's, and its roles only" \
+	'[[ $rc == 0 && $(pick 6) == "alt reviewer me" && $(pick 7) == "me reviewed others" ]]'
+status --json --mine
+expect "shared PR: --mine shows my row, the author's" '[[ $rc == 0 && $(pick 6) == "me author others" && -z $(pick 7) ]]'
+
+# ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
+repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }
+setup "[pr(1; {}), pr(2; {}), pr(3; $(repo acme/x)), pr(4; $(repo Acme/Y)), pr(5; $(repo z/w)),
+	pr(6; $(repo z/w) + {login: \"gm\"}), pr(7; $(repo q/Q) + {login: \"gm\"}), pr(8; $(repo q/q)),
+	pr(9; $(repo k/k)), pr(10; $(repo k/k) + {login: \"gm\"}), pr(11; {author: {__typename: \"Bot\", login: \"ci\"}})]"
+jq '.hosts["github.com"] |= .[:1]' <<<"$auth" >"$stub/auth.json"
+config '{"ignore": ["o/r#2", "ACME/*", "github.com/z/w", "GHE.Example.com:443/q/Q", "K/k", "o/r#11", "x", "a/b/c/d"]}'
+status --json
+want="ghe.example.com/z/w#6,github.com/o/r#1,github.com/q/q#8"
+expect "ignore: each form, host prefix and case; counted as ignored, before bots" \
+	'[[ $rc == 0 && $(jq -r "[.prs[].key] | sort | join(\",\")" <<<"$out") == "$want" &&
+		$(jq -c .hidden <<<"$out") == "{\"bots\":0,\"stale\":0,\"ignored\":8}" ]]'
+status
+expect "ignore: the table's last line counts them" \
+	'[[ $(tail -1 <<<"$out") == "8 hidden: 8 ignored  (--all shows them)" ]]'
+status --json --all
+expect "--all: shows the ignored PRs, flagged ignored" \
+	'[[ $(jq ".prs | length" <<<"$out") == 11 && $(jq -c .hidden <<<"$out") == "{\"bots\":0,\"stale\":0,\"ignored\":0}" &&
+		$(jq -r "[.prs[] | select(.flags | index(\"ignored\")) | .key] | length" <<<"$out") == 8 &&
+		$(jq -c "[.prs[] | select(.key == \"github.com/o/r#1\") | .flags[]]" <<<"$out") == "[]" ]]'
+config '{"ignore": "o/r"}'
+status --json
+expect "ignore: a value that is not a list of strings is an error" '[[ $rc == 1 && $(cat "$stub/err") == *ignore* ]]'
+
+# ── --mine and --reviewing ──
+setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}), pr(3; bob + {roles: ["reviewed"]}),
+	pr(4; {roles: ["author", "reviewed"]}), pr(5; bob + {roles: ["reviewer", "reviewed"]})]'
+nums='[.prs[].key | sub(".*#"; "")] | sort | join(",")'
+status --json --mine
+expect "--mine: only the PRs I authored" '[[ $rc == 0 && $(jq -r "$nums" <<<"$out") == "1,4" ]]'
+status --json --reviewing
+expect "--reviewing: only the PRs I am asked to review or reviewed" \
+	'[[ $rc == 0 && $(jq -r "$nums" <<<"$out") == "2,3,4,5" ]]'
+status --json --mine --reviewing
+expect "--mine and --reviewing: not both" '[[ $rc == 1 && -z $out && $(cat "$stub/err") == *--mine* ]]'
+
+# ── gc_candidates: the review worktrees of merged or closed PRs, whose state one query per host tells ──
+pr_state() { # <host/owner/repo/N> [worktree: yes (default), gone, none]
+	mkdir -p "$stub/state/$1"
+	case "${2:-yes}" in
+	yes) mkdir -p "$stub/wt/$1" && echo "{\"worktree\": \"$stub/wt/$1\"}" >"$stub/state/$1/pr.json" ;;
+	gone) echo "{\"worktree\": \"$stub/wt-gone/$1\"}" >"$stub/state/$1/pr.json" ;;
+	none) echo '{"clone": "/x"}' >"$stub/state/$1/pr.json" ;;
+	esac
+}
+rm -rf "$stub/state"
+setup '[pr(13; {author: {__typename: "Bot", login: "ci"}}), pr(19; {})]'
+echo "$auth" >"$stub/auth.json"
+status --json
+expect "gc_candidates: no state folder, none, no query" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 0 && ! -s "$stub/gc.log" ]]'
+for n in 10 11 12 13 18 19; do pr_state "github.com/o/r/$n"; done
+pr_state github.com/o/r/14 gone
+pr_state github.com/o/r/15 none
+mkdir -p "$stub/state/github.com/o/r/17"
+pr_state ghe.example.com/o/r/16
+pr_state ghe.example.com/o/r/20
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "CLOSED", "github.com/o/r#12": "OPEN",
+	"github.com/o/r#14": "MERGED", "github.com/o/r#18": {"state": "MERGED", "login": "alt"},
+	"ghe.example.com/o/r#16": "MERGED", "ghe.example.com/o/r#20": "CLOSED"}' >"$stub/states.json"
+before=$(find "$stub/state" -exec ls -ld {} + | sort)
+status --json
+expect "gc_candidates: merged and closed, with a worktree; open, listed open, gone or no worktree are not" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 5 ]]'
+expect "gc_candidates: one query per host for the PRs not listed open; one more for those the first account can't read" \
+	'[[ $(cat "$stub/gc.log") == "ghe.example.com token=tok-gm ghe.example.com/o/r#16,ghe.example.com/o/r#20
+github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#12,github.com/o/r#18
+github.com token=tok-alt github.com/o/r#18" ]]'
+expect "gc_candidates: read-only" '[[ $(find "$stub/state" -exec ls -ld {} + | sort) == "$before" ]]'
+status
+gcline="5 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes"
+expect "table: the gc line, which leaves gc to decide" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · $gcline" ]]'
+status --all
+expect "table: the gc line alone" '[[ $(tail -1 <<<"$out") == "$gcline" ]]'
+touch "$stub/fail.gc"
+status --json
+expect "gc_candidates: null when a query fails, with a warning; the accounts are still ok" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"HTTP 502"* &&
+		$(jq "[.accounts[].ok] | all" <<<"$out") == true ]]'
+status
+expect "table: no gc line when it can't be told" '[[ $(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them)" ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── Credentials: a login whose token gh auth status says comes from the environment uses it, on that host only ──
+envauth='{"hosts": {"github.com": [{"host": "github.com", "login": "ci", "active": true, "tokenSource": "GH_TOKEN"},
+	{"host": "github.com", "login": "me", "tokenSource": "keyring"}],
+	"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "active": true, "tokenSource": "GH_ENTERPRISE_TOKEN"}]}}'
+setup '[pr(1; {login: "ci"}), pr(2; {}), pr(5; {login: "gm"})]'
+echo "$envauth" >"$stub/auth.json"
+touch "$stub/notoken.ci" "$stub/notoken.gm"
+pr_state github.com/o/r/30
+echo '{"github.com/o/r#30": "MERGED"}' >"$stub/states.json"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: a login whose token is only in the environment is read, with that token" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true,github.com/me/true,ghe.example.com/gm/true" &&
+		$(jq -r "$keys" <<<"$out") == "ghe.example.com#5 gm author,github.com#1 ci author,github.com#2 me author" ]]'
+expect "env login: its token on its own host only (its 4 calls, and gc's), no gh auth token for it; a stored login keeps its own" \
+	'[[ $(grep -c "graphql --hostname github.com .*token=env-ci" "$stub/calls.log") == 5 &&
+		$(grep -c "graphql --hostname ghe.example.com .*token=env-gm" "$stub/calls.log") == 4 &&
+		$(grep -c "graphql --hostname github.com .*token=tok-me" "$stub/calls.log") == 4 &&
+		$(grep "^api .*token=env-ci" "$stub/calls.log" | grep -vc -- "--hostname github.com ") == 0 &&
+		$(grep "^api .*token=env-gm" "$stub/calls.log" | grep -vc -- "--hostname ghe.example.com ") == 0 &&
+		$(grep -c "auth token .*--user ci\|auth token .*--user gm" "$stub/calls.log") == 0 ]]'
+expect "env login: gc_candidates asks with the host's first account, the environment's token" \
+	'[[ $(jq .gc_candidates <<<"$out") == 1 && $(cat "$stub/gc.log") == "github.com token=env-ci github.com/o/r#30" ]]'
+jq '.hosts["github.com"] += [{host: "github.com", login: "CI", tokenSource: "keyring"}]' <<<"$envauth" >"$stub/auth.json"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: a login gh lists twice on a host (environment, stored) is one account, the first listed" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/true,github.com/me/true,ghe.example.com/gm/true" ]]'
+# A login named by -u or the config's list is read with its stored token only: gh auth status is never asked for it (it
+# checks every host it knows), and one with only an environment token fails, with no call to any host.
+echo "$envauth" >"$stub/auth.json"
+nostored="no stored gh login for 'ci' on github.com (gh auth login); a login that only an environment token gives is read"
+nostored+=" when status runs without -u or a config accounts list"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json -u ci
+expect "env login: -u ci with only an environment token fails, with why; exit 1" \
+	'[[ $rc == 1 && $(jq -c "[.accounts[] | [.host, .user, .ok]]" <<<"$out") == "[[\"github.com\",\"ci\",false]]" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == "$nostored" ]]'
+expect "env login: -u ci: gh auth status not asked, the stored token only, no call to any other host, nor a search" \
+	'[[ $(grep -c "auth status" "$stub/calls.log") == 0 && $(grep -c graphql "$stub/calls.log") == 0 &&
+		$(wc -l <"$stub/calls.log") -eq 1 && $(grep -c "^auth token --hostname github.com --user ci " "$stub/calls.log") == 1 ]]'
+config '{"accounts": [{"user": "ci"}, {"user": "gm", "host": "ghe.example.com"}, {"user": "alice"}]}'
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json
+expect "env login: the config's list too: its environment-only logins fail, a stored one is read; exit 1" \
+	'[[ $rc == 1 && $(jq -r "$accounts" <<<"$out") == "github.com/ci/false,ghe.example.com/gm/false,github.com/alice/true" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == "$nostored" &&
+		$(jq -r ".accounts[1].error" <<<"$out") == "no stored gh login for '"'"'gm'"'"' on ghe.example.com"* ]]'
+expect "env login: the config's list: gh auth status not asked, no environment token used, alice's own on github.com" \
+	'[[ $(grep -c "auth status" "$stub/calls.log") == 0 &&
+		$(grep -c "^api .*token=env-" "$stub/calls.log") == 0 && $(grep -c -- "--hostname ghe.example.com" "$stub/calls.log") == 1 &&
+		$(grep -c "graphql --hostname github.com --paginate .*token=tok-alice" "$stub/calls.log") == 3 ]]'
+rm "$stub/config/gh-pr-review/config.json"
+GH_TOKEN=env-ci GH_ENTERPRISE_TOKEN=env-gm status --json -u alice
+expect "env login (control): -u alice with a stored token is read with it, gh auth status not asked" \
+	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alice/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
+		$(grep -c "graphql --hostname github.com --paginate .*token=tok-alice" "$stub/calls.log") == 3 &&
+		$(grep -c "^api .*token=env-" "$stub/calls.log") == 0 ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: a host is asked only with an account of this run that read it, by the name gh takes; never with
+# gh's own login ──
+setup '[pr(1; {login: "alice"})]'
+pr_state github.com/o/r/10
+pr_state ghe.example.com/o/r/16
+echo '{"github.com/o/r#10": "MERGED", "ghe.example.com/o/r#16": "MERGED"}' >"$stub/states.json"
+GH_TOKEN=env-amb GH_ENTERPRISE_TOKEN=env-ent status --json -u alice
+expect "gc hosts: -u alice on github.com, a GHE PR in the state folder: the GHE host gets no call, nor any other token" \
+	'[[ $rc == 0 && $(grep -c -- "--hostname ghe.example.com" "$stub/calls.log") == 0 &&
+		$(grep -c "token=env-ent\|graphql.*token=env-amb" "$stub/calls.log") == 0 && $(grep -c ghe.example.com "$stub/gc.log") == 0 ]]'
+expect "gc hosts: gc_candidates null (it can't be told), a warning names the host; the account still ok" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"no account of this run read ghe.example.com"* &&
+		$(jq -c "[.accounts[].ok]" <<<"$out") == "[true]" ]]'
+rm -rf "$stub/state/ghe.example.com"
+status --json -u alice
+expect "gc hosts (control): the host of the account is asked with its token" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 1 && $(cat "$stub/gc.log") == "github.com token=tok-alice github.com/o/r#10" ]]'
+rm -rf "$stub/state" "$stub/wt"
+pr_state ghe.example.com:8443/o/r/7
+pr_state ghe.example.com/o/r/16
+echo '{"ghe.example.com/o/r#7": "MERGED", "ghe.example.com/o/r#16": "MERGED"}' >"$stub/states.json"
+echo "$auth" >"$stub/auth.json"
+status --json
+expect "gc ports: a PR folder on a host with another port than https's: no call for it, on that host or without the port" \
+	'[[ $rc == 0 && $(grep -c "#7" "$stub/gc.log") == 0 && $(grep -c -- "--hostname ghe.example.com:8443" "$stub/calls.log") == 0 ]]'
+expect "gc ports: gc_candidates null, a warning names the host and its port" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"ghe.example.com:8443"* ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: the state folder however it is spelled, and a pr.json that can't be read ──
+setup '[pr(1; {})]'
+pr_state github.com/o/r/10
+pr_state github.com/o/r/11
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "CLOSED"}' >"$stub/states.json"
+ln -s "$stub/state" "$stub/state-link"
+for spelling in "$stub/state" "$stub/state/" "$stub/state-link" "$stub/state-link/" "$stub/./state"; do
+	statedir=$spelling status --json
+	label="gc root: <stub>${spelling#"$stub"}: the same count"
+	[[ $spelling != "$stub/state" && $spelling != "$stub/./state" ]] || label="$label (control)"
+	expect "$label" \
+		'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 2 && ! -s "$stub/err" ]]'
+done
+mkdir -p "$stub/elsewhere/o/r"
+mv "$stub/state/github.com/o/r/11" "$stub/elsewhere/o/r/11"
+mv "$stub/state/github.com/o" "$stub/state/github.com/o.old"
+ln -s "$stub/elsewhere/o" "$stub/state/github.com/o"
+mv "$stub/state/github.com/o.old/r/10" "$stub/elsewhere/o/r/10"
+status --json
+expect "gc root: a PR folder under a link in the state folder counts, as gc walks it" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 2 && ! -s "$stub/err" ]]'
+rm "$stub/state/github.com/o"
+mv "$stub/elsewhere/o" "$stub/state/github.com/o"
+rm -rf "$stub/elsewhere" "$stub/state/github.com/o.old"
+statedir="$stub/nowhere" status --json
+expect "gc root (control): no state folder, 0 and no warning" '[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 0 && ! -s "$stub/err" ]]'
+ln -s "$stub/nowhere" "$stub/state-dangling"
+statedir="$stub/state-dangling" status --json
+expect "gc root: a link to no folder is there, and can't be entered: null, a warning" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"state-dangling"* ]]'
+chmod 000 "$stub/state"
+status --json
+expect "gc root (control): a state folder that can't be entered: null, a warning" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"$stub/state"* ]]'
+chmod 700 "$stub/state"
+rm "$stub/state-link" "$stub/state-dangling"
+echo '{"worktree": ' >"$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that is not JSON is named on stderr, and gc_candidates is null; the accounts still ok" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"$stub/state/github.com/o/r/11/pr.json"* &&
+		$(jq -c "[.accounts[].ok]" <<<"$out") == "[true]" && ! -s "$stub/gc.log" ]]'
+echo '[]' >"$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that is not one object: the same" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r/11/pr.json"* ]]'
+pr_state github.com/o/r/11
+chmod 000 "$stub/state/github.com/o/r/11/pr.json"
+status --json
+expect "gc pr.json: one that can't be read: the same" \
+	'[[ $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r/11/pr.json"* ]]'
+chmod 600 "$stub/state/github.com/o/r/11/pr.json"
+pr_state github.com/o/r/11 none
+status --json
+expect "gc pr.json (control): one read that names no worktree is not counted, and the count stands" \
+	'[[ $(jq .gc_candidates <<<"$out") == 1 && ! -s "$stub/err" ]]'
+rm -rf "$stub/state" "$stub/wt"
+
+# ── gc_candidates: a PR the account can't read (an error on its alias) is asked again with the next account; the PRs it
+# read stand; one no account reads, or an error on the whole query, can't be told ──
+setup '[pr(1; {}), pr(2; {login: "alt"})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+for n in 10 11 18 19; do pr_state "github.com/o/r/$n"; done
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN",
+	"github.com/o/r#18": {"state": "CLOSED", "login": "alt", "error": "FORBIDDEN"},
+	"github.com/o/r#19": {"state": "MERGED", "login": "alt"}}' >"$stub/states.json"
+status --json
+expect "gc aliases: FORBIDDEN on one PR: the next account is asked for the ones the first could not read, and counts them" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == 3 && ! -s "$stub/err" &&
+		$(cat "$stub/gc.log") == "github.com token=tok-me github.com/o/r#10,github.com/o/r#11,github.com/o/r#18,github.com/o/r#19
+github.com token=tok-alt github.com/o/r#18,github.com/o/r#19" ]]'
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN", "github.com/o/r#18": "CLOSED",
+	"github.com/o/r#19": {"state": "MERGED", "login": "carol"}}' >"$stub/states.json"
+status --json
+expect "gc aliases: a PR no account can read: null (it can't be told), a warning names it; each account asked once" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"github.com/o/r#19"* &&
+		$(wc -l <"$stub/gc.log") -eq 2 && $(tail -1 "$stub/gc.log") == "github.com token=tok-alt github.com/o/r#19" ]]'
+echo '{"github.com/o/r#10": "MERGED", "github.com/o/r#11": "OPEN", "github.com/o/r#18": "CLOSED",
+	"github.com/o/r#19": "MERGED"}' >"$stub/states.json"
+touch "$stub/gc.limit"
+status --json
+expect "gc aliases (control): an error on the whole query, even with data: null, a warning; not asked again" \
+	'[[ $rc == 0 && $(jq .gc_candidates <<<"$out") == null && $(cat "$stub/err") == *"API rate limit exceeded"* &&
+		$(wc -l <"$stub/gc.log") -eq 1 ]]'
+rm "$stub/gc.limit"
+status --json
+expect "gc aliases (control): all read by the first account: one query" \
+	'[[ $(jq .gc_candidates <<<"$out") == 3 && $(wc -l <"$stub/gc.log") -eq 1 ]]'
+rm -rf "$stub/state" "$stub/wt"
 
 finished=true
 exit "$fail"
