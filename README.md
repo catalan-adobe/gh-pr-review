@@ -100,7 +100,10 @@ selects a github.com login. `gc` looks the login up on each PR's host too (see
 [Cleaning up](#cleaning-up)). `status`'s `-u` is a login on the host it reads (below).
 Git's clones and fetches for a review run ask `gh auth git-credential` for a login on
 the PR's host only (its HTTPS URL), with no other credential helper: a mirror that an
-`insteadOf` rule of yours sends them to gets no token from the run.
+`insteadOf` rule of yours sends them to gets no token from the run. Every git command
+a run starts, checkouts included, runs without `GH_TOKEN`, `GITHUB_TOKEN`,
+`GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` and without a password prompt
+(`GIT_ASKPASS`, `SSH_ASKPASS`, the terminal): only that helper gets the token.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.

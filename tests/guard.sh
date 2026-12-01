@@ -6,6 +6,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=lib/guard.sh
 source "$root/lib/guard.sh"
+# shellcheck source=lib/clones.sh
+source "$root/lib/clones.sh"
 t=$(mktemp -d)
 # The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
 finished=false

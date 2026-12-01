@@ -162,10 +162,31 @@ S
 	# git.retargeted exists. git.diff-fails makes `git diff` fail.
 	# git.far-base: no merge-base until a `fetch --deepen` (logged in git.deepened); "never": not even then.
 	# git.old: a git older than 2.31, which ignores the config in GIT_CONFIG_COUNT.
+	# git.env: each call's GitHub token variables (their names, none when git gets none), then | and its arguments.
+	# git.fill: a clone asks the real git (real-git) and gh (in real-gh-dir, with the empty config in gh-empty) for a
+	# login, as a fetch does, with the clone's options and its environment: for a mirror's URL (fill.mirror) and the
+	# clone's (fill.host), the password, if any.
 	cat >"$stub/bin/git" <<'S'
 #!/usr/bin/env bash
 s=$(cd "$(dirname "$0")/.." && pwd)
 printf '%s\n' "$*" >>"$s/git.calls"
+vars=""
+for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do [[ -z ${!v+x} ]] || vars+=" $v"; done
+printf '%s|%s\n' "${vars# }" "$*" >>"$s/git.env"
+if [[ -f "$s/git.fill" && " $* " == *" clone "* ]]; then
+	opts=()
+	for a in "$@"; do
+		[[ "$a" == clone ]] && break
+		opts+=("$a")
+	done
+	fill() { # <url>
+		printf 'url=%s\n\n' "$1" | GH_CONFIG_DIR="$s/gh-empty" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+			PATH="$(cat "$s/real-gh-dir"):$PATH" "$(cat "$s/real-git")" "${opts[@]}" credential fill 2>/dev/null |
+			sed -n 's/^password=//p'
+	}
+	fill https://mirror.example/o/r.git >"$s/fill.mirror"
+	fill "${@: -2:1}" >"$s/fill.host"
+fi
 H=$(head -1 "$s/heads" 2>/dev/null || echo aaaa) B=$(cat "$s/git.base" 2>/dev/null || echo bbbb)
 # A clone's arguments, one per NUL-terminated field, in clone.args: the -c options the run gives git, and its URL.
 for a in "$@"; do [[ "$a" == clone ]] && mkdir -p "${@: -1}" && printf '%s\0' "$@" >"$s/clone.args"; done
@@ -287,7 +308,7 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 fresh() { # each run starts with no model calls, nothing posted and no session
 	: >"$stub/pi.calls"
 	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/gh.hosts" \
-		"$stub/git.calls" "$stub/clone.args" "$stub/post.token"
+		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token"
 	# lock.pid: a run of this PR holds the lock with that PID.
 	if [[ -f "$stub/lock.pid" ]]; then
 		mkdir -p "$(prdir)/lock"
@@ -450,6 +471,43 @@ run_url https://acme.ghe.com/o/r/pull/1 -u alice
 expect "-u alice, a PR on acme.ghe.com: posted, every gh call with alice's acme.ghe.com token, the preflight's too" \
 	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "acme.ghe.com|token-alice-acme" ]] &&
 		[[ $(head -2 "$stub/gh.calls" | tail -1) == "api --hostname acme.ghe.com user --jq .login " ]]'
+# Git never gets the token -u gives the run in its environment (GH_TOKEN and GITHUB_TOKEN too, for a GHE.com host),
+# nor any password prompt: the caller's askpass adapter (GIT_ASKPASS) would give GITHUB_TOKEN to any host, a mirror
+# that an insteadOf rule of the user's sends the fetch to (and which git asks for a login under its own URL), and Git
+# LFS fetches a checkout's files with the helpers of the user's own config. Every git command, the checkout's
+# included, runs without the four token variables, the checkout with the run's credential helper; the PR's host
+# still gets alice's token, from the run's helper. Offline, with real git and gh: their only token is alice's
+# made-up one.
+cat >"$stub/askpass" <<S
+#!/usr/bin/env bash
+printf '%s\n' "\$1" >>"$stub/askpass.calls"
+printf '%s\n' "\${GITHUB_TOKEN:-}"
+S
+chmod +x "$stub/askpass"
+rm -f "$stub/askpass.calls" "$stub/fill.mirror" "$stub/fill.host"
+if [[ -n "$real_gh" ]]; then
+	mkdir -p "$stub/gh-empty"
+	printf '%s\n' "$real_git" >"$stub/real-git"
+	dirname "$real_gh" >"$stub/real-gh-dir"
+	touch "$stub/git.fill"
+fi
+GIT_ASKPASS="$stub/askpass" run_url https://acme.ghe.com/o/r/pull/1 -u alice
+rm -f "$stub/git.fill"
+expect "-u alice, a PR on acme.ghe.com: no git command gets a GitHub token in its environment, the checkout neither" \
+	'[[ $rc == 0 ]] && grep -q "^|.* checkout --quiet --detach " "$stub/git.env" && ! grep -qv "^|" "$stub/git.env"'
+expect "-u alice, a PR on acme.ghe.com: the checkout runs with the run's credential helper only" \
+	'grep -q "credential.helper= -c credential.https://acme.ghe.com.helper= .* checkout --quiet --detach " \
+		"$stub/git.calls"'
+if [[ -n "$real_gh" ]]; then
+	expect "-u alice, a PR on acme.ghe.com, real git and gh, offline: a mirror gets no token, askpass is not asked" \
+		'[[ -f "$stub/fill.mirror" && ! -s "$stub/fill.mirror" && ! -e "$stub/askpass.calls" ]]'
+	expect "-u alice, a PR on acme.ghe.com, real git and gh, offline: the helper gives the PR's host alice's token" \
+		'[[ $(cat "$stub/fill.host") == token-alice-acme ]]'
+else
+	for what in "a mirror gets no token, askpass is not asked" "the helper gives the PR's host alice's token"; do
+		echo "skip -u alice, a PR on acme.ghe.com, real git and gh, offline: $what: gh is not installed"
+	done
+fi
 # The preflight's check fails on the PR's host (a token gh reads for it that the host refuses): exit 1, the host
 # named, before any other gh call.
 GH_ENTERPRISE_TOKEN=refused run_url https://ghe.example.com/o/r/pull/1

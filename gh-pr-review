@@ -629,6 +629,8 @@ pr_lock || exit 1
 SESSION_DIR=$(run_dir_new) || exit 1
 # The clone's lock for the PR, once taken (clone_lock): runs with other state folders use the same clone.
 CLONE_LOCK=""
+# The folder of the file git's credential helper reads the run's token from, once made (GIT_AUTH), removed at the end.
+TOKEN_DIR=""
 # From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure), and
 # releases the locks. The exit status stays.
 run_exit() {
@@ -639,6 +641,7 @@ run_exit() {
 		echo "    Session: ${SESSION_DIR}" >&2 || true
 	fi
 	[[ -z "$CLONE_LOCK" ]] || lock_release "$CLONE_LOCK" || true
+	[[ -z "$TOKEN_DIR" ]] || rm -rf "$TOKEN_DIR" || true
 	pr_unlock || true
 }
 trap run_exit EXIT
@@ -651,10 +654,29 @@ APPROACH_FILE="${SESSION_DIR}/approach.md"
 # Every other helper is cleared, and gh's is set for the PR's HTTPS host only (git compares the host without case, and
 # the port): gh auth git-credential answers any host but github.com with GH_ENTERPRISE_TOKEN, the token -u gives the
 # run, and git asks for the URL an insteadOf rule of the user's rewrites the clone's to, a mirror's.
+# Git runs without the environment's tokens (rgit), so the token gh reads for the PR's host (-u's, or the caller's:
+# GH_TOKEN or GITHUB_TOKEN for github.com and *.ghe.com, GH_ENTERPRISE_TOKEN or GITHUB_ENTERPRISE_TOKEN for another
+# host) goes to that helper only, in a file only this user can read, removed when the run ends: never in git's
+# environment, nor in a command line. Without such a token, gh uses its stored login, as before.
 GIT_URL_HOST=$(git_url_host "$GH_HOST_NAME")
+case "$GH_API_HOST" in
+github.com | *.ghe.com) GIT_TOKEN=${GH_TOKEN:-${GITHUB_TOKEN:-}} ;;
+*) GIT_TOKEN=${GH_ENTERPRISE_TOKEN:-${GITHUB_ENTERPRISE_TOKEN:-}} ;;
+esac
+GIT_HELPER='!gh auth git-credential'
+if [[ -n "$GIT_TOKEN" ]]; then
+	if ! TOKEN_DIR=$(mktemp -d) || ! (umask 077 && printf '%s\n' "$GIT_TOKEN" >"$TOKEN_DIR/token"); then
+		echo "Error: could not write the token file for git's credential helper" >&2
+		exit 1
+	fi
+	# shellcheck disable=SC2016 # expanded by the shell git runs the helper with
+	GIT_HELPER=$(printf '!f() { t=$(cat %q) && GH_TOKEN=$t GH_ENTERPRISE_TOKEN=$t gh auth git-credential "$@"; }; f' \
+		"$TOKEN_DIR/token")
+fi
+GIT_TOKEN=""
 # shellcheck disable=SC2034
 GIT_AUTH=(-c credential.helper= -c "credential.https://$GIT_URL_HOST.helper="
-	-c "credential.https://$GIT_URL_HOST.helper=!gh auth git-credential")
+	-c "credential.https://$GIT_URL_HOST.helper=$GIT_HELPER")
 CLONE_URL="https://$GIT_URL_HOST/${OWNER}/${REPO}.git"
 # The PR's key, host/owner/repo/N: its private refs are PR_REFS/* (lib/worktree.sh).
 PR_KEY=$(pr_key "$PR_HOST" "$OWNER" "$REPO" "$PR_NUM") || exit 1
