@@ -423,6 +423,29 @@ expect "table: both on one line" \
 	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
 expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
 
+# ── Superseded: the edges of a reference, and of a title and an author that match ──
+setup 'def at($h; $t): {createdAt: ago($h), title: $t};
+	def says($b): {body: $b};
+	[pr(50; at(100; "A50")), pr(51; at(90; "B51") + says("Replaces #50b2aa with the new theme color")),
+	pr(52; at(100; "A52")), pr(53; at(90; "B53") + says("replaces https://github.com/o/r/pull/52b")),
+	pr(54; at(100; "A54")), pr(55; at(90; "B55") + says("Replaces #54.")),
+	pr(56; at(100; "A56")), pr(57; at(90; "B57") + says("Replaces #56, the first try")),
+	pr(58; at(100; "A58")), pr(59; at(90; "B59") + says("(replaces #58)")),
+	pr(60; at(100; "A60")), pr(61; at(90; "B61") + says("(replaces https://github.com/o/r/pull/60)"))]'
+status --json --all
+while IFS='~' read -r n want why; do
+	expect "superseded: $why: #$n: $want" '[[ $rc == 0 && $(field "$n" "$links" | tr -d \") == "$want" ]]'
+done <<'T'
+51~- -~#N followed by letters is not a reference (#50b2aa)
+50~- -~#N followed by letters is not a reference (#50b2aa)
+53~- -~a URL whose number goes on is not a reference (/pull/52b)
+52~- -~a URL whose number goes on is not a reference (/pull/52b)
+55~- #54~#N then a full stop (control)
+57~- #56~#N then a comma (control)
+59~- #58~#N then a parenthesis (control)
+61~- #60~a URL then a parenthesis (control)
+T
+
 # ── Superseded: what the matcher costs, 200 PRs in 10 repos, 20 by one author in each, none related: it compares only
 # the PRs of one author in one repo. The bound is loose (well under a second takes it); a scan of every pair took 3 ──
 cost='[range(200) as $i | {hide: null, body: "Part \($i) of the widget.\n\nFixes #\(9000 + $i), see #\($i + 1).",

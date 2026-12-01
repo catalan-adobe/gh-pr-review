@@ -143,11 +143,12 @@ def status_number: sub(".*#"; "") | tonumber;
 # PR is compared only with those of its group), number, creation, title (trimmed, in lowercase) and URL (in lowercase,
 # without its scheme), and refs: the PRs its description says it replaces, each "#N" or a URL as url has it. A
 # reference is "replaces", "supersedes", "restarts" or "restart of", in any case, a word on its own, with an optional
-# colon, then #N or a PR's URL (any scheme and case; what follows its number, such as /files, does not matter). The
-# description is read in lowercase, its letters A to Z: a regex without (?i) costs a third as much.
+# colon, then #N or a PR's URL (any scheme and case), each a token of its own: #N ends with its number (a full stop or a
+# comma may follow, not a letter: #20b2aa is not #20), and so does the URL's number, though a path may follow it, such
+# as /files. The description is read in lowercase, its letters A to Z: a regex without (?i) costs a third as much.
 def status_facts:
   ("\\b(?:replaces|supersedes|restarts|restart\\s+of):?\\s+"
-    + "(#[0-9]+|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+)") as $re
+    + "(#[0-9]+(?!\\w)|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+(?!\\w))") as $re
   | (.pr.key | rindex("#")) as $hash
   | {key: .pr.key, group: [(.pr.key[:$hash] | ascii_downcase), (.pr.author | ascii_downcase)],
     n: (.pr.key[$hash + 1:] | tonumber), at: (.pr.created_at // ""), ghost: (.pr.author == "ghost"),
