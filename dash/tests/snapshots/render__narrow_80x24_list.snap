@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                 │
+│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatur… │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, ta… │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the pub… │
+│  ◇ New        infra#57                    Rotate the staging certificates a… │
+│  WAITING ON AUTHOR 3                                                         │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared p… │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint    │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deplo… │
+│  READY TO MERGE 1                                                            │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request   │
+│  OTHERS 6                                                                    │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlew… │
+│  ◇ New        cli#91                      draft Bump the minimum Node versi… │
+│  ◇ New        docs#142                    Document the new export API        │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Wi… │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit  │
+╰──────────────────────────────────────────────────────────────────────────────╯

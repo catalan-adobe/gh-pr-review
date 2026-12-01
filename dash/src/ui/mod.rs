@@ -1,0 +1,483 @@
+//! Drawing. `draw` paints the whole screen from the app state and never waits on anything.
+
+pub mod detail;
+pub mod help;
+pub mod list;
+pub mod markdown;
+pub mod palette;
+pub mod sparkline;
+
+use crate::app::{App, Freshness, LayoutMode, Mode, ShowState};
+use crate::keys::{Action, Focus};
+use crate::model::{Group, age, parse_time};
+use crate::theme::Theme;
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Wrap};
+use unicode_width::UnicodeWidthStr;
+
+/// Box-drawing characters, or ASCII ones with `--ascii`.
+pub struct Lines {
+    pub h: &'static str,
+    pub v: &'static str,
+    pub tl: &'static str,
+    pub tr: &'static str,
+    pub bl: &'static str,
+    pub br: &'static str,
+    /// ├ ┤ ┬ ┴
+    pub left_t: &'static str,
+    pub right_t: &'static str,
+    pub top_t: &'static str,
+    pub bottom_t: &'static str,
+}
+
+impl Lines {
+    /// The border set for a popup block.
+    pub fn border_set(&self) -> ratatui::symbols::border::Set<'static> {
+        ratatui::symbols::border::Set {
+            top_left: self.tl,
+            top_right: self.tr,
+            bottom_left: self.bl,
+            bottom_right: self.br,
+            vertical_left: self.v,
+            vertical_right: self.v,
+            horizontal_top: self.h,
+            horizontal_bottom: self.h,
+        }
+    }
+
+    pub fn for_theme(theme: &Theme) -> Lines {
+        if theme.ascii {
+            Lines {
+                h: "-",
+                v: "|",
+                tl: "+",
+                tr: "+",
+                bl: "+",
+                br: "+",
+                left_t: "+",
+                right_t: "+",
+                top_t: "+",
+                bottom_t: "+",
+            }
+        } else {
+            Lines {
+                h: "─",
+                v: "│",
+                tl: "╭",
+                tr: "╮",
+                bl: "╰",
+                br: "╯",
+                left_t: "├",
+                right_t: "┤",
+                top_t: "┬",
+                bottom_t: "┴",
+            }
+        }
+    }
+}
+
+/// Display width of a string.
+pub fn width(s: &str) -> usize {
+    UnicodeWidthStr::width(s)
+}
+
+/// Cuts `s` to `max` columns, ending with `ell` when cut.
+pub fn truncate(s: &str, max: usize, ell: &str) -> String {
+    if width(s) <= max {
+        return s.to_string();
+    }
+    let room = max.saturating_sub(width(ell));
+    let mut out = String::new();
+    let mut w = 0;
+    for c in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if w + cw > room {
+            break;
+        }
+        out.push(c);
+        w += cw;
+    }
+    if max >= width(ell) {
+        out.push_str(ell);
+    }
+    out
+}
+
+/// Pads (or cuts) `s` to exactly `w` columns.
+pub fn pad(s: &str, w: usize, ell: &str) -> String {
+    let t = truncate(s, w, ell);
+    let fill = w.saturating_sub(width(&t));
+    format!("{t}{}", " ".repeat(fill))
+}
+
+fn put(buf: &mut Buffer, x: u16, y: u16, sym: &str, style: Style) {
+    if let Some(cell) = buf.cell_mut((x, y)) {
+        cell.set_symbol(sym).set_style(style);
+    }
+}
+
+fn hline(buf: &mut Buffer, outer: Rect, y: u16, lines: &Lines, style: Style) {
+    for x in outer.x + 1..outer.right() - 1 {
+        put(buf, x, y, lines.h, style);
+    }
+    put(buf, outer.x, y, lines.left_t, style);
+    put(buf, outer.right() - 1, y, lines.right_t, style);
+}
+
+fn vline(buf: &mut Buffer, x: u16, top: u16, bottom: u16, lines: &Lines, style: Style) {
+    for y in top + 1..bottom {
+        put(buf, x, y, lines.v, style);
+    }
+    put(buf, x, top, lines.top_t, style);
+    put(buf, x, bottom, lines.bottom_t, style);
+}
+
+fn frame_box(buf: &mut Buffer, r: Rect, lines: &Lines, style: Style) {
+    if r.width < 2 || r.height < 2 {
+        return;
+    }
+    let (l, t, rt, b) = (r.x, r.y, r.right() - 1, r.bottom() - 1);
+    for x in l + 1..rt {
+        put(buf, x, t, lines.h, style);
+        put(buf, x, b, lines.h, style);
+    }
+    for y in t + 1..b {
+        put(buf, l, y, lines.v, style);
+        put(buf, rt, y, lines.v, style);
+    }
+    put(buf, l, t, lines.tl, style);
+    put(buf, rt, t, lines.tr, style);
+    put(buf, l, b, lines.bl, style);
+    put(buf, rt, b, lines.br, style);
+}
+
+/// Removes every color (`NO_COLOR`); bold, dim and underline stay.
+pub fn strip_colors(buf: &mut Buffer) {
+    let area = buf.area;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.fg = Color::Reset;
+                cell.bg = Color::Reset;
+            }
+        }
+    }
+}
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+    app.size = (area.width, area.height);
+    let theme = app.theme.clone();
+    let lines = Lines::for_theme(&theme);
+    let border = theme.muted();
+
+    if area.width < 20 || area.height < 6 {
+        frame.render_widget(Paragraph::new("Terminal too small"), area);
+        return;
+    }
+
+    let inner = Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2);
+    // A long error wraps over up to three lines.
+    let message = message_line(app).map(|m| Paragraph::new(m).wrap(Wrap { trim: false }));
+    let msg_height = message.as_ref().map_or(0, |p| p.line_count(inner.width - 1).clamp(1, 3) as u16);
+    let [counts, sep1, body, msg, sep2, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(msg_height),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    frame_box(frame.buffer_mut(), area, &lines, border);
+    hline(frame.buffer_mut(), area, sep1.y, &lines, border);
+    hline(frame.buffer_mut(), area, sep2.y, &lines, border);
+    render_title(frame, app, area);
+    render_counts(frame, app, counts);
+    if let Some(m) = message {
+        frame.render_widget(m, Rect { x: msg.x + 1, width: msg.width.saturating_sub(1), ..msg });
+    }
+
+    match app.layout() {
+        LayoutMode::Wide => {
+            let list_w = (body.width / 2).max(40);
+            let list_area = Rect::new(body.x, body.y, list_w, body.height);
+            let detail_area =
+                Rect::new(body.x + list_w + 2, body.y, body.width.saturating_sub(list_w + 2), body.height);
+            if msg_height == 0 {
+                vline(frame.buffer_mut(), body.x + list_w, sep1.y, sep2.y, &lines, border);
+            } else {
+                // The message line is the whole width: the divider stops above it.
+                let x = body.x + list_w;
+                put(frame.buffer_mut(), x, sep1.y, lines.top_t, border);
+                for y in sep1.y + 1..msg.y {
+                    put(frame.buffer_mut(), x, y, lines.v, border);
+                }
+            }
+            list::render(frame, app, list_area);
+            detail::render(frame, app, detail_area);
+        }
+        LayoutMode::Stacked => {
+            let list_h = (body.height * 45 / 100).max(6).min(body.height.saturating_sub(4));
+            let list_area = Rect::new(body.x, body.y, body.width, list_h);
+            let sep_y = body.y + list_h;
+            hline(frame.buffer_mut(), area, sep_y, &lines, border);
+            let detail_area = Rect::new(body.x + 1, sep_y + 1, body.width.saturating_sub(1), body.bottom() - sep_y - 1);
+            list::render(frame, app, list_area);
+            detail::render(frame, app, detail_area);
+        }
+        LayoutMode::Narrow => {
+            if app.fullscreen {
+                let detail_area = Rect::new(body.x + 1, body.y, body.width.saturating_sub(1), body.height);
+                detail::render(frame, app, detail_area);
+            } else {
+                list::render(frame, app, body);
+            }
+        }
+    }
+
+    let hints = footer_line(app);
+    let hints_width = hints.width() as u16;
+    frame.render_widget(Paragraph::new(hints), footer);
+    if let Some(gc) = gc_line(app) {
+        // On the right of the key hints, when there is room for both.
+        let w = gc.width() as u16;
+        if hints_width + w + 2 <= footer.width {
+            frame.render_widget(Paragraph::new(gc), Rect::new(footer.right() - w, footer.y, w, 1));
+        }
+    }
+
+    match app.mode {
+        Mode::Help => help::render(frame, app, area),
+        Mode::Palette => palette::render(frame, app, area),
+        _ => {}
+    }
+
+    if !theme.color {
+        strip_colors(frame.buffer_mut());
+    }
+}
+
+fn render_title(frame: &mut Frame, app: &App, area: Rect) {
+    let t = &app.theme;
+    let title =
+        Line::from(vec![Span::raw(" "), Span::styled("gh pr-review", t.accent().patch(t.bold())), Span::raw(" ")]);
+    frame.buffer_mut().set_line(area.x + 2, area.y, &title, area.width.saturating_sub(4));
+
+    let mut right: Vec<Span> = Vec::new();
+    let dot = format!(" {} ", t.dot());
+    if let Some(status) = &app.status {
+        let n = status.accounts.len();
+        if n > 0 {
+            right.push(Span::raw(format!("{n} account{}", if n == 1 { "" } else { "s" })));
+            let failed: Vec<String> = status
+                .accounts
+                .iter()
+                .filter(|a| !a.ok)
+                .map(|a| match &a.user {
+                    Some(u) => format!("{u}@{}", a.host),
+                    None => a.host.clone(),
+                })
+                .collect();
+            if !failed.is_empty() {
+                right.push(Span::raw(" ("));
+                right.push(Span::styled(format!("{} {}", t.cross(), failed.join(", ")), t.bad()));
+                right.push(Span::raw(")"));
+            }
+            right.push(Span::raw(dot.clone()));
+        }
+        if let Some(at) = status.generated_at.as_deref().and_then(parse_time) {
+            let ago = age(app.now - at);
+            let text = if ago == "now" { "refreshed just now".to_string() } else { format!("refreshed {ago} ago") };
+            right.push(Span::raw(text));
+        }
+    }
+    if app.refreshing {
+        if !right.is_empty() {
+            right.push(Span::raw(dot.clone()));
+        }
+        right.push(Span::styled(format!("{} refreshing", t.spinner()), t.accent()));
+    }
+    if let Some(note) = &app.source_note {
+        if !right.is_empty() {
+            right.push(Span::raw(dot));
+        }
+        right.push(Span::styled(note.clone(), t.warn()));
+    }
+    if right.is_empty() {
+        return;
+    }
+    right.insert(0, Span::raw(" "));
+    right.push(Span::raw(" "));
+    let line = Line::from(right);
+    let w = line.width() as u16;
+    let min_x = area.x + 2 + 16;
+    let x = (area.right().saturating_sub(2 + w)).max(min_x);
+    frame.buffer_mut().set_line(x, area.y, &line, area.right().saturating_sub(x + 2));
+}
+
+fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
+    let t = &app.theme;
+    let mut spans = vec![Span::raw(" ")];
+    if app.status.is_some() {
+        for (g, n) in app.group_counts() {
+            let name = if area.width < 80 && g == Group::WaitingOnAuthor { "Author" } else { g.short_title() };
+            let style = if n == 0 { t.muted() } else { Style::new() };
+            spans.push(Span::styled(format!("{name} "), style));
+            let count_style =
+                if g == Group::YourTurn && n > 0 { t.accent().patch(t.bold()) } else { style.patch(t.bold()) };
+            spans.push(Span::styled(n.to_string(), count_style));
+            spans.push(Span::raw("   "));
+        }
+    }
+    let left = Line::from(spans);
+    frame.render_widget(Paragraph::new(left), area);
+
+    let filter_hint = app.keymap.hint(Action::Filter, t.ascii).unwrap_or_else(|| "/".into());
+    let right = match app.mode {
+        Mode::Filter => Line::from(vec![
+            Span::styled(format!("{filter_hint} "), t.accent()),
+            Span::styled(app.filter.clone(), t.bold()),
+            Span::styled(t.sym("▏", "_"), t.accent()),
+            Span::raw(" "),
+        ]),
+        _ if !app.filter.is_empty() => Line::from(vec![
+            Span::styled(format!("{filter_hint} "), t.accent()),
+            Span::styled(app.filter.clone(), t.bold()),
+            Span::styled("  esc clears ", t.muted()),
+        ]),
+        _ => Line::from(Span::styled(format!("{filter_hint} filter "), t.muted())),
+    };
+    let w = right.width() as u16;
+    if w + 30 < area.width {
+        let r = Rect::new(area.right() - w, area.y, w, 1);
+        frame.render_widget(Paragraph::new(right), r);
+    }
+}
+
+/// The error or info line above the footer.
+fn message_line(app: &App) -> Option<Line<'static>> {
+    let t = &app.theme;
+    if let Some(e) = &app.status_error {
+        let prefix = if app.status.is_some() { "refresh failed, showing older data: " } else { "" };
+        return Some(Line::from(vec![
+            Span::styled(format!("{} ", t.cross()), t.bad().patch(t.bold())),
+            Span::styled(format!("{prefix}{e}"), t.bad()),
+        ]));
+    }
+    if let Some(m) = app.message.as_ref() {
+        let style = if m.error { t.bad() } else { t.accent() };
+        return Some(Line::from(Span::styled(m.text.clone(), style)));
+    }
+    // The detail on screen is from before the last refresh: reading it again failed.
+    if app.detail_visible()
+        && let Some(ShowState::Loaded(_, Freshness::Stale(e))) = app.selected_show()
+    {
+        let pr = app.selected_pr().map(|p| p.pr_ref().short()).unwrap_or_default();
+        return Some(Line::from(vec![
+            Span::styled(format!("{} ", t.cross()), t.bad().patch(t.bold())),
+            Span::styled(format!("{pr}: the detail could not be read again, it is the last one read: {e}"), t.bad()),
+        ]));
+    }
+    None
+}
+
+/// The review worktrees `gh pr-review gc` would clean up (`gc_candidates`): a number, `?` when status could not tell
+/// (`null`: unknown, never 0), nothing when there are none.
+fn gc_line(app: &App) -> Option<Line<'static>> {
+    let t = &app.theme;
+    let status = app.status.as_ref()?;
+    let (n, plural) = match status.gc_candidates {
+        Some(0) => return None,
+        Some(n) => (n.to_string(), n != 1),
+        None => ("?".to_string(), true),
+    };
+    Some(Line::from(vec![
+        Span::styled("gc: ", t.muted()),
+        Span::styled(n, t.warn()),
+        Span::styled(format!(" worktree{} ", if plural { "s" } else { "" }), t.muted()),
+    ]))
+}
+
+fn footer_line(app: &App) -> Line<'static> {
+    let t = &app.theme;
+    let km = &app.keymap;
+    let a = t.ascii;
+    let hint = |action: Action| km.hint(action, a);
+    let pair = |x: Action, y: Action| match (hint(x), hint(y)) {
+        (Some(x), Some(y)) => Some(format!("{x}/{y}")),
+        (x, y) => x.or(y),
+    };
+    let up_down = if a { "up/down" } else { "↑/↓" };
+    let enter = if a { "enter" } else { "⏎" };
+    let items: Vec<(Option<String>, &str)> = match app.mode {
+        Mode::Filter => vec![
+            (Some("type".into()), "to filter"),
+            (Some(up_down.into()), "move"),
+            (Some(enter.into()), "keep"),
+            (Some("esc".into()), "clear"),
+        ],
+        Mode::Palette => vec![
+            (Some("type".into()), "to search"),
+            (Some(up_down.into()), "move"),
+            (Some(enter.into()), "run"),
+            (Some("esc".into()), "close"),
+        ],
+        Mode::Help => vec![(pair(Action::MoveDown, Action::MoveUp), "scroll"), (Some("esc".into()), "close")],
+        Mode::Normal if app.focus == Focus::Detail && app.detail_visible() => {
+            let in_rounds = app.tab == crate::app::Tab::Rounds && app.detail.round_view.is_none();
+            let mut v = vec![
+                (pair(Action::MoveDown, Action::MoveUp), if in_rounds { "round" } else { "scroll" }),
+                (Some("1-5".into()), "tab"),
+            ];
+            if in_rounds {
+                v.push((hint(Action::Open), "review"));
+            } else if app.tab == crate::app::Tab::Threads {
+                v.push((hint(Action::Open), "fold"));
+            }
+            v.extend([
+                (hint(Action::Back), "back"),
+                (hint(Action::FocusNext), "list"),
+                (hint(Action::Help), "help"),
+                (hint(Action::Quit), "quit"),
+            ]);
+            v
+        }
+        Mode::Normal => vec![
+            (pair(Action::MoveDown, Action::MoveUp), "move"),
+            (hint(Action::Open), "open"),
+            (pair(Action::PrevGroup, Action::NextGroup), "group"),
+            (hint(Action::Filter), "filter"),
+            (hint(Action::Palette), "palette"),
+            (hint(Action::Refresh), "refresh"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
+        ],
+    };
+    let mut spans = vec![Span::raw(" ")];
+    for (k, label) in items {
+        let Some(k) = k else { continue };
+        spans.push(Span::styled(k, t.accent()));
+        spans.push(Span::styled(format!(" {label}  "), t.muted()));
+    }
+    Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_by_display_width() {
+        assert_eq!(truncate("hello world", 8, "…"), "hello w…");
+        assert_eq!(truncate("hello", 8, "…"), "hello");
+        assert_eq!(pad("ab", 4, "…"), "ab  ");
+        assert_eq!(truncate("日本語テキスト", 5, "…"), "日本…");
+        assert_eq!(truncate("abc", 0, "…"), "");
+    }
+}

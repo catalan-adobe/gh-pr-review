@@ -1,0 +1,1225 @@
+//! Application state: the data, the list rows, the selection, focus, tabs and modes.
+//!
+//! The state is pure: key handling returns nothing and pushes `Effect`s (refresh, load a PR's
+//! detail) that the event loop runs in worker threads. Tests drive it without a terminal.
+
+use crate::config::Config;
+use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
+use crate::model::{Group, Pr, Show, Status, parse_time};
+use crate::theme::Theme;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Matcher, Utf32Str};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// How the screen is split, from the terminal size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutMode {
+    /// 140 columns or more: list and detail side by side.
+    Wide,
+    /// 100 to 139 columns: detail below the list.
+    Stacked,
+    /// Less than 100 columns or 24 rows: list only, Enter opens the detail full screen.
+    Narrow,
+}
+
+impl LayoutMode {
+    pub fn for_size(width: u16, height: u16) -> LayoutMode {
+        if width < 100 || height < 24 {
+            LayoutMode::Narrow
+        } else if width < 140 {
+            LayoutMode::Stacked
+        } else {
+            LayoutMode::Wide
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Overview,
+    Rounds,
+    Findings,
+    Threads,
+    Shepherd,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 5] = [Tab::Overview, Tab::Rounds, Tab::Findings, Tab::Threads, Tab::Shepherd];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Overview => "Overview",
+            Tab::Rounds => "Rounds",
+            Tab::Findings => "Findings",
+            Tab::Threads => "Threads",
+            Tab::Shepherd => "Shepherd",
+        }
+    }
+
+    fn index(self) -> usize {
+        Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Filter,
+    Palette,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListRow {
+    Header(Group, usize),
+    /// An index into `status.prs`.
+    Pr(usize),
+}
+
+/// The selected PR's detail, as the detail pane shows it.
+#[derive(Debug, Clone)]
+pub enum ShowState {
+    /// Nothing read yet for the PR and its account: asked for, or about to be.
+    Loading,
+    /// Shared, so drawing a frame does not copy the review bodies.
+    Loaded(Rc<Show>, Freshness),
+    /// The last request failed, and nothing was read before.
+    Failed(String),
+}
+
+/// Whether a loaded detail is the one for the current list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Freshness {
+    Fresh,
+    /// Read before the last refresh of the list, and being read again.
+    Updating,
+    /// Read before the last refresh of the list: reading it again failed, with this error.
+    Stale(String),
+}
+
+/// What the app knows of one PR's detail: the last `show` that succeeded, kept while it is read again, and how the last
+/// request ended.
+#[derive(Debug, Clone, Default)]
+pub struct DetailEntry {
+    /// The last detail read, and the account it was read as.
+    pub show: Option<Rc<Show>>,
+    pub show_account: Option<String>,
+    /// The list generation and account of the last answer, a success or a failure: the detail is answered for the
+    /// current list when its generation is the app's.
+    pub answered: Option<(u64, Option<String>)>,
+    /// The last answer's error; none after a success.
+    pub error: Option<String>,
+}
+
+/// A `show` request whose answer is awaited.
+#[derive(Debug, Clone)]
+struct Pending {
+    id: u64,
+    key: String,
+    generation: u64,
+    account: Option<String>,
+}
+
+/// Work for the event loop to run in a worker thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// `status --json --cached`, then `status --json`.
+    LoadInitial,
+    /// `status --json`.
+    Refresh,
+    /// `show <PR> --json`, as the account that listed the PR.
+    LoadShow(ShowRequest),
+}
+
+/// What a `show` call is for: the PR, its URL, and the account that listed it (`-u`: status reads every account, and a
+/// private PR may be readable by that one only; its rounds depend on whose reviews count too).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShowRequest {
+    /// Tells the answer to this request from the answers to others.
+    pub id: u64,
+    pub key: String,
+    pub url: String,
+    pub account: Option<String>,
+}
+
+/// What a worker sends back.
+#[derive(Debug)]
+pub enum WorkerMsg {
+    Status {
+        cached: bool,
+        result: Result<Status, String>,
+    },
+    /// The answer to the `show` request `id`.
+    Show {
+        id: u64,
+        key: String,
+        result: Result<Show, String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub text: String,
+    pub error: bool,
+    pub until: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DetailState {
+    pub scroll: u16,
+    /// The selected round in the Rounds tab.
+    pub cursor: usize,
+    /// The round whose review body is shown, by round number.
+    pub round_view: Option<u32>,
+    pub threads_unfolded: bool,
+    /// Lines of content and visible height, written by the renderer to clamp scrolling.
+    pub content_height: u16,
+    pub view_height: u16,
+}
+
+pub struct App {
+    pub config: Config,
+    pub theme: Theme,
+    pub keymap: Keymap,
+    pub status: Option<Status>,
+    pub status_error: Option<String>,
+    pub refreshing: bool,
+    /// Shown in the title, e.g. "fixtures" in demo mode.
+    pub source_note: Option<String>,
+    /// Each PR's detail, by key. A status refresh keeps them: they are read again, one by one, as they are shown.
+    pub shows: HashMap<String, DetailEntry>,
+    /// Counts the status refreshes: a detail answered for an older one is read again.
+    generation: u64,
+    /// The `show` request whose answer is awaited: only its answer is taken. One at a time: each costs K + 6 GitHub
+    /// calls and a CLI process tree, and browsing the list would otherwise start one per PR the selection rests on.
+    /// While it runs, the selection may move: the PR selected when it answers is the one asked for next.
+    in_flight: Option<Pending>,
+    next_show_id: u64,
+    pub rows: Vec<ListRow>,
+    pub selected: Option<String>,
+    pub list_offset: usize,
+    pub list_height: usize,
+    pub focus: Focus,
+    pub tab: Tab,
+    pub detail: DetailState,
+    pub fullscreen: bool,
+    pub mode: Mode,
+    pub filter: String,
+    pub palette_query: String,
+    pub palette_selected: usize,
+    pub help_scroll: u16,
+    pub pending: Vec<KeyChord>,
+    pub message: Option<Message>,
+    /// Unix seconds, for "refreshed 2m ago" and ages.
+    pub now: i64,
+    pub size: (u16, u16),
+    pub should_quit: bool,
+    pub effects: Vec<Effect>,
+    selected_at: Option<Instant>,
+    next_refresh: Option<Instant>,
+    matcher: Matcher,
+}
+
+impl App {
+    pub fn new(config: Config, theme: Theme, keymap: Keymap) -> App {
+        App {
+            config,
+            theme,
+            keymap,
+            status: None,
+            status_error: None,
+            refreshing: false,
+            source_note: None,
+            shows: HashMap::new(),
+            generation: 0,
+            in_flight: None,
+            next_show_id: 1,
+            rows: Vec::new(),
+            selected: None,
+            list_offset: 0,
+            list_height: 10,
+            focus: Focus::List,
+            tab: Tab::Overview,
+            detail: DetailState::default(),
+            fullscreen: false,
+            mode: Mode::Normal,
+            filter: String::new(),
+            palette_query: String::new(),
+            palette_selected: 0,
+            help_scroll: 0,
+            pending: Vec::new(),
+            message: None,
+            now: 0,
+            size: (160, 45),
+            should_quit: false,
+            effects: Vec::new(),
+            selected_at: None,
+            next_refresh: None,
+            matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
+        }
+    }
+
+    /// Asks for the first paint (cache) and the first refresh.
+    pub fn start(&mut self) {
+        self.refreshing = true;
+        self.effects.push(Effect::LoadInitial);
+    }
+
+    pub fn layout(&self) -> LayoutMode {
+        LayoutMode::for_size(self.size.0, self.size.1)
+    }
+
+    /// Whether the detail pane is on screen.
+    pub fn detail_visible(&self) -> bool {
+        self.layout() != LayoutMode::Narrow || self.fullscreen
+    }
+
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.message =
+            Some(Message { text: text.into(), error: false, until: Some(Instant::now() + Duration::from_secs(5)) });
+    }
+
+    pub fn warn(&mut self, text: impl Into<String>) {
+        self.message =
+            Some(Message { text: text.into(), error: true, until: Some(Instant::now() + Duration::from_secs(10)) });
+    }
+
+    // ── data ────────────────────────────────────────────────────────────────
+
+    pub fn set_status(&mut self, status: Status) {
+        self.status = Some(status);
+        self.rebuild();
+    }
+
+    /// Takes a PR's detail as the answer for the current list, read as the account that lists it (fixtures, tests).
+    pub fn set_show(&mut self, key: &str, result: Result<Show, String>) {
+        let account = self.status.as_ref().and_then(|s| s.find(key)).and_then(|p| p.account.clone());
+        self.answer_show(key, self.generation, account, result);
+    }
+
+    fn answer_show(&mut self, key: &str, generation: u64, account: Option<String>, result: Result<Show, String>) {
+        let entry = self.shows.entry(key.to_string()).or_default();
+        match result {
+            Ok(show) => {
+                entry.show = Some(Rc::new(show));
+                entry.show_account = account.clone();
+                entry.error = None;
+            }
+            Err(e) => entry.error = Some(e),
+        }
+        entry.answered = Some((generation, account));
+    }
+
+    pub fn on_worker(&mut self, msg: WorkerMsg) {
+        match msg {
+            WorkerMsg::Status { cached: true, result } => {
+                // A missing or bad cache is not an error yet: the full refresh follows.
+                if let Ok(status) = result
+                    && self.status.is_none()
+                {
+                    self.set_status(status);
+                }
+            }
+            WorkerMsg::Status { cached: false, result } => {
+                self.refreshing = false;
+                self.schedule_refresh();
+                match result {
+                    Ok(status) => {
+                        self.status_error = None;
+                        // The detail may have changed with the list: each is read again when shown, and kept on
+                        // screen until then.
+                        self.generation += 1;
+                        self.set_status(status);
+                    }
+                    Err(e) => self.status_error = Some(e),
+                }
+            }
+            WorkerMsg::Show { id, key, result } => {
+                // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
+                // request made before the last refresh is taken for that list: it is read again.
+                if self.in_flight.as_ref().is_some_and(|p| p.id == id && p.key == key)
+                    && let Some(p) = self.in_flight.take()
+                {
+                    self.answer_show(&key, p.generation, p.account, result);
+                }
+            }
+        }
+    }
+
+    fn schedule_refresh(&mut self) {
+        let minutes = self.config.refresh_minutes.max(0.1);
+        self.next_refresh = Some(Instant::now() + Duration::from_secs_f64(minutes * 60.0));
+    }
+
+    pub fn refresh(&mut self) {
+        if self.refreshing {
+            self.info("Already refreshing");
+            return;
+        }
+        self.refreshing = true;
+        self.effects.push(Effect::Refresh);
+    }
+
+    /// Runs time-based work: message expiry, the periodic refresh, loading the selected detail.
+    pub fn tick(&mut self, now: Instant) {
+        if self.message.as_ref().and_then(|m| m.until).is_some_and(|u| now >= u) {
+            self.message = None;
+        }
+        if !self.refreshing && self.next_refresh.is_some_and(|t| now >= t) {
+            self.refresh();
+        }
+        self.request_show(now, Duration::from_millis(150));
+    }
+
+    /// Loads the selected PR's detail once the selection has settled, and no other `show` is running (`in_flight`).
+    pub fn request_show(&mut self, now: Instant, settle: Duration) {
+        if !self.detail_visible() {
+            return;
+        }
+        if self.selected_at.is_some_and(|t| now.duration_since(t) < settle) {
+            return;
+        }
+        let Some(pr) = self.selected_pr() else { return };
+        // Asked already, or answered for this list and account (a failure is not retried before the next refresh).
+        let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
+        if self.in_flight.is_some() || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account) {
+            return;
+        }
+        let mut req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        req.id = self.next_show_id;
+        self.next_show_id += 1;
+        self.in_flight = Some(Pending {
+            id: req.id,
+            key: req.key.clone(),
+            generation: self.generation,
+            account: req.account.clone(),
+        });
+        self.effects.push(Effect::LoadShow(req));
+    }
+
+    pub fn selected_pr(&self) -> Option<&Pr> {
+        let key = self.selected.as_deref()?;
+        self.status.as_ref()?.find(key)
+    }
+
+    /// The selected PR's detail: the last one read for it and its account, and whether it is the current list's.
+    pub fn selected_show(&self) -> Option<ShowState> {
+        let pr = self.selected_pr()?;
+        let entry = self.shows.get(&pr.key);
+        let show = entry.and_then(|e| e.show.clone().filter(|_| e.show_account == pr.account));
+        let answered = entry.and_then(|e| e.answered.as_ref());
+        let current = answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account);
+        let error = entry.and_then(|e| e.error.clone()).filter(|_| answered.is_some_and(|(_, a)| *a == pr.account));
+        Some(match (show, error) {
+            (Some(show), None) if current => ShowState::Loaded(show, Freshness::Fresh),
+            (Some(show), Some(e)) if current => ShowState::Loaded(show, Freshness::Stale(e)),
+            (Some(show), _) => ShowState::Loaded(show, Freshness::Updating),
+            (None, Some(e)) if current => ShowState::Failed(e),
+            (None, _) => ShowState::Loading,
+        })
+    }
+
+    pub fn pr(&self, index: usize) -> Option<&Pr> {
+        self.status.as_ref()?.prs.get(index)
+    }
+
+    // ── list ────────────────────────────────────────────────────────────────
+
+    /// Whether a PR matches the fuzzy filter. Every word of the query must match inside one
+    /// field (repo and number, title, author or label), so letters spread over several fields
+    /// do not count.
+    pub fn matches(matcher: &mut Matcher, pattern: &Pattern, pr: &Pr) -> bool {
+        let r = pr.pr_ref();
+        let fields = [format!("{}/{}#{}", r.owner, r.repo, r.number), pr.title.clone(), pr.author.clone()];
+        let label = pr.label.name();
+        let mut buf = Vec::new();
+        pattern.atoms.iter().all(|atom| {
+            let mut hits = fields.iter().map(String::as_str).chain([label]);
+            // A negative atom (`!word`) scores when its field does not hold the word: then it
+            // must hold for every field, not for one.
+            if atom.negative {
+                hits.all(|f| atom.score(Utf32Str::new(f, &mut buf), matcher).is_some())
+            } else {
+                hits.any(|f| atom.score(Utf32Str::new(f, &mut buf), matcher).is_some())
+            }
+        })
+    }
+
+    /// Groups, sorts and filters the PRs into list rows, and keeps the selection.
+    pub fn rebuild(&mut self) {
+        let Some(status) = &self.status else {
+            self.rows.clear();
+            return;
+        };
+        let pattern = Pattern::parse(self.filter.trim(), CaseMatching::Ignore, Normalization::Smart);
+        let filtering = !self.filter.trim().is_empty();
+        let mut items: Vec<(Group, u8, i64, &str, usize)> = Vec::new();
+        for (i, pr) in status.prs.iter().enumerate() {
+            if filtering && !Self::matches(&mut self.matcher, &pattern, pr) {
+                continue;
+            }
+            let updated = pr.updated_at.as_deref().and_then(parse_time).unwrap_or(0);
+            items.push((pr.group(), pr.rank(), -updated, pr.key.as_str(), i));
+        }
+        items.sort();
+        let mut rows = Vec::with_capacity(items.len() + 4);
+        for g in Group::ALL {
+            let in_group: Vec<usize> = items.iter().filter(|it| it.0 == g).map(|it| it.4).collect();
+            if in_group.is_empty() {
+                continue;
+            }
+            rows.push(ListRow::Header(g, in_group.len()));
+            rows.extend(in_group.into_iter().map(ListRow::Pr));
+        }
+        self.rows = rows;
+        let still_there = self.selected.as_deref().is_some_and(|k| self.row_of_key(k).is_some());
+        if !still_there {
+            let first = self.pr_rows().first().copied();
+            self.select_row(first);
+        }
+    }
+
+    pub fn group_counts(&self) -> Vec<(Group, usize)> {
+        Group::ALL
+            .iter()
+            .map(|g| {
+                let n = self
+                    .rows
+                    .iter()
+                    .find_map(|r| match r {
+                        ListRow::Header(h, n) if h == g => Some(*n),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                (*g, n)
+            })
+            .collect()
+    }
+
+    fn row_key(&self, row: usize) -> Option<&str> {
+        match self.rows.get(row)? {
+            ListRow::Pr(i) => Some(self.pr(*i)?.key.as_str()),
+            ListRow::Header(..) => None,
+        }
+    }
+
+    fn row_of_key(&self, key: &str) -> Option<usize> {
+        (0..self.rows.len()).find(|r| self.row_key(*r) == Some(key))
+    }
+
+    pub fn selected_row(&self) -> Option<usize> {
+        self.row_of_key(self.selected.as_deref()?)
+    }
+
+    fn pr_rows(&self) -> Vec<usize> {
+        (0..self.rows.len()).filter(|r| matches!(self.rows[*r], ListRow::Pr(_))).collect()
+    }
+
+    fn select_row(&mut self, row: Option<usize>) {
+        let key = row.and_then(|r| self.row_key(r)).map(str::to_string);
+        if key != self.selected {
+            self.selected = key;
+            self.detail = DetailState::default();
+            self.selected_at = Some(Instant::now());
+        }
+    }
+
+    /// Moves the selection by `delta` PR rows, clamped.
+    fn move_by(&mut self, delta: isize) {
+        let prs = self.pr_rows();
+        if prs.is_empty() {
+            return;
+        }
+        let cur = self.selected_row().and_then(|r| prs.iter().position(|p| *p == r)).unwrap_or(0);
+        let next = (cur as isize + delta).clamp(0, prs.len() as isize - 1) as usize;
+        self.select_row(Some(prs[next]));
+    }
+
+    fn move_to_group(&mut self, forward: bool) {
+        let headers: Vec<usize> =
+            (0..self.rows.len()).filter(|r| matches!(self.rows[*r], ListRow::Header(..))).collect();
+        let cur = self.selected_row().unwrap_or(0);
+        let current_header = headers.iter().rev().find(|h| **h < cur).copied();
+        let target = if forward {
+            headers.iter().find(|h| **h > cur).copied()
+        } else {
+            current_header.and_then(|ch| headers.iter().rev().find(|h| **h < ch).copied())
+        };
+        if let Some(h) = target {
+            self.select_row(Some(h + 1));
+        }
+    }
+
+    /// Keeps the selected row in view; called by the renderer with the list height.
+    pub fn scroll_list_into_view(&mut self, height: usize) {
+        self.list_height = height.max(1);
+        let Some(sel) = self.selected_row() else {
+            self.list_offset = 0;
+            return;
+        };
+        // Show the group header above the first PR of a group.
+        let top = if sel > 0 && matches!(self.rows[sel - 1], ListRow::Header(..)) { sel - 1 } else { sel };
+        if top < self.list_offset {
+            self.list_offset = top;
+        } else if sel >= self.list_offset + self.list_height {
+            self.list_offset = sel + 1 - self.list_height;
+        }
+        let max_offset = self.rows.len().saturating_sub(self.list_height);
+        self.list_offset = self.list_offset.min(max_offset);
+    }
+
+    // ── keys ────────────────────────────────────────────────────────────────
+
+    pub fn handle_key(&mut self, ev: KeyEvent) {
+        match self.mode {
+            Mode::Filter => self.filter_key(ev),
+            Mode::Palette => self.palette_key(ev),
+            Mode::Help => self.help_key(ev),
+            Mode::Normal => {
+                let chord = KeyChord::from_event(&ev);
+                self.pending.push(chord);
+                match self.keymap.lookup(&self.pending, self.focus) {
+                    Lookup::Action(a) => {
+                        self.pending.clear();
+                        self.dispatch(a);
+                    }
+                    Lookup::Pending => {}
+                    Lookup::None => {
+                        // A dead prefix: try the last key alone (`g` then `j` is `j`).
+                        self.pending.clear();
+                        if let Lookup::Action(a) = self.keymap.lookup(&[chord], self.focus) {
+                            self.dispatch(a);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn dispatch(&mut self, action: Action) {
+        use Action::*;
+        let in_detail = self.focus == Focus::Detail && self.detail_visible();
+        match action {
+            MoveDown if in_detail => self.detail_move(1),
+            MoveUp if in_detail => self.detail_move(-1),
+            HalfPageDown if in_detail => self.detail_move((self.detail.view_height / 2).max(1) as isize),
+            HalfPageUp if in_detail => self.detail_move(-((self.detail.view_height / 2).max(1) as isize)),
+            First if in_detail => self.detail_move(isize::MIN / 2),
+            Last if in_detail => self.detail_move(isize::MAX / 2),
+            MoveDown => self.move_by(1),
+            MoveUp => self.move_by(-1),
+            HalfPageDown => self.move_by((self.list_height / 2).max(1) as isize),
+            HalfPageUp => self.move_by(-((self.list_height / 2).max(1) as isize)),
+            First => self.move_by(isize::MIN / 2),
+            Last => self.move_by(isize::MAX / 2),
+            PrevGroup => self.move_to_group(false),
+            NextGroup => self.move_to_group(true),
+            FocusNext | FocusPrev => self.toggle_focus(),
+            TabOverview => self.set_tab(Tab::Overview),
+            TabRounds => self.set_tab(Tab::Rounds),
+            TabFindings => self.set_tab(Tab::Findings),
+            TabThreads => self.set_tab(Tab::Threads),
+            TabShepherd => self.set_tab(Tab::Shepherd),
+            PrevTab => self.set_tab(Tab::ALL[(self.tab.index() + 4) % 5]),
+            NextTab => self.set_tab(Tab::ALL[(self.tab.index() + 1) % 5]),
+            Open => self.open(),
+            Back => self.back(),
+            Filter => self.mode = Mode::Filter,
+            Palette => {
+                self.mode = Mode::Palette;
+                self.palette_query.clear();
+                self.palette_selected = 0;
+            }
+            Help => {
+                self.mode = Mode::Help;
+                self.help_scroll = 0;
+            }
+            Refresh => self.refresh(),
+            Quit => self.should_quit = true,
+            other => {
+                let phase = other.phase().unwrap_or("a later version");
+                self.info(format!("{} comes in phase {phase}", other.title()));
+            }
+        }
+    }
+
+    fn open_fullscreen_if_narrow(&mut self) {
+        if self.layout() == LayoutMode::Narrow && !self.fullscreen && self.selected.is_some() {
+            self.fullscreen = true;
+            self.focus = Focus::Detail;
+        }
+    }
+
+    fn toggle_focus(&mut self) {
+        if self.layout() == LayoutMode::Narrow {
+            if self.fullscreen {
+                self.fullscreen = false;
+                self.focus = Focus::List;
+            } else {
+                self.open_fullscreen_if_narrow();
+            }
+            return;
+        }
+        self.focus = match self.focus {
+            Focus::List if self.selected.is_some() => Focus::Detail,
+            _ => Focus::List,
+        };
+    }
+
+    fn set_tab(&mut self, tab: Tab) {
+        if tab != self.tab {
+            self.tab = tab;
+            let unfolded = self.detail.threads_unfolded;
+            self.detail = DetailState { threads_unfolded: unfolded, ..DetailState::default() };
+        }
+        self.open_fullscreen_if_narrow();
+    }
+
+    fn open(&mut self) {
+        if self.selected.is_none() {
+            return;
+        }
+        if self.focus == Focus::List || !self.detail_visible() {
+            self.focus = Focus::Detail;
+            self.open_fullscreen_if_narrow();
+            return;
+        }
+        match self.tab {
+            Tab::Rounds if self.detail.round_view.is_none() => {
+                let round = self.round_numbers().get(self.detail.cursor).copied();
+                if let Some(r) = round {
+                    self.detail.round_view = Some(r);
+                    self.detail.scroll = 0;
+                }
+            }
+            Tab::Threads => {
+                self.detail.threads_unfolded = !self.detail.threads_unfolded;
+            }
+            _ => {}
+        }
+    }
+
+    fn back(&mut self) {
+        self.pending.clear();
+        if self.detail.round_view.is_some() {
+            self.detail.round_view = None;
+            self.detail.scroll = 0;
+        } else if self.fullscreen {
+            self.fullscreen = false;
+            self.focus = Focus::List;
+        } else if self.focus == Focus::Detail {
+            self.focus = Focus::List;
+        } else if !self.filter.is_empty() {
+            self.filter.clear();
+            self.rebuild();
+        }
+    }
+
+    /// Round numbers of the selected PR, oldest first: from the detail when loaded (none when it has none), else the
+    /// list's summaries.
+    pub fn round_numbers(&self) -> Vec<u32> {
+        if let Some(ShowState::Loaded(show, _)) = self.selected_show() {
+            return show.rounds.iter().map(|r| r.round).collect();
+        }
+        self.selected_pr().map(|p| p.rounds.iter().map(|r| r.round).collect()).unwrap_or_default()
+    }
+
+    fn detail_move(&mut self, delta: isize) {
+        if self.tab == Tab::Rounds && self.detail.round_view.is_none() {
+            let n = self.round_numbers().len();
+            if n > 0 {
+                self.detail.cursor = (self.detail.cursor as isize + delta).clamp(0, n as isize - 1) as usize;
+            }
+            return;
+        }
+        let max = self.detail.content_height.saturating_sub(self.detail.view_height) as isize;
+        self.detail.scroll = (self.detail.scroll as isize + delta).clamp(0, max.max(0)) as u16;
+    }
+
+    fn filter_key(&mut self, ev: KeyEvent) {
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        match ev.code {
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.mode = Mode::Normal;
+                self.rebuild();
+            }
+            KeyCode::Enter => self.mode = Mode::Normal,
+            KeyCode::Down | KeyCode::Tab => self.move_by(1),
+            KeyCode::Up | KeyCode::BackTab => self.move_by(-1),
+            KeyCode::Char('n') if ctrl => self.move_by(1),
+            KeyCode::Char('p') if ctrl => self.move_by(-1),
+            KeyCode::Char('u') if ctrl => {
+                self.filter.clear();
+                self.rebuild();
+            }
+            KeyCode::Backspace => {
+                if self.filter.pop().is_none() {
+                    self.mode = Mode::Normal;
+                }
+                self.rebuild();
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.filter.push(c);
+                self.rebuild();
+            }
+            _ => {}
+        }
+    }
+
+    /// The palette's actions for the current query, best match first.
+    pub fn palette_items(&mut self) -> Vec<Action> {
+        let all: Vec<Action> = Action::ALL.into_iter().filter(|a| a.available()).collect();
+        let q = self.palette_query.trim();
+        if q.is_empty() {
+            return all;
+        }
+        let pattern = Pattern::parse(q, CaseMatching::Ignore, Normalization::Smart);
+        let mut buf = Vec::new();
+        let mut scored: Vec<(u32, usize, Action)> = all
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                let hay = format!("{} {}", a.title(), a.name());
+                pattern.score(Utf32Str::new(&hay, &mut buf), &mut self.matcher).map(|s| (s, i, a))
+            })
+            .collect();
+        scored.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+        scored.into_iter().map(|s| s.2).collect()
+    }
+
+    fn palette_key(&mut self, ev: KeyEvent) {
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        let n = self.palette_items().len();
+        match ev.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Enter => {
+                let items = self.palette_items();
+                self.mode = Mode::Normal;
+                if let Some(a) = items.get(self.palette_selected).copied() {
+                    self.dispatch(a);
+                }
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                self.palette_selected = (self.palette_selected + 1).min(n.saturating_sub(1))
+            }
+            KeyCode::Up | KeyCode::BackTab => self.palette_selected = self.palette_selected.saturating_sub(1),
+            KeyCode::Char('n') if ctrl => self.palette_selected = (self.palette_selected + 1).min(n.saturating_sub(1)),
+            KeyCode::Char('p') if ctrl => self.palette_selected = self.palette_selected.saturating_sub(1),
+            KeyCode::Backspace => {
+                self.palette_query.pop();
+                self.palette_selected = 0;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.palette_query.push(c);
+                self.palette_selected = 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn help_key(&mut self, ev: KeyEvent) {
+        let chord = KeyChord::from_event(&ev);
+        let action = match self.keymap.lookup(&[chord], Focus::List) {
+            Lookup::Action(a) => Some(a),
+            _ => None,
+        };
+        match (ev.code, action) {
+            (KeyCode::Esc | KeyCode::Char('q'), _) | (_, Some(Action::Help | Action::Back | Action::Quit)) => {
+                self.mode = Mode::Normal
+            }
+            (_, Some(Action::MoveDown)) => self.help_scroll = self.help_scroll.saturating_add(1),
+            (_, Some(Action::MoveUp)) => self.help_scroll = self.help_scroll.saturating_sub(1),
+            (_, Some(Action::HalfPageDown)) => self.help_scroll = self.help_scroll.saturating_add(10),
+            (_, Some(Action::HalfPageUp)) => self.help_scroll = self.help_scroll.saturating_sub(10),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Label, parse_status};
+    use crate::theme::Mode as ThemeMode;
+
+    fn app() -> App {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
+        let mut app = App::new(Config::default(), Theme::new(ThemeMode::Dark, "cyan", true, false), Keymap::default());
+        app.set_status(parse_status(&text).unwrap());
+        app
+    }
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    fn code(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    fn visible(app: &App) -> Vec<String> {
+        app.rows
+            .iter()
+            .map(|r| match r {
+                ListRow::Header(g, n) => format!("## {} {n}", g.title()),
+                ListRow::Pr(i) => {
+                    let p = app.pr(*i).unwrap();
+                    format!("{} {}", p.label.name(), p.pr_ref().short())
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn groups_by_turn_and_sorts_by_label() {
+        let app = app();
+        assert_eq!(
+            visible(&app),
+            vec![
+                "## Your turn 4",
+                "Nit loop api#504",
+                "Early widgets#823",
+                "Early api#331",
+                "New infra#57",
+                "## Waiting on author 3",
+                "Churning widgets#790",
+                "Converging api#512",
+                "Unknown cli#88",
+                "## Ready to merge 1",
+                "Ready api#486",
+                "## Others 6",
+                "Converging api#477",
+                "New cli#91",
+                "New docs#142",
+                "In review widgets#801",
+                // Superseded by #823: with the rest, after the loop labels, whatever its turn (me) and its label.
+                "Churning widgets#813",
+                "Stale legacy#12",
+            ]
+        );
+        // Inside a label, the most recently updated first.
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"));
+    }
+
+    #[test]
+    fn fuzzy_filter_over_repo_number_title_author_label() {
+        let mut app = app();
+        let mut only = |q: &str| {
+            app.filter = q.into();
+            app.rebuild();
+            visible(&app).into_iter().filter(|r| !r.starts_with("##")).collect::<Vec<_>>()
+        };
+        assert_eq!(only("813"), vec!["Churning widgets#813"]);
+        assert_eq!(only("kofi"), vec!["Churning widgets#790"]);
+        // fzf syntax: a leading ' asks for an exact substring.
+        assert_eq!(only("'loop"), vec!["Nit loop api#504"]);
+        assert_eq!(only("nit loop"), vec!["Nit loop api#504"]);
+        assert_eq!(only("churning"), vec!["Churning widgets#790", "Churning widgets#813"]);
+        assert_eq!(only("wdgt strm"), vec!["Early widgets#823", "Churning widgets#813"]);
+        assert_eq!(only("acme/api pagin"), vec!["Converging api#512"]);
+        assert!(only("zzzz-nothing").is_empty());
+        assert_eq!(
+            only("acme/api !nit"),
+            vec!["Early api#331", "Converging api#512", "Ready api#486", "Converging api#477"]
+        );
+    }
+
+    #[test]
+    fn filter_mode_keeps_or_clears_the_query() {
+        let mut app = app();
+        app.handle_key(key('/'));
+        assert_eq!(app.mode, Mode::Filter);
+        for c in "'dry".chars() {
+            app.handle_key(key(c));
+        }
+        assert_eq!(app.filter, "'dry");
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/cli#88"));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.filter, "'dry");
+        app.handle_key(code(KeyCode::Esc));
+        assert!(app.filter.is_empty());
+        assert_eq!(app.rows.len(), 18);
+    }
+
+    #[test]
+    fn navigation_moves_over_prs_and_groups() {
+        let mut app = app();
+        app.handle_key(key('j'));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#823");
+        app.handle_key(key(']'));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#790");
+        app.handle_key(key(']'));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#486");
+        app.handle_key(key('['));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#790");
+        app.handle_key(key('G'));
+        assert_eq!(app.selected_pr().unwrap().label, Label::Stale);
+        app.handle_key(key('g'));
+        app.handle_key(key('g'));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
+        app.handle_key(key('k'));
+        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
+    }
+
+    #[test]
+    fn enter_opens_full_screen_detail_only_when_narrow() {
+        let mut app = app();
+        app.size = (80, 24);
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.fullscreen);
+        assert_eq!(app.focus, Focus::Detail);
+        app.handle_key(code(KeyCode::Esc));
+        assert!(!app.fullscreen);
+        assert_eq!(app.focus, Focus::List);
+
+        app.size = (160, 45);
+        app.handle_key(code(KeyCode::Enter));
+        assert!(!app.fullscreen);
+        assert_eq!(app.focus, Focus::Detail);
+        app.handle_key(code(KeyCode::Tab));
+        assert_eq!(app.focus, Focus::List);
+    }
+
+    #[test]
+    fn rounds_tab_opens_a_round() {
+        let mut app = app();
+        // widgets#813, 14 rounds: the last but one row.
+        app.handle_key(key('G'));
+        app.handle_key(key('k'));
+        app.handle_key(key('2'));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.focus, Focus::Detail);
+        app.handle_key(key('j'));
+        app.handle_key(key('j'));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.detail.round_view, Some(3));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(app.detail.round_view, None);
+        app.handle_key(key('G'));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.detail.round_view, Some(14));
+    }
+
+    #[test]
+    fn palette_runs_actions_by_name() {
+        let mut app = app();
+        app.handle_key(key(':'));
+        for c in "help".chars() {
+            app.handle_key(key(c));
+        }
+        assert_eq!(app.palette_items()[0], Action::Help);
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.mode, Mode::Help);
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(app.mode, Mode::Normal);
+        // Later-phase actions are not in the palette.
+        app.palette_query = "run round".into();
+        assert!(!app.palette_items().contains(&Action::RunRound));
+    }
+
+    #[test]
+    fn refresh_and_worker_messages() {
+        let mut app = app();
+        app.handle_key(key('R'));
+        assert!(app.refreshing);
+        assert_eq!(app.effects, vec![Effect::Refresh]);
+        app.handle_key(key('R'));
+        assert_eq!(app.effects.len(), 1);
+        app.on_worker(WorkerMsg::Status { cached: false, result: Err("boom".into()) });
+        assert!(!app.refreshing);
+        assert_eq!(app.status_error.as_deref(), Some("boom"));
+        assert!(app.status.is_some(), "old data stays on screen");
+    }
+
+    /// A loaded detail without rounds is the truth: the Rounds tab offers none, whatever the cached list summarised.
+    #[test]
+    fn an_empty_detail_has_no_rounds() {
+        let mut app = app();
+        // api#504 has rounds in the list.
+        let key = app.selected.clone().unwrap();
+        assert!(!app.round_numbers().is_empty());
+        let show = crate::model::parse_show(&format!(r#"{{"schema":1,"key":"{key}","rounds":[]}}"#)).unwrap();
+        app.set_show(&key, Ok(show));
+        assert_eq!(app.round_numbers(), Vec::<u32>::new());
+        // Until a detail loads, the list's summaries stand: a PR whose detail failed, with nothing read before.
+        let mut app = self::app();
+        app.set_show(&key, Err("down".into()));
+        assert!(!app.round_numbers().is_empty());
+    }
+
+    fn show_of(key: &str, description: &str) -> Show {
+        let text = format!(r#"{{"schema":1,"key":"{key}","description":"{description}","rounds":[]}}"#);
+        crate::model::parse_show(&text).unwrap()
+    }
+
+    /// The `show` request the app asked for last.
+    fn last_request(app: &App) -> ShowRequest {
+        match app.effects.iter().rev().find(|e| matches!(e, Effect::LoadShow(_))) {
+            Some(Effect::LoadShow(req)) => req.clone(),
+            _ => panic!("no show request in {:?}", app.effects),
+        }
+    }
+
+    fn description(app: &App) -> Option<String> {
+        match app.selected_show()? {
+            ShowState::Loaded(s, _) => s.description.clone(),
+            _ => None,
+        }
+    }
+
+    fn refreshed(app: &mut App) {
+        let status = app.status.clone().unwrap();
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    }
+
+    /// A `show` answer counts only when it answers the PR's current request: one of an earlier request (a late or
+    /// repeated message) is dropped, whether it comes after the current answer or before it.
+    #[test]
+    fn an_answer_to_an_earlier_request_is_dropped() {
+        for late_first in [false, true] {
+            let mut app = app();
+            let key = app.selected.clone().unwrap();
+            app.request_show(Instant::now(), Duration::ZERO);
+            let first = last_request(&app);
+            app.on_worker(WorkerMsg::Show { id: first.id, key: key.clone(), result: Ok(show_of(&key, "first")) });
+            assert_eq!(description(&app).as_deref(), Some("first"));
+            refreshed(&mut app);
+            app.request_show(Instant::now(), Duration::ZERO);
+            let second = last_request(&app);
+            assert_ne!(first.id, second.id);
+            let late =
+                |app: &mut App, result| app.on_worker(WorkerMsg::Show { id: first.id, key: key.clone(), result });
+            if late_first {
+                late(&mut app, Ok(show_of(&key, "late")));
+                late(&mut app, Err("late failure".into()));
+                assert_ne!(description(&app).as_deref(), Some("late"), "late first");
+            }
+            app.on_worker(WorkerMsg::Show { id: second.id, key: key.clone(), result: Ok(show_of(&key, "second")) });
+            assert_eq!(description(&app).as_deref(), Some("second"));
+            late(&mut app, Ok(show_of(&key, "late")));
+            late(&mut app, Err("late failure".into()));
+            assert_eq!(description(&app).as_deref(), Some("second"), "late first: {late_first}");
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            assert!(app.effects.is_empty(), "the fresh detail is there: nothing more to ask");
+        }
+    }
+
+    /// A status refresh keeps the detail read for the PR and its account while it is read again: a success replaces it,
+    /// a failure keeps it, stale, with the error. The detail of another account is not shown for the PR.
+    #[test]
+    fn a_refresh_keeps_the_detail_until_its_replacement() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        let state = |app: &App| match app.selected_show() {
+            Some(ShowState::Loaded(s, f)) => format!("{} {f:?}", s.description.clone().unwrap_or_default()),
+            other => format!("{other:?}"),
+        };
+        let answer = |app: &mut App, result| {
+            app.request_show(Instant::now(), Duration::ZERO);
+            let req = last_request(app);
+            app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result });
+        };
+        answer(&mut app, Ok(show_of(&key, "first")));
+        assert_eq!(state(&app), "first Fresh");
+        refreshed(&mut app);
+        assert_eq!(state(&app), "first Updating");
+        answer(&mut app, Err("down".into()));
+        assert_eq!(state(&app), r#"first Stale("down")"#);
+        refreshed(&mut app);
+        answer(&mut app, Ok(show_of(&key, "second")));
+        assert_eq!(state(&app), "second Fresh");
+        // The PR is listed by another account now: that one's detail is asked for, the other's is not shown.
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key == key).unwrap().account = Some("other".into());
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        assert_eq!(state(&app), "Some(Loading)");
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(last_request(&app).account.as_deref(), Some("other"));
+    }
+
+    /// One `show` at a time: browsing the list while it runs asks for nothing more, and once it answers, the PR selected
+    /// then is the one asked for next, not each one passed over.
+    #[test]
+    fn one_show_at_a_time_and_the_latest_selection_next() {
+        let mut app = app();
+        let shows = |app: &App| app.effects.iter().filter(|e| matches!(e, Effect::LoadShow(_))).count();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let first = last_request(&app);
+        for _ in 0..3 {
+            app.handle_key(key('j'));
+            app.request_show(Instant::now(), Duration::ZERO);
+        }
+        assert_eq!(shows(&app), 1);
+        let selected = app.selected.clone().unwrap();
+        app.on_worker(WorkerMsg::Show { id: first.id, key: first.key.clone(), result: Ok(show_of(&first.key, "a")) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 2);
+        let next = last_request(&app);
+        assert_eq!(next.key, selected);
+        // Its answer in, the selected PR has its detail: nothing more is asked, nor for the PRs passed over.
+        app.on_worker(WorkerMsg::Show { id: next.id, key: next.key.clone(), result: Ok(show_of(&next.key, "b")) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 2);
+        // A refresh while one runs: the next is asked for once it answers.
+        app.handle_key(key('k'));
+        app.request_show(Instant::now(), Duration::ZERO);
+        let third = last_request(&app);
+        refreshed(&mut app);
+        app.handle_key(key('j'));
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 3);
+        app.on_worker(WorkerMsg::Show { id: third.id, key: third.key.clone(), result: Err("down".into()) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!((shows(&app), last_request(&app).key), (4, selected));
+    }
+
+    /// A `show` asked on the cached list that answers after the fresh list came is not taken as the fresh detail: the
+    /// fresh one is asked for.
+    #[test]
+    fn a_show_asked_on_the_cached_list_does_not_stand_for_the_fresh_one() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let cached = last_request(&app);
+        refreshed(&mut app);
+        app.on_worker(WorkerMsg::Show { id: cached.id, key: key.clone(), result: Ok(show_of(&key, "cached")) });
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let fresh = last_request(&app);
+        assert_eq!(fresh.key, key);
+        assert_ne!(fresh.id, cached.id);
+    }
+
+    /// The detail of a PR is asked with the account that listed it: one that is not the active account included.
+    #[test]
+    fn the_detail_is_asked_as_the_prs_account() {
+        let mut app = app();
+        let text = r#"{"schema":1,"accounts":[{"host":"github.com","user":"me","ok":true},
+            {"host":"github.com","user":"alt","ok":true}],
+            "prs":[{"key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1","account":"alt"}]}"#;
+        app.set_status(crate::model::parse_status(text).unwrap());
+        app.request_show(Instant::now(), Duration::ZERO);
+        let [Effect::LoadShow(req)] = &app.effects[..] else { panic!("{:?}", app.effects) };
+        assert_eq!((req.key.as_str(), req.url.as_str()), ("github.com/o/r#1", "https://github.com/o/r/pull/1"));
+        assert_eq!(req.account.as_deref(), Some("alt"));
+    }
+
+    #[test]
+    fn detail_is_requested_once_the_selection_settles() {
+        let mut app = app();
+        let t = Instant::now();
+        app.handle_key(key('j'));
+        app.request_show(t, Duration::from_secs(3600));
+        assert!(app.effects.is_empty());
+        app.request_show(t, Duration::ZERO);
+        assert!(matches!(&app.effects[..], [Effect::LoadShow(req)] if req.key == "github.com/acme/widgets#823"));
+        app.request_show(t, Duration::ZERO);
+        assert_eq!(app.effects.len(), 1);
+    }
+}

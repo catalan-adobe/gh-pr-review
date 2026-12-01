@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "key": "github.com/acme/docs#142",
+  "description": "Document the new export API.\n\nSee the linked issue for context.",
+  "rounds": [],
+  "decision": {
+    "next_round": 1,
+    "labels": [],
+    "label": null,
+    "flags": [],
+    "series": [],
+    "decision": "run",
+    "reason": "no earlier rounds",
+    "suggestion": null
+  },
+  "ignored": [],
+  "threads": []
+}

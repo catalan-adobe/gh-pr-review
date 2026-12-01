@@ -1,0 +1,959 @@
+//! Types for the JSON that `gh pr-review status --json` and `show <PR> --json` print.
+//!
+//! The dashboard computes nothing about reviews: labels, flags and turns come from the CLI.
+//! Unknown fields are ignored and unknown enum values map to an `Other` variant, so a newer
+//! CLI with additive changes still works. A different `schema` major version is refused.
+
+use serde::Deserialize;
+use std::fmt;
+
+/// The schema major version this dashboard reads.
+pub const SCHEMA: u64 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DataError {
+    /// The document is not JSON, or does not match the schema.
+    Parse(String),
+    /// The document has no `schema` field.
+    NoSchema,
+    /// The document has another schema major version.
+    Schema { found: u64 },
+}
+
+impl fmt::Display for DataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DataError::Parse(e) => write!(f, "invalid JSON: {e}"),
+            DataError::NoSchema => write!(f, "no \"schema\" field (this dashboard reads schema {SCHEMA})"),
+            DataError::Schema { found } => write!(
+                f,
+                "schema {found} is not supported: this dashboard reads schema {SCHEMA}; update {}",
+                if *found > SCHEMA { "gh-pr-review-dash" } else { "gh-pr-review" }
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DataError {}
+
+fn check_schema(text: &str) -> Result<(), DataError> {
+    #[derive(Deserialize)]
+    struct Probe {
+        schema: Option<serde_json::Value>,
+    }
+    let probe: Probe = serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))?;
+    let major = match probe.schema {
+        None | Some(serde_json::Value::Null) => return Err(DataError::NoSchema),
+        Some(serde_json::Value::Number(n)) => {
+            n.as_u64().or_else(|| n.as_f64().map(|f| f.trunc() as u64)).ok_or(DataError::NoSchema)?
+        }
+        // Accept "1" or "1.2" as well: only the major part matters.
+        Some(serde_json::Value::String(s)) => {
+            s.split('.').next().and_then(|m| m.trim().parse().ok()).ok_or(DataError::NoSchema)?
+        }
+        Some(_) => return Err(DataError::NoSchema),
+    };
+    if major != SCHEMA {
+        return Err(DataError::Schema { found: major });
+    }
+    Ok(())
+}
+
+/// Parses `status --json`.
+pub fn parse_status(text: &str) -> Result<Status, DataError> {
+    check_schema(text)?;
+    serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
+}
+
+/// Parses `show <PR> --json`.
+pub fn parse_show(text: &str) -> Result<Show, DataError> {
+    check_schema(text)?;
+    serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Status {
+    pub schema: serde_json::Value,
+    #[serde(default)]
+    pub generated_at: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub accounts: Vec<Account>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub hidden: Hidden,
+    /// The review worktrees of merged or closed PRs; `None` when the CLI could not tell (`null`), never 0.
+    #[serde(default)]
+    pub gc_candidates: Option<u32>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub prs: Vec<Pr>,
+}
+
+impl Status {
+    pub fn find(&self, key: &str) -> Option<&Pr> {
+        self.prs.iter().find(|p| p.key == key)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Account {
+    pub host: String,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default = "yes")]
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Hidden {
+    #[serde(default)]
+    pub bots: u32,
+    #[serde(default)]
+    pub stale: u32,
+    #[serde(default)]
+    pub ignored: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Pr {
+    pub key: String,
+    /// `null` (a field GitHub answered with an error) reads as empty, as for the other strings.
+    #[serde(default, deserialize_with = "nullable")]
+    pub url: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub title: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub author: String,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub roles: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub draft: bool,
+    #[serde(default)]
+    pub checks: Option<String>,
+    #[serde(default)]
+    pub size: Option<Size>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub turn: Turn,
+    #[serde(default, deserialize_with = "nullable")]
+    pub label: Label,
+    #[serde(default, deserialize_with = "nullable")]
+    pub flags: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub rounds: Vec<RoundSummary>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub threads: ThreadCounts,
+    #[serde(default)]
+    pub restart_of: Option<String>,
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub shepherd_pending: u32,
+    /// The loop check for the next round (`--check --json`), or `null`.
+    #[serde(default)]
+    pub loop_check: Option<LoopDecision>,
+}
+
+impl Pr {
+    pub fn pr_ref(&self) -> PrRef {
+        PrRef::parse(&self.key)
+    }
+
+    /// Blocking count per round: a count, no code review (Rethink), or unknown.
+    pub fn blocking_series(&self) -> Vec<Blocking> {
+        self.rounds.iter().map(RoundSummary::blocking_value).collect()
+    }
+
+    pub fn is_superseded(&self) -> bool {
+        self.superseded_by.is_some() || self.label == Label::Superseded
+    }
+
+    /// The list group: by whose turn it is, but a superseded PR is with the others whatever its turn, as `status`
+    /// lists it (it keeps its own loop label: `superseded_by` marks it).
+    pub fn group(&self) -> Group {
+        if self.is_superseded() { Group::Others } else { Group::of(self.turn.who) }
+    }
+
+    /// The order inside a group: by label, a superseded PR after the loop labels whatever its own.
+    pub fn rank(&self) -> u8 {
+        if self.is_superseded() { Label::Superseded.rank() } else { self.label.rank() }
+    }
+}
+
+/// The parts of a PR key `host/owner/repo#number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrRef {
+    pub host: String,
+    pub owner: String,
+    pub repo: String,
+    pub number: String,
+}
+
+impl PrRef {
+    pub fn parse(key: &str) -> PrRef {
+        let (path, number) = key.rsplit_once('#').unwrap_or((key, ""));
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let repo = parts.pop().unwrap_or_default().to_string();
+        let owner = parts.pop().unwrap_or_default().to_string();
+        let host = parts.join("/");
+        PrRef { host, owner, repo, number: number.to_string() }
+    }
+
+    /// `repo#number`, as in the list.
+    pub fn short(&self) -> String {
+        format!("{}#{}", self.repo, self.number)
+    }
+
+    /// `owner/repo#number`.
+    pub fn full(&self) -> String {
+        if self.owner.is_empty() { self.short() } else { format!("{}/{}#{}", self.owner, self.repo, self.number) }
+    }
+}
+
+/// A PR's size. A count GitHub answered with an error is `null`: unknown, shown as `?`, never 0.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Size {
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
+    #[serde(default)]
+    pub files: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Turn {
+    #[serde(default, deserialize_with = "nullable")]
+    pub who: Who,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Who {
+    Me,
+    Author,
+    Merge,
+    #[default]
+    #[serde(other)]
+    Others,
+}
+
+/// A list group, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Group {
+    YourTurn,
+    WaitingOnAuthor,
+    ReadyToMerge,
+    Others,
+}
+
+impl Group {
+    pub const ALL: [Group; 4] = [Group::YourTurn, Group::WaitingOnAuthor, Group::ReadyToMerge, Group::Others];
+
+    pub fn of(who: Who) -> Group {
+        match who {
+            Who::Me => Group::YourTurn,
+            Who::Author => Group::WaitingOnAuthor,
+            Who::Merge => Group::ReadyToMerge,
+            Who::Others => Group::Others,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::YourTurn => "Your turn",
+            Group::WaitingOnAuthor => "Waiting on author",
+            Group::ReadyToMerge => "Ready to merge",
+            Group::Others => "Others",
+        }
+    }
+
+    /// The short name used in the header counts.
+    pub fn short_title(self) -> &'static str {
+        match self {
+            Group::ReadyToMerge => "Ready",
+            g => g.title(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Label {
+    Ready,
+    Early,
+    Converging,
+    NitLoop,
+    Churning,
+    /// The last code review's blocking count is unknown (null): never ready, never bad.
+    Unknown,
+    New,
+    InReview,
+    Stale,
+    Superseded,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl Label {
+    pub fn name(self) -> &'static str {
+        match self {
+            Label::Ready => "Ready",
+            Label::Early => "Early",
+            Label::Converging => "Converging",
+            Label::NitLoop => "Nit loop",
+            Label::Churning => "Churning",
+            Label::Unknown => "Unknown",
+            Label::New => "New",
+            Label::InReview => "In review",
+            Label::Stale => "Stale",
+            Label::Superseded => "Superseded",
+            Label::Other => "Other",
+        }
+    }
+
+    /// Order inside a group: Churning, Nit loop, Converging, Early, Unknown, Ready, New, then the rest.
+    pub fn rank(self) -> u8 {
+        match self {
+            Label::Churning => 0,
+            Label::NitLoop => 1,
+            Label::Converging => 2,
+            Label::Early => 3,
+            Label::Unknown => 4,
+            Label::Ready => 5,
+            Label::New => 6,
+            Label::InReview => 7,
+            Label::Superseded => 8,
+            Label::Stale => 9,
+            Label::Other => 10,
+        }
+    }
+}
+
+/// A round's blocking count (Critical + Important), as the sparkline and the tables show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocking {
+    Count(u32),
+    /// A round without a code review (a Rethink): no count, and none expected.
+    NoReview,
+    /// A code review whose count is unknown (`null`): shown as `?`, never as 0.
+    Unknown,
+}
+
+impl Blocking {
+    pub fn count(self) -> Option<u32> {
+        match self {
+            Blocking::Count(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// One round in `status --json`: the list's sparkline and the Rounds tab before `show` loads.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct RoundSummary {
+    #[serde(default)]
+    pub round: u32,
+    #[serde(default)]
+    pub at: Option<String>,
+    #[serde(default)]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub approach: Option<String>,
+    #[serde(default)]
+    pub ready: Option<String>,
+    /// `false` for a round without a code review. Missing: read from `approach` (`rethink`).
+    #[serde(default)]
+    pub code_review: Option<bool>,
+    #[serde(default)]
+    pub critical: Option<u32>,
+    #[serde(default)]
+    pub important: Option<u32>,
+    #[serde(default)]
+    pub minor: Option<u32>,
+    #[serde(default)]
+    pub blocking: Option<u32>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl RoundSummary {
+    pub fn is_rethink(&self) -> bool {
+        match self.code_review {
+            Some(review) => !review,
+            None => self.approach.as_deref() == Some("rethink"),
+        }
+    }
+
+    pub fn blocking_value(&self) -> Blocking {
+        if self.is_rethink() { Blocking::NoReview } else { self.blocking.map_or(Blocking::Unknown, Blocking::Count) }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ThreadCounts {
+    #[serde(default)]
+    pub open: u32,
+    #[serde(default)]
+    pub outdated_unresolved: u32,
+    #[serde(default)]
+    pub resolved: u32,
+}
+
+/// The loop check for the next round, as `gh pr-review <PR> --check --json` prints it (`loop_decide` in
+/// `lib/loop.jq`): `status --json` carries it as a PR's `loop_check`, `show --json` as `decision`.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LoopDecision {
+    #[serde(default)]
+    pub next_round: Option<u32>,
+    /// One label per round, oldest first; `rethink` for a round without a code review (read as `Other`).
+    #[serde(default, deserialize_with = "nullable")]
+    pub labels: Vec<Label>,
+    #[serde(default)]
+    pub label: Option<Label>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub flags: Vec<String>,
+    /// Blocking count per round, `null` for a Rethink or an unknown count.
+    #[serde(default, deserialize_with = "nullable")]
+    pub series: Vec<Option<u32>>,
+    /// `run`, `warn`, `stop` or `nothing-new`.
+    #[serde(default)]
+    pub decision: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub suggestion: Option<String>,
+}
+
+/// `show <PR> --json`: what only the detail pane needs. Its `rounds` are the round records as
+/// `gh pr-review rounds <PR> --json` prints them (`records` there), each with its review `body`;
+/// `decision` and `ignored` are that command's too.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Show {
+    pub schema: serde_json::Value,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, alias = "records", deserialize_with = "nullable")]
+    pub rounds: Vec<RoundRecord>,
+    /// Boxed: it would make every `Show` (and every worker message) twice as large.
+    #[serde(default)]
+    pub decision: Option<Box<LoopDecision>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub ignored: Vec<Ignored>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub threads: Vec<Thread>,
+}
+
+impl Show {
+    pub fn latest(&self) -> Option<&RoundRecord> {
+        self.rounds.iter().max_by_key(|r| r.round)
+    }
+
+    /// The newest round with a code review: the one whose findings count.
+    pub fn latest_code_review(&self) -> Option<&RoundRecord> {
+        self.rounds.iter().filter(|r| r.is_code_review()).max_by_key(|r| r.round)
+    }
+
+    /// A round's loop label: the CLI's label for it now (`decision.labels`, oldest first), else the one its
+    /// record was posted with (`loop.label`). `None` for a round without a code review.
+    pub fn label_of(&self, round: u32) -> Option<Label> {
+        let i = self.rounds.iter().position(|r| r.round == round)?;
+        let record = &self.rounds[i];
+        if !record.is_code_review() {
+            return None;
+        }
+        let now = self.decision.as_ref().and_then(|d| d.labels.get(i)).copied().filter(|l| *l != Label::Other);
+        now.or_else(|| record.loop_state.as_ref().and_then(|l| l.label))
+    }
+}
+
+/// A generated review left out of the rounds: its author is not a member or collaborator of the repo.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Ignored {
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub association: Option<String>,
+}
+
+/// A round record (`round.json`, the hidden marker, or a backfill), as `rounds --json` prints it.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct RoundRecord {
+    #[serde(default)]
+    pub round: u32,
+    /// `model` (the findings block), `parsed` (the Markdown) or `backfill` (an old review, or a marker without
+    /// its counts).
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `full`, `incremental` or `rebased`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub mode_reason: Option<String>,
+    #[serde(default)]
+    pub reviewer: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub review_id: Option<u64>,
+    #[serde(default)]
+    pub posted_at: Option<String>,
+    #[serde(default)]
+    pub base_sha: Option<String>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub previous_head_sha: Option<String>,
+    /// Not in the record: `show` counts the commits since the previous round.
+    #[serde(default)]
+    pub commits_since: Option<u32>,
+    #[serde(default)]
+    pub approach: Option<String>,
+    #[serde(default)]
+    pub ready: Option<String>,
+    /// The review said Yes while the record has open blockers: the record wins.
+    #[serde(default, deserialize_with = "nullable")]
+    pub ready_overridden: bool,
+    #[serde(default)]
+    pub decision: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub preview: bool,
+    /// `false` for a round without a code review (a Rethink).
+    #[serde(default)]
+    pub code_review: Option<bool>,
+    /// The round ran past a loop-check stop (`--force-round`).
+    #[serde(default, deserialize_with = "nullable")]
+    pub forced: bool,
+    /// Missing (`None`) when the list was dropped; see `has_findings_list`.
+    #[serde(default)]
+    pub findings: Option<Vec<Finding>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub findings_dropped: bool,
+    #[serde(default, deserialize_with = "nullable")]
+    pub later: Vec<LaterItem>,
+    #[serde(default)]
+    pub last_ids: Option<LastIds>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub counts: Counts,
+    /// The loop label and check when the round was posted (from incremental rounds on).
+    #[serde(default, rename = "loop")]
+    pub loop_state: Option<RoundLoop>,
+    /// Not in the record: the posted review, Markdown.
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+impl RoundRecord {
+    pub fn is_code_review(&self) -> bool {
+        self.code_review != Some(false)
+    }
+
+    /// False when the list was dropped (cut from a marker, or a round whose record failed): an empty list is a
+    /// round with no findings, a missing one is unknown.
+    pub fn has_findings_list(&self) -> bool {
+        self.findings.is_some() && !self.findings_dropped
+    }
+
+    pub fn findings(&self) -> &[Finding] {
+        self.findings.as_deref().unwrap_or_default()
+    }
+
+    pub fn blocking(&self) -> Blocking {
+        if !self.is_code_review() {
+            Blocking::NoReview
+        } else {
+            self.counts.open_blocking.map_or(Blocking::Unknown, Blocking::Count)
+        }
+    }
+}
+
+/// A record's counts. Every value can be `null`: unknown, never 0.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Counts {
+    #[serde(default)]
+    pub open_blocking: Option<u32>,
+    #[serde(default)]
+    pub critical: Option<u32>,
+    #[serde(default)]
+    pub important: Option<u32>,
+    #[serde(default)]
+    pub minor: Option<u32>,
+    #[serde(default)]
+    pub new: Option<u32>,
+    #[serde(default)]
+    pub fixed: Option<u32>,
+    #[serde(default)]
+    pub declined: Option<u32>,
+    #[serde(default)]
+    pub regressed: Option<u32>,
+    #[serde(default)]
+    pub later: Option<u32>,
+    #[serde(default)]
+    pub unverified: Option<u32>,
+}
+
+/// The highest finding (`F`) and Later (`L`) numbers the history used.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LastIds {
+    #[serde(default, rename = "F")]
+    pub f: Option<u32>,
+    #[serde(default, rename = "L")]
+    pub l: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct RoundLoop {
+    #[serde(default)]
+    pub label: Option<Label>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub flags: Vec<String>,
+    /// The loop check's decision before the round: `run`, `warn` or `stop`.
+    #[serde(default)]
+    pub decision: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Finding {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub severity: Severity,
+    #[serde(default, deserialize_with = "nullable")]
+    pub status: FindingStatus,
+    #[serde(default)]
+    pub first_round: Option<u32>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub in_delta: bool,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// Left out of a marker when the review does not show it as is.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Carried from the last round: the reviewer did not re-check it.
+    #[serde(default, deserialize_with = "nullable")]
+    pub unverified: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LaterItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub severity: Option<Severity>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Severity {
+    Critical,
+    Important,
+    #[default]
+    #[serde(other)]
+    Minor,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingStatus {
+    Open,
+    #[default]
+    New,
+    Regressed,
+    Fixed,
+    Declined,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Thread {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub state: ThreadState,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub comments: Option<u32>,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThreadState {
+    #[default]
+    Open,
+    Outdated,
+    Resolved,
+    #[serde(other)]
+    Other,
+}
+
+/// `null` reads as the default: the CLI prints `null` for an empty or unknown value.
+fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Seconds since the Unix epoch for an RFC 3339 time such as `2026-11-26T09:12:00Z`.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse().ok() };
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b' ') {
+        return None;
+    }
+    // Skip fractional seconds, then read the offset.
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    let offset = match b.get(i) {
+        None | Some(b'Z') | Some(b'z') => 0,
+        Some(c @ (b'+' | b'-')) => {
+            let oh: i64 = s.get(i + 1..i + 3)?.parse().ok()?;
+            let om: i64 = s.get(i + 4..i + 6)?.parse().ok()?;
+            let sign = if *c == b'+' { 1 } else { -1 };
+            sign * (oh * 3600 + om * 60)
+        }
+        _ => return None,
+    };
+    // Days from civil (Howard Hinnant).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + se - offset)
+}
+
+/// A short age such as `now`, `5m`, `3h`, `2d`, `6w`.
+pub fn age(seconds: i64) -> String {
+    let s = seconds.max(0);
+    match s {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h", s / 3600),
+        86_400..1_209_600 => format!("{}d", s / 86_400),
+        _ => format!("{}w", s / 604_800),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_times() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2026-11-26T09:12:00Z"), Some(1_795_684_320));
+        assert_eq!(parse_time("2026-11-26T10:12:00+01:00"), Some(1_795_684_320));
+        assert_eq!(parse_time("2026-11-26T09:12:00.250Z"), Some(1_795_684_320));
+        assert_eq!(parse_time("yesterday"), None);
+    }
+
+    #[test]
+    fn ages() {
+        assert_eq!(age(5), "now");
+        assert_eq!(age(150), "2m");
+        assert_eq!(age(7200), "2h");
+        assert_eq!(age(3 * 86_400), "3d");
+        assert_eq!(age(30 * 86_400), "4w");
+    }
+
+    #[test]
+    fn pr_refs() {
+        let r = PrRef::parse("github.com/acme/widgets#813");
+        assert_eq!(r.host, "github.com");
+        assert_eq!(r.short(), "widgets#813");
+        assert_eq!(r.full(), "acme/widgets#813");
+    }
+
+    #[test]
+    fn schema_mismatch_is_refused_with_both_versions() {
+        let err = parse_status(r#"{"schema": 2, "prs": []}"#).unwrap_err();
+        assert_eq!(err, DataError::Schema { found: 2 });
+        let msg = err.to_string();
+        assert!(msg.contains("schema 2") && msg.contains("schema 1"), "{msg}");
+        assert_eq!(parse_status(r#"{"prs": []}"#).unwrap_err(), DataError::NoSchema);
+        assert!(matches!(parse_status("not json"), Err(DataError::Parse(_))));
+        assert!(parse_status(r#"{"schema": "1.3", "prs": []}"#).is_ok());
+        assert!(matches!(parse_show(r#"{"schema": 3}"#), Err(DataError::Schema { found: 3 })));
+    }
+
+    #[test]
+    fn unknown_values_do_not_fail() {
+        let s = parse_status(
+            r#"{"schema":1,"future":true,"prs":[{"key":"h/o/r#1","label":"brand-new","turn":{"who":"bot"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.prs[0].label, Label::Other);
+        assert_eq!(s.prs[0].turn.who, Who::Others);
+    }
+
+    #[test]
+    fn rethink_rounds_have_no_blocking_value() {
+        let r = RoundSummary { approach: Some("rethink".into()), blocking: Some(0), ..Default::default() };
+        assert_eq!(r.blocking_value(), Blocking::NoReview);
+        let r = RoundSummary { code_review: Some(false), blocking: None, ..Default::default() };
+        assert_eq!(r.blocking_value(), Blocking::NoReview);
+        // A code review without a count is unknown, never 0.
+        let r = RoundSummary { approach: Some("sound".into()), blocking: None, ..Default::default() };
+        assert_eq!(r.blocking_value(), Blocking::Unknown);
+    }
+
+    /// `gh pr-review rounds <PR> --json`, cut down, as the CLI prints it: a backfilled round, a model round with
+    /// the loop, and a round whose record failed (unknown counts, no findings list).
+    const ROUNDS_JSON: &str = r#"{
+      "records": [
+        {"schema":1,"source":"backfill","pr":{"host":"github.com","owner":"o","repo":"r","number":1},"round":1,
+         "mode":"full","mode_reason":null,"reviewer":"a","model":"m","posted_at":"2026-11-26T15:51:39Z",
+         "base_sha":null,"head_sha":"e958","previous_head_sha":null,"approach":"questionable","ready":"no",
+         "ready_overridden":false,"decision":"comment","preview":false,"code_review":true,
+         "findings":[{"id":"F1","severity":"important","status":"new","first_round":1,"in_delta":false,
+                      "file":"a.sh","line":9,"title":"A title"}],
+         "later":[],"last_ids":{"F":1,"L":0},
+         "counts":{"open_blocking":1,"critical":0,"important":1,"minor":0,"new":1,"fixed":0,"declined":0,
+                   "regressed":0,"later":0,"unverified":0},"review_id":6077063113},
+        {"schema":1,"source":"model","round":2,"mode":"incremental",
+         "mode_reason":"previous head is an ancestor of the head","approach":"sound","ready":"yes",
+         "ready_overridden":true,"code_review":true,
+         "findings":[{"id":"F1","severity":"important","status":"open","first_round":1,"in_delta":false,
+                      "line":61,"unverified":true},
+                     {"id":"F2","severity":"minor","status":"regressed","first_round":1,"in_delta":true,
+                      "file":"b.sh","line":null,"title":null},
+                     {"id":"F3","severity":"minor","status":"someday"}],
+         "later":[{"id":"L1","severity":"important","file":"c.sh","line":99}],
+         "counts":{"open_blocking":1,"critical":0,"important":1,"minor":1,"new":0,"fixed":0,"declined":0,
+                   "regressed":1,"later":1,"unverified":1},
+         "loop":{"label":"converging","flags":["too-big"],"decision":"run"},"forced":true,"future":{"x":1}},
+        {"schema":1,"source":"backfill","round":3,"mode":"full","code_review":true,"later":[],
+         "findings_dropped":true,"last_ids":{"F":2,"L":1},
+         "counts":{"open_blocking":null,"critical":null,"important":null,"minor":null,"new":null,"fixed":null,
+                   "declined":null,"regressed":null,"later":null,"unverified":null}},
+        {"schema":1,"source":"model","round":4,"approach":"rethink","code_review":false,"findings":[],
+         "counts":{"open_blocking":null},"loop":{"label":"rethink","flags":[],"decision":"stop"}}
+      ],
+      "decision":{"next_round":5,"labels":["early","early","unknown","rethink"],"label":"unknown","flags":[],
+                  "series":[1,1,null,null],"decision":"run","reason":"unknown in round 3","suggestion":null},
+      "ignored":[{"login":"x","association":"CONTRIBUTOR"}]
+    }"#;
+
+    #[test]
+    fn reads_round_records_as_rounds_json_prints_them() {
+        // `show --json` is `rounds --json` with a schema, a key, bodies and threads: `records` reads as `rounds`.
+        let text = ROUNDS_JSON.replacen('{', r#"{"schema":1,"key":"github.com/o/r#1","#, 1);
+        let show = parse_show(&text).unwrap();
+        let [r1, r2, r3, r4] = &show.rounds[..] else { panic!("{} rounds", show.rounds.len()) };
+
+        assert_eq!(r1.source.as_deref(), Some("backfill"));
+        assert_eq!(r1.mode_reason, None);
+        assert_eq!(r1.review_id, Some(6_077_063_113));
+        assert_eq!(r1.blocking(), Blocking::Count(1));
+        assert_eq!(r1.findings()[0].title.as_deref(), Some("A title"));
+
+        assert_eq!(r2.mode_reason.as_deref(), Some("previous head is an ancestor of the head"));
+        assert!(r2.ready_overridden && r2.forced);
+        let state = r2.loop_state.as_ref().unwrap();
+        assert_eq!((state.label, state.decision.as_deref()), (Some(Label::Converging), Some("run")));
+        let f = r2.findings();
+        assert!(f[0].unverified && f[0].title.is_none() && f[0].file.is_none());
+        assert_eq!(f[1].status, FindingStatus::Regressed);
+        assert_eq!(f[2].status, FindingStatus::Other);
+        assert_eq!(r2.later[0].title, None);
+        assert_eq!(r2.counts.unverified, Some(1));
+
+        // Unknown counts and a dropped list: never 0, never "no findings".
+        assert_eq!(r3.blocking(), Blocking::Unknown);
+        assert_eq!(r3.counts.critical, None);
+        assert!(!r3.has_findings_list() && r3.findings().is_empty());
+        assert!(r1.has_findings_list());
+
+        assert_eq!(r4.blocking(), Blocking::NoReview);
+        assert_eq!(show.latest_code_review().map(|r| r.round), Some(3));
+
+        let d = show.decision.as_ref().unwrap();
+        assert_eq!(d.label, Some(Label::Unknown));
+        assert_eq!(d.labels[3], Label::Other);
+        assert_eq!(d.series, vec![Some(1), Some(1), None, None]);
+        assert_eq!(show.label_of(3), Some(Label::Unknown));
+        assert_eq!(show.label_of(4), None);
+        assert_eq!(show.ignored[0].login.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn gc_candidates_null_is_unknown_not_zero() {
+        let gc = |json: &str| parse_status(json).unwrap().gc_candidates;
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":3}"#), Some(3));
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":0}"#), Some(0));
+        assert_eq!(gc(r#"{"schema":1,"gc_candidates":null}"#), None);
+        assert_eq!(gc(r#"{"schema":1}"#), None);
+    }
+
+    /// A PR field GitHub answered with an error is `null` in `status --json`: its counts are unknown, the PR is read.
+    #[test]
+    fn a_pr_with_null_fields_is_read() {
+        let s = parse_status(
+            r#"{"schema":1,"prs":[{"key":"h/o/r#1","title":null,"url":null,"author":null,"created_at":null,
+                "draft":null,"checks":null,"size":{"additions":null,"deletions":4,"files":null}},{"key":"h/o/r#2"}]}"#,
+        )
+        .unwrap();
+        let pr = &s.prs[0];
+        let size = pr.size.as_ref().unwrap();
+        assert_eq!((size.additions, size.deletions, size.files), (None, Some(4), None));
+        assert!(pr.title.is_empty() && pr.url.is_empty() && pr.author.is_empty() && pr.created_at.is_none());
+        assert_eq!(s.prs.len(), 2);
+    }
+
+    #[test]
+    fn nulls_read_as_defaults() {
+        let s = parse_status(
+            r#"{"schema":1,"accounts":null,"prs":[{"key":"h/o/r#1","flags":null,"roles":null,"rounds":[
+                {"round":1,"blocking":null}],"loop_check":null,"label":"unknown","draft":null}]}"#,
+        )
+        .unwrap();
+        let pr = &s.prs[0];
+        assert!(pr.flags.is_empty() && !pr.draft && pr.loop_check.is_none());
+        assert_eq!(pr.label, Label::Unknown);
+        assert_eq!(pr.blocking_series(), vec![Blocking::Unknown]);
+    }
+}

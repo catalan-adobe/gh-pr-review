@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
+│  WAITING ON AUTHOR 3                                                          │ OPEN 7                                                                       │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │   I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │   I F127 docs/export.md:282  Error message names the wrong option r12        │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
+│  READY TO MERGE 1                                                             │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │   I F125 src/export/writer.rs:208  Pagination skips a row… not re-checked r12│
+│  OTHERS 6                                                                     │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12  │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
+│  ◇ New        docs#142                    Document the new export API         │ NEW 5                                                                        │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and th… r14│
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │   C F133 src/export/writer.rs:104  Signature check compares strings with… r14│
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
+│                                                                               │   I F135 docs/export.md:178  The new --format flag bypasses the existing… r14│
+│                                                                               │   I F136 src/export/json.rs:215  Retry loop can write duplicate rows aft… r14│
+│                                                                               │                                                                              │
+│                                                                               │ LATER 2                                                                      │
+│                                                                               │   I L1   src/cli/export.rs:38  Consider a builder for the options            │
+│                                                                               │   m L2   src/export/writer.rs:91  Split the module once the PR lands         │
+│                                                                               │                                                                              │
+│                                                                               │ FIXED 2                                                                      │
+│                                                                               │   C F122 src/export/csv.rs:97  Exporter holds the whole dataset in memor… r12│
+│                                                                               │   I F123 src/export/mod.rs:134  Missing header returns 500 instead of 401 r12│
+│                                                                               │                                                                              │
+│                                                                               │ DECLINED 1                                                                   │
+│                                                                               │   I F124 src/cli/export.rs:171  Cache key ignores the tenant region r12      │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  [/] group  / filter  : palette  R refresh  ? help  q quit                                                                  gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

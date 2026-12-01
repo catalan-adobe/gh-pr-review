@@ -129,15 +129,22 @@ expect "rounds GHE.example.com:8443: gh is given ghe.example.com:8443, refuses i
 	'[[ $rc == 1 && $(gh_hosts "$stub/gh.log") == ghe.example.com:8443 && $out == *"could not read the account"* &&
 		$(grep -c "invalid hostname" <<<"$out") == 1 && $out != *Usage:* ]]'
 
-# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, and every other gh call
-# has its token.
+# -u selects a login of the PR's host (README): for a github.com PR, a github.com login, looked up there whatever host
+# GH_HOST names, and every other gh call has its token.
 : >"$stub/gh.log"
 rm -f "$stub/gh.tokens"
-out=$(GH_HOST=GHE.example.com:443 rounds https://GHE.example.com:443/o/r/pull/1 -u alice) && rc=0 || rc=$?
+out=$(GH_HOST=GHE.example.com:443 rounds https://github.com/o/r/pull/1 -u alice) && rc=0 || rc=$?
 expect "rounds -u alice with GH_HOST=GHE.example.com:443: the github.com login's token, every gh call" \
 	'[[ $rc == 0 && $(row 3) == "3 "* &&
 		$(grep -c "^auth token --hostname github.com --user alice $" "$stub/gh.log") == 1 &&
 		$(sort -u "$stub/gh.tokens") == token-alice && $(wc -l <"$stub/gh.tokens") -eq $(($(wc -l <"$stub/gh.log") - 1)) ]]'
+
+# For a PR on another host, the login is looked up on that host: alice, a github.com login only, is not found there.
+: >"$stub/gh.log"
+out=$(rounds https://GHE.example.com:443/o/r/pull/1 -u alice) && rc=0 || rc=$?
+expect "rounds -u alice for a PR on GHE.example.com:443: looked up on ghe.example.com, where it has no login: fails" \
+	'[[ $rc == 1 && $out == *"no gh login for '"'"'alice'"'"' on ghe.example.com"* &&
+		$(cat "$stub/gh.log") == "auth token --hostname ghe.example.com --user alice " ]]'
 
 out=$(rounds https://h/o/r/pull/1 --json) && rc=0 || rc=$?
 expect "rounds --json: records and decision" '[[ $rc == 0 && $(jq -r "(.records | length), .decision.decision, .decision.next_round" <<<"$out" | paste -sd, -) == "3,run,4" ]]'

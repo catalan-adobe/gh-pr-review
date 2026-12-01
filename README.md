@@ -56,12 +56,15 @@ gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
+gh pr-review dash [--ascii] [--theme auto|dark|light]
 ```
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `status` lists your open PRs and whose
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
-(see [Cleaning up](#cleaning-up)).
+(see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
+in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
+install it.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -87,10 +90,11 @@ review), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
 suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
-after `gh auth login --hostname git.example.com`. `--user` only selects the
-github.com account, looked up on github.com whatever host `GH_HOST` names (`status`
-excepted: its `-u` is a login on the host it reads); Enterprise hosts use their own
-stored `gh` login.
+after `gh auth login --hostname git.example.com`. `--user` selects a github.com
+account, looked up on github.com whatever host `GH_HOST` names; Enterprise hosts use
+their own stored `gh` login. Two exceptions: `status`'s `-u` is a login on the host it
+reads, and `show` and `rounds` given a PR URL look the login up on the PR's host and
+use its token for every call there (a bare PR number: a github.com login, as above).
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.
@@ -413,7 +417,8 @@ The label says whether the loop converges: `early` (fewer than 3 rounds),
 back) or `churning`; `unknown` when a round's record has no blocking count and
 its Markdown has no severity section to rebuild one from (never read as 0, so
 never `ready`). `--json` prints the records and the decision; `-u <login>`
-picks the gh account, as for a review.
+picks the gh account: a login of the PR URL's host (a github.com login for a bare
+PR number).
 
 ### One PR as JSON
 
@@ -422,7 +427,9 @@ records named `rounds` and two fields added to each, plus the PR's
 description and review threads. It is what the terminal dashboard reads
 ([its design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md)).
 It only reads: no lock, no clone, no file written. Without `--json` it is a
-usage error: `rounds` is the view for a person.
+usage error: `rounds` is the view for a person. `-u <login>` picks the account
+as for `rounds`, a login of the PR URL's host: the dashboard passes the account
+that listed the PR.
 
 | Field | Holds |
 | --- | --- |

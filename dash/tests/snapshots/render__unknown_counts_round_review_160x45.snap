@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                  │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Round 2 · 11-25 18:40 · Sound · esc back                                     │
+│  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
+│  WAITING ON AUTHOR 3                                                          │ Review    full · source backfill · by mira-dev                               │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Counts    blocking ? · ? critical · ? important · ? minor                    │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │           unknown, not 0: there is no reliable count for this round          │
+│▌ ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ Loop      ? Unknown                                                          │
+│  READY TO MERGE 1                                                             │ Findings  list dropped: no reliable list for this round                      │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │                                                                              │
+│  OTHERS 6                                                                     │ ### Approach                                                                 │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
+│  ◇ New        cli#91                      draft Bump the minimum Node versio… │ The change follows the existing extension points. Nothing to settle before   │
+│  ◇ New        docs#142                    Document the new export API         │ the code review.                                                             │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │                                                                              │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │ Approach: Sound                                                              │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │                                                                              │
+│                                                                               │ ### Issues                                                                   │
+│                                                                               │                                                                              │
+│                                                                               │ #### ⚠ Important (Should Fix)                                                │
+│                                                                               │                                                                              │
+│                                                                               │ - src/commands/deploy.ts:88 — The plan is printed after the deploy starts.   │
+│                                                                               │                                                                              │
+│                                                                               │ ### Assessment                                                               │
+│                                                                               │                                                                              │
+│                                                                               │ Ready to merge? No                                                           │
+│                                                                               │                                                                              │
+│                                                                               │ ---                                                                          │
+│                                                                               │                                                                              │
+│                                                                               │ Review generated by gh pr-review · model: provider/model-b                   │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                      gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
