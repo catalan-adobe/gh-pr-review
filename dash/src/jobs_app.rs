@@ -442,6 +442,7 @@ impl App {
             started_at: unix_now(),
             pid: 0,
             pgid: 0,
+            proc_start: None,
             stop_requested: false,
             notified: false,
         };
@@ -685,6 +686,7 @@ mod tests {
             started_at: 1,
             pid: dead.id(),
             pgid: dead.id(),
+            proc_start: None,
             stop_requested: false,
             notified: false,
         };

@@ -6,15 +6,16 @@
 //! the drawing. The app sends `JobCmd`s; the worker answers with `JobsMsg`s on the event channel, as the other workers
 //! do: the list of jobs after each change, the ends, the open log.
 //!
-//! Stops: `K` sends SIGTERM to the job's group; the worker then waits for the wrapper's exit file, and sends SIGKILL to
-//! what is left of the group once it is there or after `GRACE`.
+//! Stops: `K` verifies the job's process (`launcher::signal_job`) and sends SIGTERM to its group; the worker then waits
+//! for the wrapper's exit file, and sends SIGKILL to what is left of the group once it is there or after `GRACE`. A job
+//! the dashboard started keeps its child unreaped until then, so that its PID can't name another process.
 
 use crate::Event;
 use crate::app::WorkerMsg;
 use crate::jobs::{Job, JobList, JobRecord, JobState};
-use crate::launcher::{self, Store};
+use crate::launcher::{self, Identity, Store};
 use crate::model::PrRef;
-use crate::sys::{SIGKILL, SIGTERM, signal_group};
+use crate::sys::{SIGKILL, SIGTERM};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Child;
@@ -24,6 +25,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often the worker reads the running jobs' files.
 const POLL: Duration = Duration::from_millis(200);
+/// How often a job this dashboard did not start (found at start) has its process verified.
+const SLOW_POLL: Duration = Duration::from_secs(1);
 /// SIGTERM to SIGKILL.
 pub const GRACE: Duration = Duration::from_secs(5);
 /// How much of a log the log view reads: its end.
@@ -142,9 +145,11 @@ struct Worker {
     rx: Receiver<JobCmd>,
     store: Option<Store>,
     jobs: JobList,
-    /// The jobs started here: reaped when they end.
+    /// The jobs started here: reaped when they end, but not while a stop is under way.
     children: HashMap<String, Child>,
     stops: HashMap<String, PendingStop>,
+    /// When a job found at start last had its process verified, and whether it was its wrapper still.
+    verified: HashMap<String, (Instant, bool)>,
     /// The log open in the app, and its size when last sent.
     log: Option<(String, Option<u64>)>,
     changed: bool,
@@ -161,6 +166,7 @@ impl Worker {
             jobs: JobList::default(),
             children: HashMap::new(),
             stops: HashMap::new(),
+            verified: HashMap::new(),
             log: None,
             changed: false,
         }
@@ -233,10 +239,13 @@ impl Worker {
 
     // ── the poll ────────────────────────────────────────────────────────────
 
-    /// Whether the running job's wrapper is still there: its child, for a job started here (reaped once it ended);
-    /// its PID, for one found at start.
+    /// Whether the running job's wrapper is still there: its child, for a job started here (reaped once it ended, not
+    /// while a stop is under way); its verified process, for one found at start.
     fn alive(&mut self, id: &str, record: &JobRecord) -> bool {
         if let Some(child) = self.children.get_mut(id) {
+            if self.stops.contains_key(id) {
+                return true;
+            }
             return match child.try_wait() {
                 Ok(None) => true,
                 _ => {
@@ -245,7 +254,15 @@ impl Worker {
                 }
             };
         }
-        launcher::alive(record)
+        let now = Instant::now();
+        if let Some((at, alive)) = self.verified.get(id)
+            && now.duration_since(*at) < SLOW_POLL
+        {
+            return *alive;
+        }
+        let alive = live(record);
+        self.verified.insert(id.to_string(), (now, alive));
+        alive
     }
 
     /// Reads the running jobs' files: ends, last log lines; moves the stops on; starts queued jobs; reads the open log
@@ -289,7 +306,8 @@ impl Worker {
     }
 
     /// Moves the stops on: once the wrapper recorded the end, or after `GRACE`, what is left of the group gets
-    /// SIGKILL.
+    /// SIGKILL, its leader verified first; a child of this dashboard is reaped after it. A job found at start whose
+    /// wrapper is gone gets nothing more.
     fn advance_stops(&mut self) {
         let ids: Vec<String> = self.stops.keys().cloned().collect();
         for id in ids {
@@ -298,12 +316,22 @@ impl Worker {
                 self.stops.remove(&id);
                 continue;
             };
+            let owned = self.children.contains_key(&id);
+            if !owned && launcher::identity(&record) != Identity::Same {
+                self.stops.remove(&id);
+                continue;
+            }
             let ended = self.store().exit(&id).is_some();
             if !(ended || since.elapsed() >= GRACE) {
                 continue;
             }
-            signal_group(record.pgid, SIGKILL);
+            // An error: the group is gone, or its leader is not the job's; nothing to send then.
+            let _ = launcher::signal_job(&record, SIGKILL);
             self.stops.remove(&id);
+            if let Some(mut child) = self.children.remove(&id) {
+                // Its wrapper got SIGKILL, or had ended: reaped now.
+                let _ = child.wait();
+            }
         }
     }
 
@@ -386,10 +414,11 @@ impl Worker {
         }
     }
 
-    /// Stops a running job: its record says so first (so its end reads as stopped, not failed or lost), then its
-    /// group gets SIGTERM; SIGKILL follows (`advance_stops`).
+    /// Stops a running job: its process verified, its record says so (so its end reads as stopped, not failed or
+    /// lost), then its group gets SIGTERM; SIGKILL follows (`advance_stops`). A job whose process is not its wrapper
+    /// any more gets no signal: it is lost when its wrapper is gone without an exit file.
     fn stop(&mut self, id: String) {
-        let Some(job) = self.jobs.get_mut(&id).filter(|j| j.state == JobState::Running) else {
+        let Some(job) = self.jobs.get(&id).filter(|j| j.state == JobState::Running) else {
             self.send(JobsMsg::StopRefused { id, why: "That job is not running".into() });
             return;
         };
@@ -397,6 +426,22 @@ impl Worker {
             self.send(JobsMsg::Stopping { id });
             return;
         }
+        let record = job.record.clone();
+        let identity = launcher::identity(&record);
+        if identity != Identity::Same {
+            if matches!(identity, Identity::Gone | Identity::Reused) && self.store().exit(&id).is_none() {
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    job.state = JobState::Lost;
+                    job.ended_at = Some(unix_now());
+                }
+                self.changed = true;
+                self.publish();
+                self.send(JobsMsg::Ended(vec![id.clone()]));
+            }
+            self.send(JobsMsg::StopRefused { id, why: launcher::UNVERIFIED.into() });
+            return;
+        }
+        let Some(job) = self.jobs.get_mut(&id) else { return };
         job.record.stop_requested = true;
         let record = job.record.clone();
         self.changed = true;
@@ -404,10 +449,17 @@ impl Worker {
             let path = self.store().file(&id, "json");
             self.send(JobsMsg::Warn(format!("Could not save {}: {e}", path.display())));
         }
-        signal_group(record.pgid, SIGTERM);
-        self.stops.insert(id.clone(), PendingStop { since: Instant::now() });
-        self.publish();
-        self.send(JobsMsg::Stopping { id });
+        match launcher::signal_job(&record, SIGTERM) {
+            Ok(()) => {
+                self.stops.insert(id.clone(), PendingStop { since: Instant::now() });
+                self.publish();
+                self.send(JobsMsg::Stopping { id });
+            }
+            Err(_) => {
+                self.publish();
+                self.send(JobsMsg::StopRefused { id, why: launcher::UNVERIFIED.into() });
+            }
+        }
     }
 
     /// Deletes the finished jobs' files.
@@ -438,6 +490,16 @@ impl Worker {
         let lines = self.store().log_tail(&id, LOG_BYTES).lines().map(launcher::clean_line).collect();
         self.log = Some((id.clone(), Some(size)));
         self.send(JobsMsg::Log { id, lines, size });
+    }
+}
+
+/// Whether a job's wrapper is running, by its record: verified, or (a record without a start time, or `ps` failing)
+/// while its PID is there.
+fn live(record: &JobRecord) -> bool {
+    match launcher::identity(record) {
+        Identity::Same => true,
+        Identity::Unknown => crate::sys::process_exists(record.pid),
+        Identity::Gone | Identity::Reused => false,
     }
 }
 

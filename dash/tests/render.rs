@@ -398,6 +398,7 @@ mod jobs {
                 started_at,
                 pid: 0,
                 pgid: 0,
+                proc_start: None,
                 stop_requested: false,
                 notified: true,
             },

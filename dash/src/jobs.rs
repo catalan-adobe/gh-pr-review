@@ -60,6 +60,10 @@ pub struct JobRecord {
     /// The wrapper's PID: the leader of the job's session and process group (0 while queued).
     pub pid: u32,
     pub pgid: u32,
+    /// When the wrapper's process started, as `ps -o lstart` gives it (`launcher::identify`): with the PID and the
+    /// group, what tells the wrapper from a later process that has its PID. `None` while queued.
+    #[serde(default)]
+    pub proc_start: Option<String>,
     /// The account the job runs as (on the PR's host), as the loop check found it: the `-u` login, or the one gh uses
     /// without it.
     #[serde(default)]
@@ -318,6 +322,7 @@ mod tests {
             started_at: 100,
             pid: 0,
             pgid: 0,
+            proc_start: None,
             login: None,
             stop_requested: false,
             notified: false,
@@ -469,7 +474,7 @@ mod tests {
         assert!(json.contains(r#""kind":"preview""#), "{json}");
         assert_eq!(serde_json::from_str::<JobRecord>(&json).unwrap(), r);
         // A record without the later fields reads too.
-        let old = json.replace(r#","login":null,"stop_requested":false,"notified":false"#, "");
+        let old = json.replace(r#","proc_start":null,"login":null,"stop_requested":false,"notified":false"#, "");
         assert_eq!(serde_json::from_str::<JobRecord>(&old).unwrap(), r);
     }
 }

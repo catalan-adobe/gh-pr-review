@@ -1,7 +1,7 @@
 //! Jobs end to end, through the jobs worker and the real launcher, with a fake `gh` and `gh-pr-review`
 //! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
 //! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
-//! a lost job; a slow jobs folder, the account a round posts as.
+//! a lost job; a slow jobs folder, a reused PID, the account a round posts as.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gh_pr_review_dash::Event;
@@ -11,11 +11,12 @@ use gh_pr_review_dash::config::Config;
 use gh_pr_review_dash::jobs::{JobKind, JobRecord, JobState};
 use gh_pr_review_dash::jobs_app::{Dialog, unix_now};
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::launcher::Store;
+use gh_pr_review_dash::launcher::{self, Store};
 use gh_pr_review_dash::theme::{Mode, Theme};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -256,6 +257,7 @@ fn record(id: &str, pr: u32, kind: JobKind, pid: u32) -> JobRecord {
         started_at: unix_now() - 60,
         pid,
         pgid: pid,
+        proc_start: None,
         stop_requested: false,
         notified: false,
     }
@@ -553,4 +555,65 @@ fn the_dialog_names_the_account_the_round_posts_as() {
     let err = launch.check.as_ref().unwrap_err();
     assert!(err.contains("can't tell which account gh uses on ghe.example.com"), "{err}");
     assert_eq!(app.dialog.as_ref().unwrap().buttons().len(), 1, "only Close");
+}
+
+/// A record whose PID is another process's now (a process-group leader, as a wrapper is): restored, it is lost, not
+/// running; `K` does nothing to it, and the other process is left alone. A record whose process can't be verified (no
+/// start time) shows running while its PID is there, but `K` refuses to signal it.
+#[test]
+fn k_never_signals_a_process_it_cant_verify() {
+    let fake = Fake::new("reused");
+    let store = fake.store();
+    let mut other = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let mut reused = record("1-1-1", 1, JobKind::Round, other.id());
+    reused.proc_start = Some("Thu Jan  1 00:00:00 1970".into());
+    store.save(&reused).unwrap();
+    let mut unknown = record("1-1-2", 2, JobKind::Preview, other.id());
+    unknown.proc_start = None;
+    store.save(&unknown).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "restored", |a| a.jobs.jobs.len() == 2);
+    l.until(&mut app, "lost", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Lost));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Running));
+    // The Jobs view: the running one first, then the lost one.
+    press(&mut app, "JjK");
+    assert_eq!(message(&app), "That job has ended: c clears the finished jobs");
+    assert!(app.dialog.is_none());
+    press(&mut app, "kK");
+    assert!(matches!(&app.dialog, Some(Dialog::StopJob { id, .. }) if id == "1-1-2"));
+    press(&mut app, "\n");
+    l.until(&mut app, "refused", |a| message(a) == "can't verify this job's process; not stopping it");
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(other.try_wait().unwrap().is_none(), "the other process was signalled");
+    assert!(!fake.store().records().iter().any(|r| r.stop_requested));
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
+/// A job found at start whose process is still its wrapper (the same PID, group and start time) is stopped by `K`.
+#[test]
+fn k_stops_a_restored_job_whose_process_is_verified() {
+    let fake = Fake::new("restored-stop");
+    let store = fake.store();
+    let leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let pid = leader.id();
+    let mut r = record("1-1-1", 1, JobKind::Round, pid);
+    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
+    store.save(&r).unwrap();
+    // The test is its parent: it reaps it once it ends, as init would the wrapper of an earlier dashboard.
+    let reaper = std::thread::spawn(move || {
+        let mut leader = leader;
+        leader.wait().unwrap()
+    });
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "JK\n");
+    l.until(&mut app, "stopping", |a| message(a) == "Stopping the round of #1");
+    assert!(reaper.join().unwrap().code().is_none(), "ended by a signal");
+    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
+    assert!(fake.store().records()[0].stop_requested);
 }
