@@ -2,8 +2,12 @@
 //!
 //! The state is pure: key handling returns nothing and pushes `Effect`s (refresh, load a PR's
 //! detail, a loop check) that the event loop runs in worker threads. Tests drive it without a terminal.
-//! Jobs (`jobs_app.rs`) go to the jobs worker (`jobs_worker.rs`), which owns their files and processes.
+//! Jobs (`jobs_app.rs`) go to the jobs worker (`jobs_worker.rs`), which owns their files and processes. A PR's other
+//! actions are in `actions_app.rs`: the programs that take the terminal over are left in `handover`.
 
+use crate::actions_app::{
+    BriefRequest, DeltaRequest, Detached, Handover, IgnoreAnswer, IgnoreOp, IgnoreRequest, Tools,
+};
 use crate::config::Config;
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
@@ -15,6 +19,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -74,6 +79,8 @@ pub enum Mode {
     Filter,
     Palette,
     Help,
+    /// `:unmute`: the ignore list, to pick the entry to remove.
+    Unmute,
 }
 
 /// What fills the body: the list and the detail, the Jobs view, or a job's log.
@@ -146,6 +153,14 @@ pub enum Effect {
     LoadShow(ShowRequest),
     /// `<PR> --check --json`, before a job.
     Check(CheckRequest),
+    /// `a`: `show --json`, then the brief in the PR's folder.
+    Brief(BriefRequest),
+    /// `d`: `delta <PR> --color`.
+    Delta(DeltaRequest),
+    /// `o`, `y`: a program detached from the terminal.
+    Detached(Detached),
+    /// `x`, `:unmute`: the config's ignore list, read or edited.
+    Ignore(IgnoreRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -188,6 +203,28 @@ pub enum WorkerMsg {
     },
     /// The jobs worker.
     Jobs(crate::jobs_worker::JobsMsg),
+    /// The brief for `a`, written for the PR `key`: its path.
+    Brief {
+        id: u64,
+        key: String,
+        result: Result<PathBuf, String>,
+    },
+    /// The delta for `d`: the private file `gh pr-review delta` printed into.
+    Delta {
+        id: u64,
+        result: Result<PathBuf, String>,
+    },
+    /// A detached program ended: an error when it could not start or failed.
+    Detached {
+        what: String,
+        result: Result<(), String>,
+    },
+    /// The answer to the ignore-list request `id`.
+    Ignore {
+        id: u64,
+        op: IgnoreOp,
+        result: Result<IgnoreAnswer, String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -195,6 +232,11 @@ pub struct Message {
     pub text: String,
     pub error: bool,
     pub until: Option<Instant>,
+}
+
+/// A cursor on a list of `len` rows: on its last row when it is past it (0 for an empty list).
+pub fn cursor_within(cursor: usize, len: usize) -> usize {
+    cursor.min(len.saturating_sub(1))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -281,6 +323,20 @@ pub struct App {
     pub(crate) refresh_again: bool,
     /// Jobs whose toast waits for the status of this refresh epoch: (job ID, epoch).
     pub(crate) awaiting: Vec<(String, u64)>,
+    /// A program to hand the terminal to (`a`, `w`, `d`, `e`): the event loop runs it, then calls `handover_done`.
+    pub handover: Option<Handover>,
+    /// `$SHELL`, `$EDITOR`, `$PAGER`, the OS and `PATH`.
+    pub tools: Tools,
+    /// The CLI (`GH_PR_REVIEW_BIN`'s argv): `a`, `w` and `e` run through its `session`, under the PR's locks. `None`
+    /// with `--fixtures`: they run in the worktree directly.
+    pub cli: Option<Vec<String>>,
+    /// The CLI's state folder: the brief goes in the PR's folder there.
+    pub state_root: Option<PathBuf>,
+    /// The config file, whose ignore list `x` and `:unmute` edit.
+    pub config_path: Option<PathBuf>,
+    /// `:unmute`: the ignore list's entries, and the selected one.
+    pub unmute_entries: Vec<String>,
+    pub unmute_selected: usize,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -338,6 +394,13 @@ impl App {
             refresh_started_at: 0,
             refresh_again: false,
             awaiting: Vec::new(),
+            handover: None,
+            tools: Tools::default(),
+            cli: None,
+            state_root: None,
+            config_path: None,
+            unmute_entries: Vec::new(),
+            unmute_selected: 0,
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -395,6 +458,10 @@ impl App {
             Err(e) => entry.error = Some(e),
         }
         entry.answered = Some((generation, account));
+        // The selected PR's detail replaced: its cursor stays on a row it has.
+        if self.selected.as_deref() == Some(key) {
+            self.clamp_detail_cursor();
+        }
     }
 
     pub fn on_worker(&mut self, msg: WorkerMsg) {
@@ -426,6 +493,10 @@ impl App {
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
+            msg @ (WorkerMsg::Brief { .. }
+            | WorkerMsg::Delta { .. }
+            | WorkerMsg::Detached { .. }
+            | WorkerMsg::Ignore { .. }) => self.actions_msg(msg),
             WorkerMsg::Show { id, key, result } => {
                 // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
                 // request made before the last refresh is taken for that list: it is read again.
@@ -684,6 +755,7 @@ impl App {
             Mode::Filter => self.filter_key(ev),
             Mode::Palette => self.palette_key(ev),
             Mode::Help => self.help_key(ev),
+            Mode::Unmute => self.unmute_key(ev),
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
@@ -761,6 +833,14 @@ impl App {
             }
             ClearJobs => self.clear_finished(),
             FollowLog => self.info("Follow is for a job's log: J, then enter"),
+            AskAgent => self.ask_agent(),
+            Worktree => self.open_shell(),
+            Delta => self.show_delta(),
+            EditFinding => self.edit_finding(),
+            OpenBrowser => self.open_browser(),
+            CopyUrl => self.copy_url(),
+            Mute => self.ask_mute(),
+            Unmute => self.open_unmute(),
             other => {
                 let phase = other.phase().unwrap_or("a later version");
                 self.info(format!("{} comes in phase {phase}", other.title()));
@@ -820,6 +900,7 @@ impl App {
             Tab::Threads => {
                 self.detail.threads_unfolded = !self.detail.threads_unfolded;
             }
+            Tab::Findings => self.edit_finding(),
             _ => {}
         }
     }
@@ -849,9 +930,40 @@ impl App {
         self.selected_pr().map(|p| p.rounds.iter().map(|r| r.round).collect()).unwrap_or_default()
     }
 
+    /// How many findings the Findings tab lists for the selected PR (its cursor's range).
+    pub fn finding_count(&self) -> usize {
+        match self.selected_show() {
+            Some(ShowState::Loaded(show, _)) => {
+                show.latest_code_review().map_or(0, |r| crate::model::listed_findings(r).len())
+            }
+            _ => 0,
+        }
+    }
+
+    /// The finding the Findings tab's cursor is on, as drawn and as `e` opens it: the cursor, within the list.
+    pub fn finding_cursor(&self) -> usize {
+        cursor_within(self.detail.cursor, self.finding_count())
+    }
+
+    /// The rows the detail's cursor moves over in this tab: the rounds, or the findings.
+    fn cursor_rows(&self) -> Option<usize> {
+        match self.tab {
+            Tab::Rounds if self.detail.round_view.is_none() => Some(self.round_numbers().len()),
+            Tab::Findings => Some(self.finding_count()),
+            _ => None,
+        }
+    }
+
+    /// Keeps the detail's cursor on a row of this tab's list (a new detail may list fewer).
+    fn clamp_detail_cursor(&mut self) {
+        if let Some(n) = self.cursor_rows() {
+            self.detail.cursor = cursor_within(self.detail.cursor, n);
+        }
+    }
+
     fn detail_move(&mut self, delta: isize) {
-        if self.tab == Tab::Rounds && self.detail.round_view.is_none() {
-            let n = self.round_numbers().len();
+        let cursor_over = self.cursor_rows();
+        if let Some(n) = cursor_over {
             if n > 0 {
                 self.detail.cursor = (self.detail.cursor as isize + delta).clamp(0, n as isize - 1) as usize;
             }
@@ -939,6 +1051,30 @@ impl App {
                 self.palette_query.push(c);
                 self.palette_selected = 0;
             }
+            _ => {}
+        }
+    }
+
+    /// `:unmute`'s list: move, enter removes the entry, esc closes.
+    fn unmute_key(&mut self, ev: KeyEvent) {
+        let n = self.unmute_entries.len();
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        match ev.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                if let Some(entry) = self.unmute_entries.get(self.unmute_selected).cloned() {
+                    self.unmute(&entry);
+                }
+            }
+            KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                self.unmute_selected = (self.unmute_selected + 1).min(n.saturating_sub(1))
+            }
+            KeyCode::Char('n') if ctrl => self.unmute_selected = (self.unmute_selected + 1).min(n.saturating_sub(1)),
+            KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
+                self.unmute_selected = self.unmute_selected.saturating_sub(1)
+            }
+            KeyCode::Char('p') if ctrl => self.unmute_selected = self.unmute_selected.saturating_sub(1),
             _ => {}
         }
     }
@@ -1139,9 +1275,11 @@ mod tests {
         assert_eq!(app.mode, Mode::Help);
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Normal);
-        // Later-phase actions are not in the palette.
-        app.palette_query = "agent".into();
-        assert!(!app.palette_items().contains(&Action::AskAgent));
+        // Later-phase actions are not in the palette; :unmute is.
+        app.palette_query = "inbox".into();
+        assert!(!app.palette_items().contains(&Action::Inbox));
+        app.palette_query = "unmute".into();
+        assert_eq!(app.palette_items()[0], Action::Unmute);
     }
 
     #[test]

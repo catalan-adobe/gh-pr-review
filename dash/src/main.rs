@@ -2,16 +2,18 @@
 
 use crossterm::event::{self, KeyEventKind};
 use gh_pr_review_dash::Event;
+use gh_pr_review_dash::actions_app::Tools;
 use gh_pr_review_dash::app::App;
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::{self, ThemeMode};
+use gh_pr_review_dash::handover::{self, InputGate, Screen};
 use gh_pr_review_dash::keys::Keymap;
 use gh_pr_review_dash::launcher;
 use gh_pr_review_dash::theme::Theme;
 use gh_pr_review_dash::ui;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,7 +35,9 @@ Environment:
   NO_COLOR          No colors
   XDG_CONFIG_HOME   The config is ${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json
   GH_PR_REVIEW_STATE, XDG_STATE_HOME
-                    The CLI's state folder: jobs keep their files in its jobs/ folder
+                    The CLI's state folder: the jobs' files (in jobs/), the briefs of a (in the PR's folder)
+  SHELL, EDITOR, PAGER
+                    w, e and d run them (default: /bin/sh, vi, less -R)
 
 Keys: ? in the dashboard lists them all.
 ";
@@ -92,7 +96,8 @@ fn main() {
         std::process::exit(2);
     }
 
-    let (cfg, cfg_warning) = config::load(config::config_path().as_deref());
+    let config_path = config::config_path();
+    let (cfg, cfg_warning) = config::load(config_path.as_deref());
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     let theme = Theme::from_config(&cfg.theme, args.theme, no_color, args.ascii);
     let (keymap, key_warnings) = Keymap::with_overrides(&cfg.keys);
@@ -103,6 +108,12 @@ fn main() {
 
     let mut app = App::new(cfg, theme, keymap);
     app.now = unix_now();
+    app.tools = Tools::from_env();
+    if let Source::Cli(argv) = &source {
+        app.cli = Some(argv.clone());
+    }
+    app.state_root = launcher::state_root();
+    app.config_path = config_path;
     if args.fixtures.is_some() {
         app.source_note = Some("fixtures".into());
     }
@@ -139,6 +150,46 @@ fn main() {
     }
 }
 
+/// The terminal, as the handover leaves it and takes it back (`handover.rs`): the input thread paused (else no
+/// handover), raw mode and the alternate screen off, the cursor shown, the cooked modes saved; then the cooked modes set
+/// again (a program that died may have left any: echo off, no line editing), and only then raw mode (crossterm keeps
+/// the modes it finds for the quit), the alternate screen, the next frame drawn whole.
+struct Tty<'a> {
+    terminal: &'a mut ratatui::DefaultTerminal,
+    input: &'a InputGate,
+    cooked: Option<(gh_pr_review_dash::sys::Terminal, gh_pr_review_dash::sys::Termios)>,
+}
+
+impl Screen for Tty<'_> {
+    fn leave(&mut self) -> std::io::Result<()> {
+        handover::pause_input(self.input, Duration::from_secs(1))?;
+        if let Err(e) = ratatui::try_restore() {
+            self.input.resume();
+            return Err(e);
+        }
+        // Raw mode is off: the modes the dashboard was started with.
+        self.cooked = gh_pr_review_dash::sys::Terminal::foreground().and_then(|t| t.modes().map(|m| (t, m)));
+        crossterm::execute!(std::io::stdout(), crossterm::cursor::Show)
+    }
+
+    fn enter(&mut self) -> std::io::Result<()> {
+        use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen};
+        // The terminal is the dashboard's again (hand_over took it back): its cooked modes, then raw mode.
+        if let Some((t, modes)) = self.cooked.take() {
+            t.set_modes(&modes);
+        }
+        crossterm::terminal::enable_raw_mode()?;
+        crossterm::execute!(std::io::stdout(), EnterAlternateScreen, Clear(ClearType::All))?;
+        // Both buffers empty: the next frame is drawn whole. (Not `Terminal::clear`, which asks the terminal where its
+        // cursor is, and waits for the answer.)
+        self.terminal.swap_buffers();
+        self.terminal.swap_buffers();
+        self.terminal.hide_cursor()?;
+        self.input.resume();
+        Ok(())
+    }
+}
+
 fn run(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
@@ -146,14 +197,25 @@ fn run(
     tx: mpsc::Sender<Event>,
     rx: mpsc::Receiver<Event>,
 ) -> std::io::Result<()> {
-    // Terminal events.
+    // Terminal events. The thread polls, so that it can stop at the gate while a program has the terminal: a key typed
+    // then is the program's.
+    let input = Arc::new(InputGate::default());
     let input_tx = tx.clone();
+    let gate = input.clone();
     thread::spawn(move || {
-        while let Ok(ev) = event::read() {
+        loop {
+            gate.wait_open();
+            match event::poll(Duration::from_millis(50)) {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(_) => break,
+            }
+            let Ok(ev) = event::read() else { break };
             if input_tx.send(Event::Term(ev)).is_err() {
                 break;
             }
         }
+        gate.exited();
     });
     // The tick: clock, periodic refresh, debounced detail loads.
     let tick_tx = tx.clone();
@@ -186,12 +248,16 @@ fn run(
         while let Ok(ev) = rx.try_recv() {
             pending.push(ev);
         }
+        // One tick per batch: after a handover, the ticks of the whole time it took are queued.
+        let mut ticked = false;
         for ev in pending {
             match ev {
                 Event::Term(event::Event::Key(k)) if k.kind != KeyEventKind::Release => app.handle_key(k),
                 Event::Term(event::Event::Resize(w, h)) => app.size = (w, h),
                 Event::Term(_) => {}
+                Event::Tick if ticked => {}
                 Event::Tick => {
+                    ticked = true;
                     app.now = unix_now();
                     app.tick(Instant::now());
                 }
@@ -200,6 +266,11 @@ fn run(
         }
         if app.should_quit {
             break;
+        }
+        // `a`, `w`, `d`, `e`: the program has the terminal until it ends; the workers go on, nothing draws.
+        if let Some(h) = app.handover.take() {
+            let outcome = handover::hand_over(&mut Tty { terminal, input: &input, cooked: None }, &h.program)?;
+            app.handover_done(&h, &outcome);
         }
     }
     Ok(())

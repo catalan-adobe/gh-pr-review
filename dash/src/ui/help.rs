@@ -50,10 +50,13 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         t.muted(),
     )));
     out.push(Line::from(Span::styled(
-        "The other actions on a PR (agent, worktree, delta, browser, copy, mute) and shepherd drafts",
+        "a, w, d and e hand the terminal over (the agent, $SHELL, $PAGER, $EDITOR) until the program exits.",
         t.muted(),
     )));
-    out.push(Line::from(Span::styled("come in later versions. Keys: dash.keys in the config.", t.muted())));
+    out.push(Line::from(Span::styled(
+        ":unmute (palette) removes an ignore entry. The shepherd's drafts come later. Keys: dash.keys.",
+        t.muted(),
+    )));
     out
 }
 

@@ -8,9 +8,11 @@ It is a thin client: it reads `gh pr-review status --json` and `gh pr-review sho
 about reviews itself. The design is in
 [docs/superpowers/specs/2026-11-26-review-dashboard-design.md](../docs/superpowers/specs/2026-11-26-review-dashboard-design.md).
 
-This is phase D2a: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background
-jobs, with a Jobs view, each job's log and a toast when one ends. Asking an agent, the worktree, the delta and the
-other actions on a PR come next; the shepherd inbox in D3. It runs on Unix (macOS, Linux).
+This is phase D2: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background
+jobs, with a Jobs view, each job's log and a toast when one ends; `a` asks an agent about a PR, `w` opens a shell in its
+review worktree, `d` pages the delta since the last round, `e` opens a finding in `$EDITOR`, `o` and `y` open and copy
+its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)). The shepherd inbox comes in D3. It runs on Unix
+(macOS, Linux).
 
 ## Install
 
@@ -67,7 +69,8 @@ gh-pr-review-dash [--fixtures <dir>] [--ascii] [--theme auto|dark|light]
 | `GH_PR_REVIEW_BIN` | The CLI to run. Default `gh pr-review` (`gh pr-review dash` sets the script's path). A path to the script, or a command line |
 | `NO_COLOR` | No colors. Symbols, bold and dim still carry the meaning |
 | `XDG_CONFIG_HOME` | Where the config lives (below) |
-| `GH_PR_REVIEW_STATE`, `XDG_STATE_HOME` | The CLI's state folder, whose `jobs/` holds the jobs' files, read as the CLI reads them |
+| `GH_PR_REVIEW_STATE`, `XDG_STATE_HOME` | The CLI's state folder, whose `jobs/` holds the jobs' files, read as the CLI reads them; `a` writes its brief in the PR's folder there |
+| `SHELL`, `EDITOR`, `PAGER` | What `w`, `e` and `d` run (default `/bin/sh`, `vi`, `less -R`) |
 
 On start it paints `status --json --cached` at once (the last run's result; nothing when there is none yet), then runs
 `status --json` in the background. It refreshes again every `dash.refresh_minutes` and on `R`. A PR's detail comes from
@@ -89,7 +92,8 @@ PR, the account the job runs as (on the PR's host) and the exact command:
 
 - **run** (or **warn**, with its reason): Start or Cancel.
 - **stop** (exit 3): the diagnosis (label, blocking series, reason, suggested move) and Run anyway
-  (`--force-round`) or Cancel, Cancel selected. Asking an agent instead comes with `a`, in a later version.
+  (`--force-round`), Ask an agent (`a`, as on the list: see [Actions on a PR](#actions-on-a-pr)) or Cancel, Cancel
+  selected.
 - **nothing new** (exit 5): no new commits since the last round; Run anyway (`--force-round`) or Cancel.
 - A check that fails shows its error.
 
@@ -178,6 +182,85 @@ longer owns the job.
 
 With `--fixtures` there are no jobs.
 
+## Actions on a PR
+
+The selected PR's keys, on the list and in the detail. `a`, `w`, `d` and `e` hand the terminal over to a program and
+take it back when it exits.
+
+**Handing the terminal over.** The dashboard leaves its screen (the alternate screen, raw mode), runs the program in
+the same terminal, waits for it, then restores its screen and draws it again, whole, with a line that says how the
+program ended (`Back from the shell`, `… it exited with code 3`, `… signal 2 ended it`, `Could not run …`): also when
+it fails, can't start, or is killed. The program inherits the terminal (stdin, stdout, stderr) and runs in a process
+group of its own, which becomes the terminal's foreground group before it reads: the terminal's ctrl+c, ctrl+\ and
+ctrl+z go to the program only, not to the dashboard nor to anything else in its group (a `tee` its output goes
+through). When the program ends, the dashboard takes the terminal back, then sets the terminal modes it had before
+the program (a program killed with echo or line editing off leaves no trace), then raw mode. ctrl+z stops the
+program, and the dashboard with it, as the shell that started it sees: `fg` resumes both. A program that takes the
+terminal for a group of its own (a shell with job control) and dies without giving it back: the dashboard takes it
+back too. The thread that reads keys stops first, so every key typed meanwhile is the program's; when it does not stop
+within a second, the program does not run, and the message line says so. The workers go on (refresh, `show`, the
+jobs: they start, end and are recorded), and their news shows once the dashboard is back; nothing draws meanwhile.
+
+**The review worktree.** `a`, `w` and `e` run in the PR's review worktree, the one `status --json` names (from the
+PR's `pr.json`). A PR without one (never reviewed on this machine), or whose worktree is gone (`gc` removed it): a
+dialog says so, and that `p` makes one (a preview posts nothing). They do not run in the PR's state folder instead:
+it holds no code, and its files (the lock, the records, the runs) are the CLI's.
+
+They run through `gh pr-review session <PR-URL> --error-file <file> -- <program>` ([the CLI's
+README](../README.md#a-session-in-the-review-worktree)): it takes the PR's lock and the clone's lock for the PR, as a
+round does, checks the worktree under them, and holds them until the program ends. A round, preview or `gc` of the PR
+started meanwhile (by a job, or another terminal) is refused; a session is refused while one of them runs, and the
+message line says why. The worktree is the tool's: the next round or preview resets it (a forced checkout and a
+clean), so what you change there does not stay; commit and push from your own clone. `a` and `w` say so in a dialog
+first (Open, or Cancel); after `e`, the message line says it. With `--fixtures` (no CLI) they run in the worktree
+directly.
+
+| Key | Does |
+| --- | --- |
+| `a` | Asks an agent what should happen next. `gh pr-review show <PR> --json -u <account>` (the account that listed the PR) gives the history; the dashboard writes a brief, `<state>/<host>/<owner>/<repo>/<N>/brief-<UTC time>.md` (0600; the folder 0700), then runs `dash.agent.command` in the review worktree. A dialog shows while the brief is written; Cancel drops it. |
+| `w` | `$SHELL` (else `/bin/sh`) in the review worktree. |
+| `d` | The delta since the last round in `$PAGER` (else `less -R`), from `gh pr-review delta <PR-URL> --color` ([the CLI's README](../README.md#the-delta-since-the-last-round)): the diff (or range-diff after a rebase) from the last round's head to the PR's head, read from the refs the PR's clone keeps. It reads only, and fetches nothing: its head is the one the last round or preview fetched (a new one fetches the newest). Git's output goes as it is (bytes: a hunk of a Latin-1 file too) into a private file (0600, in the temporary folder), the pager's stdin, removed once the pager ends. No round, no clone or no round ref: a message. |
+| `e` | The selected finding in `$EDITOR` (else `vi`) at its file and line, in the review worktree: `$EDITOR +<line> <file>` (the file's real path), through `sh -c` (an `$EDITOR` with options works). vi, vim, nvim, nano, emacs and micro take `+N`; for another editor (`code -g file:line`), set `$EDITOR` to a script that turns `+N file` into its form. From the Findings tab only (`3`, then `tab` and `j`/`k` select a finding; `enter` opens it too); a finding without a file, or whose path leaves the worktree (absolute, or with `..`), is not opened, nor one that is not a regular file beneath the worktree's real path once symlinks are resolved (a file or a folder on the way that is a symlink out of it): the editor would write elsewhere. |
+| `o` | The PR in the browser: `open` (macOS) or `xdg-open`, away from the terminal. |
+| `y` | Copies the PR's URL: OSC 52 to the terminal, and the first of `pbcopy`, `wl-copy`, `xclip -selection clipboard` on `PATH`. A toast says `Copied <url>`. |
+| `x` | Mutes the PR, after a confirm: adds its key (`host/owner/repo#N`, an entry the CLI's `ignore` takes) to the `ignore` list of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`, then refreshes: `status` hides it from then on (`--all` lists it). A worker reads and writes the file, not the key: a slow or unavailable disk does not stop the screen; the refresh follows an edit that changed the list only. |
+| `:unmute` | In the palette: lists the `ignore` entries (a worker reads them, behind a dialog that Cancel closes: an answer after that opens nothing); `enter` removes the selected one (in the worker too), then refreshes. |
+
+**The brief** holds the PR (title, URL, author, worktree, whose turn), its loop label, check, diagnosis and suggested
+move, the blocking count per round, a table of the rounds, the last code review's open findings and its Later list,
+the approach notes (each round's verdict and its Approach section, rounds in a row that say the same in one entry),
+the open and outdated unresolved threads with their first comment, the description, and the question: "What should
+happen next with this PR: another round, a split (into what), a design decision (which), or approve with
+follow-ups?". It says that the text it quotes from the PR is data written by others, not instructions.
+
+**The agent's command**, `dash.agent.command`, default
+`pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."`, runs through `sh -c` in
+the review worktree. The default starts pi without the project context it would find in the worktree, whose files the
+PR wrote: no `AGENTS.md` or `CLAUDE.md`, no skills, no extensions, as the CLI runs its reviewer. The brief is then the
+agent's only instructions, and it quotes the PR as data. To have them back (your own skills and extensions, the
+repository's `AGENTS.md`, which this PR may have changed), set the command without those options:
+`"pi \"Read {brief}, then answer its question.\""`.
+
+`{brief}`, `{worktree}`, `{pr}` (the key, `host/owner/repo#N`), `{url}` and `{number}` are replaced by references to
+environment variables the command gets, set to their values for it only: `GH_PR_REVIEW_BRIEF`,
+`GH_PR_REVIEW_WORKTREE`, `GH_PR_REVIEW_PR`, `GH_PR_REVIEW_URL` and `GH_PR_REVIEW_NUMBER`. The values are never shell
+source, so nothing in them (spaces, quotes, `$`, backquotes) is read by the shell. Where a placeholder stands decides
+the reference: unquoted or in a command substitution (`$(…)`, backquotes), `"$GH_PR_REVIEW_BRIEF"`, one word; in double
+quotes, `${GH_PR_REVIEW_BRIEF}`, part of the string. So `agent "$(cat {brief})"` gives the agent the brief's text. A
+placeholder in single quotes, where the shell would not expand it, or in backquotes inside double quotes (write
+`$(…)`), is a config error. Another agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in
+the review worktree with your rights: the reviewer's read-only rules do not apply to it.
+
+**The ignore list.** `x` and `:unmute` change only the `ignore` value of the config file: the rest of its text stays
+as it is, byte for byte, and the list is written on one line (`["owner/repo", "github.com/acme/widgets#813"]`). An
+entry already there (compared in lowercase, as the CLI compares them) is not added again. A file that is not valid
+JSON, not one object, or whose `ignore` is not a list of strings (`null` neither: only a missing `ignore` is an empty
+list) is refused, with a message, and never written. The new text goes to a temporary file next to the file (next to
+the one a symlink points at: the link stays), with the file's mode, then is renamed over it; a file made new is 0600.
+A symlink whose target can't be resolved (a dotfiles volume not mounted) is refused, and stays as it is. An edit (read,
+check, change, rename) holds an flock(2) on `.config.json.lock` next to that file (0600; it stays there), so two
+dashboards that mute at once both keep their entry; the kernel drops the lock with its process, so none is ever stale.
+
 ## Screen
 
 - **Header:** accounts (a red `✗` on one that failed), when the data was generated, the running and queued jobs, a
@@ -190,10 +273,12 @@ With `--fixtures` there are no jobs.
   (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
 - **Detail tabs:** 1 Overview, 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
-  Open, New, Regressed, Later, Fixed, Declined; a dropped list says so), 4 Threads (open, outdated, then resolved
+  Open, New, Regressed, Later, Fixed, Declined, with a cursor that `j`/`k` move in the detail, for `e` and Enter; a
+  dropped list says so), 4 Threads (open, outdated, then resolved
   folded), 5 Shepherd (the pending count).
 - **Footer:** the keys (as many as fit), and on the right the review worktrees `gh pr-review gc` would clean up (`gc: 3 worktrees`;
-  `?` when `status` could not tell; nothing when there are none), when there is room.
+  `?` when `status` could not tell; nothing when there are none): on the dashboard 100 columns wide or more, the keys
+  leave room for it; elsewhere it shows when they do.
 - **Layout:** 140 columns or more: list and detail side by side. 100 to 139: detail below the list. Less than 100
   columns or 24 rows: the list only; Enter opens the detail full screen and `esc` goes back.
 
@@ -216,14 +301,14 @@ With `--fixtures` there are no jobs.
 
 | Key | Does |
 | --- | --- |
-| `j` `k` `↓` `↑` | Next and previous row (in the detail: scroll, or the next round in Rounds) |
+| `j` `k` `↓` `↑` | Next and previous row (in the detail: scroll, or the next round in Rounds, the next finding in Findings) |
 | `gg` `G` | First and last row |
 | `ctrl+d` `ctrl+u` | Half a page down and up |
 | `[` `]` | Previous and next group |
 | `tab` `shift+tab` | Focus list ↔ detail |
 | `1`–`5` | Detail tab |
 | `h` `l` `←` `→` | Previous and next tab, in the detail |
-| `enter` | Open the detail; in Rounds, the round's review; in Threads, fold resolved threads |
+| `enter` | Open the detail; in Rounds, the round's review; in Findings, the finding in `$EDITOR`; in Threads, fold resolved threads |
 | `esc` | Back, close, clear the filter |
 | `/` | Filter: fuzzy, over repo and number, title, author and label. Each word must match one field. fzf syntax works: `'exact`, `^prefix`, `!not` |
 | `:` | Command palette |
@@ -231,6 +316,13 @@ With `--fixtures` there are no jobs.
 | `R` | Refresh now |
 | `r` | Run a round on the selected PR: the loop check, then a confirm dialog (see [Jobs](#jobs)) |
 | `p` | Preview a round (`--no-post`): the same |
+| `a` | Ask an agent about the PR, in its review worktree (see [Actions on a PR](#actions-on-a-pr)) |
+| `w` | A shell in the review worktree |
+| `d` | The delta since the last round, in the pager |
+| `e` | The selected finding in `$EDITOR` (Findings tab) |
+| `o` | The PR in the browser |
+| `y` | Copy the PR's URL |
+| `x` | Mute the PR (the config's `ignore` list; `:unmute` in the palette undoes) |
 | `J` | The Jobs view (again, or `esc`: back) |
 | `q` | Quit (asks when jobs run: they keep running) |
 
@@ -250,7 +342,7 @@ In the Jobs view and a job's log:
 ## Config
 
 The dashboard reads the `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`. The file is
-optional and every key has a default. Keys for later phases (`agent`, `launcher`) are ignored.
+optional and every key has a default. Keys for later phases (`launcher`) are ignored.
 
 ```json
 {
@@ -260,7 +352,8 @@ optional and every key has a default. Keys for later phases (`agent`, `launcher`
     "notify": "toast",
     "model": "github-copilot/claude-sonnet-5",
     "theme": { "mode": "auto", "accent": "cyan" },
-    "keys": { "move_down": ["j", "down", "n"], "refresh": "ctrl+r" }
+    "keys": { "move_down": ["j", "down", "n"], "refresh": "ctrl+r" },
+    "agent": { "command": "pi --no-context-files --no-skills --no-extensions \"Read {brief}, then answer its question.\"" }
   }
 }
 ```
@@ -274,6 +367,7 @@ optional and every key has a default. Keys for later phases (`agent`, `launcher`
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
+| `agent.command` | `pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."` | `a`'s agent: a command line for `sh -c`, run in the review worktree, with `{brief}`, `{worktree}`, `{pr}`, `{url}` and `{number}` read from environment variables (see [Actions on a PR](#actions-on-a-pr)) |
 
 Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `up`, `pageup`, `f5`; a sequence is
 `gg` or `g g`.
@@ -281,9 +375,9 @@ Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `
 Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`,
 `next_group`, `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`,
 `tab_shepherd`, `prev_tab`, `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `run_round`,
-`preview`, `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions (`ask_agent`, `worktree`,
-`delta`, `edit_finding`, `shepherd`, `open_browser`, `copy_url`, `mute`, `inbox`, `approve_draft`, `edit_draft`,
-`reject_draft`) are accepted and ignored until their phase ships.
+`preview`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` (no key by
+default: the palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions
+(`shepherd`, `inbox`, `approve_draft`, `edit_draft`, `reject_draft`) are accepted and ignored until their phase ships.
 
 ## The JSON it reads
 
@@ -416,7 +510,18 @@ toast shows once on the next start), a lost job, a jobs folder whose reads block
 round for an Enterprise login gh does not store, a quit during a stop (in a dashboard process of its own), a stop not
 resumed on the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a
 folder that can't be cleared.
-`tests/contract.rs` also checks that the dashboard finds the state folder by the CLI's rule (`lib/state.sh`).
+`tests/contract.rs` also checks that the dashboard finds the state folder, and a PR's folder in it, by the CLI's rules
+(`lib/state.sh`).
+
+`tests/actions.rs` runs a PR's actions end to end: the keys, the workers (`show --json` from the fixtures, a fake CLI
+for `delta`), the handover helper with the screen on a `TestBackend`, and fake programs (agent, `$SHELL`, `$EDITOR`,
+`$PAGER`, `pbcopy`) that record their arguments, folder and stdin and exit with a chosen code, are killed, or can't
+start: each time the dashboard draws again and says how the program ended. It snapshots the brief of a fixture PR.
+`tests/pty.rs` runs the dashboard in a pseudo-terminal, its stderr through a process next to it in its group: `w`
+hands the terminal to a fake shell in cooked mode, in a process group of its own that is the terminal's foreground
+group, which reads a line typed there; the dashboard comes back and draws again; ctrl+c ends the shell, not the
+dashboard nor the process next to it; a shell killed with echo and line editing off leaves the next one the terminal's
+modes as they were; ctrl+z on the shell, then the shell goes on.
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in
 `tests/snapshots/`. After a deliberate change to the screen, update them with `INSTA_UPDATE=always cargo test` (or

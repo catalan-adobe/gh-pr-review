@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
+│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
+│  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
+│  WAITING ON AUTHOR 3                                                                                                 │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  READY TO MERGE 1                                                                                                    │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
+│  OTHERS 6                                                                                                            │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middleware                                       │
+│  ◇ New        cli#91                      draft Bump the minimum Node version to 22                                  │
+│  ◇ New        docs#142                    Document the new export API                                                │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Windows                                     │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widget export pipeline around streaming writ… │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ acme/widgets#813  Rework the widget export pipeline around streaming writers                                         │
+│ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
+│                                                                                                                      │
+│ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                                                          │
+│                                                                                                                      │
+│ OPEN 7                                                                                                               │
+│   I F126 tests/export_roundtrip.rs:245  Config default differs between the CLI and the docs r12                      │
+│   I F127 docs/export.md:282  Error message names the wrong option r12                                                │
+│   I F128 src/export/json.rs:319  The dry-run path still opens a connection r12                                       │
+│   I F129 src/export/stream.rs:356  Two code paths build the column header list differently r12                       │
+│   I F125 src/export/writer.rs:208  Pagination skips a row when two rows share a timestamp not re-checked r12         │
+│   m F130 src/export/csv.rs:393  (no title in the record) r12                                                         │
+│   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12                                          │
+│                                                                                                                      │
+│ NEW 5                                                                                                                │
+│   C F132 src/cli/export.rs:67  Error from the writer is swallowed and the run reports success r14                    │
+│ ▌ C F133 src/export/writer.rs:104  Signature check compares strings with ==, not in constant time r14                │
+│   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on the error path r14                          │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k finding  1-5 tab  e edit  esc back  tab list  ? help  q quit                                     gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

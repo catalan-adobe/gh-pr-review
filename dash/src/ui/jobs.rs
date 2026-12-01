@@ -271,6 +271,68 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             (" Quit ".into(), v)
         }
+        Dialog::Working { title, text, .. } => (title.clone(), vec![Line::from(Span::styled(text.clone(), t.muted()))]),
+        Dialog::NoWorktree { key, need, path } => {
+            let pr = PrRef::parse(key).full();
+            let mut v =
+                vec![Line::raw(format!("Can't {} for {pr}: it has no review worktree on this machine.", need.what()))];
+            v.push(Line::from(Span::styled(
+                match path {
+                    Some(p) => format!(
+                        "Its pr.json names {p}, which is gone (gc removes the worktree of a merged or closed PR)."
+                    ),
+                    None => "No round or preview of it ran here.".to_string(),
+                },
+                t.muted(),
+            )));
+            v.push(Line::raw(""));
+            v.push(Line::raw("p previews a round, which makes the worktree and posts nothing; r runs a round."));
+            v.push(Line::from(Span::styled(
+                "Not run in the PR's state folder instead: it holds no code, and its files (the lock, the records, the \
+                 runs) are the CLI's.",
+                t.muted(),
+            )));
+            (" No review worktree ".into(), v)
+        }
+        Dialog::Mute { key, path, .. } => {
+            let r = PrRef::parse(key);
+            let v = vec![
+                Line::from(vec![Span::raw("Mute "), Span::styled(r.full(), t.bold()), Span::raw("?")]),
+                Line::raw(""),
+                Line::from(vec![
+                    Span::styled(pad("Adds", 9, ""), t.muted()),
+                    Span::styled(format!("\"{key}\""), t.accent()),
+                ]),
+                Line::from(vec![
+                    Span::styled(pad("To", 9, ""), t.muted()),
+                    Span::raw(format!("the ignore list of {path}")),
+                ]),
+                Line::raw(""),
+                Line::from(Span::styled(
+                    "status hides it from then on (--all lists it): it leaves the list at the refresh. :unmute undoes.",
+                    t.muted(),
+                )),
+            ];
+            (format!(" Mute {} ", r.short()), v)
+        }
+        Dialog::Session { key, need, path, .. } => {
+            let r = PrRef::parse(key);
+            let v = vec![
+                Line::from(vec![Span::raw(format!("{} in ", need.heading())), Span::styled(path.clone(), t.bold())]),
+                Line::raw(""),
+                Line::from(Span::styled(
+                    "The review worktree is the tool's: the next round or preview of this PR resets it (a forced \
+                     checkout and a clean), so what you change there does not stay. Commit and push from your own \
+                     clone.",
+                    t.warn(),
+                )),
+                Line::from(Span::styled(
+                    "While it runs, it holds the PR's locks: a round or preview of this PR is refused until it ends.",
+                    t.muted(),
+                )),
+            ];
+            (format!(" {} ", r.short()), v)
+        }
     };
     let mut buttons = Vec::new();
     for (i, (label, _)) in dialog.buttons().iter().enumerate() {
@@ -382,8 +444,8 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
                 lines.push(kv("Next", vec![Span::raw(s.to_string())]));
             }
             if a.code == 3 {
-                // `a` comes with the next set of actions.
-                lines.push(kv("", vec![Span::styled("a ask an agent: not in this version yet", t.dim())]));
+                let ask = "a asks an agent instead, in the review worktree, with a brief of the PR's history";
+                lines.push(kv("", vec![Span::styled(ask, t.muted())]));
             }
         }
     }

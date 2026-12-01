@@ -6,7 +6,8 @@ use super::{pad, truncate};
 use crate::app::{App, Freshness, ShowState, Tab};
 use crate::keys::Focus;
 use crate::model::{
-    Blocking, Finding, FindingStatus, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, parse_time,
+    Blocking, Finding, FindingGroup, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, listed_findings,
+    parse_time,
 };
 use crate::theme::Theme;
 use ratatui::Frame;
@@ -88,7 +89,19 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
                 (text, false)
             }
         },
-        Tab::Findings => (findings(&t, &show, width), false),
+        Tab::Findings => {
+            let (text, selected) = findings(&t, &show, app.detail.cursor, focused, width);
+            // Keep the selected finding in view.
+            if let Some(line) = selected.map(|l| l as u16) {
+                let height = body.height.max(1);
+                if line < app.detail.scroll {
+                    app.detail.scroll = line;
+                } else if line >= app.detail.scroll + height {
+                    app.detail.scroll = line + 1 - height;
+                }
+            }
+            (text, false)
+        }
         Tab::Threads => (threads(&t, &show, app.detail.threads_unfolded, width), false),
         Tab::Shepherd => (shepherd(&t, &pr), true),
     };
@@ -206,7 +219,8 @@ pub fn approach_trend(approaches: &[Option<&str>], arrow: &str, times: &str) -> 
         .join(&format!(" {arrow} "))
 }
 
-fn turn_text(pr: &Pr) -> String {
+/// Whose turn it is and why: `yours: 2 commits since round 2`.
+pub fn turn_text(pr: &Pr) -> String {
     let who = match pr.turn.who {
         Who::Me => "yours",
         Who::Author => "the author's",
@@ -746,7 +760,8 @@ fn round_body(t: &Theme, pr: &Pr, show: &Detail, round: u32, width: usize) -> Te
     Text::from(lines)
 }
 
-fn finding_line(t: &Theme, f: &Finding, id_width: usize, width: usize) -> Line<'static> {
+/// A finding's row; `marker`: the cursor's bar, or a space.
+fn finding_line(t: &Theme, f: &Finding, marker: Span<'static>, id_width: usize, width: usize) -> Line<'static> {
     let loc = match (&f.file, f.line) {
         (Some(file), Some(line)) => format!("{file}:{line}"),
         (Some(file), None) => file.clone(),
@@ -768,7 +783,8 @@ fn finding_line(t: &Theme, f: &Finding, id_width: usize, width: usize) -> Line<'
     };
     let title = truncate(&title, width.saturating_sub(used), t.ellipsis());
     Line::from(vec![
-        Span::raw("  "),
+        marker,
+        Span::raw(" "),
         Span::styled(t.severity_symbol(f.severity), t.severity(f.severity)),
         Span::raw(" "),
         Span::styled(pad(&id, id_width, ""), t.muted()),
@@ -779,9 +795,10 @@ fn finding_line(t: &Theme, f: &Finding, id_width: usize, width: usize) -> Line<'
     ])
 }
 
-fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
+/// The Findings tab, and the line of the finding the cursor is on (`cursor` counts as `listed_findings` lists them).
+fn findings(t: &Theme, show: &Detail, cursor: usize, focused: bool, width: usize) -> (Text<'static>, Option<usize>) {
     let Ok(Some(show)) = show else {
-        return Text::from(status_line(t, show).into_iter().collect::<Vec<_>>());
+        return (Text::from(status_line(t, show).into_iter().collect::<Vec<_>>()), None);
     };
     let Some(latest) = show.latest_code_review() else {
         let text = if show.rounds.is_empty() {
@@ -789,7 +806,7 @@ fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
         } else {
             "No round has reviewed the code yet (the approach needs a rethink), so no findings."
         };
-        return Text::from(Line::from(Span::styled(text, t.muted())));
+        return (Text::from(Line::from(Span::styled(text, t.muted()))), None);
     };
     let c = &latest.counts;
     let mut lines = vec![Line::from(vec![
@@ -830,62 +847,44 @@ fn findings(t: &Theme, show: &Detail, width: usize) -> Text<'static> {
             Span::styled("No findings in this round.", t.muted())
         };
         lines.push(Line::from(text));
-        return Text::from(lines);
+        return (Text::from(lines), None);
     } else if unknown {
         lines.push(Line::from(Span::styled("The blocker count of this round is unknown.", t.warn())));
     }
-    let groups: [(&str, FindingStatus, Style); 3] = [
-        ("Open", FindingStatus::Open, t.bold()),
-        ("New", FindingStatus::New, t.bold()),
-        ("Regressed", FindingStatus::Regressed, t.bad().add_modifier(Modifier::BOLD)),
-    ];
-    let emit = |lines: &mut Vec<Line<'static>>, name: &str, style: Style, items: Vec<Line<'static>>| {
-        if items.is_empty() {
-            return;
-        }
-        lines.push(Line::raw(""));
-        lines.push(Line::from(vec![
-            Span::styled(name.to_uppercase(), style),
-            Span::styled(format!(" {}", items.len()), t.muted()),
-        ]));
-        lines.extend(items);
-    };
-    let mut sorted: Vec<&Finding> = latest.findings().iter().collect();
-    sorted.sort_by_key(|f| f.severity);
     // The ID column fits the longest ID ("F136") and a space.
-    let ids = latest.findings().iter().map(|f| f.id.as_deref()).chain(latest.later.iter().map(|l| l.id.as_deref()));
-    let id_width = ids.map(|id| super::width(id.unwrap_or_default()) + 1).max().unwrap_or(0).max(4);
-    for (name, status, style) in groups {
-        let items = sorted.iter().filter(|f| f.status == status).map(|f| finding_line(t, f, id_width, width)).collect();
-        emit(&mut lines, name, style, items);
-    }
-    let later: Vec<Line<'static>> = latest
-        .later
-        .iter()
-        .map(|l| {
-            let f = Finding {
-                id: l.id.clone(),
-                severity: l.severity.unwrap_or_default(),
-                file: l.file.clone(),
-                line: l.line,
-                title: l.title.clone(),
-                ..Finding::default()
+    let listed = listed_findings(latest);
+    let id_width = listed.iter().map(|(_, f)| super::width(f.id.as_deref().unwrap_or_default()) + 1).max().unwrap_or(0);
+    let id_width = id_width.max(4);
+    let cursor = crate::app::cursor_within(cursor, listed.len());
+    let mut selected = None;
+    for (i, (group, f)) in listed.iter().enumerate() {
+        if i == 0 || listed[i - 1].0 != *group {
+            let style = match group {
+                FindingGroup::Open | FindingGroup::New | FindingGroup::Later => t.bold(),
+                FindingGroup::Regressed => t.bad().add_modifier(Modifier::BOLD),
+                _ => t.muted().add_modifier(Modifier::BOLD),
             };
-            finding_line(t, &f, id_width, width).patch_style(t.muted())
-        })
-        .collect();
-    emit(&mut lines, "Later", t.bold(), later);
-    for (name, status) in
-        [("Fixed", FindingStatus::Fixed), ("Declined", FindingStatus::Declined), ("Other", FindingStatus::Other)]
-    {
-        let items = sorted
-            .iter()
-            .filter(|f| f.status == status)
-            .map(|f| finding_line(t, f, id_width, width).patch_style(t.dim()))
-            .collect();
-        emit(&mut lines, name, t.muted().add_modifier(Modifier::BOLD), items);
+            let n = listed.iter().filter(|(g, _)| g == group).count();
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(group.title().to_uppercase(), style),
+                Span::styled(format!(" {n}"), t.muted()),
+            ]));
+        }
+        let marker = if i == cursor {
+            selected = Some(lines.len());
+            Span::styled(t.bar(), if focused { t.accent() } else { t.muted() })
+        } else {
+            Span::raw(" ")
+        };
+        let line = finding_line(t, f, marker, id_width, width);
+        lines.push(match group {
+            FindingGroup::Later => line.patch_style(t.muted()),
+            FindingGroup::Fixed | FindingGroup::Declined | FindingGroup::Other => line.patch_style(t.dim()),
+            _ => line,
+        });
     }
-    Text::from(lines)
+    (Text::from(lines), selected)
 }
 
 fn thread_lines(t: &Theme, th: &Thread, width: usize) -> Vec<Line<'static>> {

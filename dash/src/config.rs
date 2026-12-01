@@ -1,7 +1,7 @@
 //! The `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
 //!
 //! Everything has a default and a missing file is fine. Keys the dashboard does not know yet
-//! (`agent`, `launcher`, …) are ignored, so one config serves every version.
+//! (`launcher`, …) are ignored, so one config serves every version.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -19,6 +19,22 @@ pub struct Config {
     pub model: Option<String>,
     pub theme: ThemeConfig,
     pub keys: BTreeMap<String, KeySpec>,
+    /// `a`: the agent's command line.
+    pub agent: AgentConfig,
+}
+
+/// `dash.agent`: `command` runs in the review worktree, through `sh -c`, with `{brief}`, `{worktree}`, `{pr}`, `{url}`
+/// and `{number}` replaced by references to environment variables that hold their values (`actions::substitute`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub command: String,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        AgentConfig { command: crate::actions::DEFAULT_AGENT.into() }
+    }
 }
 
 impl Default for Config {
@@ -30,6 +46,7 @@ impl Default for Config {
             model: None,
             theme: ThemeConfig::default(),
             keys: BTreeMap::new(),
+            agent: AgentConfig::default(),
         }
     }
 }
@@ -120,6 +137,11 @@ pub fn parse(text: &str) -> Result<Config, String> {
             if cfg.model.as_deref().is_some_and(|m| m.trim().is_empty() || m.starts_with('-')) {
                 return Err("dash.model must be a model ID".into());
             }
+            if cfg.agent.command.trim().is_empty() {
+                return Err("dash.agent.command must be a command line".into());
+            }
+            crate::actions::substitute(&cfg.agent.command, &crate::actions::PLACEHOLDERS)
+                .map_err(|e| format!("dash.agent.command: {e}"))?;
             Ok(cfg)
         }
     }
@@ -154,6 +176,7 @@ mod tests {
     fn reads_the_dash_section_and_ignores_later_keys() {
         let cfg = parse(
             r#"{"dash": {"refresh_minutes": 2, "max_jobs": 2, "notify": "bell", "model": "m/x", "agent": {"command": "pi"},
+                "launcher": {"type": "inline"},
                 "theme": {"mode": "light", "accent": "magenta"},
                 "keys": {"move_down": ["j", "n"], "run_round": "r"}}}"#,
         )
@@ -163,8 +186,11 @@ mod tests {
         assert_eq!(cfg.theme.mode, ThemeMode::Light);
         assert_eq!(cfg.theme.accent, "magenta");
         assert_eq!(cfg.keys["move_down"].keys(), vec!["j", "n"]);
+        assert_eq!(cfg.agent.command, "pi");
         let cfg = parse(r#"{"dash": {}}"#).unwrap();
         assert_eq!((cfg.max_jobs, cfg.notify, cfg.model), (3, Notify::Toast, None));
+        assert_eq!(cfg.agent.command, crate::actions::DEFAULT_AGENT);
+        assert!(cfg.agent.command.starts_with("pi --no-context-files --no-skills --no-extensions "));
     }
 
     #[test]
@@ -174,6 +200,11 @@ mod tests {
         assert!(parse(r#"{"dash": {"max_jobs": 0}}"#).is_err());
         assert!(parse(r#"{"dash": {"notify": "email"}}"#).is_err());
         assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
+        assert!(parse(r#"{"dash": {"agent": {"command": " "}}}"#).is_err());
+        assert!(parse(r#"{"dash": {"agent": "pi"}}"#).is_err());
+        // A placeholder in single quotes would not expand: a config error, which says so.
+        let err = parse(r#"{"dash": {"agent": {"command": "pi 'Read {brief}'"}}}"#).unwrap_err();
+        assert!(err.starts_with("dash.agent.command: {brief} is inside single quotes"), "{err}");
         assert!(parse("{").is_err());
     }
 

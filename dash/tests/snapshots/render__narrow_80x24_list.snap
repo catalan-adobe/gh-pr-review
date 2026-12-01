@@ -24,5 +24,5 @@ expression: "text(&render(&mut app, 80, 24))"
 │  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  J jobs  ? help  q quit  / filter       │
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit        │
 ╰──────────────────────────────────────────────────────────────────────────────╯

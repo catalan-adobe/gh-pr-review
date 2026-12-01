@@ -1,8 +1,8 @@
 //! The keymap: a key sequence and the focused pane give an action.
 //!
 //! Every action has a config name (`dash.keys`), a title (help, palette) and an area. Actions
-//! of later phases (the rest of D2's actions, D3 shepherd) are listed already, with no default
-//! key, so they slot in without a new structure.
+//! of later phases (D3's shepherd and inbox) are listed already, with no default key, so they
+//! slot in without a new structure.
 
 use crate::config::KeySpec;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -45,6 +45,8 @@ pub enum Action {
     OpenBrowser,
     CopyUrl,
     Mute,
+    /// The palette's `:unmute`: no key.
+    Unmute,
     Jobs,
     StopJob,
     ClearJobs,
@@ -78,7 +80,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 43] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -113,6 +115,7 @@ impl Action {
         Action::OpenBrowser,
         Action::CopyUrl,
         Action::Mute,
+        Action::Unmute,
         Action::Jobs,
         Action::StopJob,
         Action::ClearJobs,
@@ -161,6 +164,7 @@ impl Action {
             OpenBrowser => "open_browser",
             CopyUrl => "copy_url",
             Mute => "mute",
+            Unmute => "unmute",
             Jobs => "jobs",
             StopJob => "stop_job",
             ClearJobs => "clear_jobs",
@@ -213,7 +217,8 @@ impl Action {
             Shepherd => "Run the shepherd",
             OpenBrowser => "Open in the browser",
             CopyUrl => "Copy the PR URL",
-            Mute => "Mute the PR",
+            Mute => "Mute the PR (the config's ignore list)",
+            Unmute => "Unmute: remove an ignore entry",
             Jobs => "Jobs: running, queued, finished",
             StopJob => "Stop the job (or unqueue it)",
             ClearJobs => "Clear finished jobs",
@@ -234,7 +239,7 @@ impl Action {
             }
             Back | Filter | Palette | Help | Refresh | Quit | Inbox | Jobs => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
-            | CopyUrl | Mute => Area::Pr,
+            | CopyUrl | Mute | Unmute => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
             StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
@@ -244,8 +249,7 @@ impl Action {
     pub fn phase(self) -> Option<&'static str> {
         use Action::*;
         match self {
-            AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser | CopyUrl | Mute => Some("D2"),
-            Inbox | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
+            Shepherd | Inbox | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
             _ => None,
         }
     }
@@ -513,6 +517,13 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("q", Quit, Global),
         ("r", RunRound, Dashboard),
         ("p", Preview, Dashboard),
+        ("a", AskAgent, Dashboard),
+        ("w", Worktree, Dashboard),
+        ("d", Delta, Dashboard),
+        ("e", EditFinding, Dashboard),
+        ("o", OpenBrowser, Dashboard),
+        ("y", CopyUrl, Dashboard),
+        ("x", Mute, Dashboard),
         ("J", Action::Jobs, Global),
         ("K", StopJob, Scope::Jobs),
         ("c", ClearJobs, Scope::Jobs),
@@ -683,9 +694,33 @@ mod tests {
     }
 
     #[test]
+    fn a_prs_action_keys() {
+        let map = Keymap::default();
+        let keys = [
+            ("a", Action::AskAgent),
+            ("w", Action::Worktree),
+            ("d", Action::Delta),
+            ("e", Action::EditFinding),
+            ("o", Action::OpenBrowser),
+            ("y", Action::CopyUrl),
+            ("x", Action::Mute),
+        ];
+        for (k, action) in keys {
+            assert!(action.available(), "{action:?}");
+            for focus in [Focus::List, Focus::Detail] {
+                assert_eq!(map.lookup(&seq(k), focus), Lookup::Action(action), "{k}");
+            }
+            // Not in the Jobs view: K, c and F are its keys, and a PR's action does nothing there.
+            assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
+        }
+        assert!(Action::Unmute.available());
+        assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
+    }
+
+    #[test]
     fn later_phase_actions_are_not_bound() {
         let map = Keymap::default();
-        for k in ["a", "w", "d", "e", "s", "o", "y", "x", "A", "E", "X", "I"] {
+        for k in ["s", "A", "E", "X", "I"] {
             assert_eq!(map.lookup(&seq(k), Focus::List), Lookup::None, "{k}");
             assert_eq!(map.lookup(&seq(k), Focus::Detail), Lookup::None, "{k}");
         }
@@ -700,15 +735,15 @@ mod tests {
         let mut o = BTreeMap::new();
         o.insert("move_down".to_string(), KeySpec::Many(vec!["n".into(), "down".into()]));
         o.insert("refresh".to_string(), KeySpec::One("j".into()));
-        o.insert("ask_agent".to_string(), KeySpec::One("a".into()));
+        o.insert("inbox".to_string(), KeySpec::One("a".into()));
         o.insert("bogus".to_string(), KeySpec::One("z".into()));
         o.insert("help".to_string(), KeySpec::One("ctrl+b".into()));
         let (map, warnings) = Keymap::with_overrides(&o);
         assert_eq!(map.lookup(&seq("n"), Focus::List), Lookup::Action(Action::MoveDown));
         assert_eq!(map.lookup(&seq("j"), Focus::List), Lookup::Action(Action::Refresh));
         assert_eq!(map.lookup(&seq("R"), Focus::List), Lookup::None);
-        // Actions of a later phase stay unbound.
-        assert_eq!(map.lookup(&seq("a"), Focus::List), Lookup::None);
+        // Actions of a later phase stay unbound: their entry takes no key from another action.
+        assert_eq!(map.lookup(&seq("a"), Focus::List), Lookup::Action(Action::AskAgent));
         // A bad entry keeps the default key.
         assert_eq!(map.lookup(&seq("?"), Focus::List), Lookup::Action(Action::Help));
         assert_eq!(warnings.len(), 2, "{warnings:?}");

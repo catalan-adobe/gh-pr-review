@@ -342,7 +342,8 @@ fn styles_no_color() {
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
     // Every tab, a round's review, threads unfolded, help, palette and filter.
-    let paths = ["", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2"];
+    let paths =
+        ["", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G"];
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
@@ -641,5 +642,81 @@ mod jobs {
             let mut app = round_dialog("panics-dialog", ON_813, 3, r#"{"reason":"r","suggestion":"s"}"#);
             render(&mut app, w, h);
         }
+    }
+}
+
+// ── a PR's actions ─────────────────────────────────────────────────────────
+
+mod actions {
+    use super::*;
+
+    /// `x`: the confirm, with the key it adds and the file it edits.
+    #[test]
+    fn mute_confirm_80x24() {
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, &format!("{ON_813}x"));
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// `w` on a PR whose worktree is gone (the fixtures' paths are not on this machine), and `a` on one without any.
+    #[test]
+    fn no_worktree_120x40() {
+        let mut app = app(&DARK);
+        press(&mut app, &format!("{ON_813}w"));
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+        let mut app = super::app(&DARK);
+        // infra#57: never reviewed here.
+        press(&mut app, "jjja");
+        let out = text(&render(&mut app, 120, 40));
+        assert!(
+            out.contains("Can't ask an agent for platform/infra#57")
+                && out.contains("No round or preview of it ran here."),
+            "{out}"
+        );
+    }
+
+    /// `a` and `w` ask first: the review worktree is the tool's, the next round or preview resets it.
+    #[test]
+    fn session_warning_80x24() {
+        let mut app = app(&DARK);
+        press(&mut app, ON_813);
+        app.dialog = Some(gh_pr_review_dash::jobs_app::Dialog::Session {
+            key: "github.com/acme/widgets#813".into(),
+            need: gh_pr_review_dash::actions_app::NeedsWorktree::Shell,
+            path: "/home/mira/repos/widgets.reviews/github.com/acme/widgets/export/813".into(),
+            selected: 0,
+        });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// `:unmute` in the palette, then the ignore list it opens.
+    #[test]
+    fn unmute_palette_and_list_120x40() {
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-render-unmute-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.json");
+        std::fs::write(&config, r#"{"ignore": ["acme/legacy", "github.com/acme/widgets#801", "bots-org/*"]}"#).unwrap();
+        let mut app = app(&DARK);
+        app.config_path = Some(config);
+        press(&mut app, ":unmute");
+        insta::assert_snapshot!("unmute_palette_120x40", text(&render(&mut app, 120, 40)));
+        press(&mut app, "\n");
+        // The worker reads the list.
+        let Some(gh_pr_review_dash::app::Effect::Ignore(req)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let result = gh_pr_review_dash::actions_app::ignore_work(&req);
+        app.on_worker(gh_pr_review_dash::app::WorkerMsg::Ignore { id: req.id, op: req.op, result });
+        press(&mut app, "j");
+        insta::assert_snapshot!("unmute_list_120x40", text(&render(&mut app, 120, 40)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Findings tab with the detail focused: the cursor on a finding, and `e` in the footer.
+    #[test]
+    fn findings_cursor_120x40() {
+        let mut app = app(&DARK);
+        press(&mut app, &format!("{ON_813}3\tjjjjjjjj"));
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
     }
 }

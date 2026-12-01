@@ -103,6 +103,25 @@ impl Source {
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
 
+    /// `delta <PR> --color` into the file `out`, as git prints it: bytes, not text (a hunk of a Latin-1 file is no
+    /// UTF-8), straight from the CLI to the file, for the pager to read. What changed since the last round, from the
+    /// PR's clone (no GitHub call, no `-u`). An error names what is missing (no clone, no round ref), as the CLI says it.
+    pub fn delta(&self, url: &str, out: std::fs::File) -> Result<(), String> {
+        let argv = match self {
+            Source::Fixtures(_) => return Err("the delta needs the CLI, not --fixtures".into()),
+            Source::Cli(argv) => argv,
+        };
+        let out = run_raw(argv, &["delta", url, "--color"], Duration::from_secs(60), Some(out))
+            .map_err(|e| format!("delta: {e}"))?;
+        match out.failure {
+            None => Ok(()),
+            Some(e) => Err(match e.split_once(": Error: ") {
+                Some((_, why)) => format!("No delta: {why}"),
+                None => format!("delta: {e}"),
+            }),
+        }
+    }
+
     /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
     /// 0 (run), 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error.
     ///
@@ -234,17 +253,41 @@ impl Drop for Registered {
     }
 }
 
-/// Runs `argv + args` with a timeout. An error when it can't run or times out; else its stdout, and why it failed
-/// when it exited with another status than 0.
+/// Runs `argv + args` with a timeout. An error when it can't run or times out, or when its stdout is no UTF-8 (the
+/// commands that print JSON); else its stdout, and why it failed when it exited with another status than 0.
+pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<Output, String> {
+    let out = run_raw(argv, args, timeout, None)?;
+    let stdout = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
+    Ok(Output { stdout, code: out.code, failure: out.failure })
+}
+
+/// What a command that ran to its end printed, as bytes.
+struct RawOutput {
+    stdout: Vec<u8>,
+    code: Option<i32>,
+    failure: Option<String>,
+}
+
+/// Runs `argv + args` with a timeout, its stdout into `stdout_file` when given (then `stdout` is empty), else read.
 ///
 /// The command runs in a process group of its own (Unix), the whole of which is supervised: `gh` runs the extension,
 /// which runs subshells, jq and more `gh` calls. At the deadline the group is stopped (SIGTERM, then SIGKILL), not only
 /// the command. When the command exits, what is left of its group is stopped too, so a child that keeps stdout open
 /// can't hold the result; reading the pipes is bound by the deadline as well.
-pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<Output, String> {
+fn run_raw(
+    argv: &[String],
+    args: &[&str],
+    timeout: Duration,
+    stdout_file: Option<std::fs::File>,
+) -> Result<RawOutput, String> {
     let (prog, lead) = argv.split_first().ok_or("GH_PR_REVIEW_BIN is empty")?;
     let mut cmd = Command::new(prog);
-    cmd.args(lead).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let to_file = stdout_file.is_some();
+    cmd.args(lead).args(args).stdin(Stdio::null()).stderr(Stdio::piped());
+    cmd.stdout(match stdout_file {
+        Some(f) => Stdio::from(f),
+        None => Stdio::piped(),
+    });
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -261,6 +304,11 @@ pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<O
         (true, child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
         (false, child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
     ] {
+        // stdout into a file: nothing to read.
+        if is_out && to_file {
+            let _ = tx.send((true, Ok(Vec::new())));
+            continue;
+        }
         let mut pipe = pipe.ok_or("no pipe")?;
         let tx = tx.clone();
         thread::spawn(move || {
@@ -308,14 +356,13 @@ pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<O
     }
     let status = status.expect("the loop ends on an exit status");
     let stdout = stdout.expect("read").map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8(stdout).map_err(|e| e.to_string())?;
     let stderr = String::from_utf8_lossy(&stderr.expect("read").unwrap_or_default()).into_owned();
     let failure = (!status.success()).then(|| {
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
         if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") }
     });
-    Ok(Output { stdout, code: status.code(), failure })
+    Ok(RawOutput { stdout, code: status.code(), failure })
 }
 
 /// Runs an effect in a worker thread; the result comes back on `tx`.
@@ -342,7 +389,62 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.check(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
         }
+        Effect::Brief(req) => {
+            let pr = &req.pr;
+            let result = source.show(&pr.key, &pr.url, pr.account.as_deref()).and_then(|show| {
+                let text = crate::actions::brief(pr, &show, req.now);
+                crate::actions::write_brief(&req.dir, req.now, &text).map_err(|e| format!("{}: {e}", req.dir.display()))
+            });
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Brief { id: req.id, key: req.pr.key.clone(), result }));
+        }
+        Effect::Delta(req) => {
+            // A private file (0600), removed once the pager is done (or when the delta fails, or nobody waits for it).
+            let result = match crate::actions::private_temp_file("delta") {
+                Err(e) => Err(format!("delta: no file for it: {e}")),
+                Ok((path, file)) => match source.delta(&req.url, file) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(e)
+                    }
+                },
+            };
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Delta { id: req.id, result }));
+        }
+        Effect::Ignore(req) => {
+            let result = crate::actions_app::ignore_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Ignore { id: req.id, op: req.op, result }));
+        }
+        Effect::Detached(d) => {
+            let result = run_detached(&d.argv, d.stdin.as_deref());
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Detached { what: d.what, result }));
+        }
     });
+}
+
+/// Runs a program away from the terminal (the browser, the clipboard): no terminal for stdin, stdout or stderr, a
+/// process group of its own; `stdin` is its input. Waits for it: an error when it can't start or fails.
+pub fn run_detached(argv: &[String], stdin: Option<&str>) -> Result<(), String> {
+    use std::io::Write;
+    let (prog, args) = argv.split_first().ok_or("no command")?;
+    let mut cmd = Command::new(prog);
+    cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run {prog}: {e}"))?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let _ = pipe.write_all(text.as_bytes());
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{prog} exited with {}", status.code().map_or("a signal".into(), |c| format!("code {c}"))))
+    }
 }
 
 #[cfg(test)]
@@ -672,6 +774,23 @@ mod tests {
         let (leader, bg) = (dir.pid("leader"), dir.pid("bg"));
         assert!(gone(&leader), "the command {leader} is still running");
         assert!(gone(&bg), "its child {bg} is still running");
+    }
+
+    /// The delta goes to its file as bytes (a Latin-1 hunk); a JSON command's stdout must be UTF-8.
+    #[cfg(unix)]
+    #[test]
+    fn the_delta_is_bytes_json_is_utf8() {
+        let dir = TempDir::new("delta-bytes");
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), r"printf 'caf\351\n'".into(), "gh-pr-review".into()]);
+        let out = dir.0.join("delta");
+        let file = std::fs::File::create(&out).unwrap();
+        src.delta("https://h/o/r/pull/1", file).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"caf\xe9\n");
+        let sh = vec!["sh".to_string(), "-c".to_string(), r"printf 'caf\351\n'".into()];
+        assert!(run(&sh, &[], Duration::from_secs(5)).is_err(), "JSON commands stay strict");
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'Error: no clone' >&2; exit 1".into()]);
+        let file = std::fs::File::create(&out).unwrap();
+        assert_eq!(src.delta("u", file).unwrap_err(), "No delta: no clone");
     }
 
     #[cfg(unix)]
