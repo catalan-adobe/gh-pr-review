@@ -132,14 +132,14 @@ status_credential() { # <host> <login> <source>
 # account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
 # (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
 # it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
-# and what could be read is still printed. A PR whose entry in <cache> (the file of a status_cache_state ok, or empty:
-# none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read again: its
-# entry is kept, with the checks the search gives and its worktree read again; the records of one read again are kept
-# when its reviews are the same. Runs in a subshell: the account's token stays in it, and every call it makes is to
-# <host>. API calls: one for the login (none with <user>), one per role and 100 PRs found, and, for the PRs read again,
-# one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer needs
-# (STATUS_OLDER).
-status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> <cache>
+# and what could be read is still printed. A PR whose entry in the cache on stdin (the content of a status_cache_state
+# ok, or nothing: none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read
+# again: its entry is kept, with the checks the search gives and its worktree read again; the records of one read again
+# are kept when its reviews are the same. Runs in a subshell: the account's token stays in it, and every call it makes
+# is to <host>. API calls: one for the login (none with <user>), one per role and 100 PRs found, and, for the PRs read
+# again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer
+# needs (STATUS_OLDER).
+status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> < <cache>
 	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info id h o r n more cached
 	local reviews records worktree pr cursor merged
 	STATUS_ERROR=""
@@ -147,6 +147,9 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
 	host=$(host_key "$given") || host=$given
 	tmp=$(mktemp -d) || exit 1
+	# The cache this run read, then nothing on stdin: no call of the account's reads it.
+	cat >"$tmp/cache.json"
+	exec </dev/null
 	: >"$tmp/roles.jsonl"
 	: >"$tmp/cached.jsonl"
 	: >"$tmp/nodes.jsonl"
@@ -188,8 +191,8 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 			fi
 		done
 		# The cache's entries of this account's PRs: the same host and login.
-		if [[ -n "$4" ]] && ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me)
-			| .prs[]' "$4" >"$tmp/cached.jsonl" 2>/dev/null; then
+		if ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me) | .prs[]' \
+			"$tmp/cache.json" >"$tmp/cached.jsonl" 2>/dev/null; then
 			status_cache_ignored "$me" "$host"
 			: >"$tmp/cached.jsonl"
 		fi
@@ -512,8 +515,8 @@ status_gc() { # <parts: one account part per line>
 	echo "$count"
 }
 
-# Prints the file status keeps its last result in: <state root>/status-cache.json. Next to it, status-short.txt holds
-# the line --short prints.
+# Prints the file status keeps its last result in: <state root>/status-cache.json. Its first line holds the line
+# --short prints (status_cache_save).
 status_cache_file() {
 	echo "$(state_root)/status-cache.json"
 }
@@ -523,15 +526,11 @@ status_cache_tool() {
 	cat "${LIB_DIR:?}"/*.sh "$LIB_DIR"/*.jq | cksum
 }
 
-# Prints what the cache file is: none (not there), ok (this schema, from this code), tool (this schema, from other
-# code: its result can be printed, its data not reused), schema (another schema) or corrupt (one that can't be read,
-# is not JSON, or not a cache: an account or a PR entry of another shape than status_cache_save writes).
+# Prints what the cache on stdin, the content of the file, is: ok (this schema, from this code), tool (this schema,
+# from other code), schema (another schema) or corrupt (not JSON, or not a cache: an account or a PR entry of another
+# shape than status_cache_save writes).
 # shellcheck disable=SC2016 # $s and $tool are jq variables
-status_cache_state() { # <file>
-	[[ -e "$1" ]] || {
-		echo none
-		return 0
-	}
+status_cache_state() {
 	jq -r -s --argjson s "$STATUS_CACHE_SCHEMA" --arg tool "$(status_cache_tool)" '
 		def str: type == "string";
 		def entry: type == "object"
@@ -546,8 +545,8 @@ status_cache_state() { # <file>
 		if length != 1 or (.[0] | type) != "object" or (.[0].schema | type) != "number" then "corrupt"
 		else .[0] | if .schema != $s then "schema"
 		elif (.accounts | type) != "array" or (.generated_at | str | not) or (all(.accounts[]; account) | not)
-			or (.gc_candidates | . != null and type != "number") then "corrupt"
-		elif .tool != $tool then "tool" else "ok" end end' "$1" 2>/dev/null || echo corrupt
+			or (.gc_candidates | . != null and type != "number") or (.short | str | not) then "corrupt"
+		elif .tool != $tool then "tool" else "ok" end end' 2>/dev/null || echo corrupt
 }
 
 # Writes <content> to <file>, readable by this user only (0600): to a temporary file next to it (.<name>.XXXXXX, a
@@ -563,44 +562,49 @@ status_write() { # <file> <content>
 	fi
 }
 
-# Writes the run's result to the cache (status_cache_file): {schema, tool, generated_at, gc_candidates, accounts (each
-# account's data, status_account's)}, and the line --short prints next to it: ⚑ the PRs whose turn is mine, ✓ those
-# ready to merge, of the PRs status lists without options; ✗ when an account failed. No token is in either: an
-# account's source names where its token came from. A failure is a warning only.
+# Writes the run's result to the cache (status_cache_file), one file renamed into place, so a reader sees one run's
+# result whole: {short, schema, tool, generated_at, gc_candidates, accounts (each account's data, status_account's)}.
+# short is the line --short prints: ⚑ the PRs whose turn is mine, ✓ those ready to merge, of the PRs status lists
+# without options; ✗ when an account failed. It is the first key, alone on the file's first line, which --short reads
+# without the rest (status_short). No token is in the cache: an account's source names where its token came from. A
+# failure is a warning only.
 status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore>
 	local file json short
 	file=$(status_cache_file)
-	if ! json=$(printf '%s' "$1" | jq -c -s --argjson schema "$STATUS_CACHE_SCHEMA" --arg tool "$(status_cache_tool)" \
-		--arg at "$4" --argjson gc "$3" \
-		'{schema: $schema, tool: $tool, generated_at: $at, gc_candidates: $gc, accounts: .}') ||
-		! status_write "$file" "$json"; then
-		echo "Warning: could not write the status cache: $file" >&2
-		return 0
-	fi
-	# shellcheck disable=SC2016 # $gc and $ignore are jq variables
-	short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
+	# shellcheck disable=SC2016 # $gc etc. are jq variables
+	if ! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
 		status_merge($gc; {all: false, ignore: $ignore, role: null})
 		| [(.prs | map(select(.turn.who == "me")) | length | select(. > 0) | "⚑\(.)"),
 			(.prs | map(select(.turn.who == "merge")) | length | select(. > 0) | "✓\(.)"),
-			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$2") &&
-		status_write "${file%/*}/status-short.txt" "$short" ||
-		echo "Warning: could not write ${file%/*}/status-short.txt" >&2
+			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$2") ||
+		! json=$(printf '%s' "$1" | jq -j -s --argjson schema "$STATUS_CACHE_SCHEMA" \
+			--arg tool "$(status_cache_tool)" --arg at "$4" --argjson gc "$3" --arg short "$short" \
+			'{schema: $schema, tool: $tool, generated_at: $at, gc_candidates: $gc, accounts: .}
+			| "{\"short\":\($short | tojson),\n" + (tojson | .[1:])') ||
+		! status_write "$file" "$json"; then
+		echo "Warning: could not write the status cache: $file" >&2
+	fi
 }
 
-# Prints the line of the last status run (status_cache_save), or nothing without one. Reads two files only: no gh call,
-# no other library (the launcher runs it before it loads them), for a shell prompt or a status bar.
+# Prints the line of the last status run (status_cache_save), or nothing without one: the cache's first line, at most
+# 256 characters of it, when it is {"short":"<line>", (a line without a quote or a backslash). Reads that line only:
+# no gh call, no other library (the launcher runs it before it loads them), for a shell prompt or a status bar. A
+# cache of another schema or from other code is a result all the same: its line is printed.
 status_short() {
-	local root line=""
-	root=$(state_root)
-	[[ -f "$root/status-cache.json" && -f "$root/status-short.txt" ]] || return 0
-	IFS= read -r line <"$root/status-short.txt" || true
-	[[ -z "$line" ]] || printf '%s\n' "$line"
+	local file line=""
+	file=$(state_root)/status-cache.json
+	[[ -f "$file" ]] || return 0
+	IFS= read -r -n 256 line <"$file" || true
+	[[ "$line" == '{"short":"'*'",' ]] || return 0
+	line=${line#'{"short":"'}
+	line=${line%'",'}
+	[[ -z "$line" || "$line" == *[\"\\]* ]] || printf '%s\n' "$line"
 }
 
 # The status subcommand: the usage says its options.
 cmd_status() {
 	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" given=false refresh=false cached=false
-	local ignore accounts h u src raw raws="" parts gc file state at="" status
+	local ignore accounts h u src raw raws="" parts gc file state content="" reuse="" at="" status
 	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
 	usage+=" [--refresh | --cached] | --short"
 	if [[ $# -eq 1 && "$1" == --short ]]; then
@@ -685,7 +689,11 @@ cmd_status() {
 		return 1
 	}
 	file=$(status_cache_file)
-	state=$(status_cache_state "$file")
+	# The cache is read once: all this run takes from it is one version, whatever another run writes meanwhile.
+	state=none
+	if [[ -e "$file" ]]; then
+		content=$(cat -- "$file" 2>/dev/null) && state=$(status_cache_state <<<"$content") || state=corrupt
+	fi
 	if [[ "$cached" == true ]]; then
 		case "$state" in
 		ok | tool) ;;
@@ -702,18 +710,18 @@ cmd_status() {
 			return 1
 			;;
 		esac
-		if ! raws=$(jq -c '.accounts[]' "$file") || ! gc=$(jq -c '.gc_candidates' "$file") ||
-			! at=$(jq -r '.generated_at' "$file"); then
+		if ! raws=$(jq -c '.accounts[]' <<<"$content") || ! gc=$(jq -c '.gc_candidates' <<<"$content") ||
+			! at=$(jq -r '.generated_at' <<<"$content"); then
 			echo "Error: could not read the status cache: $file" >&2
 			return 1
 		fi
 	else
 		[[ "$state" != corrupt ]] || echo "Warning: ignoring the status cache, which could not be read: $file" >&2
-		[[ "$state" == ok && "$refresh" == false ]] || file=""
+		[[ "$state" != ok || "$refresh" == true ]] || reuse=$content
 		accounts=$(status_accounts "$user") || return 1
 		# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
 		while IFS=$'\t' read -r h u src; do
-			raw=$(status_account "$h" "$u" "$src" "$file" </dev/null)
+			raw=$(status_account "$h" "$u" "$src" <<<"$reuse")
 			[[ -n "$raw" ]] || raw=$(jq -n -c --arg h "$h" --arg u "$u" '{host: $h, keyhost: $h, me: $u, source: null,
 				failure: "the account could not be read", roles: [], prs: []}')
 			raws+=$raw$'\n'

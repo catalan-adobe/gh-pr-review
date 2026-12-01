@@ -195,7 +195,7 @@ status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder 
 	: >"$stub/gc.log"
 	: >"$stub/nodes.log"
 	local dir=${statedir:-$stub/state}
-	[[ -n "${warm:-}" ]] || rm -f "$dir/status-cache.json" "$dir/status-short.txt" 2>/dev/null || true
+	[[ -n "${warm:-}" ]] || rm -f "$dir/status-cache.json" 2>/dev/null || true
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \
 		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" status "$@" 2>"$stub/err") && rc=0 || rc=$?
 }
@@ -212,7 +212,7 @@ expect() { # name condition
 	fi
 }
 # The state folder below its root, without status's cache.
-tree() { find "$stub/state" -mindepth 1 ! -name status-cache.json ! -name status-short.txt -exec ls -ld {} + | sort; }
+tree() { find "$stub/state" -mindepth 1 ! -name status-cache.json -exec ls -ld {} + | sort; }
 turn() { jq -r --arg k "github.com/o/r#$1" '.prs[] | select(.key == $k) | "\(.turn.who): \(.turn.reason)"' <<<"$out"; }
 field() { jq -c --arg k "github.com/o/r#$1" ".prs[] | select(.key == \$k) | $2" <<<"$out"; }
 
@@ -1080,6 +1080,41 @@ jq '{P6: .P6 | {commits: (.commits.nodes[0].commit.statusCheckRollup.state = "SU
 warm=1 status --json
 expect "searches: the same updatedAt, other checks: not read again, the last search's checks" \
 	'[[ $rc == 0 && ! -s "$stub/nodes.log" && $(turn 6) == "me: checks fail" ]]'
+# ── The cache: one file, one run's result: --short and --cached say the same, --cached reads it once ──
+rm -rf "$stub/state"
+setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),
+	pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+status --json
+first=$out
+cp "$cache" "$stub/c1"
+touch "$stub/fail.author"
+warm=1 status --json
+rm "$stub/fail.author"
+expect "snapshot: one file, no other" '[[ $(ls -A "$stub/state") == status-cache.json ]]'
+# Run A's result renamed in after run B's: what --short and --cached print is A's.
+mv "$stub/c1" "$cache"
+warm=1 status --short
+expect "snapshot: --short prints the result in place" '[[ $rc == 0 && "$out" == "⚑1 ✓1" && ! -s "$stub/err" ]]'
+warm=1 status --json --cached
+expect "snapshot (control): --cached prints the same result" \
+	'[[ $rc == 0 && "$(nojson "$out")" == "$(nojson "$first")" ]]'
+# A cache that a reader can open once only: a FIFO that gives the result, then, a second later, a file that is not one.
+cp "$cache" "$stub/c1"
+rm "$cache"
+mkfifo "$cache"
+(
+	v=$(cat "$stub/c1")
+	printf '%s\n' "$v" >"$cache"
+	sleep 1
+	printf 'x\n' >"$cache"
+) &
+writer=$!
+warm=1 status --json --cached
+kill "$writer" 2>/dev/null || true
+wait "$writer" 2>/dev/null || true
+expect "snapshot: --cached opens the cache once" \
+	'[[ $rc == 0 && "$(nojson "$out")" == "$(nojson "$first")" && ! -s "$stub/err" ]]'
+rm -f "$cache" "$stub/c1"
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \

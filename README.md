@@ -553,8 +553,10 @@ gh-pr-review is ignored.
   <time>`. With no cache, one that can't be read or one of another format, it fails (exit 1). It prints the accounts the
   last run read: `-u` and `--refresh` can't be used with it.
 - `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours,
-  `✓` those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`. It reads two
-  small files and loads nothing else (about 15 ms), and prints nothing when there is no cache.
+  `✓` those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`. The run
+  writes that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached`
+  always describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when
+  there is no cache.
 
 Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
 `gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
