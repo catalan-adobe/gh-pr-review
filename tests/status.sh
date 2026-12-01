@@ -594,6 +594,115 @@ expect "-u: keeps that account only, gh auth status not asked" \
 	'[[ $rc == 0 && $(jq -r "$accounts" <<<"$out") == "github.com/alt/true" && $(grep -c "auth status" "$stub/calls.log") == 0 &&
 		$(jq -r "$keys" <<<"$out") == "github.com#2 alt reviewer,github.com#4 alt author" ]]'
 
+# ── Accounts at the same time: the accounts, and the searches of each, run at once; the result, the errors and their
+# order are those of one account and one search after the other ──
+setup '[pr(1; {}), pr(3; bob + {roles: ["reviewed"]}), pr(4; {login: "alt"}), pr(5; {login: "gm"})]'
+echo "$auth" >"$stub/auth.json"
+echo 2 >"$stub/search.sleep"
+start=$(date +%s)
+status --json
+took=$(($(date +%s) - start))
+expect "at once: 9 searches of 2 s each take less than half their sum, 18 s" '[[ $rc == 0 && $((took * 2)) -lt 18 ]]'
+expect "at once: every search starts before the first one ends" \
+	'[[ $(grep -c "^start " "$stub/searches.log") == 9 && $(sed -n "/^end /q;p" "$stub/searches.log" | wc -l) -eq 9 ]]'
+expect "at once: each search with the token of the login it searches for, gh auth status once" \
+	'[[ $(grep -c -- --paginate "$stub/calls.log") == 9 &&
+		$(grep -c -- "--paginate .*:\(gm *token=tok-gm\|me *token=tok-me\|alt *token=tok-alt\)$" \
+			"$stub/calls.log") == 9 &&
+		$(grep -c "^auth status " "$stub/calls.log") == 1 ]]'
+json=$(jq -c 'del(.generated_at)' <<<"$out")
+cache=$(jq -c 'del(.generated_at, .accounts[].prs[].fetched_at)' "$stub/state/status-cache.json")
+rm "$stub/search.sleep"
+echo 1 >"$stub/search.sleep.gm"
+status --json
+expect "at once: the first account ending last changes nothing: the same JSON and cache" \
+	'[[ $rc == 0 && $(grep "^end " "$stub/searches.log" | tail -3 | grep -c "^end gm ") == 3 &&
+		$(jq -c "del(.generated_at)" <<<"$out") == "$json" &&
+		$(jq -c "del(.generated_at, .accounts[].prs[].fetched_at)" "$stub/state/status-cache.json") == "$cache" ]]'
+touch "$stub/fail.author.gm" "$stub/fail.reviewed.gm" "$stub/fail.reviewer.alt"
+status --json
+expect "at once: a failing search is its account's error only, what the others found is listed, exit 1" \
+	'[[ $rc == 1 &&
+		$(jq -r "$accounts" <<<"$out") == "ghe.example.com/gm/false,github.com/me/true,github.com/alt/false" &&
+		$(jq -r ".accounts[0].error" <<<"$out") == *"(author:gm)"* &&
+		$(jq -r "$keys" <<<"$out") == "github.com#1 me author,github.com#3 me reviewed,github.com#4 alt author" ]]'
+want="Error: could not search the PRs of gm on ghe.example.com (author:gm): HTTP 502
+Error: could not search the PRs of gm on ghe.example.com (reviewed-by:gm): HTTP 502
+Error: could not search the PRs of alt on github.com (user-review-requested:alt): HTTP 502"
+expect "at once: stderr in the accounts' and the roles' order, whole lines, the account that ends last first" \
+	'[[ $(cat "$stub/err") == "$want" ]]'
+mkdir "$stub/tmp"
+TMPDIR=$stub/tmp status --json
+expect "at once: no temporary file left" '[[ $rc == 1 && -z $(ls -A "$stub/tmp") ]]'
+# Interrupted while it reads: ^C (SIGINT to the run's process group, which the account workers, background jobs, don't
+# get) or SIGTERM (the dashboard's stop, to the group), while its 9 searches or its queries for PRs' data run. It stops
+# every worker and gh call, waits for them, then leaves no temporary file, and exits as the signal says: once it
+# returns, no stub gh nor its sleep is still running, and none ends later.
+rm -r "$stub"/fail.* "$stub/search.sleep.gm" "$stub/tmp"
+mkdir "$stub/tmp"
+interrupt() { # <signal> <stub file that sleeps> <starts to wait for>: SIGINT|SIGTERM to the run once they started
+	local _
+	rm -f "$stub/pids.log"
+	: >"$stub/searches.log"
+	echo 10 >"$stub/$2"
+	set -m
+	PATH="$stub:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" XDG_CONFIG_HOME="$stub/config" \
+		TMPDIR=$stub/tmp bash "$root/gh-pr-review" status --refresh >/dev/null 2>&1 &
+	pid=$!
+	set +m
+	for _ in $(seq 1 100); do
+		[[ $(grep -c "^start " "$stub/searches.log") -lt $3 ]] || break
+		sleep 0.1
+	done
+	started=$(grep -c "^start " "$stub/searches.log") || true
+	kill "-$1" -- "-$pid"
+	rc=0
+	wait "$pid" || rc=$?
+	alive=0
+	while read -r p; do
+		! kill -0 "$p" 2>/dev/null || alive=$((alive + 1))
+	done <"$stub/pids.log"
+	sleep 1
+	ends=$(grep -c "^end " "$stub/searches.log") || true
+	# What the run left running (none) is stopped here: no process outlives the test.
+	while read -r p; do
+		kill "$p" 2>/dev/null || true
+	done <"$stub/pids.log"
+	rm "$stub/$2"
+}
+interrupt INT search.sleep 9
+expect "at once: ^C while its 9 searches run: it stops, exit 130, no temporary file" \
+	'[[ $started == 9 && $rc == 130 && -z $(ls -A "$stub/tmp") ]]'
+expect "at once: ^C while its 9 searches run: no stub gh or sleep left, and none ends later" \
+	'[[ $(wc -l <"$stub/pids.log") -eq 18 && $alive == 0 && $ends == 0 ]]'
+interrupt TERM search.sleep 9
+expect "at once: SIGTERM while its 9 searches run: exit 143, nothing left running, no temporary file" \
+	'[[ $started == 9 && $rc == 143 && $alive == 0 && $ends == 0 && -z $(ls -A "$stub/tmp") ]]'
+interrupt INT nodes.sleep 12
+expect "at once: ^C while each account reads its PRs' data: exit 130, nothing left running, no temporary file" \
+	'[[ $started == 12 && $(grep -c " nodes$" "$stub/searches.log") == 3 && $rc == 130 &&
+		$(wc -l <"$stub/pids.log") -eq 6 && $alive == 0 && $ends == 9 && -z $(ls -A "$stub/tmp") ]]'
+
+# One copy of the cache in a run: the run's snapshot, which each account reads, keeping its own entries only. While the
+# 9 searches of a warm run sleep, the temporary folder holds one file with the cache's content.
+status --json
+echo 3 >"$stub/search.sleep"
+: >"$stub/searches.log"
+TMPDIR=$stub/tmp warm=1 status --json &
+pid=$!
+for _ in $(seq 1 100); do
+	[[ $(grep -c "^start " "$stub/searches.log") -lt 9 ]] || break
+	sleep 0.1
+done
+copies=0
+while IFS= read -r f; do
+	! cmp -s "$f" "$stub/state/status-cache.json" || copies=$((copies + 1))
+done < <(find "$stub/tmp" -type f)
+wait "$pid"
+rm "$stub/search.sleep"
+expect "at once: one copy of the cache in the temporary folder, not one per account" \
+	'[[ $(grep -c "^start " "$stub/searches.log") == 9 && $copies == 1 && -z $(ls -A "$stub/tmp") ]]'
+
 # ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
 # account's; --mine and --reviewing keep an account's row only when its own roles match ──
 setup 'def p6: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
@@ -1080,10 +1189,13 @@ expect "partial batch: gh failed without errors: the next run reads every PR of 
 	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P1,P3 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 warm=1 status --json
 expect "partial node (control): a run without errors is reused by the next" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
-# ── The cache: a PR more than one search finds: their updatedAt differ, it is read again; else the last one's checks ──
+# ── The cache: a PR more than one search finds: their updatedAt differ, it is read again; their checks differ (the
+# searches run at once: none of them is the latest), it is read again, and only it; else their checks ──
 rm -rf "$stub/state"
 setup '[pr(6; {roles: ["author", "reviewed"], reviewDecision: "APPROVED",
-	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}),
+	pr(7; {roles: ["author", "reviewed"], reviewDecision: "APPROVED",
+	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}), pr(8; {})]'
 status --json
 expect "searches (control): approved, checks green" '[[ $rc == 0 && $(turn 6) == "merge: approved by bob · checks green" ]]'
 jq '{P6: .P6 | {updatedAt, commits}}' "$stub/prs.json" >"$stub/seen.author.json"
@@ -1094,11 +1206,36 @@ warmout=$out warmrc=$rc
 status --json
 expect "searches: the author search sees the old updatedAt, a later one the new: the PR is read again, as cold" \
 	'[[ $warmrc == "$rc" && $(turn 6) == "me: checks fail" && "$(nojson "$warmout")" == "$(nojson "$out")" ]]'
-jq '{P6: .P6 | {commits: (.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS")}}' "$stub/prs.json" \
-	>"$stub/seen.author.json"
+cold=$out
+rm "$stub/seen.author.json"
+# The checks of P6 as a search for <role> sees them: <state>, on the last commit, or on [another last commit] (a date).
+seen() { # <role> <state> [another last commit]
+	jq --arg s "$2" --arg c "${3:-}" '{P6: {commits: (.P6.commits | .nodes[0].commit.statusCheckRollup.state = $s
+		| if $c == "" then . else .nodes[0].commit.committedDate = $c end)}}' "$stub/prs.json" >"$stub/seen.$1.json"
+}
+seen reviewed SUCCESS
 warm=1 status --json
-expect "searches: the same updatedAt, other checks: not read again, the last search's checks" \
-	'[[ $rc == 0 && ! -s "$stub/nodes.log" && $(turn 6) == "me: checks fail" ]]'
+expect "searches: the same updatedAt, the last search's checks green and stale: P6 is read again, only it, as cold" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && $(turn 6) == "me: checks fail" &&
+		"$(nojson "$out")" == "$(nojson "$cold")" ]]'
+jq '.P6.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS"' "$stub/prs.json" >"$stub/p" &&
+	mv "$stub/p" "$stub/prs.json"
+rm "$stub/seen.reviewed.json"
+status --json
+cold=$out
+seen reviewed FAILURE
+warm=1 status --json
+expect "searches: the same updatedAt, the last search's checks red and stale: P6 is read again, only it, as cold" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && $(turn 6) == "merge: approved by bob · checks green" &&
+		"$(nojson "$out")" == "$(nojson "$cold")" ]]'
+seen reviewed SUCCESS 2020-01-01T00:00:00Z
+warm=1 status --json
+expect "searches: the same updatedAt and checks, another last commit: P6 is read again, only it" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+rm "$stub/seen.reviewed.json"
+warm=1 status --json
+expect "searches (control): the same updatedAt and checks: no PR read again" \
+	'[[ $rc == 0 && ! -s "$stub/nodes.log" && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 # ── The cache: one file, one run's result: --short and --cached say the same, --cached reads it once ──
 rm -rf "$stub/state"
 setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),
