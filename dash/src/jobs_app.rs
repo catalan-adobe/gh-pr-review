@@ -627,7 +627,7 @@ mod tests {
     fn app() -> App {
         let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
         let status = r#"{"schema":1,"prs":[{"key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1",
-            "label":"early","rounds":[{"round":1,"blocking":3}]}]}"#;
+            "label":"early","rounds":[{"round":1,"blocking":3,"at":"2020-01-01T00:00:00Z"}]}]}"#;
         app.set_status(crate::model::parse_status(status).unwrap());
         app
     }

@@ -28,8 +28,11 @@ fn status(rounds: &str, label: &str) -> String {
     )
 }
 
-const TWO_ROUNDS: &str = r#"[{"round":1,"blocking":6},{"round":2,"blocking":4}]"#;
-const THREE_ROUNDS: &str = r#"[{"round":1,"blocking":6},{"round":2,"blocking":4},{"round":3,"blocking":2}]"#;
+const TWO_ROUNDS: &str =
+    r#"[{"round":1,"blocking":6,"at":"2026-01-01T00:00:00Z"},{"round":2,"blocking":4,"at":"2026-01-02T00:00:00Z"}]"#;
+/// Round 3 posted when the fake job ends (`@NOW@`).
+const THREE_ROUNDS: &str = r#"[{"round":1,"blocking":6,"at":"2026-01-01T00:00:00Z"},
+    {"round":2,"blocking":4,"at":"2026-01-02T00:00:00Z"},{"round":3,"blocking":2,"at":"@NOW@"}]"#;
 
 /// A test's folder: the fake CLI and its answers, and the state folder.
 struct Fake(PathBuf);

@@ -5,7 +5,7 @@
 //! written when the command ends). This module is pure: the record, the state the files give, the queue and the
 //! toast a job's end shows.
 
-use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef};
+use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef, parse_time};
 use serde::{Deserialize, Serialize};
 
 /// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits), the decision, and the account
@@ -224,6 +224,23 @@ pub fn toast_needs_refresh(job: &Job) -> bool {
     job.state == JobState::Done && job.record.kind == JobKind::Round
 }
 
+/// How far GitHub's clock (a round's posting time) may be ahead of this machine's (the job's end).
+const CLOCK_SKEW: i64 = 60;
+
+/// The round a job posted: the PR's one round posted while the job ran (from its start to its end, give or take the
+/// clocks), as an index into `pr.rounds`. `None` when no round, or more than one, was posted then: another reviewer's
+/// round can come after the job's, before the status is read.
+pub fn posted_round(job: &Job, pr: &Pr) -> Option<usize> {
+    let ended = job.ended_at?;
+    let during = |at: i64| at >= job.record.started_at && at <= ended + CLOCK_SKEW;
+    let mut hits =
+        pr.rounds.iter().enumerate().filter(|(_, r)| r.at.as_deref().and_then(parse_time).is_some_and(during));
+    match (hits.next(), hits.next()) {
+        (Some((i, _)), None) => Some(i),
+        _ => None,
+    }
+}
+
 /// The toast for a job that ended, with the PR as the status lists it (for a posted round: the status read after it).
 pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
     let number = format!("#{}", PrRef::parse(&job.record.pr).number);
@@ -231,24 +248,22 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
     let last_round = pr.and_then(|p| p.rounds.last());
     let (text, level) = match (job.state, job.record.kind) {
         (JobState::Done, JobKind::Round) => {
-            let mut parts = vec![match last_round {
-                Some(r) => format!("Round {} posted", r.round),
-                None => "Round posted".into(),
-            }];
-            parts.push(number);
-            if let Some(r) = last_round {
-                let count = |b: Blocking| match b {
-                    Blocking::Count(n) => Some(n.to_string()),
-                    Blocking::Unknown => Some("?".into()),
-                    Blocking::NoReview => None,
-                };
-                let rounds = &pr.expect("a round comes from the PR").rounds;
-                let was = rounds.len().checked_sub(2).and_then(|i| count(rounds[i].blocking_value()));
-                match (count(r.blocking_value()), was) {
-                    (Some(now), Some(was)) => parts.push(format!("blocking {now} (was {was})")),
-                    (Some(now), None) => parts.push(format!("blocking {now}")),
-                    (None, _) => parts.push("no code review".into()),
-                }
+            // Its numbers only when the round it posted is known; the PR's label then too.
+            let Some((pr, i)) = pr.and_then(|p| Some((p, posted_round(job, p)?))) else {
+                return Toast { text: format!("Round posted · {number}"), level: Level::Good };
+            };
+            let r = &pr.rounds[i];
+            let count = |b: Blocking| match b {
+                Blocking::Count(n) => Some(n.to_string()),
+                Blocking::Unknown => Some("?".into()),
+                Blocking::NoReview => None,
+            };
+            let mut parts = vec![format!("Round {} posted", r.round), number];
+            let was = i.checked_sub(1).and_then(|i| count(pr.rounds[i].blocking_value()));
+            match (count(r.blocking_value()), was) {
+                (Some(now), Some(was)) => parts.push(format!("blocking {now} (was {was})")),
+                (Some(now), None) => parts.push(format!("blocking {now}")),
+                (None, _) => parts.push("no code review".into()),
             }
             parts.extend(label);
             (parts.join(" · "), Level::Good)
@@ -279,7 +294,7 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::parse_status;
+    use crate::model::{parse_status, parse_time};
 
     fn record(id: &str, pr: &str, kind: JobKind) -> JobRecord {
         JobRecord {
@@ -355,21 +370,33 @@ mod tests {
         parse_status(&text).unwrap().prs.remove(0)
     }
 
+    /// A job that ran from 2026-11-26T10:00:00Z to 10:10:00Z.
     fn ended(kind: JobKind, state: JobState) -> Job {
-        Job { record: record("x", "github.com/acme/widgets#823", kind), state, ended_at: Some(200), last_line: None }
+        let mut r = record("x", "github.com/acme/widgets#823", kind);
+        r.started_at = parse_time(T0).unwrap();
+        Job { record: r, state, ended_at: Some(parse_time(T0).unwrap() + 600), last_line: None }
     }
+
+    const T0: &str = "2026-11-26T10:00:00Z";
 
     #[test]
     fn toast_texts() {
-        let two = pr(r#"[{"round":1,"blocking":6},{"round":2,"blocking":7},{"round":3,"blocking":5}]"#, "converging");
+        let two = pr(
+            r#"[{"round":1,"blocking":6,"at":"2026-11-25T10:00:00Z"},{"round":2,"blocking":7,"at":"2026-11-25T12:00:00Z"},
+            {"round":3,"blocking":5,"at":"2026-11-26T10:09:30Z"}]"#,
+            "converging",
+        );
         let text = |kind, state, pr: Option<&Pr>| toast(&ended(kind, state), pr).text;
         assert_eq!(
             text(JobKind::Round, JobState::Done, Some(&two)),
             "Round 3 posted · #823 · blocking 5 (was 7) · converging"
         );
-        let one = pr(r#"[{"round":1,"blocking":null}]"#, "unknown");
+        let one = pr(r#"[{"round":1,"blocking":null,"at":"2026-11-26T10:05:00Z"}]"#, "unknown");
         assert_eq!(text(JobKind::Round, JobState::Done, Some(&one)), "Round 1 posted · #823 · blocking ? · unknown");
-        let rethink = pr(r#"[{"round":1,"blocking":2},{"round":2,"code_review":false}]"#, "early");
+        let rethink = pr(
+            r#"[{"round":1,"blocking":2,"at":"2026-11-20T10:00:00Z"},{"round":2,"code_review":false,"at":"2026-11-26T10:10:30Z"}]"#,
+            "early",
+        );
         assert_eq!(
             text(JobKind::Round, JobState::Done, Some(&rethink)),
             "Round 2 posted · #823 · no code review · early"
@@ -395,6 +422,31 @@ mod tests {
         assert!(toast_needs_refresh(&ended(JobKind::Round, JobState::Done)));
         assert!(!toast_needs_refresh(&ended(JobKind::Preview, JobState::Done)));
         assert!(!toast_needs_refresh(&ended(JobKind::Round, JobState::LoopStop)));
+    }
+
+    /// The toast's numbers are the job's round's: the one posted while it ran. Another round posted after it (before
+    /// the status was read), none in its time, or two: the generic text, without numbers nor label.
+    #[test]
+    fn a_rounds_toast_names_the_round_the_job_posted() {
+        let job = ended(JobKind::Round, JobState::Done);
+        let text = |rounds: &str| toast(&job, Some(&pr(rounds, "converging"))).text;
+        // Round 3 is the job's; round 4, posted an hour after it ended, is someone else's.
+        let later = r#"[{"round":2,"blocking":7,"at":"2026-11-25T12:00:00Z"},{"round":3,"blocking":5,"at":"2026-11-26T10:08:00Z"},
+            {"round":4,"blocking":1,"at":"2026-11-26T11:10:00Z"}]"#;
+        assert_eq!(text(later), "Round 3 posted · #823 · blocking 5 (was 7) · converging");
+        // Only a later round: which round the job posted is not known.
+        let only_later = r#"[{"round":2,"blocking":7,"at":"2026-11-25T12:00:00Z"},{"round":3,"blocking":1,"at":"2026-11-26T11:10:00Z"}]"#;
+        assert_eq!(text(only_later), "Round posted · #823");
+        // Two rounds while it ran: not known either.
+        let two = r#"[{"round":3,"blocking":5,"at":"2026-11-26T10:02:00Z"},{"round":4,"blocking":1,"at":"2026-11-26T10:08:00Z"}]"#;
+        assert_eq!(text(two), "Round posted · #823");
+        // Rounds without a time (an older CLI): not known.
+        assert_eq!(text(r#"[{"round":1,"blocking":2}]"#), "Round posted · #823");
+        // Up to a minute after its end counts: GitHub's clock may be ahead.
+        let late = r#"[{"round":1,"blocking":2,"at":"2026-11-26T10:10:59Z"}]"#;
+        assert_eq!(text(late), "Round 1 posted · #823 · blocking 2 · converging");
+        let before = r#"[{"round":1,"blocking":2,"at":"2026-11-26T09:59:59Z"}]"#;
+        assert_eq!(text(before), "Round posted · #823");
     }
 
     #[test]
