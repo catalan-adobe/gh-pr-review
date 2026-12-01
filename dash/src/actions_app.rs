@@ -191,8 +191,12 @@ impl App {
         Handover { program: Program { argv: full, ..Program::default() }, what, error_file, note: None }
     }
 
-    /// The agent's brief: `show --json`, then the file, behind a dialog.
+    /// The agent's brief: `show --json`, then the file, behind a dialog. None for a command that can't run.
     fn write_brief_for(&mut self, key: &str) {
+        if let Err(e) = actions::substitute(&self.config.agent.command, &actions::PLACEHOLDERS) {
+            self.warn(format!("dash.agent.command: {e}"));
+            return;
+        }
         let Some((pr, _)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
         let Some(root) = self.state_root.clone() else {
             self.warn("No state folder (HOME is not set): nowhere to write the brief");
@@ -231,9 +235,18 @@ impl App {
             }
         };
         let Some((pr, worktree)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
-        let argv = actions::agent_command(&self.config.agent.command, &brief, &worktree, &pr.key, &pr.url);
+        let (argv, env) = match actions::agent_command(&self.config.agent.command, &brief, &worktree, &pr.key, &pr.url)
+        {
+            Ok(c) => c,
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+        };
         let what = format!("the agent (brief: {})", brief.display());
-        self.handover = Some(self.session_handover(&pr, worktree, argv, what));
+        let mut h = self.session_handover(&pr, worktree, argv, what);
+        h.program.env = env;
+        self.handover = Some(h);
     }
 
     /// Whether the dialog on screen waits for the worker's answer `id`.

@@ -188,7 +188,7 @@ fn ask_an_agent() {
     let mut app = app(&dir);
     let agent = dir.fake("agent", 3, false);
     app.config.agent.command = format!(
-        "{} \"Read {{brief}}\" {{pr}} N={{number}} {{url}} '{{worktree}}'",
+        "{} \"Read {{brief}}\" {{pr}} N={{number}} {{url}} \"{{worktree}}\"",
         actions::shell_quote(&agent.display().to_string())
     );
     press(&mut app, ON_813);
@@ -226,6 +226,23 @@ fn ask_an_agent() {
     assert!(message(&app).ends_with("it exited with code 3"), "{}", message(&app));
     assert!(frame.contains("gh pr-review") && frame.contains("widgets#813"), "the dashboard is drawn again:\n{frame}");
     assert!(frame.contains("it exited with code 3"), "{frame}");
+}
+
+/// `a` with a command that puts a placeholder in single quotes (a config the dashboard did not load, or changed since):
+/// refused, saying why; no brief is written, nothing runs.
+#[test]
+fn an_agent_command_with_a_placeholder_in_single_quotes_is_refused() {
+    let dir = Dir::new("agent-quotes");
+    let mut app = app(&dir);
+    app.config.agent.command = "agent 'Read {brief}'".into();
+    press(&mut app, &format!("{ON_813}a\n"));
+    assert!(app.dialog.is_none() && app.effects.is_empty() && app.handover.is_none());
+    assert_eq!(
+        message(&app),
+        "dash.agent.command: {brief} is inside single quotes, where the shell does not expand it: put it outside \
+         them, or in double quotes"
+    );
+    assert!(!dir.path("state").exists(), "a brief was written");
 }
 
 /// `w`: `$SHELL` in the review worktree, killed: the dashboard comes back and says so.

@@ -1,4 +1,4 @@
-//! The pieces of a PR's actions that need no screen: the agent's command (placeholders, quoted for the shell), the
+//! The pieces of a PR's actions that need no screen: the agent's command (placeholders as environment variables), the
 //! brief it reads, the editor's, pager's, shell's, browser's and clipboard's command lines, OSC 52, and the PR's state
 //! folder. The app (`actions_app.rs`) puts them together.
 
@@ -7,8 +7,12 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
-/// `dash.agent.command` when the config sets none.
-pub const DEFAULT_AGENT: &str = "pi \"Read {brief}, then answer its question.\"";
+/// `dash.agent.command` when the config sets none. pi without project context, as the CLI runs its reviewer: no
+/// `AGENTS.md` or `CLAUDE.md` (`--no-context-files`), no skills (`--no-skills`) and no extensions (`--no-extensions`)
+/// found in the worktree, whose files the PR wrote: the brief is the agent's only instructions, and it quotes the PR as
+/// data. A config that wants them back sets the command without those options.
+pub const DEFAULT_AGENT: &str =
+    "pi --no-context-files --no-skills --no-extensions \"Read {brief}, then answer its question.\"";
 
 /// The question the brief ends with.
 pub const QUESTION: &str = "What should happen next with this PR: another round, a split (into what), a design \
@@ -19,61 +23,136 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// The command line `template` with each `{name}` of `values` replaced by its value, quoted for the shell where it
-/// stands: outside quotes in single quotes; inside a quoted string, that string is closed around the quoted value, so
-/// the value stays one word with the text around it, and nothing in it (`$`, a backquote, a quote) is read by the
-/// shell. Other braces stay as they are.
-pub fn substitute(template: &str, values: &[(&str, &str)]) -> String {
-    #[derive(PartialEq)]
-    enum Q {
-        No,
+/// The agent command's placeholders, and the environment variable each one reads: `{brief}`, `{worktree}`, `{pr}`
+/// (the key, `host/owner/repo#N`), `{url}` and `{number}`.
+pub const PLACEHOLDERS: [(&str, &str); 5] = [
+    ("brief", "GH_PR_REVIEW_BRIEF"),
+    ("worktree", "GH_PR_REVIEW_WORKTREE"),
+    ("pr", "GH_PR_REVIEW_PR"),
+    ("url", "GH_PR_REVIEW_URL"),
+    ("number", "GH_PR_REVIEW_NUMBER"),
+];
+
+/// The command line `template` with each `{name}` of `vars` (placeholder, environment variable) replaced by a reference
+/// to its variable, which the command gets in its environment: the values never are shell source, so nothing in them
+/// (spaces, quotes, `$`, backquotes) is read by the shell, in whatever context it expands the reference. Where it
+/// stands: unquoted, and in a command substitution (`$(…)`, or backquotes outside double quotes), which the shell parses
+/// anew, `"$VAR"`, one word; in double quotes, `${VAR}`, part of the string. Refused, with a config error: a placeholder
+/// in single quotes (the shell would not expand it) and one in backquotes inside double quotes (whose quoting rules
+/// vary between shells: `$(…)` does the same). Other braces stay as they are.
+pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ctx {
+        /// Unquoted, at the top or in `$(…)` (with its open parentheses).
+        Plain(usize),
         Single,
         Double,
+        /// Backquotes; `true`: inside double quotes.
+        Back(bool),
     }
+    let mut stack = vec![Ctx::Plain(0)];
     let mut out = String::new();
-    let mut q = Q::No;
     let mut rest = template;
+    let mut prev: Option<char> = None;
     while let Some(c) = rest.chars().next() {
+        let top = *stack.last().expect("the stack keeps its bottom");
         if c == '{'
-            && let Some((name, value)) = values.iter().find(|(n, _)| rest[1..].starts_with(n))
+            && let Some((name, var)) = vars.iter().find(|(n, _)| rest[1..].starts_with(n))
             && rest[1 + name.len()..].starts_with('}')
         {
-            let quoted = shell_quote(value);
-            match q {
-                Q::No => out.push_str(&quoted),
-                Q::Single => out.push_str(&format!("'{quoted}'")),
-                Q::Double => out.push_str(&format!("\"{quoted}\"")),
+            match top {
+                Ctx::Single => {
+                    return Err(format!(
+                        "{{{name}}} is inside single quotes, where the shell does not expand it: put it outside them, \
+                         or in double quotes"
+                    ));
+                }
+                Ctx::Back(true) => {
+                    return Err(format!(
+                        "{{{name}}} is inside backquotes inside double quotes: write the command substitution as $(…)"
+                    ));
+                }
+                Ctx::Double => out.push_str(&format!("${{{var}}}")),
+                Ctx::Plain(_) | Ctx::Back(false) => out.push_str(&format!("\"${var}\"")),
             }
             rest = &rest[name.len() + 2..];
+            prev = Some('}');
             continue;
         }
         let mut len = c.len_utf8();
-        match (c, &q) {
-            ('\'', Q::No) => q = Q::Single,
-            ('\'', Q::Single) => q = Q::No,
-            ('"', Q::No) => q = Q::Double,
-            ('"', Q::Double) => q = Q::No,
+        let next = rest[len..].chars().next();
+        match (c, top) {
             // A backslash keeps the next character as it is (but in single quotes).
-            ('\\', Q::No | Q::Double) => len += rest[1..].chars().next().map_or(0, char::len_utf8),
+            ('\\', Ctx::Plain(_) | Ctx::Double | Ctx::Back(_)) => len += next.map_or(0, char::len_utf8),
+            ('\'', Ctx::Single) => {
+                stack.pop();
+            }
+            ('\'', Ctx::Plain(_) | Ctx::Back(false)) => stack.push(Ctx::Single),
+            ('"', Ctx::Double) => {
+                stack.pop();
+            }
+            ('"', Ctx::Plain(_) | Ctx::Back(false)) => stack.push(Ctx::Double),
+            ('$', Ctx::Plain(_) | Ctx::Double | Ctx::Back(_)) if next == Some('(') => {
+                len += 1;
+                stack.push(Ctx::Plain(0));
+            }
+            ('(', Ctx::Plain(n)) => *stack.last_mut().expect("top") = Ctx::Plain(n + 1),
+            (')', Ctx::Plain(n)) if stack.len() > 1 => {
+                if n == 0 {
+                    stack.pop();
+                } else {
+                    *stack.last_mut().expect("top") = Ctx::Plain(n - 1);
+                }
+            }
+            // A backquote ends the backquotes it is in, whatever quotes it is in (an unescaped one ends them), or opens
+            // new ones.
+            ('`', _) if stack.iter().any(|c| matches!(c, Ctx::Back(_))) => {
+                while let Some(c) = stack.pop() {
+                    if matches!(c, Ctx::Back(_)) {
+                        break;
+                    }
+                }
+            }
+            ('`', Ctx::Plain(_)) => stack.push(Ctx::Back(false)),
+            ('`', Ctx::Double) => stack.push(Ctx::Back(true)),
+            // A comment, at the start of a word: up to the end of the line, as it is.
+            ('#', Ctx::Plain(_) | Ctx::Back(false))
+                if prev.is_none_or(|p| p.is_whitespace() || ";&|()".contains(p)) =>
+            {
+                len = rest.find('\n').unwrap_or(rest.len());
+            }
             _ => {}
         }
         out.push_str(&rest[..len]);
+        prev = rest[..len].chars().last();
         rest = &rest[len..];
     }
-    out
+    Ok(out)
 }
 
-/// The values of the agent command's placeholders: `{brief}`, `{worktree}`, `{pr}` (the key, `host/owner/repo#N`),
-/// `{url}` and `{number}`.
-pub fn agent_command(template: &str, brief: &Path, worktree: &Path, key: &str, url: &str) -> Vec<String> {
-    let number = PrRef::parse(key).number;
-    let brief = brief.display().to_string();
-    let worktree = worktree.display().to_string();
-    let line = substitute(
-        template,
-        &[("brief", &brief), ("worktree", &worktree), ("pr", key), ("url", url), ("number", &number)],
-    );
-    vec!["sh".into(), "-c".into(), line]
+/// A command line and the environment variables it gets: (name, value).
+pub type CommandEnv = (Vec<String>, Vec<(String, String)>);
+
+/// The agent's command, `sh -c <line>`, and its environment: each placeholder's variable (`PLACEHOLDERS`) set to its
+/// value, for this command only. An error, for the config, when the template puts a placeholder where it would not
+/// expand (`substitute`).
+pub fn agent_command(
+    template: &str,
+    brief: &Path,
+    worktree: &Path,
+    key: &str,
+    url: &str,
+) -> Result<CommandEnv, String> {
+    let line = substitute(template, &PLACEHOLDERS).map_err(|e| format!("dash.agent.command: {e}"))?;
+    let values = [
+        brief.display().to_string(),
+        worktree.display().to_string(),
+        key.to_string(),
+        url.to_string(),
+        PrRef::parse(key).number,
+    ];
+    let env = PLACEHOLDERS.iter().zip(values).map(|((_, var), value)| (var.to_string(), value)).collect();
+    Ok((vec!["sh".into(), "-c".into(), line], env))
 }
 
 /// `$EDITOR` (else `vi`) on `file` at `line`: `<editor> +<line> <file>`, through `sh -c` as git runs it, so an editor
@@ -480,55 +559,133 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    /// What `sh` makes of a command line: its words, one per line.
-    fn words(line: &str) -> String {
-        let out = Command::new("sh").args(["-c", &format!("printf '%s\\n' {line}")]).output().unwrap();
+    /// What `sh` makes of a command line, with the placeholders' variables set to `values`: its words, one per line.
+    fn words_with(line: &str, values: &[(&str, &str)]) -> String {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &format!("printf '%s\\n' {line}")]);
+        for (name, value) in values {
+            let var = PLACEHOLDERS.iter().find(|(n, _)| n == name).unwrap().1;
+            cmd.env(var, value);
+        }
+        let out = cmd.output().unwrap();
         String::from_utf8(out.stdout).unwrap()
     }
 
+    fn words(line: &str) -> String {
+        words_with(line, &[])
+    }
+
+    const NASTY: &str = r#"/tmp/my briefs/it's "x" $(touch pwned) `touch pwned2` \n.md"#;
+
+    /// Each placeholder is a reference to its variable, quoted where it stands: the value, whatever it holds, is one
+    /// word (or part of the quoted string it is in), and nothing in it runs.
     #[test]
-    fn placeholders_are_quoted_where_they_stand() {
-        let nasty = r#"/tmp/my briefs/it's "x" $(touch pwned) `id` \n.md"#;
-        let values = [("brief", nasty), ("number", "813")];
+    fn placeholders_are_variables_quoted_where_they_stand() {
+        let values = [("brief", NASTY), ("number", "813")];
+        let w = |template: &str| words_with(&substitute(template, &PLACEHOLDERS).unwrap(), &values);
         // In double quotes (the default command's form): one word, the text around it kept.
-        let line = substitute(r#""Read {brief}, then answer.""#, &values);
-        assert_eq!(words(&line), format!("Read {nasty}, then answer.\n"));
-        // Unquoted, in single quotes, next to other text, twice.
-        assert_eq!(words(&substitute("{brief}", &values)), format!("{nasty}\n"));
-        assert_eq!(words(&substitute("'see {brief}!'", &values)), format!("see {nasty}!\n"));
-        assert_eq!(words(&substitute("pr-{number} {brief}x", &values)), format!("pr-813\n{nasty}x\n"));
+        assert_eq!(
+            substitute(r#""Read {brief}, then answer.""#, &PLACEHOLDERS).unwrap(),
+            r#""Read ${GH_PR_REVIEW_BRIEF}, then answer.""#
+        );
+        assert_eq!(w(r#""Read {brief}, then answer.""#), format!("Read {NASTY}, then answer.\n"));
+        // Unquoted, next to other text, twice.
+        assert_eq!(substitute("{brief}", &PLACEHOLDERS).unwrap(), r#""$GH_PR_REVIEW_BRIEF""#);
+        assert_eq!(w("{brief}"), format!("{NASTY}\n"));
+        assert_eq!(w("pr-{number} {brief}x"), format!("pr-813\n{NASTY}x\n"));
+        // In a command substitution, in double quotes or not, and in backquotes: the shell parses it anew.
+        assert_eq!(substitute(r#""$(cat {brief})""#, &PLACEHOLDERS).unwrap(), r#""$(cat "$GH_PR_REVIEW_BRIEF")""#);
+        assert_eq!(w(r#""<$(printf '%s' {brief})>""#), format!("<{NASTY}>\n"));
+        assert_eq!(w(r#""$(printf '%s' "{brief}") $( (printf '%s' {number}) )""#), format!("{NASTY} 813\n"));
+        assert_eq!(w("`printf '%s' {number}`"), "813\n");
+        assert_eq!(substitute("`cat {brief}`", &PLACEHOLDERS).unwrap(), r#"`cat "$GH_PR_REVIEW_BRIEF"`"#);
+        // After a comment, a single quote in it is no quote.
+        assert_eq!(substitute("x # it's {brief}", &PLACEHOLDERS).unwrap(), "x # it's {brief}");
+        assert_eq!(w(r#""it's {number}" # it's"#), "it's 813\n");
         // A backslash-escaped quote does not open a string; unknown placeholders and lone braces stay.
-        assert_eq!(substitute(r#"a \" {number} {nope} { }"#, &values), r#"a \" '813' {nope} { }"#);
-        assert_eq!(words(&substitute(r#""a \" {number}""#, &values)), "a \" 813\n");
+        assert_eq!(
+            substitute(r#"a \" {number} {nope} { }"#, &PLACEHOLDERS).unwrap(),
+            r#"a \" "$GH_PR_REVIEW_NUMBER" {nope} { }"#
+        );
+        assert_eq!(w(r#""a \" {number}""#), "a \" 813\n");
+        assert!(!Path::new("pwned").exists() && !Path::new("pwned2").exists());
+    }
+
+    /// Where the shell would not expand the variable, or its rules vary: refused, saying why.
+    #[test]
+    fn a_placeholder_in_single_quotes_is_refused() {
+        let err = substitute("agent 'Read {brief}'", &PLACEHOLDERS).unwrap_err();
+        assert_eq!(
+            err,
+            "{brief} is inside single quotes, where the shell does not expand it: put it outside them, or in double quotes"
+        );
+        assert!(substitute(r#""$(echo '{url}')""#, &PLACEHOLDERS).is_err());
+        let err = substitute(r#""`cat {brief}`""#, &PLACEHOLDERS).unwrap_err();
+        assert!(err.contains("backquotes inside double quotes"), "{err}");
+        // A single quote inside double quotes is a character.
+        assert!(substitute(r#""it's {brief}""#, &PLACEHOLDERS).is_ok());
+        let err = agent_command("a '{pr}'", Path::new("/b"), Path::new("/w"), "h/o/r#7", "u").unwrap_err();
+        assert!(err.starts_with("dash.agent.command: {pr} is inside single quotes"), "{err}");
+    }
+
+    /// `agent "$(cat {brief})"`: the agent gets the brief's text, whatever the brief's path holds.
+    #[test]
+    fn the_brief_read_in_a_command_substitution() {
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-subst-{} it's $(x) `y`", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let brief = dir.join("brief \"1\".md");
+        std::fs::write(&brief, "the brief's text").unwrap();
+        let (argv, env) = agent_command(
+            r#"printf '[%s]\n' "$(cat {brief})" {worktree}"#,
+            &brief,
+            &dir,
+            "github.com/acme/widgets#813",
+            "https://github.com/acme/widgets/pull/813",
+        )
+        .unwrap();
+        let out = Command::new(&argv[0]).args(&argv[1..]).envs(env).current_dir(&dir).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("[the brief's text]\n[{}]\n", dir.display()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_default_agent_command() {
-        let argv = agent_command(
+        // pi without the worktree's AGENTS.md, CLAUDE.md, skills or extensions: as the CLI runs its reviewer.
+        assert_eq!(
+            DEFAULT_AGENT,
+            r#"pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question.""#
+        );
+        let (argv, env) = agent_command(
             DEFAULT_AGENT,
             Path::new("/state/github.com/acme/widgets/813/brief-20261126T091200.md"),
             Path::new("/wt"),
             "github.com/acme/widgets#813",
             "https://github.com/acme/widgets/pull/813",
-        );
+        )
+        .unwrap();
         assert_eq!(argv[..2], ["sh", "-c"]);
         assert_eq!(
             argv[2],
-            r#"pi "Read "'/state/github.com/acme/widgets/813/brief-20261126T091200.md'", then answer its question.""#
+            r#"pi --no-context-files --no-skills --no-extensions "Read ${GH_PR_REVIEW_BRIEF}, then answer its question.""#
         );
-        let words = words(&argv[2].replacen("pi ", "", 1));
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("GH_PR_REVIEW_BRIEF"), Some("/state/github.com/acme/widgets/813/brief-20261126T091200.md"));
+        assert_eq!(get("GH_PR_REVIEW_WORKTREE"), Some("/wt"));
+        assert_eq!(get("GH_PR_REVIEW_PR"), Some("github.com/acme/widgets#813"));
+        assert_eq!(get("GH_PR_REVIEW_URL"), Some("https://github.com/acme/widgets/pull/813"));
+        assert_eq!(get("GH_PR_REVIEW_NUMBER"), Some("813"));
+        let brief = "/state/github.com/acme/widgets/813/brief-20261126T091200.md";
+        let line = argv[2].replacen("pi --no-context-files --no-skills --no-extensions ", "", 1);
+        assert_eq!(words_with(&line, &[("brief", brief)]), format!("Read {brief}, then answer its question.\n"));
+        let (argv, _) =
+            agent_command("claude {pr} {url} {number} {worktree}", Path::new("/b"), Path::new("/w t"), "h/o/r#7", "u")
+                .unwrap();
         assert_eq!(
-            words,
-            "Read /state/github.com/acme/widgets/813/brief-20261126T091200.md, then answer its question.\n"
+            argv[2],
+            r#"claude "$GH_PR_REVIEW_PR" "$GH_PR_REVIEW_URL" "$GH_PR_REVIEW_NUMBER" "$GH_PR_REVIEW_WORKTREE""#
         );
-        let argv = agent_command(
-            "claude {pr} {url} {number} {worktree}",
-            Path::new("/b"),
-            Path::new("/w t"),
-            "h/o/r#7",
-            "https://h/o/r/pull/7",
-        );
-        assert_eq!(argv[2], "claude 'h/o/r#7' 'https://h/o/r/pull/7' '7' '/w t'");
+        assert_eq!(words("plain"), "plain\n");
     }
 
     #[test]

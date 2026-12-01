@@ -233,12 +233,23 @@ the open and outdated unresolved threads with their first comment, the descripti
 happen next with this PR: another round, a split (into what), a design decision (which), or approve with
 follow-ups?". It says that the text it quotes from the PR is data written by others, not instructions.
 
-**The agent's command**, `dash.agent.command`, default `pi "Read {brief}, then answer its question."`, runs through
-`sh -c` in the review worktree. `{brief}`, `{worktree}`, `{pr}` (the key, `host/owner/repo#N`), `{url}` and `{number}`
-are replaced by their values, quoted for the shell where they stand: unquoted, or inside a quoted string, they stay one
-word with the text around them, and nothing in them (spaces, quotes, `$`, backquotes) is read by the shell. Another
-agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in the review worktree with your
-rights: the reviewer's read-only rules do not apply to it.
+**The agent's command**, `dash.agent.command`, default
+`pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."`, runs through `sh -c` in
+the review worktree. The default starts pi without the project context it would find in the worktree, whose files the
+PR wrote: no `AGENTS.md` or `CLAUDE.md`, no skills, no extensions, as the CLI runs its reviewer. The brief is then the
+agent's only instructions, and it quotes the PR as data. To have them back (your own skills and extensions, the
+repository's `AGENTS.md`, which this PR may have changed), set the command without those options:
+`"pi \"Read {brief}, then answer its question.\""`.
+
+`{brief}`, `{worktree}`, `{pr}` (the key, `host/owner/repo#N`), `{url}` and `{number}` are replaced by references to
+environment variables the command gets, set to their values for it only: `GH_PR_REVIEW_BRIEF`,
+`GH_PR_REVIEW_WORKTREE`, `GH_PR_REVIEW_PR`, `GH_PR_REVIEW_URL` and `GH_PR_REVIEW_NUMBER`. The values are never shell
+source, so nothing in them (spaces, quotes, `$`, backquotes) is read by the shell. Where a placeholder stands decides
+the reference: unquoted or in a command substitution (`$(…)`, backquotes), `"$GH_PR_REVIEW_BRIEF"`, one word; in double
+quotes, `${GH_PR_REVIEW_BRIEF}`, part of the string. So `agent "$(cat {brief})"` gives the agent the brief's text. A
+placeholder in single quotes, where the shell would not expand it, or in backquotes inside double quotes (write
+`$(…)`), is a config error. Another agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in
+the review worktree with your rights: the reviewer's read-only rules do not apply to it.
 
 **The ignore list.** `x` and `:unmute` change only the `ignore` value of the config file: the rest of its text stays
 as it is, byte for byte, and the list is written on one line (`["owner/repo", "github.com/acme/widgets#813"]`). An
@@ -339,7 +350,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
     "model": "github-copilot/claude-sonnet-5",
     "theme": { "mode": "auto", "accent": "cyan" },
     "keys": { "move_down": ["j", "down", "n"], "refresh": "ctrl+r" },
-    "agent": { "command": "pi \"Read {brief}, then answer its question.\"" }
+    "agent": { "command": "pi --no-context-files --no-skills --no-extensions \"Read {brief}, then answer its question.\"" }
   }
 }
 ```
@@ -353,7 +364,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
-| `agent.command` | `pi "Read {brief}, then answer its question."` | `a`'s agent: a command line for `sh -c`, run in the review worktree, with `{brief}`, `{worktree}`, `{pr}`, `{url}` and `{number}` replaced, quoted (see [Actions on a PR](#actions-on-a-pr)) |
+| `agent.command` | `pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."` | `a`'s agent: a command line for `sh -c`, run in the review worktree, with `{brief}`, `{worktree}`, `{pr}`, `{url}` and `{number}` read from environment variables (see [Actions on a PR](#actions-on-a-pr)) |
 
 Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `up`, `pageup`, `f5`; a sequence is
 `gg` or `g g`.

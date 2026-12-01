@@ -24,7 +24,7 @@ pub struct Config {
 }
 
 /// `dash.agent`: `command` runs in the review worktree, through `sh -c`, with `{brief}`, `{worktree}`, `{pr}`, `{url}`
-/// and `{number}` replaced by their values, quoted for the shell.
+/// and `{number}` replaced by references to environment variables that hold their values (`actions::substitute`).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AgentConfig {
@@ -140,6 +140,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
             if cfg.agent.command.trim().is_empty() {
                 return Err("dash.agent.command must be a command line".into());
             }
+            crate::actions::substitute(&cfg.agent.command, &crate::actions::PLACEHOLDERS)
+                .map_err(|e| format!("dash.agent.command: {e}"))?;
             Ok(cfg)
         }
     }
@@ -187,7 +189,8 @@ mod tests {
         assert_eq!(cfg.agent.command, "pi");
         let cfg = parse(r#"{"dash": {}}"#).unwrap();
         assert_eq!((cfg.max_jobs, cfg.notify, cfg.model), (3, Notify::Toast, None));
-        assert_eq!(cfg.agent.command, r#"pi "Read {brief}, then answer its question.""#);
+        assert_eq!(cfg.agent.command, crate::actions::DEFAULT_AGENT);
+        assert!(cfg.agent.command.starts_with("pi --no-context-files --no-skills --no-extensions "));
     }
 
     #[test]
@@ -199,6 +202,9 @@ mod tests {
         assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
         assert!(parse(r#"{"dash": {"agent": {"command": " "}}}"#).is_err());
         assert!(parse(r#"{"dash": {"agent": "pi"}}"#).is_err());
+        // A placeholder in single quotes would not expand: a config error, which says so.
+        let err = parse(r#"{"dash": {"agent": {"command": "pi 'Read {brief}'"}}}"#).unwrap_err();
+        assert!(err.starts_with("dash.agent.command: {brief} is inside single quotes"), "{err}");
         assert!(parse("{").is_err());
     }
 
