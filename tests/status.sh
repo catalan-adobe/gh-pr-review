@@ -350,6 +350,79 @@ expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "me o/r#12 
 expect "table: flags on a ↳ line under their row" '[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big" ]]'
 expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
 
+# ── Superseded and restarts: B supersedes A, an older open PR by the same author in the same repo, when they have the
+# same title (trimmed, any case) or B's description says it replaces, supersedes or restarts A (#N or A's URL) ──
+setup 'def at($h; $t): {createdAt: ago($h), title: $t};
+	def says($b): {body: $b};
+	[pr(1; at(100; "Fix the export") + {reviews: {nodes: [round(24; 3; "no")]}}),
+	pr(2; at(50; "  fix the EXPORT ") + {additions: 900, reviews: {nodes: [round(24; 1; "no")]}}),
+	pr(3; bob + at(40; "Fix the export") + {roles: ["reviewed"]}),
+	pr(4; at(40; "Fix the export") + {repository: {nameWithOwner: "o/x"}, url: "https://github.com/o/x/pull/4"}),
+	pr(10; at(100; "A10")), pr(11; at(90; "B11") + says("Replaces #10")),
+	pr(12; at(100; "A12")), pr(13; at(90; "B13") + says("Done.\n\nThis SUPERSEDES #12.")),
+	pr(14; at(100; "A14")), pr(15; at(90; "B15") + says("restart of #14")),
+	pr(16; at(100; "A16")), pr(17; at(90; "B17") + says("Restarts https://github.com/o/r/pull/16")),
+	pr(18; at(100; "A18")), pr(19; at(90; "B19") + says("Supersedes: HTTP://GitHub.com/O/R/pull/18/files")),
+	pr(20; at(100; "A20")), pr(21; at(90; "B21") + says("fixes #20, see #20, replaced #20, replaces #200, "
+		+ "replaces o/r#20, closes https://github.com/o/r/pull/20, replaces https://github.com/o/x/pull/20, "
+		+ "replaces https://github.com/o/r/issues/20, misreplaces #20")),
+	pr(22; at(100; "B22") + says("replaces #23")), pr(23; at(60; "A23")),
+	pr(30; at(100; "Retry")), pr(31; at(90; "retry")), pr(32; at(80; "Retry")),
+	pr(34; at(100; "A34")), pr(35; at(90; "A35")), pr(36; at(80; "B36") + says("Replaces #34. Supersedes #35.")),
+	pr(40; at(50 * 24; "Old") + {updatedAt: ago(40 * 24)}), pr(41; at(90; "old"))]'
+links='[.superseded_by, .restart_of] | map(. // "-" | sub("^github\\.com/o/r#"; "#")) | join(" ")'
+status --json --all
+expect "superseded: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 26 ]]'
+while IFS='~' read -r n want; do
+	expect "superseded: #$n: superseded by, restart of: $want" '[[ $(field "$n" "$links" | tr -d \") == "$want" ]]'
+done <<'T'
+1~#2 -
+2~- #1
+3~- -
+10~#11 -
+11~- #10
+12~#13 -
+13~- #12
+14~#15 -
+15~- #14
+16~#17 -
+17~- #16
+18~#19 -
+19~- #18
+20~- -
+21~- -
+22~- -
+23~- -
+30~#32 -
+31~#32 #30
+32~- #31
+34~#36 -
+35~#36 -
+36~- #35
+40~#41 -
+41~- #40
+T
+expect "superseded: not in another repo" \
+	'[[ $(jq -c ".prs[] | select(.key == \"github.com/o/x#4\") | [.superseded_by, .restart_of]" <<<"$out") == "[null,null]" ]]'
+expect "superseded: each keeps its own label and rounds" \
+	'[[ $(field 1 "[.label, (.rounds | length)]") == "[\"early\",1]" && $(field 2 "[.label, (.rounds | length)]") == "[\"early\",1]" ]]'
+expect "--json: every field has the contract's type, with restarts" '[[ $(jq "$contract" <<<"$out") == true ]]'
+status --json
+expect "superseded: a hidden PR still counts: #41 restarts #40, which is stale" \
+	'[[ $(field 41 "$links" | tr -d \") == "- #40" && -z $(field 40 .key) ]]'
+rest='(.prs | map(.key == "github.com/o/r#1") | index(true)) as $i | $i > 0 and all(.prs[$i:][]; .superseded_by != null
+	or (.turn.who != "me" and (.label | IN("churning", "nit-loop", "converging", "early", "ready") | not)))'
+expect "superseded: sorted with the rest (after my turn and the loop labels), though #1 is my turn and Early" \
+	'[[ $(turn 1) == "me: round 1 after your last push" && $(field 1 .label) == "\"early\"" &&
+		$(jq "$rest" <<<"$out") == true ]]'
+status
+expect "table: superseded by on the ↳ line" '[[ $(grep -A1 "o/r#1 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #2" ]]'
+expect "table: restart of, after the flags, with the rounds and label of the PR it restarts" \
+	'[[ $(grep -A1 "o/r#2 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big · restart of #1 (1 round, Early)" ]]'
+expect "table: both on one line" \
+	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
+expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
+
 # ── Comments past the last 100: read back to the push or the last round, only for a PR whose answer needs them ──
 setup '
 	def say($login; $h): {createdAt: ago($h), body: "hm", author: {__typename: "User", login: $login}};

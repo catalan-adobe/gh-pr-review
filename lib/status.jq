@@ -81,7 +81,7 @@ def status_pr($keyhost; $me; $time; $stale):
     elif any($reviews[]; .user | status_other($login)) then "in-review"
     else "new" end) as $label
   | ($commit.committedDate // "") as $push
-  | {hide: $hide, pr: {
+  | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
     account: $me,
     roles: .roles, draft: $n.isDraft, checks: $checks,
@@ -136,13 +136,48 @@ def status_ignored($patterns):
 
 def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
 
+# The number of the PR whose key is the input.
+def status_number: sub(".*#"; "") | tonumber;
+
+# True when the description $body says it replaces the PR $a: "replaces", "supersedes", "restarts" or "restart of", in
+# any case, a word on its own, with an optional colon, then #N or the PR's URL (any scheme and case, and what follows
+# its number, such as /files, does not matter).
+def status_says_replaces($body; $a):
+  ($a.url | ascii_downcase | sub("^https?://"; "")) as $url
+  | ($a.key | status_number) as $n
+  | ("(?i)\\b(?:replaces|supersedes|restarts|restart\\s+of):?\\s+"
+    + "(#[0-9]+|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+)") as $re
+  | any($body // "" | scan($re) | .[0] | ascii_downcase;
+    if startswith("#") then .[1:] | tonumber == $n else sub("^https?://"; "") == $url end);
+
+# True when the PR $b supersedes $a (each status_pr's {body, pr}): a newer PR (created later) by the same author, in the
+# same repo, with the same title (trimmed, in any case) or a description that says it replaces $a.
+def status_supersedes($a; $b):
+  ($a.pr.key | ascii_downcase | sub("#[0-9]+$"; "")) == ($b.pr.key | ascii_downcase | sub("#[0-9]+$"; ""))
+  and ($a.pr.author | ascii_downcase) == ($b.pr.author | ascii_downcase) and $a.pr.author != "ghost"
+  and ($b.pr.created_at // "") > ($a.pr.created_at // "")
+  and (([$a, $b] | map(.pr.title // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")) | .[0] == .[1])
+    or status_says_replaces($b.body; $a.pr));
+
+# The key of the newest of status_pr's {body, pr}, by creation then number, or null.
+def status_newest: max_by([.pr.created_at // "", (.pr.key | status_number)]) | .pr.key;
+
+# Each of status_pr's {body, pr} with superseded_by (the newest PR that supersedes it) and restart_of (the most recent
+# PR it supersedes).
+def status_relate:
+  . as $all
+  | map(. as $x
+    | .pr.superseded_by = ([$all[] | select(status_supersedes($x; .))] | status_newest)
+    | .pr.restart_of = ([$all[] | select(status_supersedes(.; $x))] | status_newest));
+
 # The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
 # ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only
 # when that account's own roles match. A PR that more than one account read is listed once: its kept row whose turn is
 # the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
 # kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
-# counted, and an ignored one is flagged ignored). My turn first, then Churning, Nit loop, Converging, Early, Ready and
-# the rest, then the most recently updated first.
+# counted, and an ignored one is flagged ignored). Superseded and restarts are told among all of them, hidden or not
+# (status_relate). My turn first, then Churning, Nit loop, Converging, Early, Ready and the rest (a superseded PR with
+# the rest, whatever its turn and label), then the most recently updated first.
 def status_merge($gc; $opts):
   . as $parts
   | [to_entries[] | .key as $i | .value.prs[] | .i = $i
@@ -151,14 +186,16 @@ def status_merge($gc; $opts):
     | . as $g
     | sort_by([({me: 0, merge: 1, author: 2}[.pr.turn.who] // 3), .i]) | .[0] | del(.i)
     | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))
-    | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end] as $each
+    | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end]
+  | status_relate as $each
   | {schema: 1, generated_at: (now | todate), accounts: ($parts | map(.account)),
     hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
       | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),
         ignored: ($h | map(select(. == "ignored")) | length)}),
     gc_candidates: $gc,
     prs: ([$each[] | select($opts.all or .hide == null) | .pr]
-      | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
+      | sort_by([(if .turn.who == "me" and .superseded_by == null then 0 else 1 end),
+        (if .superseded_by == null then .label | status_rank else 5 end),
         -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
 
 def status_age($time):
@@ -169,31 +206,53 @@ def status_age($time):
 def status_label_name:
   if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
 
-# The table for a person: one row per PR (its key without the host when that is github.com), its flags on a ↳ line
-# below it, and on the last line the hidden PRs and the review worktrees of merged or closed PRs, which gc looks at.
-def status_table:
+# The table's column names.
+def status_header: ["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"];
+
+# A PR's cells in the table: its key without the host when that is github.com, the blocking count of its last four
+# rounds, and its whole title.
+def status_cells($time):
   def dash: if . == null or . == "" then "–" else tostring end;
+  [.turn.who, (.key | sub("^github\\.com/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+    ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
+      | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
+    (.rounds | last | .approach | dash),
+    ((.size.additions + .size.deletions) | if . >= 1000 then "\(. / 100 | floor / 10)k" else tostring end)
+      + " \(.size.files)f",
+    (.created_at | status_age($time)), .title];
+
+# A PR's notes on its ↳ line: its flags, the PR it restarts (with that PR's rounds and label, or "hidden" when $prs, the
+# PRs listed, lacks it), and the PR that supersedes it.
+def status_notes($prs):
+  .flags + [(.restart_of | strings | . as $k | "restart of #\(status_number) "
+      + ([$prs[] | select(.key == $k)][0]
+        | if . == null then "(hidden)"
+        else "(\(status_plural(.rounds | length; "round")), \(.label | status_label_name))" end)),
+    (.superseded_by | strings | "superseded by #\(status_number)")];
+
+# The lines after the table: that there are no PRs, and after an empty line the hidden PRs and the review worktrees of
+# merged or closed PRs, which gc looks at.
+def status_footer:
+  (select(.prs == []) | "No open PRs to show."),
+  ([(.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
+    | "\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
+      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)"),
+    (.gc_candidates | numbers | select(. > 0) | status_plural(.; "review worktree")
+      + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
+  | select(length > 0) | "\n" + join(" · "));
+
+# The table for a person: one row per PR (status_cells, a title cut at 60 characters), its notes on a ↳ line below it,
+# then status_footer.
+def status_table:
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
   now as $time
   | . as $s
-  | ([["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"]]
-    + [$s.prs[] | [.turn.who, (.key | sub("^github\\.com/"; "")), (.label | status_label_name),
-      (.rounds | length | tostring),
-      ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
-        | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
-      (.rounds | last | .approach | dash),
-      ((.size.additions + .size.deletions) | if . >= 1000 then "\(. / 100 | floor / 10)k" else tostring end)
-        + " \(.size.files)f",
-      (.created_at | status_age($time)),
-      (.title | if length > 60 then .[:59] + "…" else . end)]]) as $rows
+  | ([status_header]
+    + [$s.prs[] | status_cells($time) | .[-1] |= if length > 60 then .[:59] + "…" else . end]) as $rows
   | ($rows | transpose | map(map(length) | max)) as $w
   | (range(0; $rows | length) as $i
     | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
-    (select($i > 0) | $s.prs[$i - 1].flags | select(length > 0) | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
-  (select($s.prs == []) | "No open PRs to show."),
-  ([($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
-    | "\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
-      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)"),
-    ($s.gc_candidates | numbers | select(. > 0) | status_plural(.; "review worktree")
-      + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
-  | select(length > 0) | "\n" + join(" · "));
+    (select($i > 0) | $s.prs[$i - 1] | status_notes($s.prs) | select(length > 0)
+      | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
+  ($s | status_footer);
+

@@ -17,11 +17,11 @@ STATUS_SEARCH_QUERY='query($q: String!, $endCursor: String) {
     nodes { ... on PullRequest { id } } } }'
 
 # What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account). The
-# state leaves out a PR merged or closed since the search.
+# state leaves out a PR merged or closed since the search; the body tells a restart (status_relate in lib/status.jq).
 # shellcheck disable=SC2016 # $ids is a GraphQL variable
 STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
-  id number url title state isDraft repository { nameWithOwner } additions deletions changedFiles createdAt updatedAt
-  reviewDecision headRefOid
+  id number url title body state isDraft repository { nameWithOwner } additions deletions changedFiles createdAt
+  updatedAt reviewDecision headRefOid
   author { __typename login }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer {
