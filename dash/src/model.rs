@@ -121,11 +121,12 @@ pub struct Hidden {
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Pr {
     pub key: String,
-    #[serde(default)]
+    /// `null` (a field GitHub answered with an error) reads as empty, as for the other strings.
+    #[serde(default, deserialize_with = "nullable")]
     pub url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
     pub author: String,
     #[serde(default)]
     pub account: Option<String>,
@@ -220,14 +221,15 @@ impl PrRef {
     }
 }
 
+/// A PR's size. A count GitHub answered with an error is `null`: unknown, shown as `?`, never 0.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Size {
     #[serde(default)]
-    pub additions: u64,
+    pub additions: Option<u64>,
     #[serde(default)]
-    pub deletions: u64,
+    pub deletions: Option<u64>,
     #[serde(default)]
-    pub files: u64,
+    pub files: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -925,6 +927,21 @@ mod tests {
         assert_eq!(gc(r#"{"schema":1,"gc_candidates":0}"#), Some(0));
         assert_eq!(gc(r#"{"schema":1,"gc_candidates":null}"#), None);
         assert_eq!(gc(r#"{"schema":1}"#), None);
+    }
+
+    /// A PR field GitHub answered with an error is `null` in `status --json`: its counts are unknown, the PR is read.
+    #[test]
+    fn a_pr_with_null_fields_is_read() {
+        let s = parse_status(
+            r#"{"schema":1,"prs":[{"key":"h/o/r#1","title":null,"url":null,"author":null,"created_at":null,
+                "draft":null,"checks":null,"size":{"additions":null,"deletions":4,"files":null}},{"key":"h/o/r#2"}]}"#,
+        )
+        .unwrap();
+        let pr = &s.prs[0];
+        let size = pr.size.as_ref().unwrap();
+        assert_eq!((size.additions, size.deletions, size.files), (None, Some(4), None));
+        assert!(pr.title.is_empty() && pr.url.is_empty() && pr.author.is_empty() && pr.created_at.is_none());
+        assert_eq!(s.prs.len(), 2);
     }
 
     #[test]

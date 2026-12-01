@@ -86,11 +86,24 @@ fn status_json_reads_as_the_dashboard_expects() {
     // gc_candidates null (its query failed): unknown, not 0.
     assert_eq!(status(dir, "status-gc-null.json").gc_candidates, None);
 
+    // A field GitHub answered with an error is null in that PR only: every PR is read, the null counts unknown.
+    let partial = status(dir, "status-field-error.json");
+    assert_eq!(partial.prs.len(), s.prs.len());
+    let size = |n| pr(&partial, n).size.as_ref().map(|z| (z.additions, z.deletions, z.files));
+    assert_eq!(size(4), Some((Some(10), Some(2), None)));
+    assert_eq!(size(3), Some((None, Some(2), Some(3))));
+    assert_eq!(size(5), Some((Some(900), Some(2), Some(3))));
+    assert_eq!(pr(&partial, 1).title, "");
+    assert!(pr(&partial, 2).created_at.is_none() && !pr(&partial, 8).draft);
+    // The account whose query had the errors is marked failed, with them; its PRs are listed all the same.
+    let me = partial.accounts.iter().find(|a| a.user.as_deref() == Some("me")).unwrap();
+    assert!(!me.ok && me.error.as_deref().is_some_and(|e| e.contains("Something went wrong")));
+
     // Every field of a PR.
     for p in &s.prs {
         assert!(p.key.contains('#') && !p.url.is_empty() && !p.title.is_empty() && !p.author.is_empty(), "{}", p.key);
         assert!(p.account.is_some() && !p.roles.is_empty() && p.checks.is_some(), "{}", p.key);
-        assert!(p.size.as_ref().is_some_and(|z| z.files > 0 && z.additions > 0), "{}", p.key);
+        assert!(p.size.as_ref().is_some_and(|z| z.files > Some(0) && z.additions > Some(0)), "{}", p.key);
         assert!(p.created_at.is_some() && p.updated_at.is_some(), "{}", p.key);
         assert!(p.turn.reason.as_deref().is_some_and(|r| !r.is_empty()), "{}", p.key);
         assert_ne!(p.label, Label::Other, "{}", p.key);

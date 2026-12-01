@@ -295,10 +295,12 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
 
     let mut size = Vec::new();
     if let Some(s) = &pr.size {
-        size.push(Span::styled(format!("+{}", thousands(s.additions)), t.good()));
+        // A count the CLI could not read is `?`, never 0.
+        let n = |v: Option<u64>| v.map_or("?".to_string(), thousands);
+        size.push(Span::styled(format!("+{}", n(s.additions)), t.good()));
         size.push(Span::raw(" "));
-        size.push(Span::styled(format!("-{}", thousands(s.deletions)), t.bad()));
-        size.push(Span::raw(format!("{dot}{} files", s.files)));
+        size.push(Span::styled(format!("-{}", n(s.deletions)), t.bad()));
+        size.push(Span::raw(format!("{dot}{} files", n(s.files))));
     }
     if let Some(c) = &pr.checks {
         let style = match c.as_str() {
@@ -990,6 +992,17 @@ mod tests {
         }
         let given = r#"{"label":"churning","decision":"run","suggestion":"Talk it over"}"#;
         assert_eq!(next(overview_text(&pr(given))), ["Next      Talk it over"]);
+    }
+
+    /// A size count the CLI could not read (`null`) is `?`, never 0.
+    #[test]
+    fn unknown_size_counts_are_question_marks() {
+        let size = |json: &str| {
+            let status = format!(r#"{{"schema":1,"prs":[{{"key":"h/o/r#1","size":{json}}}]}}"#);
+            overview_text(&status).into_iter().filter(|l| l.starts_with("Size")).collect::<Vec<_>>()
+        };
+        assert_eq!(size(r#"{"additions":null,"deletions":2,"files":null}"#), ["Size      +? -2 · ? files"]);
+        assert_eq!(size(r#"{"additions":1200,"deletions":0,"files":7}"#), ["Size      +1,200 -0 · 7 files"]);
     }
 
     #[test]

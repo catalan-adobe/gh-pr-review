@@ -7,6 +7,8 @@
 #                       a Rethink round, flags; a PR superseded by its restart; hidden bots, stale and ignored; a
 #                       worktree; gc_candidates a number
 #   status-gc-null.json the same, gc_candidates null (its query failed)
+#   status-field-error.json
+#                       the same, one field of five PRs null (an error on its path): size counts, a title, a date, draft
 #   status-all.json     --all: the stale and ignored PRs listed
 #   status-cached.json  --cached: the last result, without a gh call
 #   show.json           a PR with 3 rounds (the tool's, a backfill, a Rethink), an ignored review and 4 threads
@@ -85,6 +87,12 @@ sample status-all.json "status --json --all"
 touch "$stub/fail.gc"
 status --json
 sample status-gc-null.json "status --json (gc query failing)"
+# Field errors: GitHub answers one field of a PR null, with an error on its path; status prints the PR with that field
+# null, the other PRs whole, and exits 1.
+echo '{"P4": "changedFiles", "P3": "additions", "P1": "title", "P2": "createdAt", "P8": "isDraft"}' >"$stub/errors.nodes"
+status --json
+sample status-field-error.json "status --json (field errors)"
+rm "$stub/errors.nodes"
 
 # ── show --json: the stub gh of tests/show.sh, its reviews, threads and compares, and its run ──
 stub=$work/show
