@@ -340,23 +340,6 @@ impl Label {
             Label::Other => 10,
         }
     }
-
-    /// The suggested move for a label and its flags (tracking spec, "The loop check"). Only a fallback: the CLI's
-    /// `loop_check.suggestion` wins when it is there.
-    pub fn suggestion(self, flags: &[String]) -> Option<&'static str> {
-        let has = |f: &str| flags.iter().any(|x| x == f);
-        match self {
-            Label::Churning if has("approach-stuck") => {
-                Some("Settle the approach before the next round: answer the approach questions, or rethink")
-            }
-            Label::Churning if has("too-big") => Some("Split the PR: each part converges on its own"),
-            Label::Churning => {
-                Some("Look at what keeps coming back, and decide it with the author before the next round")
-            }
-            Label::NitLoop => Some("Approve, and file the remaining findings as follow-ups"),
-            _ => None,
-        }
-    }
 }
 
 /// A round's blocking count (Critical + Important), as the sparkline and the tables show it.

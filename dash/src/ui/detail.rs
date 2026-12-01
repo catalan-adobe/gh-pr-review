@@ -261,8 +261,8 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     }
     let turn_style = if pr.turn.who == Who::Me { t.accent() } else { Style::new() };
     lines.extend(kv(t, "Turn", vec![Span::styled(turn_text(pr), turn_style)], width));
-    let suggestion = pr.loop_check.as_ref().and_then(|lc| lc.suggestion.clone());
-    if let Some(s) = suggestion.or_else(|| pr.label.suggestion(&pr.flags).map(str::to_string)) {
+    // The CLI's advice for the next round, when it gives one: the dashboard makes up none.
+    if let Some(s) = pr.loop_check.as_ref().and_then(|lc| lc.suggestion.clone()).filter(|s| !s.trim().is_empty()) {
         lines.extend(kv(t, "Next", vec![Span::raw(s)], width));
     }
     // A plain "run" says nothing the label does not.
@@ -963,6 +963,34 @@ fn shepherd(t: &Theme, pr: &Pr) -> Text<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn overview_text(status: &str) -> Vec<String> {
+        use crate::config::Config;
+        use crate::keys::Keymap;
+        use crate::theme::{Mode, Theme};
+        let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+        app.set_status(crate::model::parse_status(status).unwrap());
+        let pr = app.status.as_ref().unwrap().prs[0].clone();
+        let text = overview(&app, &pr, &Ok(None), 100);
+        text.lines.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect()).collect()
+    }
+
+    /// The Next line is the CLI's `loop_check.suggestion`, never one the dashboard makes up from the label and flags.
+    #[test]
+    fn next_is_the_clis_suggestion_only() {
+        let pr = |check: &str| {
+            format!(
+                r#"{{"schema":1,"prs":[{{"key":"h/o/r#1","label":"churning","flags":["too-big"],
+                "rounds":[{{"round":1,"blocking":3}}],"loop_check":{check}}}]}}"#
+            )
+        };
+        let next = |lines: Vec<String>| lines.into_iter().filter(|l| l.starts_with("Next")).collect::<Vec<_>>();
+        for check in [r#"{"label":"churning","decision":"run","suggestion":null}"#, r#"{"label":"churning"}"#, "null"] {
+            assert_eq!(next(overview_text(&pr(check))), Vec::<String>::new(), "{check}");
+        }
+        let given = r#"{"label":"churning","decision":"run","suggestion":"Talk it over"}"#;
+        assert_eq!(next(overview_text(&pr(given))), ["Next      Talk it over"]);
+    }
 
     #[test]
     fn approach_trend_compresses_runs() {

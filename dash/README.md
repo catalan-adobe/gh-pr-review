@@ -207,7 +207,7 @@ Each PR:
 | `superseded_by`, `restart_of` | a PR key or `null` | `→ #N`, a dim row in Others; Replaced and Restart lines |
 | `worktree` | path or `null` | Worktree line |
 | `shepherd_pending` | number (0 until the shepherd ships) | Shepherd line and tab |
-| `loop_check` | the object `gh pr-review <PR> --check --json` prints, or `null` without rounds | Check line (when not `run`) and Next line |
+| `loop_check` | the object `gh pr-review <PR> --check --json` prints, or `null` without rounds | Check line (when not `run`); Next line: its `suggestion`, none when it is `null` |
 
 A round in `prs[].rounds[]`, a summary of its record: `round`, `at` (`posted_at`), `head` (short SHA),
 `approach`, `ready`, `code_review` (`false` for a round without a code review), `critical`, `important`, `minor`,
