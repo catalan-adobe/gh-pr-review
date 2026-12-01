@@ -175,30 +175,28 @@ def status_relations:
   * ($pairs | group_by(.b.key) | map({key: (.[0].b.key | ascii_downcase),
     value: {restart_of: (max_by([.a.at, .a.n]) | .a.key)}}) | from_entries);
 
-# Each of status_pr's {body, pr} with superseded_by and restart_of (status_relations).
-def status_relate:
-  status_relations as $r
-  | map(($r[.pr.key | ascii_downcase] // {}) as $x | .pr.superseded_by = $x.superseded_by
-    | .pr.restart_of = $x.restart_of);
-
 # The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
 # ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only
 # when that account's own roles match. A PR that more than one account read is listed once: its kept row whose turn is
 # the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
 # kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
-# counted, and an ignored one is flagged ignored). Superseded and restarts are told among all of them, hidden or not
-# (status_relate). My turn first, then Churning, Nit loop, Converging, Early, Ready and the rest (a superseded PR with
-# the rest, whatever its turn and label), then the most recently updated first.
+# counted, and an ignored one is flagged ignored). Superseded and restarts are told among all the PRs read, hidden or
+# not, those the role leaves out too (status_relations), then given to the rows kept. My turn first, then Churning, Nit
+# loop, Converging, Early, Ready and the rest (a superseded PR with the rest, whatever its turn and label), then the
+# most recently updated first.
 def status_merge($gc; $opts):
   . as $parts
-  | [to_entries[] | .key as $i | .value.prs[] | .i = $i
-    | select($opts.role == null or any(.pr.roles[]; . == $opts.role or ($opts.role == "reviewer" and . == "reviewed")))]
+  | [to_entries[] | .key as $i | .value.prs[] | .i = $i]
+  | ([group_by(.pr.key | ascii_downcase)[] | .[0]] | status_relations) as $related
+  | [.[] | select($opts.role == null
+    or any(.pr.roles[]; . == $opts.role or ($opts.role == "reviewer" and . == "reviewed")))]
   | [group_by(.pr.key | ascii_downcase)[]
     | . as $g
     | sort_by([({me: 0, merge: 1, author: 2}[.pr.turn.who] // 3), .i]) | .[0] | del(.i)
     | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))
-    | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end]
-  | status_relate as $each
+    | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end
+    | ($related[.pr.key | ascii_downcase] // {}) as $r
+    | .pr.superseded_by = $r.superseded_by | .pr.restart_of = $r.restart_of] as $each
   | {schema: 1, generated_at: (now | todate), accounts: ($parts | map(.account)),
     hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
       | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),

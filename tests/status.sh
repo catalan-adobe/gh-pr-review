@@ -704,6 +704,32 @@ expect "shared PR: --reviewing shows alt's row, the reviewer's, and its roles on
 status --json --mine
 expect "shared PR: --mine shows my row, the author's" '[[ $rc == 0 && $(pick 6) == "me author others" && -z $(pick 7) ]]'
 
+# ── Superseded with --mine and --reviewing: told among all the PRs read, those the filter leaves out too. I authored
+# #8 and #9 (the same title), and alt was asked to review #8 only; #11 restarts #10, and alt was asked to review #11 ──
+setup 'def alt: {reviewRequests: {nodes: [{requestedReviewer: {login: "alt"}}]}};
+	def at($h; $t): {createdAt: ago($h), title: $t};
+	[pr(8; alt + at(100; "Same work")), pr(8; alt + at(100; "Same work") + {login: "alt", roles: ["reviewer"]}),
+	pr(9; at(50; "same work")), pr(10; at(100; "A10")), pr(11; alt + at(50; "B11") + {body: "Replaces #10"}),
+	pr(11; alt + at(50; "B11") + {body: "Replaces #10", login: "alt", roles: ["reviewer"]})]'
+jq '.hosts |= {"github.com": .["github.com"]}' <<<"$auth" >"$stub/auth.json"
+row='[.prs[] | select(.key == $k) | "\(.account) \(.turn.who) \(.superseded_by // "-" | sub(".*#"; "#"))"
+	+ " \(.restart_of // "-" | sub(".*#"; "#"))"] | join(",")'
+status --json
+expect "superseded, all roles (control): #8 under alt, superseded by #9; #11 restarts #10" \
+	'[[ $rc == 0 && $(pick 8) == "alt me #9 -" && $(pick 9) == "me others - #8" && $(pick 11) == "alt me - #10" ]]'
+status --json --mine
+expect "superseded, --mine (control): #8 under me, still superseded by #9" \
+	'[[ $rc == 0 && $(pick 8) == "me others #9 -" && $(pick 9) == "me others - #8" ]]'
+status --json --reviewing
+expect "superseded, --reviewing: #8 under alt, superseded by #9, which it leaves out" \
+	'[[ $rc == 0 && $(pick 8) == "alt me #9 -" && -z $(pick 9) ]]'
+expect "superseded, --reviewing: #11 restarts #10, which it leaves out" \
+	'[[ $(pick 11) == "alt me - #10" && -z $(pick 10) ]]'
+status --reviewing
+expect "superseded, --reviewing: the table's ↳ lines" \
+	'[[ $(grep -A1 "o/r#8 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #9" &&
+		$(grep -A1 "o/r#11 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #10 (hidden)" ]]'
+
 # ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
 repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }
 setup "[pr(1; {}), pr(2; {}), pr(3; $(repo acme/x)), pr(4; $(repo Acme/Y)), pr(5; $(repo z/w)),

@@ -491,8 +491,8 @@ A PR is superseded by a newer one (created later) by the same author in the same
 in any case) or whose description says it replaces it: `replaces`, `supersedes`, `restarts` or `restart of`, in any
 case and as a word of its own, an optional `:`, then `#N` or the PR's URL (`https://<host>/<owner>/<repo>/pull/N`, any
 case, what follows the number such as `/files` aside). `fixes #N`, `see #N`, `replaced #N`, `owner/repo#N` or an issue
-URL do not count. This is told among all the PRs read, hidden ones too (with `--mine` or `--reviewing`, the ones they
-keep). The old PR gets `superseded_by` in `--json` (the newest of the PRs that supersede it) and the new one
+URL do not count. This is told among all the PRs read, the hidden ones and those that `--mine` or `--reviewing` leave
+out too. The old PR gets `superseded_by` in `--json` (the newest of the PRs that supersede it) and the new one
 `restart_of` (the most recent of the PRs it supersedes), each a PR key; the ↳ line says `superseded by #N` and
 `restart of #N (14 rounds, Churning)`, the rounds and label of the old PR (`hidden` when it is not listed). Each keeps
 its own rounds and label: the old PR's loop label still says how its rounds went, which its restart's line quotes, so
