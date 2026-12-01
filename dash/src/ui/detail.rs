@@ -395,7 +395,8 @@ struct RoundRow {
     round: u32,
     at: Option<String>,
     head: Option<String>,
-    commits_since: Option<u32>,
+    /// The `+c` cell: the commits since the previous round.
+    commits: String,
     approach: Option<String>,
     ready: Option<String>,
     ready_overridden: bool,
@@ -414,11 +415,12 @@ fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
         return s
             .rounds
             .iter()
-            .map(|r| RoundRow {
+            .enumerate()
+            .map(|(i, r)| RoundRow {
                 round: r.round,
                 at: r.posted_at.clone(),
                 head: r.head_sha.clone(),
-                commits_since: r.commits_since,
+                commits: commits_text(i, r.commits_since),
                 approach: r.approach.clone(),
                 ready: r.ready.clone(),
                 ready_overridden: r.ready_overridden,
@@ -436,7 +438,7 @@ fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
             round: r.round,
             at: r.at.clone(),
             head: r.head.clone(),
-            commits_since: None,
+            commits: String::new(),
             approach: r.approach.clone(),
             ready: r.ready.clone(),
             ready_overridden: false,
@@ -447,6 +449,16 @@ fn round_rows(pr: &Pr, show: &Detail) -> Vec<RoundRow> {
             source: r.source.clone(),
         })
         .collect()
+}
+
+/// The commits since the previous round, of the record at `index` in `show --json`: `null` is nothing to count for
+/// the first record, and unknown (`?`, never 0) for a later one, such as after a force-push.
+fn commits_text(index: usize, commits_since: Option<u32>) -> String {
+    match commits_since {
+        Some(n) => n.to_string(),
+        None if index == 0 => String::new(),
+        None => "?".into(),
+    }
 }
 
 /// `2026-11-24T08:37:12Z` → `11-24 08:37`.
@@ -514,7 +526,7 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
             Span::raw(pad(&short_date(r.at.as_deref()), 11, "")),
             Span::raw(" "),
             Span::styled(pad(&head, 7, ""), t.muted()),
-            Span::raw(format!(" {:>2} ", r.commits_since.map_or("".into(), |c| c.to_string()))),
+            Span::raw(format!(" {:>2} ", r.commits)),
             Span::styled(pad(&approach_name(r.approach.as_deref()), 12, ""), approach_style),
             Span::raw(" "),
             Span::styled(pad(ready, 5, ""), ready_style),
@@ -964,6 +976,15 @@ mod tests {
         let lines = wrap_spans(vec![Span::raw("settle the approach before the next round")], 20);
         let text: Vec<String> = lines.iter().map(|l| l.iter().map(|s| s.content.to_string()).collect()).collect();
         assert_eq!(text, vec!["settle the approach", "before the next", "round"]);
+    }
+
+    #[test]
+    fn commits_since_null_is_unknown_after_round_1() {
+        // show --json: null for the first round (nothing before it), and for a later one it can't tell (a force-push).
+        assert_eq!(commits_text(0, None), "");
+        assert_eq!(commits_text(1, None), "?");
+        assert_eq!(commits_text(1, Some(0)), "0");
+        assert_eq!(commits_text(2, Some(4)), "4");
     }
 
     #[test]
