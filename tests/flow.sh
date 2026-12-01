@@ -680,7 +680,7 @@ expect "records: the code prompt asks for the findings block" 'grep -q "json fin
 expect "records: the findings block is not posted" '[[ $rc == 0 && $body != *"json findings"* && $body == *"thing breaks"* ]]'
 expect "records: one round marker is posted" '[[ $(grep -c "gh-pr-review:round" <<<"$body") == 1 ]]'
 expect "records: the marker follows the generated marker" '[[ $body == "<!-- gh-pr-review generated -->"$'"'"'\n'"'"'"<!-- gh-pr-review:round "* ]]'
-expect "records: round.json has the model findings" '[[ $(jq -r ".source, .round, .findings[0].id, .findings[0].file, .preview, .decision" <<<"$record" | paste -sd, -) == "model,1,F1,a.js,false,comment" ]]'
+expect "records: round.json has the model findings" '[[ $(jq -r ".source, .round, .findings[0].id, .findings[0].file, .preview, .decision" <<<"$record" | paste -sd, -) == "model,1,F1,a.js,false,approve" ]]'
 expect "records: posted.md is the posted body" '[[ -f $(prdir)/round-1/posted.md ]]'
 expect "state: a posted run ends in round-1/, the path printed, the lock released" \
 	'[[ $(runs) == round-1 && ! -e $(prdir)/lock ]] && grep -qF "Session: $(prdir)/round-1" "$stub/out.log"'
@@ -1260,7 +1260,7 @@ expect "--full: a full round with rule 1 only" '[[ $(jq -r ".mode, .mode_reason"
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[{"id":"F3","status":"open","severity":"critical","file":"c.js","line":9,"title":"data loss","in_delta":false,"later":false},{"id":"F1","status":"fixed","severity":"important","file":"a.js","line":3,"title":"thing breaks","in_delta":false,"later":false}]\n```'
 two_rounds
 run
-expect "ready override: Yes with a blocking finding open posts as comment" '[[ $flag == --comment && $(jq -r ".ready, .ready_overridden" <<<"$record" | paste -sd, -) == "yes,true" ]] && grep -q "blocking findings are still open" "$stub/out.log"'
+expect "ready override: Yes with a Critical finding open posts as comment" '[[ $flag == --comment && $(jq -r ".ready, .ready_overridden" <<<"$record" | paste -sd, -) == "yes,true" ]] && grep -q "Critical findings are still open" "$stub/out.log"'
 
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[{"id":"F3","status":"declined","severity":"critical","in_delta":false,"later":false},{"id":"F1","status":"fixed","in_delta":false,"later":false},{"id":null,"status":"new","severity":"critical","file":"x.js","line":1,"title":"leaks a token","in_delta":false,"later":true}]\n```'
 two_rounds
@@ -1288,8 +1288,9 @@ expect "only fixed before, --full: still watches them" '[[ $(jq -r .mode <<<"$re
 
 # Round 3 shows an Important for d.js in its Later list only, and its block marks it Later; d.js is in the delta, so
 # the record keeps it as a finding. The empty Important section does not reject the block: the Later list shows it.
-# The record has 1 blocker, and the Yes posts as comment. A Later item that does not show the entry (another file or
-# line) rejects the block: the Markdown leaves the Later list out of its count, so the count is unknown: comment too.
+# The record has 1 blocker, an Important, and no Critical: the Yes approves, with it as a follow-up. A Later item that
+# does not show the entry (another file or line) rejects the block: the Markdown leaves the Later list out of its
+# count, so the count is unknown: comment.
 later_promoted() { # <the Later item's location>
 	local md=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n*(none found)*\n'
 	md+=$'#### 💡 Minor (Nice to Have)\n*(none found)*\n\n<details><summary>Later (1)</summary>\n\n'
@@ -1300,14 +1301,14 @@ later_promoted() { # <the Later item's location>
 	run
 }
 later_promoted d.js:2
-expect "a Later entry in a touched file, shown in the Later list only: the block is used, 1 blocker, comment" \
-	'[[ $rc == 0 && $flag == --comment && $(session_file delta-files.txt) == d.js &&
+expect "a Later entry in a touched file, shown in the Later list only: the block is used, 1 Important open, approve" \
+	'[[ $rc == 0 && $flag == --approve && $(session_file delta-files.txt) == d.js &&
 		$(jq -c "[.source, .counts.open_blocking, .counts.important, (.later | length), (.findings[] | select(.file == \"d.js\") | .status)]" <<<"$record") == "[\"model\",1,1,0,\"new\"]" ]]'
 for elsewhere in e.js:2 d.js:40; do
 	later_promoted "$elsewhere"
 	expect "a Later entry in a touched file, the Later list shows $elsewhere: parsed, unknown count, comment" \
 		'[[ $rc == 0 && $flag == --comment && $(jq -c "[.source, .counts.open_blocking]" <<<"$record") == "[\"parsed\",null]" ]] &&
-			grep -q "blockers are unknown: posting as comment" "$stub/out.log"'
+			grep -q "Critical findings are unknown: posting as comment" "$stub/out.log"'
 done
 
 # A marker cut to fit the size cap: the counts survive, the findings do not. Nothing can be re-checked by ID, so the
@@ -1343,21 +1344,30 @@ expect "after a Rethink-only round: judged afresh, and a full first code review"
 block=$'```json findings\n[{"severity":"important","file":"a.js","line":3,"title":"thing breaks"}]\n```'
 setup $'**Approach:** Sound' $'### Issues\n#### ⚠️ Important (Should Fix)\n- **`a.js:3` — thing breaks.**\n\n**Ready to merge?** Yes with fixes\n\n'"$block"
 run
-expect "round trip: round 1 posted, on the reviewed commit" '[[ $rc == 0 && $flag == --comment && $commit == head1 ]]'
+expect "round trip: round 1 posted, on the reviewed commit, approved with its Important finding as a follow-up" \
+	'[[ $rc == 0 && $flag == --approve && $commit == head1 ]]'
 # GitHub's copy of what was posted: the body and the commit the review API got.
-landed() { # id state time -> appends the last posted review to the stub's history
-	jq --arg body "$body" --arg commit "$commit" --argjson id "$1" --arg state "$2" --arg at "$3" '. + [{id: $id,
+landed() { # id state time -> appends the last posted review to the stub's history; state "posted": the last run's event
+	local state=$2
+	if [[ "$state" == posted ]]; then
+		case "$flag" in
+		--approve) state=APPROVED ;;
+		--request-changes) state=CHANGES_REQUESTED ;;
+		*) state=COMMENTED ;;
+		esac
+	fi
+	jq --arg body "$body" --arg commit "$commit" --argjson id "$1" --arg state "$state" --arg at "$3" '. + [{id: $id,
 		user: {login: "me", type: "User"}, state: $state, commit_id: $commit, submitted_at: $at, body: $body}]' \
 		"$stub/rest-reviews.json" >"$stub/r.json"
 	mv "$stub/r.json" "$stub/rest-reviews.json"
 }
-landed 11 COMMENTED 2026-05-01T10:00:00Z
+landed 11 posted 2026-05-01T10:00:00Z
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: rounds --json reads the posted record back" \
 	'[[ $rc == 0 && $(jq -c ".records | length" "$stub/rounds.json") == 1 && $(jq -r ".records[0] | .round, .source,
 		.counts.open_blocking, .counts.important, .findings[0].id, .head_sha, .posted_at, .decision, .ready" "$stub/rounds.json" |
-		paste -sd, -) == "1,model,1,1,F1,head1,2026-05-01T10:00:00Z,comment,yes-with-fixes" ]]'
+		paste -sd, -) == "1,model,1,1,F1,head1,2026-05-01T10:00:00Z,approve,yes-with-fixes" ]]'
 expect "round trip: the decision sees round 1 on this head" \
 	'[[ $(jq -r ".decision | .decision, .next_round" "$stub/rounds.json" | paste -sd, -) == "nothing-new,2" ]]'
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
@@ -1424,7 +1434,7 @@ second_body="$body"
 body="$first_body" commit="$first_commit"
 landed 21 CHANGES_REQUESTED 2026-06-01T10:00:00Z
 body="$second_body"
-landed 22 COMMENTED 2026-06-01T10:00:00Z
+landed 22 posted 2026-06-01T10:00:00Z
 echo head2 >"$stub/heads"
 printf '%s' $'**Ready to merge?** No\n\n```json findings\n[{"severity":"minor","title":"one more"}]\n```' >"$stub/review.out"
 run
@@ -1529,7 +1539,7 @@ done
 setup $'**Approach:** Sound' $'Looks fine.\n\n**Ready to merge?** Yes'
 run
 expect "no severity section, bare yes: comments, not approve" \
-	'[[ $rc == 0 && $flag == --comment ]] && grep -q "blockers are unknown: posting as comment" "$stub/out.log"'
+	'[[ $rc == 0 && $flag == --comment ]] && grep -q "Critical findings are unknown: posting as comment" "$stub/out.log"'
 # The last landed round read back under the full marker, the minimal one and none: the loop check's decision, label
 # and series are $2 each time.
 reads_back() { # name want
@@ -1578,12 +1588,12 @@ expect "last section none found, a Critical in the block: parsed, none blocking"
 landed 54 APPROVED 2026-09-04T10:00:00Z
 echo head2 >"$stub/heads"
 reads_back "last section none found: read back with no blockers" '["run","ready",[0]]'
-# An automatic approve needs the check that the blocker count is known to succeed: when jq fails on it, the round
-# posts as comment, even with a clean review whose count is a known 0.
+# An automatic approve needs the check that the open Critical count is known to succeed: when jq fails on it, the
+# round posts as comment, even with a clean review whose count is a known 0.
 setup $'**Approach:** Sound' "$clean"
 cat >"$stub/bin/jq" <<S
 #!/usr/bin/env bash
-for a in "\$@"; do [[ "\$a" == *'(.counts.open_blocking | type)'* ]] && exit 5; done
+for a in "\$@"; do [[ "\$a" == *'(\$c.critical | type)'* ]] && exit 5; done
 exec "$(command -v jq)" "\$@"
 S
 chmod +x "$stub/bin/jq"
@@ -1596,7 +1606,7 @@ expect "the blocker-count check works again: the same review approves" '[[ $rc =
 # Only the second check, on the posted record, fails: the event, the marker and round.json all say comment.
 cat >"$stub/bin/jq" <<S
 #!/usr/bin/env bash
-if [[ "\$*" == *'(.counts.open_blocking | type)'* && "\${*: -1}" == *round.json.posted ]]; then exit 5; fi
+if [[ "\$*" == *'(\$c.critical | type)'* && "\${*: -1}" == *round.json.posted ]]; then exit 5; fi
 exec "$(command -v jq)" "\$@"
 S
 chmod +x "$stub/bin/jq"
@@ -1605,7 +1615,7 @@ expect "only the pre-post blocker-count check fails: event, marker and round.jso
 	'[[ $rc == 0 && $flag == --comment &&
 		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -r .decision) == comment &&
 		$(jq -c "[.decision, .preview]" <<<"$record") == "[\"comment\",false]" ]] &&
-		grep -q "blockers are unknown: posting as comment" "$stub/out.log"'
+		grep -q "Critical findings are unknown: posting as comment" "$stub/out.log"'
 rm "$stub/bin/jq"
 # An automatic approve needs a successful check that the count is 0, not only a number. Round 3 says Yes with F3, a
 # Critical, still open (1 blocker, ready_overridden). The lookup of ready_overridden fails: the count check still
@@ -1621,18 +1631,20 @@ exec "$(command -v jq)" "\$@"
 S
 chmod +x "$stub/bin/jq"
 run
-expect "the ready_overridden lookup fails, 1 blocker open: comments, not approve" \
+expect "the ready_overridden lookup fails, 1 Critical open: comments, not approve" \
 	'[[ $rc == 0 && $flag == --comment && $(jq -c "[.source, .counts.open_blocking, .decision]" <<<"$record") == "[\"model\",1,\"comment\"]" ]] &&
-		grep -q "But 1 blocking findings are still open: posting as comment" "$stub/out.log"'
+		grep -q "But 1 Critical findings are still open: posting as comment" "$stub/out.log"'
 cat >"$stub/bin/jq" <<S
 #!/usr/bin/env bash
 for a in "\$@"; do [[ "\$a" == '.ready_overridden == true' ]] && exit 5; done
-if [[ "\$*" == *'.counts.open_blocking == 0'* && "\${*: -1}" == *round.json ]]; then exit 0; fi
+if [[ "\$*" == *'(\$c.critical | type)'* && "\${*: -1}" == *round.json ]]; then touch "$stub/forced"; exit 0; fi
 exec "$(command -v jq)" "\$@"
 S
+rm -f "$stub/forced"
 run
-expect "only the pre-post check sees the 1 open blocker: event, marker and round.json all say comment" \
-	'[[ $rc == 0 && $flag == --comment &&
+expect "only the pre-post check sees the 1 open Critical: event, marker and round.json all say comment" \
+	'[[ $rc == 0 && $flag == --comment && -f $stub/forced &&
+		$(grep -c "Critical findings are still open: posting as comment" "$stub/out.log") == 1 &&
 		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -c "[.decision, .counts.open_blocking]") == "[\"comment\",1]" &&
 		$(jq -c "[.decision, .preview]" <<<"$record") == "[\"comment\",false]" ]]'
 rm "$stub/bin/jq"

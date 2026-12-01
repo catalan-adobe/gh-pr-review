@@ -527,7 +527,8 @@ pub struct RoundRecord {
     pub approach: Option<String>,
     #[serde(default)]
     pub ready: Option<String>,
-    /// The review said Yes while the record has open blockers: the record wins.
+    /// The review said Yes, and the record overrode it: a Critical finding was open (before Critical-only approval:
+    /// any blocking finding, Critical or Important).
     #[serde(default, deserialize_with = "nullable")]
     pub ready_overridden: bool,
     #[serde(default)]

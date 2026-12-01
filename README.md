@@ -16,6 +16,15 @@ Its verdict is Sound, Questionable or Rethink. A Rethink stops the run there and
 the approach feedback alone. Otherwise a second pass reviews the code
 line by line.
 
+The code review judges severity by likelihood × impact, not by category.
+Critical is for failures likely in normal use, or exploitable by an outside
+attacker, that lose data, open a security hole or break core functionality.
+A defect that needs concurrent misuse, an unusual configuration, a local
+adversary or another bug first is Minor. Problems the PR did not introduce
+go under Recommendations, and at most 5 new Important findings are raised.
+Only an open Critical finding stops an approval: open Important and Minor
+findings are follow-ups.
+
 > **Requires a GitHub Copilot subscription.** The review runs on Copilot
 > models through pi; without a Copilot seat the default setup will not work.
 
@@ -77,7 +86,7 @@ install it.
 | `--no-post` | posting on (with confirm) | Print the review only |
 | `--instructions <text>` | none | Extra guidance for both passes, for example `"Focus on db/; skip style nits"`. For a file: `--instructions "$(cat notes.md)"`. The tool does not post them, and the reviewer is told not to quote them, but the review can still reflect them: use `--no-post` to preview a review shaped by sensitive notes |
 | `--skip-approach` | off | Skip the maintainer's approach pass and run the code review only, for example when the approach is already agreed |
-| `--decision <d>` | from verdict | `comment`, `approve`, `request-changes`. Unset: an approach verdict of Rethink → request-changes. Otherwise the last "Ready to merge?" line decides: No → request-changes, a bare Yes → approve only when the round's record shows 0 open blockers (comment when blockers are open, or when the count is unknown, as for a code review read from its Markdown with no severity section; a valid empty findings block is a known zero, and approves), anything else (Yes with fixes, Yes, with fixes, …) → comment. On your own PR it is always comment. `-y` submits the decision without asking |
+| `--decision <d>` | from verdict | `comment`, `approve`, `request-changes`. Unset: an approach verdict of Rethink → request-changes. Otherwise the last "Ready to merge?" line decides: No → request-changes; Yes, bare or qualified (Yes with fixes, Yes, with fixes, …) → approve only when the round's record shows 0 open Critical findings, its open Important and Minor findings being follow-ups (comment when a Critical finding is open, or when the count is unknown, as for a code review read from its Markdown with no severity section; a valid empty findings block is a known zero, and approves); anything else → comment. On your own PR it is always comment. `-y` submits the decision without asking |
 | `-y`, `--yes` | off | Skip the confirmations. A loop-check stop then exits with code 3, and no new commits with code 5, instead of asking |
 | `--check` | off | Run only the loop check (see below) and exit 0, 3 or 5. No clone, no model call |
 | `--json` | off | With `--check`: print the decision as JSON on stdout |
@@ -587,7 +596,7 @@ a review, whoever posted it):
 | `merge` | the label is Ready and the PR is approved |
 | `me` | your review is requested and you have not reviewed since the last push |
 | `me` | your PR got a review or a comment from someone else, or a gh-pr-review round, since the last push |
-| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers |
+| `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round's open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
@@ -700,8 +709,9 @@ not from the model's text:
 ```
 
 Fixed findings and the Later list follow the open ones, folded. "Ready to
-merge? Yes" with blocking findings still open posts as a comment: the record
-wins.
+merge? Yes" (or "Yes with fixes") with a Critical finding still open posts as
+a comment: the record wins. Open Important and Minor findings do not stop an
+approval: they are its follow-ups.
 
 A later round read back from its Markdown (no marker, or one without the full
 counts) takes its open blocking count from the progress line: its Markdown
@@ -724,6 +734,13 @@ Before a round, the tool reads the PR's earlier rounds and decides whether
 another one is worth running. It counts the blocking findings (Critical and
 Important) of each round:
 
+- **Ready:** the review said Yes (or Yes with fixes), no Critical finding
+  is open, and the record did not override it: the rule that approves, so an
+  approved PR with Important follow-ups is Ready, and `status` says merge (or
+  names the review still required). A round that stores no override decision
+  (one read back from its Markdown, or a marker without the field, as for
+  rounds posted before this rule) is read with the old one: Ready only with no
+  blocking finding open.
 - **Converging:** the count drops (to 1 or less, or by 30% over two rounds).
   The round runs.
 - **Nit loop** (3 or fewer, no Critical) or **Churning** (anything else) after

@@ -1060,7 +1060,8 @@ RULE1
 		n=$((n + 1))
 		printf '%s. **Outside what changed, raise only Critical findings.** The files the changes touched are listed ' "$n"
 		printf 'in %s/delta-files.txt. Earlier rounds reviewed the rest: raise a new finding there only if ' "$CONTEXT_DIR"
-		printf 'it is Critical, and say why earlier rounds missed it. Put Important and Minor issues there under '
+		printf 'it is Critical as the Severity rule defines it (likely in normal use, or exploitable by an outside '
+		printf 'attacker), and say why earlier rounds missed it. Put Important and Minor issues there under '
 		printf 'Later (`"later": true`): they do not block this PR, and can become follow-up issues.\n\n'
 	fi
 }
@@ -1227,6 +1228,29 @@ cannot see: logic, design intent, operational correctness, and systemic risks.
 describe the concrete failure scenario. A finding with no code reference gets dropped, not
 softened. Vague findings like "improve error handling" are not actionable and should not appear.
 
+**Severity rule:** Judge severity by likelihood × impact, not by category. Before you label a finding, state its
+trigger (what must happen for it to fail) and how likely that trigger is in normal use of this code.
+- **Critical** blocks the merge: the failure is likely in normal use, or exploitable by an outside attacker,
+  AND its impact is data loss, a security hole, or broken core functionality of what this PR delivers.
+- **Important** should be fixed soon, but does not block the merge: a real defect with a plausible trigger in normal
+  use, or a missing test for new core logic.
+- **Minor** is hardening and polish. It includes any defect whose trigger needs concurrent misuse of the tool, an
+  unusual configuration or environment, a malicious local user, an operator doing what the docs advise against, or
+  another bug happening first. Such defects are real, but they do not block a merge.
+- Ask yourself: "Would an experienced maintainer block a colleague's PR on this?" If not, it is not Critical, and
+  probably not Important.
+
+**Scope rule:** Raise the problems this PR introduces or makes reachable. A problem that already existed before this
+PR, in code it did not change, goes under Recommendations, not under Issues.
+
+**Focus rule:** The checklist above is for coverage, not a quota. Raise at most 5 new Important findings, the most
+significant first; put any others under Recommendations, one line each.
+
+**Ready rule:** "Yes" and "Yes with fixes" both mean the PR is safe to merge now: either one approves it, and its
+open Important and Minor findings become follow-ups. Answer Yes with fixes when they are worth fixing soon, Yes when
+they can wait. "No" requests changes: answer No only for an open Critical finding or a fundamental problem with the
+change.
+
 PART4
 		if later_round; then output_format_later; else output_format_first; fi
 	} >"$PROMPT_FILE"
@@ -1243,13 +1267,14 @@ output_format_first() {
 ### Issues
 
 #### 🚨 Critical (Must Fix Before Merge)
-[Bugs, security vulnerabilities, data loss, broken functionality]
+[Failures likely in normal use, or exploitable by an outside attacker, that lose data, open a security hole or
+break core functionality: see the Severity rule]
 
 #### ⚠️ Important (Should Fix)
-[Architecture problems, missing features, poor error handling, test gaps]
+[Real defects with a plausible trigger in normal use; missing tests for new core logic. At most 5 new ones]
 
 #### 💡 Minor (Nice to Have)
-[Style, optimization opportunities, documentation polish]
+[Hardening against unlikely triggers, style, optimization opportunities, documentation polish]
 
 For each issue:
 - **[file:line]** — what's wrong
@@ -1263,7 +1288,7 @@ If a section is empty, write: *(none found)*
 
 ### Assessment
 
-**Ready to merge?** [Yes | No | Yes with fixes]
+**Ready to merge?** [Yes | No | Yes with fixes] (see the Ready rule)
 
 **Reasoning:** [1-2 sentence honest technical assessment]
 
@@ -1327,7 +1352,7 @@ Then, folded, and left out when empty:
 
 ### Assessment
 
-**Ready to merge?** [Yes | No | Yes with fixes] (Yes only when no Critical or Important finding is open)
+**Ready to merge?** [Yes | No | Yes with fixes] (see the Ready rule)
 
 **Reasoning:** [1-2 sentence honest technical assessment]
 
@@ -1602,21 +1627,24 @@ review_landed() {
 		| length == 1' <<<"$json" >/dev/null 2>&1
 }
 
-# True only when a successful read of the record file shows that its round has no open blocker: counts.open_blocking
-# is the number 0. A nonzero count, an unknown one (a code review read from its Markdown without a severity section),
-# a missing file or a failed read is false: an automatic approve needs this to succeed.
-no_blockers() { # <record-file>
-	jq -e '(.counts.open_blocking | type) == "number" and .counts.open_blocking == 0' "$1" >/dev/null 2>&1
+# True only when a successful read of the record file shows that its round has no open Critical finding:
+# counts.critical is the number 0 (a record without that count: counts.open_blocking, Critical plus Important, is the
+# number 0). Open Important and Minor findings do not stop an approve: they are follow-ups. A nonzero count, an unknown
+# one (a code review read from its Markdown without a severity section), a missing file or a failed read is false: an
+# automatic approve needs this to succeed.
+no_open_critical() { # <record-file>
+	jq -e '.counts as $c | if ($c.critical | type) == "number" then $c.critical == 0
+		else ($c.open_blocking | type) == "number" and $c.open_blocking == 0 end' "$1" >/dev/null 2>&1
 }
 
-# Why an automatic approve became a comment, after no_blockers failed on the record file: its open blockers when it
-# shows a number other than 0, else an unknown count (as when the check itself failed).
-blockers_note() { # <record-file>
+# Why an automatic approve became a comment, after no_open_critical failed on the record file: its open Critical
+# findings when it shows a number other than 0, else an unknown count (as when the check itself failed).
+criticals_note() { # <record-file>
 	local n
-	if n=$(jq -er '.counts.open_blocking | numbers | select(. != 0)' "$1" 2>/dev/null); then
-		echo "But ${n} blocking findings are still open: posting as comment, not approve."
+	if n=$(jq -er '.counts.critical | numbers | select(. != 0)' "$1" 2>/dev/null); then
+		echo "But ${n} Critical findings are still open: posting as comment, not approve."
 	else
-		echo "The review's blockers are unknown: posting as comment, not approve."
+		echo "The review's Critical findings are unknown: posting as comment, not approve."
 	fi
 }
 
@@ -1647,26 +1675,27 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	if [[ -z "$DECISION" ]]; then
 		AUTO_DECISION=true
 		VERDICT=$(last_verdict 'ready to merge' "$CODE_REVIEW")
-		# Only a bare "yes" approves; any qualifier ("yes, with fixes") falls through to comment.
-		case "$VERDICT" in
-		yes) DECISION=approve ;;
-		no | "no "* | no[,\;\(—–-]*) DECISION=request-changes ;;
+		# A yes, bare or qualified ("yes, with fixes"), approves: the open Important and Minor findings are follow-ups.
+		# A no requests changes; anything else comments.
+		case "$(normalize_ready "$VERDICT")" in
+		yes | yes-with-fixes) DECISION=approve ;;
+		no) DECISION=request-changes ;;
 		*) DECISION=comment ;;
 		esac
 		echo "Verdict: ${VERDICT:-not found} → ${DECISION}"
-		# The record wins over a "Yes" while blocking findings are still open.
+		# The record wins over a "Yes" while Critical findings are still open.
 		if [[ "$DECISION" == approve && -n "${RECORD_FILE:-}" ]] &&
 			jq -e '.ready_overridden == true' "$RECORD_FILE" >/dev/null 2>&1; then
 			DECISION=comment
-			echo "    but $(jq -r '.counts.open_blocking' "$RECORD_FILE") blocking findings are still open → ${DECISION}"
+			echo "    but $(jq -r '.counts.critical' "$RECORD_FILE") Critical findings are still open → ${DECISION}"
 		# An approval says the findings were checked; without a record nothing can show that, so only comment. Nor
-		# can a record that does not show a blocker count of 0 (no_blockers), whatever the lookup above said.
+		# can a record that does not show 0 open Critical findings (no_open_critical), whatever the lookup above said.
 		elif [[ "$DECISION" == approve && -z "${RECORD_FILE:-}" ]]; then
 			DECISION=comment
 			echo "No round record for this review: posting as comment, not approve."
-		elif [[ "$DECISION" == approve ]] && ! no_blockers "$RECORD_FILE"; then
+		elif [[ "$DECISION" == approve ]] && ! no_open_critical "$RECORD_FILE"; then
 			DECISION=comment
-			blockers_note "$RECORD_FILE"
+			criticals_note "$RECORD_FILE"
 		fi
 	fi
 
@@ -1735,16 +1764,16 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 
 	posted_record
 	# Right before posting: an automatic approve (the verdict's, or its default taken at the prompt) needs a posted
-	# record that shows a blocker count of 0 (no_blockers); otherwise it posts as comment, and the record is built
-	# again with that decision, so the event, the marker and round.json all say comment. An approve someone chose
-	# stays.
+	# record that shows 0 open Critical findings (no_open_critical); otherwise it posts as comment, and the record is
+	# built again with that decision, so the event, the marker and round.json all say comment. An approve someone
+	# chose stays.
 	if [[ "$DECISION" == approve && "$AUTO_DECISION" == true ]]; then
 		if [[ -z "$POSTED_RECORD" ]]; then
 			DECISION=comment
 			echo "No round record for this review: posting as comment, not approve."
-		elif ! no_blockers "$POSTED_RECORD"; then
+		elif ! no_open_critical "$POSTED_RECORD"; then
 			DECISION=comment
-			blockers_note "$POSTED_RECORD"
+			criticals_note "$POSTED_RECORD"
 			posted_record
 		fi
 	fi

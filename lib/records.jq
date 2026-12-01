@@ -495,8 +495,9 @@ def build_record($meta; $findings; $prev):
 		previous_head_sha: ($meta.previous_head_sha // ($prev // {}).head_sha),
 		approach: $meta.approach,
 		ready: $meta.ready,
+		# A yes with Critical findings still open: the record wins, and the round is not an approval.
 		ready_overridden: ($code_review and ($meta.ready == "yes" or $meta.ready == "yes-with-fixes")
-			and $counts.open_blocking > 0),
+			and $counts.critical > 0),
 		decision: $meta.decision,
 		preview: ($meta.preview == true),
 		code_review: $code_review,
@@ -546,10 +547,25 @@ def later_round_body:
 	| ($lines[0:8] | any(test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i")))
 		or ($lines | any(test("<summary>\\s*(fixed since|later\\b)"; "i")));
 
+# The open blocking field of a later-round body, as its progress line writes it: "3", "unknown", or null when there
+# is none. Read from that line only, the first non-empty one under the round heading ("### Round K · since round J"
+# in the first 8 lines), so a count quoted later in the review never stands in for it.
+def _progress_field:
+	(split("\n") | map(sub("\r$"; ""))) as $l
+	| ([range(0; [($l | length), 8] | min) | select($l[.] | test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i"))]
+		| first) as $h
+	| if $h == null then null
+	else [$l[$h + 1:][] | select(test("\\S"))][0] // ""
+		| ([capture("(^|·)\\s*open blocking: (?<v>\\d+|unknown)\\b").v] | first) // null
+	end;
+
+# True for a round 2 or later body whose progress line says its open blocking count is unknown.
+def progress_blocking_unknown: later_round_body and _progress_field == "unknown";
+
 # The open blocking count of a round 2 or later body's progress line ("· open blocking: 3 (was 4) ·"), or null. It
 # counts every open blocker, also the carried ones its Markdown leaves out.
 def progress_blocking:
-	if later_round_body then [split("\n")[0:8][] | capture("open blocking: (?<n>\\d+)").n | tonumber] | first // null
+	if later_round_body then _progress_field | if . == null or . == "unknown" then null else tonumber end
 	else null end;
 
 # A record rebuilt from an old review (GitHub REST review object). The caller reads the verdict lines. Its findings
@@ -592,10 +608,14 @@ def backfill_record($review; $prev; $round; $pr; $approach; $ready; $code_review
 		| del(.findings, .later) | .findings_dropped = true
 		| .last_ids.F = ([.last_ids.F, $shown] | max)
 		| .last_ids.L += $later
-		| if $blocking == null then .
-		else .counts.open_blocking = $blocking
-			| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes") and $blocking > 0) end
-	end;
+		| if $blocking != null then .counts.open_blocking = $blocking
+		# A progress line that says its count is unknown: what the Markdown shows cannot make it known.
+		elif $body | progress_blocking_unknown then .counts |= map_values(null)
+		else . end
+	end
+	# No marker, so no override decision stored: read with the rule of the reviews posted before markers (and
+	# conservatively for a later one that lost its marker), a yes with any blocker open is overridden.
+	| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes") and ((.counts.open_blocking | numbers) // 0) > 0);
 
 # The first line of every body gh-pr-review posts.
 def generated_header: "<!-- gh-pr-review generated -->";

@@ -192,6 +192,13 @@ rec=$(build_record "$(jq -c '.ready = "yes"' <<<"$meta2")" \
 check "ready yes, nothing blocking: not overridden" "$(jq -c '[.ready_overridden, .counts.open_blocking]' \
 	<<<"$rec")" '[false,0]'
 check "ready no: not overridden" "$(r3 '[]' | jq .ready_overridden)" false
+# Only an open Critical overrides a yes: open Important findings are follow-ups of an approval.
+rec=$(build_record "$meta" '[{"severity":"important","title":"a"},{"severity":"minor","title":"b"}]' null)
+check "ready yes with fixes, only Important open: not overridden" \
+	"$(jq -c '[.ready, .counts.open_blocking, .counts.critical, .ready_overridden]' <<<"$rec")" \
+	'["yes-with-fixes",1,0,false]'
+rec=$(build_record "$(jq -c '.ready = "yes"' <<<"$meta")" '[{"severity":"critical","title":"a"}]' null)
+check "ready yes, a Critical open: overridden" "$(jq -c '[.counts.critical, .ready_overridden]' <<<"$rec")" '[1,true]'
 rec=$(build_record "$(jq -c '.mode = "full" | .mode_reason = "the previous head is gone"' <<<"$meta2")" '[]' "$prev2")
 check "mode and mode_reason kept" "$(jq -c '[.mode, .mode_reason]' <<<"$rec")" '["full","the previous head is gone"]'
 rec=$(build_record "$(jq -c '.code_review = false | .approach = "rethink"' <<<"$meta2")" \
@@ -570,7 +577,14 @@ check "entry_outcome: the first entry for an ID is the one stored" \
 # ── normalize_ready ─────────────────────────────────────────────────────────
 for pair in "Yes=yes" "yes.=yes" "Yes with fixes=yes-with-fixes" "Yes, with fixes=yes-with-fixes" \
 	"Yes (with fixes)=yes-with-fixes" "yes — with fixes=yes-with-fixes" "No — see Critical=no" "no.=no" \
-	"=unknown" "[Yes | No | Yes with fixes]=unknown"; do
+	"=unknown" "[Yes | No | Yes with fixes]=unknown" "Yes | No | Yes with fixes=unknown" "**Yes | No**=unknown" \
+	"Yes / No / Yes with fixes=unknown" "Yes with fixes|No=unknown" "No — the a | b pipeline loses the exit status=no" \
+	"Yes, with fixes (see a/b)=yes-with-fixes" "Yes (with fixes) | No=unknown" 'Yes \| No \| Yes with fixes=unknown' \
+	"Yes, with fixes | No=unknown" "No | Not safe on upgrade=no" "no / no=unknown" "Yes, No, or Yes with fixes=unknown" \
+	"Yes-with-fixes / No=unknown" "Yes or No=unknown" "No | No migration path is provided=no" \
+	"[Yes | No | Yes with fixes] (see the Ready rule)=unknown" "Yes-with-fixes=yes-with-fixes" "Yes / No?=unknown" \
+	"Yes / No (or Yes with fixes)=unknown" "Yes or No?=unknown" "No (see the Critical finding)=no" \
+	"Yes (no blockers)=yes-with-fixes"; do
 	check "normalize_ready '${pair%%=*}'" "$(normalize_ready "${pair%%=*}")" "${pair#*=}"
 done
 
@@ -854,6 +868,33 @@ check "backfill after backfill: IDs continue, previous head kept" \
 check "backfill bullets: ready" "$(jq -r .ready <<<"$rec")" yes-with-fixes
 has_list() { jq -L "$LIB_DIR" 'include "records"; has_findings_list' <<<"$1"; }
 check "backfill: a standalone review keeps its findings list" "$(has_list "$rec")" true
+
+# A round read back without a marker stores no override decision of its own: it is read with the rule of the reviews
+# posted before markers, a yes with any blocker open is overridden, whatever their severity. A progress line that
+# says its count is unknown keeps it unknown, whatever the Markdown shows.
+markerless() { # open-blocking
+	local b=$'### Round 2 · since round 1\n\n'"1 still open · open blocking: $1 · loop: early"
+	b+=$'\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
+	b+=$'- **F1 · `a.ts:1`** — One.\n\n#### 💡 Minor (Nice to Have)\n\n*(none found)*\n\n### Assessment\n\n**Ready to merge?** Yes\n'
+	backfill_record "$(jq -n --arg body "$b" '{body: $body, commit_id: "bbb", user: {login: "rev"}, state: "APPROVED"}')" \
+		"$(jq -nc '{round: 1, head_sha: "aaa"}')" 2 "$pr" | jq -c '[.counts.open_blocking, .counts.important, .ready_overridden]'
+}
+check "markerless later round: one visible Important, 1 open blocker: overridden, as before markers" \
+	"$(markerless 1)" '[1,1,true]'
+check "markerless later round: one visible Important, 2 open blockers: overridden" "$(markerless 2)" '[2,1,true]'
+check "markerless later round: open blocking unknown: counts unknown, not overridden (never ready)" \
+	"$(markerless unknown)" '[null,null,false]'
+quoted=$'### Round 2 · since round 1\n\n1 still open · open blocking: unknown (was 1) · loop: early\n\n### Strengths\n\n'
+quoted+=$'open blocking: 0\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
+quoted+=$'- **F1 · `a.ts:1`** — One.\n\n**Ready to merge?** Yes with fixes\n'
+check "markerless later round: a count quoted under the progress line does not replace its unknown" \
+	"$(backfill_record "$(jq -n --arg body "$quoted" '{body: $body, commit_id: "bbb", user: {login: "rev"}}')" \
+		"$(jq -nc '{round: 1, head_sha: "aaa"}')" 2 "$pr" | jq -c '[.counts.open_blocking, .counts.important, .ready_overridden]')" \
+	'[null,null,false]'
+rec=$(backfill_record "$(jq -n --arg body $'### Issues\n#### ⚠️ Important (Should Fix)\n- **`a.ts:1`** — One.\n\n**Ready to merge?** Yes with fixes' \
+	'{body: $body, commit_id: "aaa", user: {login: "rev"}}')" null 1 "$pr")
+check "backfill, a review posted before markers: a yes with an Important open is overridden" \
+	"$(jq -c '[.counts.critical, .counts.important, .ready_overridden]' <<<"$rec")" '[0,1,true]'
 
 # A later round posted without its marker: its record carried an Important finding the body does not show (omitted
 # by the model, so not re-checked). Read back from the Markdown alone, it must not look like a verified empty list.
