@@ -85,6 +85,16 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	cat >"$stub/bin/gh" <<S
 #!/usr/bin/env bash
 printf '%s\n' "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.calls"
+# gh config get reads gh's own config, with no request: the login gh stores for a host (gh.stored: the hosts it stores
+# one for, default all). Not in gh.hosts, the calls to a host.
+if [[ "\$1 \$2 \$3 \$5" == "config get --host user" ]]; then
+	[[ ! -f "$stub/gh.stored" ]] || grep -qx "\$4" "$stub/gh.stored" || {
+		echo 'could not find key "user"' >&2
+		exit 1
+	}
+	echo me
+	exit 0
+fi
 $gh_host_token
 printf '%s|%s|%s\n' "\$h" "\$t" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.hosts"
 $gh_refuses
@@ -512,7 +522,8 @@ fi
 # named, before any other gh call.
 GH_ENTERPRISE_TOKEN=refused run_url https://ghe.example.com/o/r/pull/1
 expect "gh's login refused on the PR's host: exit 1 at the preflight, the host named" \
-	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "api --hostname ghe.example.com user --jq .login " ]] &&
+	'[[ $rc == 1 && $calls == 0 && $(paste -sd"|" "$stub/gh.calls") == \
+		"config get --host ghe.example.com user |api --hostname ghe.example.com user --jq .login " ]] &&
 		grep -qF "gh not authenticated on ghe.example.com" "$stub/out.log" &&
 		grep -qF "gh auth login --hostname ghe.example.com" "$stub/out.log"'
 # The preflight checks the credential the run uses on the PR's host, not every login gh stores there: alice's valid
@@ -522,20 +533,39 @@ run_url https://ghe.example.com/o/r/pull/1 -u alice
 rm "$stub/gh.stale"
 expect "-u alice, a PR on ghe.example.com where bob's stored token has expired: posted with alice's token" \
 	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]]'
-# An Enterprise token in the environment, with no login gh stores on that host and no GH_HOST naming it: gh uses the
-# token for the host, and so does the preflight.
+# An Enterprise token in the environment goes to a host bound to it apart from the PR's URL only: the host GH_HOST
+# names, or one gh stores a login for. gh would send it to whatever host --hostname names: for a PR on another host,
+# the run stops at the preflight, before any gh call to that host, and says how to bind it. gh's config is read with
+# gh config get, which sends no request.
 echo github.com >"$stub/gh.stored"
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=ghe.example.com run_url https://other.example/o/r/pull/1
+expect "an env token, GH_HOST=ghe.example.com, a PR on other.example: exit 1, no gh call to other.example" \
+	'[[ $rc == 1 && $calls == 0 && ! -e "$stub/clone.args" ]] && ! grep -qs "^other.example|" "$stub/gh.hosts" &&
+		[[ $(paste -sd"|" "$stub/gh.calls") == "config get --host other.example user " ]] &&
+		grep -qF "gh has no login for other.example" "$stub/out.log" &&
+		grep -qF "gh auth login --hostname other.example (or set GH_HOST=other.example" "$stub/out.log"'
 GH_ENTERPRISE_TOKEN=token-env-ghe run_url https://ghe.example.com/o/r/pull/1
-rm "$stub/gh.stored"
-expect "an env token for ghe.example.com, no stored login there, no GH_HOST: posted with that token" \
+expect "an env token for ghe.example.com, no stored login there, no GH_HOST: exit 1, no gh call to that host" \
+	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "config get --host ghe.example.com user " ]] &&
+		grep -qF "gh has no login for ghe.example.com" "$stub/out.log"'
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=GHE.example.com:443 run_url https://ghe.example.com/o/r/pull/1
+expect "an env token, GH_HOST=GHE.example.com:443, a PR on ghe.example.com: posted with that token" \
 	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-env-ghe" ]]'
-# No login gh stores on that host, and no token: exit 1 at the preflight, the host named.
+GH_ENTERPRISE_TOKEN=token-env-ghe GH_HOST=ghe.local run_url https://ghe.example.com/o/r/pull/1 -u alice
+expect "an env token, GH_HOST=ghe.local, -u alice, a PR on ghe.example.com: posted with alice's token" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|token-alice-ghe" ]] &&
+		! grep -q "^config get " "$stub/gh.calls"'
+printf '%s\n' github.com ghe.example.com >"$stub/gh.stored"
+GH_HOST=ghe.local run_url https://ghe.example.com/o/r/pull/1
+expect "a login gh stores for ghe.example.com, GH_HOST=ghe.local, a PR on ghe.example.com: posted with that login" \
+	'[[ $rc == 0 && $flag == --approve && $(gh_host_tokens "$stub/gh.hosts") == "ghe.example.com|-" ]]'
 echo github.com >"$stub/gh.stored"
+# No login gh stores on that host, and no token: exit 1 at the preflight, the host named.
 run_url https://ghe.example.com/o/r/pull/1
 rm "$stub/gh.stored"
 expect "no login on ghe.example.com: exit 1 at the preflight, the host named" \
-	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "api --hostname ghe.example.com user --jq .login " ]] &&
-		grep -qF "gh not authenticated on ghe.example.com" "$stub/out.log" &&
+	'[[ $rc == 1 && $calls == 0 && $(cat "$stub/gh.calls") == "config get --host ghe.example.com user " ]] &&
+		grep -qF "gh has no login for ghe.example.com" "$stub/out.log" &&
 		grep -qF "gh auth login --hostname ghe.example.com" "$stub/out.log"'
 # A github.com PR (a control): alice's github.com login, and its token on every call.
 GH_HOST=GHE.example.com:443 run_url https://github.com/o/r/pull/1 -u alice

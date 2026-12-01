@@ -91,8 +91,11 @@ suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
 after `gh auth login --hostname git.example.com`. Without `--user`, each host uses
-its own stored `gh` login. `--user` (or `GH_PR_REVIEW_USER`) selects a login of the
-PR URL's host, whatever host `GH_HOST` names: a review run (`--check` included),
+its own stored `gh` login, and a run stops before contacting a host other than
+github.com that `gh` stores no login for and `GH_HOST` does not name (`gh has no login
+for <host>`): a token in `GH_ENTERPRISE_TOKEN` never goes to a host only the URL names.
+`--user` (or `GH_PR_REVIEW_USER`) selects a login of the PR URL's host,
+whatever host `GH_HOST` names: a review run (`--check` included),
 `rounds` and `show` look it up on that host (`gh auth token --hostname <host> --user
 <login>`) and use its token for every call there, the post included, and a run with
 no such login there stops before anything else, naming the host. A bare PR number

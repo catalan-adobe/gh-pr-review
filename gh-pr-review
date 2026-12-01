@@ -370,6 +370,17 @@ pf_fail() {
 	PREFLIGHT_FAILURES=$((PREFLIGHT_FAILURES + 1))
 }
 
+# 0 when the run may send a token to <host> (as gh_api_host gives it), which the PR's URL names: a host bound to the
+# token apart from that URL. github.com; the host -u found the account's login on (use_gh_user stops the run without
+# one); the host GH_HOST names, for a token in the environment; or a host gh stores a login for, which gh config get
+# reads in gh's own config (hosts.yml), with no request and no token. Not gh auth status: it contacts every host it
+# knows. Else gh would send an Enterprise token of the environment (GH_ENTERPRISE_TOKEN) to whatever host the URL names.
+host_bound() { # <host>
+	[[ "$1" == github.com || (-n "$GH_USER" && "$1" == "$(url_api_host "$TARGET")") ]] && return 0
+	[[ -n "${GH_HOST:-}" && "$(gh_api_host "$GH_HOST")" == "$1" ]] && return 0
+	[[ -n "$(gh config get --host "$1" user 2>/dev/null)" ]]
+}
+
 run_preflight() {
 	if command -v git &>/dev/null; then
 		pf_ok "git installed"
@@ -389,11 +400,16 @@ run_preflight() {
 	# the stored login's. Not github.com's for every PR: for a GHE.com PR, -u's token is in GH_TOKEN, which gh would
 	# check with github.com, and refuse. Not gh auth status either: it checks every login gh stores for the host
 	# (another account's expired token fails it) and, without GH_HOST naming the host, no token the environment gives
-	# for a host it stores no login for. The login is the round history's (PREFLIGHT_LOGIN, on PREFLIGHT_HOST).
+	# for a host it stores no login for. The login is the round history's (PREFLIGHT_LOGIN, on PREFLIGHT_HOST). Only
+	# on a host bound to the token apart from the URL (host_bound): no gh call before this one sends a token to it. A
+	# bare number's host is the one gh repo view finds among the hosts gh knows (resolve_target).
 	local gh_host login
 	gh_host=$(url_api_host "$TARGET")
 	gh_host=${gh_host:-github.com}
-	if login=$(gh api --hostname "$gh_host" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
+	if ! host_bound "$gh_host"; then
+		pf_fail "gh has no login for $gh_host" \
+			"run: gh auth login --hostname $gh_host (or set GH_HOST=$gh_host for a token in GH_ENTERPRISE_TOKEN)"
+	elif login=$(gh api --hostname "$gh_host" user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
 		PREFLIGHT_LOGIN=$login PREFLIGHT_HOST=$gh_host
 		pf_ok "gh authenticated on $gh_host as $login"
 	elif [[ "$gh_host" == github.com ]]; then
