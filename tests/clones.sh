@@ -3,7 +3,7 @@
 # points at a local bare repo through url.<path>.insteadOf.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-for lib in config state clones; do
+for lib in config state clones common; do
 	# shellcheck source=/dev/null
 	source "$root/lib/$lib.sh"
 done
@@ -63,6 +63,14 @@ check "host_key: ghe.local:8443 is not ghe.local" \
 check "host_key: as repo_key gives the host" "$(host_key GHE.local:443)/o/r" "$(repo_key GHE.local:443/O/R)"
 for host in "" . .. ghe..local ghe.local/o user@ghe.local ghe.local: ghe.local:x "ghe local" ghe.local:443/; do
 	check "host_key rejects '$host'" "$(host_key "$host" || echo none)" none
+done
+
+# ── git_url_host: the host of the URL git fetches from ──
+# As given, but without https's default port: gh's credential helper finds no login for a host with a port. Any other
+# port stays, and so do capitals (gh's helper finds ghe.local's login for GHE.local).
+for case in GHE.local:443=GHE.local ghe.local:443=ghe.local GHE.local=GHE.local ghe.local:8443=ghe.local:8443 \
+	GHE.local:8443=GHE.local:8443 ghe.local:1443=ghe.local:1443 ghe.local:4430=ghe.local:4430 github.com=github.com; do
+	check "git_url_host ${case%%=*}" "$(git_url_host "${case%%=*}" || echo none)" "${case#*=}"
 done
 
 # ── a bare "remote" and clones ──

@@ -32,9 +32,37 @@ jq -n --arg b "$backfill_body" --arg m "$marker_body" --arg r "$rethink_body" '[
 jq -n '[{commit: {committer: {date: "2026-01-01T09:00:00Z"}}}, {commit: {committer: {date: "2026-01-02T12:00:00Z"}}},
 	{commit: {committer: {date: "2026-01-02T13:00:00Z"}}}, {commit: {committer: {date: "2026-01-03T12:00:00Z"}}}]' \
 	>"$stub/commits.json"
+# What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
+# default one included ("error parsing `--hostname`: invalid hostname", then a blank line and the command's usage). It
+# takes capitals, and a --repo host with a port (it drops the port).
+gh_refuses='prev=""
+for a in "$@"; do
+	[[ "$prev" != --hostname || "$a" != *:* ]] ||
+		{ printf "%s\n" "error parsing \`--hostname\`: invalid hostname" "" "Usage:  gh api <endpoint> [flags]" >&2; exit 1; }
+	prev=$a
+done'
+# The hosts the gh calls in <log> name, with --hostname or in --repo, one line, without repeats.
+gh_hosts() { # <log>
+	sed -nE 's/.*--hostname ([^ ]+).*/\1/p; s/.*--repo ([^/ ]+)\/.*/\1/p' "$1" | sort -u | paste -sd' ' -
+}
+# gh auth token as gh 2.97 answers it: the login is looked up on --hostname, else on the host GH_HOST names, else on
+# github.com. alice is the only login, on github.com.
+gh_auth_token='h=${GH_HOST:-github.com} u=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in --hostname) h=$2 ;; --user) u=$2 ;; esac
+	shift
+done
+[[ "$u@$h" == alice@github.com ]] || { echo "no oauth token found for $h account $u" >&2; exit 1; }
+echo token-alice'
+# Every call is logged, and the GH_TOKEN of those that have one in gh.tokens.
 cat >"$stub/gh" <<S
 #!/usr/bin/env bash
+printf '%s\n' "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.log"
+[[ -z "\${GH_TOKEN:-}" ]] || echo "\$GH_TOKEN" >>"$stub/gh.tokens"
+$gh_refuses
 case "\$*" in
+"auth token "*)
+	$gh_auth_token ;;
 *pulls/1/reviews*) jq 'map(.author_association //= "MEMBER")' "$stub/reviews.json" ;; # members unless set
 *" user --jq"*)
 	# user.fail: how many reads of this account's login fail from now on.
@@ -81,6 +109,35 @@ expect "rounds: round 1 is backfilled from the Markdown" '[[ $(row 1) == "1 01-0
 expect "rounds: round 2 comes from its marker" '[[ $(row 2) == "2 01-03 10:00 bbbbbbb 2 sound yes-with-fixes 0 1 1 early model" ]]'
 expect "rounds: a Rethink round has no counts" '[[ $(row 3) == "3 01-04 10:00 ddddddd 1 rethink unknown – – – rethink backfill" ]]'
 expect "rounds: the next-round line" 'grep -q "^next round: run · early" <<<"$out"'
+
+# A PR URL with https's default port, or capitals: every gh call gets the host as gh takes it, as host_key gives it
+# (lowercase, no :443), and a backfilled record names the host as given, as the record a run writes does. Another
+# port stays: gh refuses it, and the round history can't be read; gh's message reaches the user, once (the last try),
+# without the usage that follows it.
+for host in GHE.example.com:443 GHE.EXAMPLE.COM; do
+	: >"$stub/gh.log"
+	out=$(rounds "https://$host/o/r/pull/1") && rc=0 || rc=$?
+	expect "rounds $host: runs, every gh call on ghe.example.com" \
+		'[[ $rc == 0 && $(row 3) == "3 "* && $(gh_hosts "$stub/gh.log") == ghe.example.com ]]'
+	out=$(rounds "https://$host/o/r/pull/1" --json) && rc=0 || rc=$?
+	expect "rounds --json $host: a backfilled record's pr.host is $host, as given" \
+		'[[ $rc == 0 && $(jq -r ".records[0] | .source, .pr.host" <<<"$out" | paste -sd, -) == "backfill,$host" ]]'
+done
+: >"$stub/gh.log"
+out=$(rounds https://GHE.example.com:8443/o/r/pull/1) && rc=0 || rc=$?
+expect "rounds GHE.example.com:8443: gh is given ghe.example.com:8443, refuses it, says why, and the run fails" \
+	'[[ $rc == 1 && $(gh_hosts "$stub/gh.log") == ghe.example.com:8443 && $out == *"could not read the account"* &&
+		$(grep -c "invalid hostname" <<<"$out") == 1 && $out != *Usage:* ]]'
+
+# -u selects a github.com login (README): it is looked up there, whatever host GH_HOST names, and every other gh call
+# has its token.
+: >"$stub/gh.log"
+rm -f "$stub/gh.tokens"
+out=$(GH_HOST=GHE.example.com:443 rounds https://GHE.example.com:443/o/r/pull/1 -u alice) && rc=0 || rc=$?
+expect "rounds -u alice with GH_HOST=GHE.example.com:443: the github.com login's token, every gh call" \
+	'[[ $rc == 0 && $(row 3) == "3 "* &&
+		$(grep -c "^auth token --hostname github.com --user alice $" "$stub/gh.log") == 1 &&
+		$(sort -u "$stub/gh.tokens") == token-alice && $(wc -l <"$stub/gh.tokens") -eq $(($(wc -l <"$stub/gh.log") - 1)) ]]'
 
 out=$(rounds https://h/o/r/pull/1 --json) && rc=0 || rc=$?
 expect "rounds --json: records and decision" '[[ $rc == 0 && $(jq -r "(.records | length), .decision.decision, .decision.next_round" <<<"$out" | paste -sd, -) == "3,run,4" ]]'
@@ -445,7 +502,7 @@ S
 chmod +x "$stub/brokenjq/jq"
 out=$(PATH="$stub/brokenjq:$stub:$PATH" LIB_DIR="$root/lib" bash -c '
 	for f in "$LIB_DIR"/*.sh; do source "$f"; done
-	if records=$(fetch_round_records h o r 1); then echo "status 0: $records"; else echo "status $?: $records"; fi' 2>/dev/null)
+	if records=$(fetch_round_records h h o r 1); then echo "status 0: $records"; else echo "status $?: $records"; fi' 2>/dev/null)
 rc=0
 expect "fetch_round_records: a failing step fails the read, with no output" '[[ $out == "status 1: " ]]'
 
