@@ -3,7 +3,8 @@
 # run against the stub gh of tests/status.sh and tests/show.sh (their stubs and test data, read from those files, so
 # the samples follow the CLI's tests). tests/contract.rs parses each file with the dashboard's model.
 #   status.json         three accounts, one failed; my turn, merge, author, others; Churning (a stop), Early, Unknown,
-#                       a Rethink round, flags; hidden bots, stale and ignored; a worktree; gc_candidates a number
+#                       a Rethink round, flags; a PR superseded by its restart; hidden bots, stale and ignored; a
+#                       worktree; gc_candidates a number
 #   status-gc-null.json the same, gc_candidates null (its query failed)
 #   status-all.json     --all: the stale and ignored PRs listed
 #   status-cached.json  --cached: the last result, without a gh call
@@ -69,7 +70,9 @@ setup 'def churning: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no")
 	pr(10; {login: "alt"}),
 	pr(11; {author: {__typename: "Bot", login: "dependabot"}}),
 	pr(12; {updatedAt: ago(40 * 24)}),
-	pr(13; {repository: {nameWithOwner: "skip/x"}})]'
+	pr(13; {repository: {nameWithOwner: "skip/x"}}),
+	pr(14; {createdAt: ago(100), title: "Fix the export", reviews: {nodes: [round(24; 3; "no")]}}),
+	pr(15; {createdAt: ago(50), title: "Export, again", body: "Replaces #14."})]'
 echo '{"hosts": {"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "state": "success"}],
 	"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "alt"}]}}' \
 	>"$stub/auth.json"

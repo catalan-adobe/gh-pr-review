@@ -123,6 +123,14 @@ fn status_json_reads_as_the_dashboard_expects() {
     assert_eq!(pr(&s, 7).blocking_series(), [Blocking::Count(1), Blocking::NoReview]);
     assert_eq!(pr(&s, 6).blocking_series(), [Blocking::Unknown]);
 
+    // #15 restarts #14 ("Replaces #14."): #14 keeps its own label and rounds, and is dim with `→ #15`.
+    let (old, new) = (pr(&s, 14), pr(&s, 15));
+    assert_eq!((old.superseded_by.as_deref(), old.restart_of.as_deref()), (Some(new.key.as_str()), None));
+    assert_eq!((new.restart_of.as_deref(), new.superseded_by.as_deref()), (Some(old.key.as_str()), None));
+    assert_eq!((old.label, old.rounds.len()), (Label::Early, 1));
+    assert!(old.is_superseded() && !new.is_superseded());
+    assert!(s.prs.iter().filter(|p| p.key != old.key && p.key != new.key).all(|p| p.superseded_by.is_none()));
+
     // The loop check of a churning PR: a stop, its flags and suggestion.
     let c = pr(&s, 5).loop_check.as_ref().unwrap();
     assert_eq!((c.label, c.decision.as_deref(), c.next_round), (Some(Label::Churning), Some("stop"), Some(5)));
