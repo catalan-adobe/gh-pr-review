@@ -118,6 +118,7 @@ pub struct DetailEntry {
 #[derive(Debug, Clone)]
 struct Pending {
     id: u64,
+    key: String,
     generation: u64,
     account: Option<String>,
 }
@@ -192,8 +193,10 @@ pub struct App {
     pub shows: HashMap<String, DetailEntry>,
     /// Counts the status refreshes: a detail answered for an older one is read again.
     generation: u64,
-    /// The current `show` request of each PR whose answer is awaited: only its answer is taken.
-    show_requests: HashMap<String, Pending>,
+    /// The `show` request whose answer is awaited: only its answer is taken. One at a time: each costs K + 6 GitHub
+    /// calls and a CLI process tree, and browsing the list would otherwise start one per PR the selection rests on.
+    /// While it runs, the selection may move: the PR selected when it answers is the one asked for next.
+    in_flight: Option<Pending>,
     next_show_id: u64,
     pub rows: Vec<ListRow>,
     pub selected: Option<String>,
@@ -232,7 +235,7 @@ impl App {
             source_note: None,
             shows: HashMap::new(),
             generation: 0,
-            show_requests: HashMap::new(),
+            in_flight: None,
             next_show_id: 1,
             rows: Vec::new(),
             selected: None,
@@ -335,10 +338,10 @@ impl App {
                 }
             }
             WorkerMsg::Show { id, key, result } => {
-                // Only the answer to the PR's current request counts: not a late one to an earlier request. An answer
-                // to a request made before the last refresh is taken for that list: it is read again.
-                if self.show_requests.get(&key).is_some_and(|p| p.id == id)
-                    && let Some(p) = self.show_requests.remove(&key)
+                // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
+                // request made before the last refresh is taken for that list: it is read again.
+                if self.in_flight.as_ref().is_some_and(|p| p.id == id && p.key == key)
+                    && let Some(p) = self.in_flight.take()
                 {
                     self.answer_show(&key, p.generation, p.account, result);
                 }
@@ -371,7 +374,7 @@ impl App {
         self.request_show(now, Duration::from_millis(150));
     }
 
-    /// Loads the selected PR's detail once the selection has settled.
+    /// Loads the selected PR's detail once the selection has settled, and no other `show` is running (`in_flight`).
     pub fn request_show(&mut self, now: Instant, settle: Duration) {
         if !self.detail_visible() {
             return;
@@ -382,16 +385,18 @@ impl App {
         let Some(pr) = self.selected_pr() else { return };
         // Asked already, or answered for this list and account (a failure is not retried before the next refresh).
         let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
-        if self.show_requests.contains_key(&pr.key)
-            || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account)
-        {
+        if self.in_flight.is_some() || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account) {
             return;
         }
         let mut req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
         req.id = self.next_show_id;
         self.next_show_id += 1;
-        let pending = Pending { id: req.id, generation: self.generation, account: req.account.clone() };
-        self.show_requests.insert(req.key.clone(), pending);
+        self.in_flight = Some(Pending {
+            id: req.id,
+            key: req.key.clone(),
+            generation: self.generation,
+            account: req.account.clone(),
+        });
         self.effects.push(Effect::LoadShow(req));
     }
 
@@ -1136,6 +1141,42 @@ mod tests {
         assert_eq!(state(&app), "Some(Loading)");
         app.request_show(Instant::now(), Duration::ZERO);
         assert_eq!(last_request(&app).account.as_deref(), Some("other"));
+    }
+
+    /// One `show` at a time: browsing the list while it runs asks for nothing more, and once it answers, the PR selected
+    /// then is the one asked for next, not each one passed over.
+    #[test]
+    fn one_show_at_a_time_and_the_latest_selection_next() {
+        let mut app = app();
+        let shows = |app: &App| app.effects.iter().filter(|e| matches!(e, Effect::LoadShow(_))).count();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let first = last_request(&app);
+        for _ in 0..3 {
+            app.handle_key(key('j'));
+            app.request_show(Instant::now(), Duration::ZERO);
+        }
+        assert_eq!(shows(&app), 1);
+        let selected = app.selected.clone().unwrap();
+        app.on_worker(WorkerMsg::Show { id: first.id, key: first.key.clone(), result: Ok(show_of(&first.key, "a")) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 2);
+        let next = last_request(&app);
+        assert_eq!(next.key, selected);
+        // Its answer in, the selected PR has its detail: nothing more is asked, nor for the PRs passed over.
+        app.on_worker(WorkerMsg::Show { id: next.id, key: next.key.clone(), result: Ok(show_of(&next.key, "b")) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 2);
+        // A refresh while one runs: the next is asked for once it answers.
+        app.handle_key(key('k'));
+        app.request_show(Instant::now(), Duration::ZERO);
+        let third = last_request(&app);
+        refreshed(&mut app);
+        app.handle_key(key('j'));
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(shows(&app), 3);
+        app.on_worker(WorkerMsg::Show { id: third.id, key: third.key.clone(), result: Err("down".into()) });
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!((shows(&app), last_request(&app).key), (4, selected));
     }
 
     /// A `show` asked on the cached list that answers after the fresh list came is not taken as the fresh detail: the
