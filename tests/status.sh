@@ -634,27 +634,54 @@ expect "at once: stderr in the accounts' and the roles' order, whole lines, the 
 mkdir "$stub/tmp"
 TMPDIR=$stub/tmp status --json
 expect "at once: no temporary file left" '[[ $rc == 1 && -z $(ls -A "$stub/tmp") ]]'
-# Interrupted (^C: SIGINT to the run's process group) while its searches run: no temporary file left either.
+# Interrupted while it reads: ^C (SIGINT to the run's process group, which the account workers, background jobs, don't
+# get) or SIGTERM (the dashboard's stop, to the group), while its 9 searches or its queries for PRs' data run. It stops
+# every worker and gh call, waits for them, then leaves no temporary file, and exits as the signal says: once it
+# returns, no stub gh nor its sleep is still running, and none ends later.
 rm -r "$stub"/fail.* "$stub/search.sleep.gm" "$stub/tmp"
 mkdir "$stub/tmp"
-echo 10 >"$stub/search.sleep"
-: >"$stub/searches.log"
-set -m
-PATH="$stub:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" XDG_CONFIG_HOME="$stub/config" \
-	TMPDIR=$stub/tmp bash "$root/gh-pr-review" status >/dev/null 2>&1 &
-pid=$!
-set +m
-for _ in $(seq 1 50); do
-	[[ $(grep -c "^start " "$stub/searches.log") != 9 ]] || break
-	sleep 0.1
-done
-started=$(grep -c "^start " "$stub/searches.log") || true
-kill -INT -- "-$pid"
-rc=0
-wait "$pid" || rc=$?
-expect "at once: interrupted while its 9 searches run, it stops, and leaves no temporary file" \
-	'[[ $started == 9 && $rc != 0 && $(grep -c "^end " "$stub/searches.log") == 0 && -z $(ls -A "$stub/tmp") ]]'
-rm "$stub/search.sleep"
+interrupt() { # <signal> <stub file that sleeps> <starts to wait for>: SIGINT|SIGTERM to the run once they started
+	local _
+	rm -f "$stub/pids.log"
+	: >"$stub/searches.log"
+	echo 10 >"$stub/$2"
+	set -m
+	PATH="$stub:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" XDG_CONFIG_HOME="$stub/config" \
+		TMPDIR=$stub/tmp bash "$root/gh-pr-review" status --refresh >/dev/null 2>&1 &
+	pid=$!
+	set +m
+	for _ in $(seq 1 100); do
+		[[ $(grep -c "^start " "$stub/searches.log") -lt $3 ]] || break
+		sleep 0.1
+	done
+	started=$(grep -c "^start " "$stub/searches.log") || true
+	kill "-$1" -- "-$pid"
+	rc=0
+	wait "$pid" || rc=$?
+	alive=0
+	while read -r p; do
+		! kill -0 "$p" 2>/dev/null || alive=$((alive + 1))
+	done <"$stub/pids.log"
+	sleep 1
+	ends=$(grep -c "^end " "$stub/searches.log") || true
+	# What the run left running (none) is stopped here: no process outlives the test.
+	while read -r p; do
+		kill "$p" 2>/dev/null || true
+	done <"$stub/pids.log"
+	rm "$stub/$2"
+}
+interrupt INT search.sleep 9
+expect "at once: ^C while its 9 searches run: it stops, exit 130, no temporary file" \
+	'[[ $started == 9 && $rc == 130 && -z $(ls -A "$stub/tmp") ]]'
+expect "at once: ^C while its 9 searches run: no stub gh or sleep left, and none ends later" \
+	'[[ $(wc -l <"$stub/pids.log") -eq 18 && $alive == 0 && $ends == 0 ]]'
+interrupt TERM search.sleep 9
+expect "at once: SIGTERM while its 9 searches run: exit 143, nothing left running, no temporary file" \
+	'[[ $started == 9 && $rc == 143 && $alive == 0 && $ends == 0 && -z $(ls -A "$stub/tmp") ]]'
+interrupt INT nodes.sleep 12
+expect "at once: ^C while each account reads its PRs' data: exit 130, nothing left running, no temporary file" \
+	'[[ $started == 12 && $(grep -c " nodes$" "$stub/searches.log") == 3 && $rc == 130 &&
+		$(wc -l <"$stub/pids.log") -eq 6 && $alive == 0 && $ends == 9 && -z $(ls -A "$stub/tmp") ]]'
 
 # ── A PR two accounts read: the row of the account whose turn is most mine (me, merge, author, others), else the first
 # account's; --mine and --reviewing keep an account's row only when its own roles match ──
