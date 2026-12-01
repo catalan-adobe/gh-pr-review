@@ -2,7 +2,6 @@
 //!
 //! Declared here once, for the CLI runner (`cli`, process groups with deadlines) and the job launcher (`launcher`, jobs
 //! in sessions of their own). Both are plain integer calls that touch no memory of ours.
-#![cfg(unix)]
 
 unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;

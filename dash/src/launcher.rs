@@ -1,0 +1,415 @@
+//! The `inline` launcher: jobs as background processes, and their files in `<state>/jobs/`.
+//!
+//! A job runs `/bin/sh -c WRAPPER <exit-file> <argv…>` in a new session (`setsid` in `pre_exec`): its own process
+//! group, no controlling terminal, so quitting the dashboard or closing its terminal does not stop it. stdin is
+//! `/dev/null`, stdout and stderr go to `<id>.log`. When the command ends, the wrapper writes its exit code to
+//! `<id>.exit` (through a temporary file and `mv`, so a reader never sees half of it).
+//!
+//! Signals: `K` sends SIGTERM to the whole group, waits for it to go, then sends SIGKILL. The wrapper traps SIGTERM
+//! (the command does not inherit a trap), so it outlives the command and records how it ended. A wrapper killed
+//! outright (SIGKILL, a reboot) leaves no exit file: a job whose process is gone without one is lost.
+
+use crate::jobs::JobRecord;
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The wrapper: `$1` is the exit file, the rest the command.
+const WRAPPER: &str = r#"exit_file=$1
+shift
+trap : TERM
+"$@"
+code=$?
+(umask 077 && echo "$code" >"$exit_file.tmp") && mv -f "$exit_file.tmp" "$exit_file"
+"#;
+
+/// The CLI's state folder, by the CLI's own rule (`state_root` and `state_root_pin` in `lib/state.sh`):
+/// `$GH_PR_REVIEW_STATE` (a relative one against the current folder), else `$XDG_STATE_HOME/gh-pr-review` when it is
+/// absolute, else `~/.local/state/gh-pr-review`. `tests/contract.rs` checks it against the CLI.
+pub fn state_root() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    state_root_from(
+        std::env::var_os("GH_PR_REVIEW_STATE").as_deref(),
+        std::env::var_os("XDG_STATE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        &cwd,
+    )
+}
+
+pub fn state_root_from(
+    state: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    if let Some(s) = state.filter(|s| !s.is_empty()) {
+        let p = Path::new(s);
+        if p.is_absolute() {
+            return Some(p.to_path_buf());
+        }
+        // As state_root_pin: leading `./` dropped, `.` is the folder itself.
+        let mut rel = s.to_str().map(str::to_string)?;
+        while let Some(rest) = rel.strip_prefix("./") {
+            rel = rest.to_string();
+        }
+        return Some(if rel == "." || rel.is_empty() { cwd.to_path_buf() } else { cwd.join(rel) });
+    }
+    let xdg = match xdg.map(Path::new) {
+        Some(x) if x.is_absolute() => x.to_path_buf(),
+        _ => Path::new(home.filter(|h| !h.is_empty())?).join(".local/state"),
+    };
+    Some(xdg.join("gh-pr-review"))
+}
+
+/// The jobs folder: `<id>.json`, `<id>.log` and `<id>.exit` per job. Files 0600, the folder 0700.
+#[derive(Debug, Clone)]
+pub struct Store {
+    dir: PathBuf,
+}
+
+/// A job ID is a file name: letters, digits and `-` only.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn unix(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Store {
+    /// Opens `dir`, made 0700 (with the folders above it that are missing, as the CLI makes its state folder).
+    pub fn open(dir: PathBuf) -> io::Result<Store> {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        Ok(Store { dir })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn file(&self, id: &str, ext: &str) -> PathBuf {
+        self.dir.join(format!("{id}.{ext}"))
+    }
+
+    /// Writes `<id>.json`: to a temporary file, then renamed over the old one.
+    pub fn save(&self, record: &JobRecord) -> io::Result<()> {
+        if !valid_id(&record.id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad job id {:?}", record.id)));
+        }
+        let json = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
+        let tmp = self.dir.join(format!(".{}.json.{}.tmp", record.id, std::process::id()));
+        let write = || -> io::Result<()> {
+            let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            f.write_all(&json)?;
+            f.write_all(b"\n")?;
+            f.sync_all()?;
+            fs::rename(&tmp, self.file(&record.id, "json"))
+        };
+        write().inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+    }
+
+    /// Every job record in the folder, oldest first. A file that does not read as one is skipped.
+    pub fn records(&self) -> Vec<JobRecord> {
+        let Ok(entries) = fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut out: Vec<JobRecord> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".json")?;
+                let r: JobRecord = serde_json::from_slice(&fs::read(e.path()).ok()?).ok()?;
+                (r.id == id && valid_id(id)).then_some(r)
+            })
+            .collect();
+        out.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
+        out
+    }
+
+    /// The exit file's text and time, when the job has one.
+    pub fn exit(&self, id: &str) -> Option<(String, i64)> {
+        let path = self.file(id, "exit");
+        let text = fs::read_to_string(&path).ok()?;
+        let at = fs::metadata(&path).and_then(|m| m.modified()).map_or_else(|_| unix(SystemTime::now()), unix);
+        Some((text, at))
+    }
+
+    /// Removes the job's files.
+    pub fn remove(&self, id: &str) {
+        for ext in ["json", "log", "exit", "exit.tmp"] {
+            let _ = fs::remove_file(self.file(id, ext));
+        }
+    }
+
+    /// The last `bytes` of the log, from a line start.
+    pub fn log_tail(&self, id: &str, bytes: u64) -> String {
+        let Ok(mut f) = fs::File::open(self.file(id, "log")) else { return String::new() };
+        let len = f.metadata().map_or(0, |m| m.len());
+        let from = len.saturating_sub(bytes);
+        if f.seek(SeekFrom::Start(from)).is_err() {
+            return String::new();
+        }
+        let mut buf = Vec::new();
+        let _ = f.read_to_end(&mut buf);
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        match (from > 0, text.find('\n')) {
+            (true, Some(i)) => text[i + 1..].to_string(),
+            _ => text,
+        }
+    }
+
+    /// The log's last line with text in it, cleaned for the screen.
+    pub fn last_line(&self, id: &str) -> Option<String> {
+        self.log_tail(id, 4096).lines().rev().map(clean_line).find(|l| !l.trim().is_empty())
+    }
+}
+
+/// A log line as the screen can show it: what a `\r` redraw left, without escape sequences and control characters.
+pub fn clean_line(line: &str) -> String {
+    let line = line.trim_end_matches('\r');
+    let line = line.rsplit('\r').next().unwrap_or(line);
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            // CSI: ESC [ … final byte in @..~; other escapes: the next character.
+            '\x1b' => {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for d in chars.by_ref() {
+                        if ('@'..='~').contains(&d) {
+                            break;
+                        }
+                    }
+                } else {
+                    chars.next();
+                }
+            }
+            '\t' => out.push_str("    "),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Starts the job of `record` (its `argv`) and saves its record with the PID and the start time. The job is the
+/// returned child: reap it (`try_wait`) so that its end shows.
+pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Child> {
+    if !valid_id(&record.id) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad job id {:?}", record.id)));
+    }
+    if record.argv.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no command"));
+    }
+    let log =
+        OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(store.file(&record.id, "log"))?;
+    let _ = fs::remove_file(store.file(&record.id, "exit"));
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg(WRAPPER)
+        .arg("gh-pr-review-job")
+        .arg(store.file(&record.id, "exit"))
+        .args(&record.argv)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // SAFETY: the closure runs in the child between fork and exec, and only calls setsid(2), which is
+    // async-signal-safe.
+    unsafe {
+        cmd.pre_exec(crate::sys::new_session);
+    }
+    let child = cmd.spawn()?;
+    record.pid = child.id();
+    record.pgid = child.id();
+    record.started_at = now;
+    if let Err(e) = store.save(record) {
+        // A job without its record would run untracked.
+        stop(record.pgid, Duration::from_secs(1));
+        return Err(e);
+    }
+    Ok(child)
+}
+
+/// Whether the job's process (its wrapper) is still there.
+pub fn alive(record: &JobRecord) -> bool {
+    record.pid > 1 && crate::sys::process_exists(record.pid)
+}
+
+/// Stops the process group `pgid`: SIGTERM, then SIGKILL once it is gone or after `grace`. Blocks up to `grace`.
+pub fn stop(pgid: u32, grace: Duration) {
+    use crate::sys::{SIGKILL, SIGTERM, group_exists, signal_group};
+    if signal_group(pgid, SIGTERM) {
+        let until = Instant::now() + grace;
+        while group_exists(pgid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    signal_group(pgid, SIGKILL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::{JobKind, JobState};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-launcher-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn record(id: &str, argv: &[&str]) -> JobRecord {
+        JobRecord {
+            id: id.into(),
+            kind: JobKind::Round,
+            pr: "h/o/r#1".into(),
+            url: "https://h/o/r/pull/1".into(),
+            account: None,
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            started_at: 0,
+            pid: 0,
+            pgid: 0,
+            stop_requested: false,
+            notified: false,
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// The state of a job as the poll reads it.
+    fn state(store: &Store, r: &JobRecord) -> JobState {
+        let exit = store.exit(&r.id).map(|(t, _)| t);
+        JobState::from_files(exit.as_deref(), alive(r), r.stop_requested)
+    }
+
+    #[test]
+    fn the_state_root_is_the_clis() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        let at = |state: Option<std::ffi::OsString>, xdg: Option<std::ffi::OsString>| {
+            state_root_from(state.as_deref(), xdg.as_deref(), os("/home/me").as_deref(), Path::new("/work"))
+        };
+        assert_eq!(at(None, None), Some(PathBuf::from("/home/me/.local/state/gh-pr-review")));
+        assert_eq!(at(os(""), os("")), Some(PathBuf::from("/home/me/.local/state/gh-pr-review")));
+        assert_eq!(at(None, os("/x/state")), Some(PathBuf::from("/x/state/gh-pr-review")));
+        // A relative XDG_STATE_HOME is invalid: ignored.
+        assert_eq!(at(None, os("rel")), Some(PathBuf::from("/home/me/.local/state/gh-pr-review")));
+        assert_eq!(at(os("/s"), os("/x")), Some(PathBuf::from("/s")));
+        assert_eq!(at(os("./a/b"), None), Some(PathBuf::from("/work/a/b")));
+        assert_eq!(at(os("."), None), Some(PathBuf::from("/work")));
+    }
+
+    #[test]
+    fn files_are_private_and_written_whole() {
+        let tmp = TempDir::new("files");
+        let store = Store::open(tmp.0.join("state/jobs")).unwrap();
+        assert_eq!(mode(store.dir()), 0o700);
+        let mut r = record("j-1", &["true"]);
+        store.save(&r).unwrap();
+        assert_eq!(mode(&store.file("j-1", "json")), 0o600);
+        r.notified = true;
+        store.save(&r).unwrap();
+        assert_eq!(store.records(), vec![r.clone()]);
+        // Only the record is in the folder: no temporary file left.
+        let names: Vec<_> = fs::read_dir(store.dir()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["j-1.json"]);
+        assert!(store.save(&record("../x", &["true"])).is_err());
+        fs::write(store.dir().join("junk.json"), "{").unwrap();
+        assert_eq!(store.records().len(), 1);
+        store.remove("j-1");
+        assert!(store.records().is_empty());
+    }
+
+    #[test]
+    fn log_lines_are_cleaned() {
+        assert_eq!(clean_line("\x1b[1;32mok\x1b[0m done"), "ok done");
+        assert_eq!(clean_line("10%\r50%\r100%"), "100%");
+        assert_eq!(clean_line("a\tb\x07"), "a    b");
+    }
+
+    fn wait_for(what: &str, cond: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A job runs in its own session, with stdin from /dev/null and its output in the log; its exit code lands in the
+    /// exit file.
+    #[test]
+    fn a_job_runs_in_its_own_session_and_records_its_exit() {
+        let tmp = TempDir::new("run");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let script = "echo out; echo err >&2; read x || echo no-stdin; ps -o pgid=,tty= -p $$; exit 5";
+        let mut r = record("j-2", &["sh", "-c", script]);
+        let mut child = launch(&store, &mut r, 1234).unwrap();
+        assert_eq!((r.pid, r.pgid, r.started_at), (child.id(), child.id(), 1234));
+        assert_eq!(store.records(), vec![r.clone()]);
+        child.wait().unwrap();
+        assert_eq!(state(&store, &r), JobState::NothingNew);
+        let log = fs::read_to_string(store.file("j-2", "log")).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(&lines[..3], ["out", "err", "no-stdin"], "{log}");
+        // The process group is the wrapper's, without a controlling terminal (`?`, `??` on macOS).
+        let (pgid, tty) = lines[3].trim().split_once(' ').unwrap();
+        assert_eq!((pgid, tty.trim().trim_matches('?')), (r.pid.to_string().as_str(), ""), "{log}");
+        assert_eq!(mode(&store.file("j-2", "log")), 0o600);
+        assert_eq!(mode(&store.file("j-2", "exit")), 0o600);
+        assert_eq!(store.last_line("j-2").as_deref(), Some(lines[3]));
+    }
+
+    /// Stopping a job stops its whole group; the wrapper outlives SIGTERM and records the code.
+    #[test]
+    fn stop_ends_the_group_and_the_wrapper_records_it() {
+        let tmp = TempDir::new("stop");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let bg = tmp.0.join("bg");
+        let script = format!("sleep 30 & echo $! >'{}'; sleep 30", bg.display());
+        let mut r = record("j-3", &["sh", "-c", &script]);
+        let mut child = launch(&store, &mut r, 0).unwrap();
+        wait_for("the background child", || fs::read_to_string(&bg).is_ok_and(|s| s.ends_with('\n')));
+        let bg_pid: u32 = fs::read_to_string(&bg).unwrap().trim().parse().unwrap();
+        assert_eq!(state(&store, &r), JobState::Running);
+        let reaper = std::thread::spawn(move || child.wait());
+        stop(r.pgid, Duration::from_secs(5));
+        reaper.join().unwrap().unwrap();
+        wait_for("the background child to go", || !crate::sys::process_exists(bg_pid));
+        assert!(!crate::sys::group_exists(r.pgid));
+        // sh reports a command killed by SIGTERM as 128 + 15.
+        assert_eq!(store.exit("j-3").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
+        r.stop_requested = true;
+        assert_eq!(state(&store, &r), JobState::Stopped);
+    }
+
+    /// A wrapper killed outright leaves no exit file: once its process is gone, the job is lost.
+    #[test]
+    fn a_job_without_an_exit_file_whose_process_is_gone_is_lost() {
+        let tmp = TempDir::new("lost");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let mut r = record("j-4", &["sleep", "30"]);
+        let mut child = launch(&store, &mut r, 0).unwrap();
+        crate::sys::signal_group(r.pgid, crate::sys::SIGKILL);
+        child.wait().unwrap();
+        assert!(store.exit("j-4").is_none());
+        assert_eq!(state(&store, &r), JobState::Lost);
+    }
+}
