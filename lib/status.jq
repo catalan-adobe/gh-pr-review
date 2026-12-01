@@ -139,36 +139,47 @@ def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}
 # The number of the PR whose key is the input.
 def status_number: sub(".*#"; "") | tonumber;
 
-# True when the description $body says it replaces the PR $a: "replaces", "supersedes", "restarts" or "restart of", in
-# any case, a word on its own, with an optional colon, then #N or the PR's URL (any scheme and case, and what follows
-# its number, such as /files, does not matter).
-def status_says_replaces($body; $a):
-  ($a.url | ascii_downcase | sub("^https?://"; "")) as $url
-  | ($a.key | status_number) as $n
-  | ("(?i)\\b(?:replaces|supersedes|restarts|restart\\s+of):?\\s+"
+# What the matcher compares of one of status_pr's {body, pr}: its key, its group (its repo and author, in lowercase: a
+# PR is compared only with those of its group), number, creation, title (trimmed, in lowercase) and URL (in lowercase,
+# without its scheme), and refs: the PRs its description says it replaces, each "#N" or a URL as url has it. A
+# reference is "replaces", "supersedes", "restarts" or "restart of", in any case, a word on its own, with an optional
+# colon, then #N or a PR's URL (any scheme and case; what follows its number, such as /files, does not matter). The
+# description is read in lowercase, its letters A to Z: a regex without (?i) costs a third as much.
+def status_facts:
+  ("\\b(?:replaces|supersedes|restarts|restart\\s+of):?\\s+"
     + "(#[0-9]+|https?://[^\\s/]+/[^\\s/]+/[^\\s/]+/pull/[0-9]+)") as $re
-  | any($body // "" | scan($re) | .[0] | ascii_downcase;
-    if startswith("#") then .[1:] | tonumber == $n else sub("^https?://"; "") == $url end);
+  | (.pr.key | rindex("#")) as $hash
+  | {key: .pr.key, group: [(.pr.key[:$hash] | ascii_downcase), (.pr.author | ascii_downcase)],
+    n: (.pr.key[$hash + 1:] | tonumber), at: (.pr.created_at // ""), ghost: (.pr.author == "ghost"),
+    title: (.pr.title // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")),
+    url: (.pr.url // "" | ascii_downcase | ltrimstr("https://") | ltrimstr("http://")),
+    refs: ([.body // "" | ascii_downcase | scan($re) | .[0]
+      | if startswith("#") then "#\(.[1:] | tonumber)" else sub("^https?://"; "") end] | unique)};
 
-# True when the PR $b supersedes $a (each status_pr's {body, pr}): a newer PR (created later) by the same author, in the
-# same repo, with the same title (trimmed, in any case) or a description that says it replaces $a.
-def status_supersedes($a; $b):
-  ($a.pr.key | ascii_downcase | sub("#[0-9]+$"; "")) == ($b.pr.key | ascii_downcase | sub("#[0-9]+$"; ""))
-  and ($a.pr.author | ascii_downcase) == ($b.pr.author | ascii_downcase) and $a.pr.author != "ghost"
-  and ($b.pr.created_at // "") > ($a.pr.created_at // "")
-  and (([$a, $b] | map(.pr.title // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")) | .[0] == .[1])
-    or status_says_replaces($b.body; $a.pr));
+# Superseded and restarts among status_pr's {body, pr}, one per PR: {<key in lowercase>: {superseded_by, restart_of}}
+# for each PR related to another, a key each. B supersedes A when B is newer (created later), by the same author, in
+# the same repo, and has the same title or a description that says it replaces A (status_facts). A's superseded_by is
+# the newest of the PRs that supersede it, B's restart_of the most recent of those it supersedes, by creation then
+# number. The PRs are grouped by repo and author, and each group indexes its titles and references, so a PR is compared
+# only with the ones that share its title or that it names.
+def status_relations:
+  [map(status_facts) | group_by(.group)[] | select(length > 1)
+    | (reduce .[] as $f ({}; .[$f.key] = $f)) as $by
+    | (reduce .[] as $f ({}; .[$f.title] += [$f.key])) as $titles
+    | (reduce .[] as $f ({}; .["#\($f.n)"] += [$f.key] | .[$f.url] += [$f.key])) as $refs
+    | .[] as $b
+    | ($titles[$b.title] + [$b.refs[] | $refs[.][]?]) | unique[] | $by[.]
+    | select(.key != $b.key and .at < $b.at and (.ghost | not)) | {a: ., b: $b}] as $pairs
+  | ($pairs | group_by(.a.key) | map({key: (.[0].a.key | ascii_downcase),
+    value: {superseded_by: (max_by([.b.at, .b.n]) | .b.key)}}) | from_entries)
+  * ($pairs | group_by(.b.key) | map({key: (.[0].b.key | ascii_downcase),
+    value: {restart_of: (max_by([.a.at, .a.n]) | .a.key)}}) | from_entries);
 
-# The key of the newest of status_pr's {body, pr}, by creation then number, or null.
-def status_newest: max_by([.pr.created_at // "", (.pr.key | status_number)]) | .pr.key;
-
-# Each of status_pr's {body, pr} with superseded_by (the newest PR that supersedes it) and restart_of (the most recent
-# PR it supersedes).
+# Each of status_pr's {body, pr} with superseded_by and restart_of (status_relations).
 def status_relate:
-  . as $all
-  | map(. as $x
-    | .pr.superseded_by = ([$all[] | select(status_supersedes($x; .))] | status_newest)
-    | .pr.restart_of = ([$all[] | select(status_supersedes(.; $x))] | status_newest));
+  status_relations as $r
+  | map(($r[.pr.key | ascii_downcase] // {}) as $x | .pr.superseded_by = $x.superseded_by
+    | .pr.restart_of = $x.restart_of);
 
 # The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
 # ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only

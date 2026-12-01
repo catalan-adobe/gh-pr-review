@@ -423,6 +423,19 @@ expect "table: both on one line" \
 	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
 expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
 
+# ── Superseded: what the matcher costs, 200 PRs in 10 repos, 20 by one author in each, none related: it compares only
+# the PRs of one author in one repo. The bound is loose (well under a second takes it); a scan of every pair took 3 ──
+cost='[range(200) as $i | {hide: null, body: "Part \($i) of the widget.\n\nFixes #\(9000 + $i), see #\($i + 1).",
+	pr: {key: "github.com/o/r\($i % 10)#\($i + 1)", url: "https://github.com/o/r\($i % 10)/pull/\($i + 1)",
+		title: "Change part \($i) of the widget", author: "me", roles: ["author"], label: "new", flags: [],
+		turn: {who: "others"}, created_at: (1700000000 + $i * 60 | todate), updated_at: "2026-01-01T00:00:00Z",
+		restart_of: null, superseded_by: null}}]
+	| [{account: {}, prs: .}] | now as $t | status_merge(null; {all: false, ignore: [], role: null}) as $s
+	| [($s.prs | length), ($s.prs | map(select(.superseded_by != null or .restart_of != null)) | length), now - $t]'
+out=$(jq -n -c -L "$root/lib" "include \"status\"; $cost")
+expect "superseded: 200 PRs, 20 per author and repo, none related, in under a second" \
+	'[[ $(jq -c ".[:2]" <<<"$out") == "[200,0]" && $(jq ".[2] < 1" <<<"$out") == true ]]'
+
 # ── --md: the table's rows, order and last line, in Markdown ──
 setup '[pr(1; {createdAt: ago(100), updatedAt: ago(5), title: "Use `a|b` in <x> \\ y",
 		reviews: {nodes: [round(24; 3; "no")]}}),
