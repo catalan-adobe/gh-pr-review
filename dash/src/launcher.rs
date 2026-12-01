@@ -1,9 +1,15 @@
 //! The `inline` launcher: jobs as background processes, and their files in `<state>/jobs/`.
 //!
 //! A job runs `/bin/sh -c WRAPPER <exit-file> <argv…>` in a new session (`setsid` in `pre_exec`): its own process
-//! group, no controlling terminal, so quitting the dashboard or closing its terminal does not stop it. stdin is
-//! `/dev/null`, stdout and stderr go to `<id>.log`. When the command ends, the wrapper writes its exit code to `<id>.exit` (through a temporary
+//! group, no controlling terminal, so quitting the dashboard or closing its terminal does not stop it. stdout and
+//! stderr go to `<id>.log`. When the command ends, the wrapper writes its exit code to `<id>.exit` (through a temporary
 //! file and `mv`, so a reader never sees half of it).
+//!
+//! The gate: the wrapper's stdin is a pipe from the dashboard, and the wrapper runs nothing before it reads `go` from
+//! it. The dashboard writes `go` once the job's record (`<id>.json`, with the wrapper's PID) is saved: a job never runs
+//! without a record that tells the next dashboard about it. A dashboard that dies (or fails to save the record) before
+//! that closes the pipe: the wrapper reads the end of it and exits without running the command (code 125, no exit
+//! file), and removes the log when no record names it. The command's stdin is `/dev/null`.
 //!
 //! Identity: a PID outlives its process, and may name another one later. A record keeps the wrapper's PID, its process
 //! group (the same number: the wrapper leads its session) and the time its process started, as `ps` gives it, read at
@@ -21,13 +27,21 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The wrapper: `$1` is the exit file, the rest the command.
+/// The wrapper: `$1` is the exit file (`<id>.exit`, next to `<id>.json` and `<id>.log`), the rest the command.
 const WRAPPER: &str = r#"exit_file=$1
 shift
 trap : TERM
+gate=
+IFS= read -r gate
+if [ "$gate" != go ]; then
+	base=${exit_file%.exit}
+	[ -e "$base.json" ] || rm -f "$base.log"
+	exit 125
+fi
+exec </dev/null
 "$@"
 code=$?
 (umask 077 && echo "$code" >"$exit_file.tmp") && mv -f "$exit_file.tmp" "$exit_file"
@@ -204,9 +218,38 @@ pub fn clean_line(line: &str) -> String {
     out
 }
 
-/// Starts the job of `record` (its `argv`) and saves its record with the PID, the process's start time and `now`. The
-/// job is the returned child: reap it (`try_wait`) so that its end shows.
-pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Child> {
+/// A job's wrapper, started and waiting at its gate: `open` lets it run the command, dropping it makes it exit without
+/// running anything.
+#[derive(Debug)]
+pub struct Gated {
+    pub child: Child,
+    gate: ChildStdin,
+}
+
+impl Gated {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Lets the wrapper run the command. A wrapper already gone (killed) does not read it: its job is then lost, as
+    /// the files tell.
+    pub fn open(mut self) -> Child {
+        let _ = self.gate.write_all(b"go\n");
+        drop(self.gate);
+        self.child
+    }
+
+    /// Closes the gate unopened and reaps the wrapper, which exits without running the command.
+    pub fn abort(self) {
+        let Gated { mut child, gate } = self;
+        drop(gate);
+        let _ = child.wait();
+    }
+}
+
+/// Starts the wrapper of `record`'s command in a session of its own, waiting at its gate: its log is made (empty),
+/// an old exit file removed.
+pub fn spawn_gated(store: &Store, record: &JobRecord) -> io::Result<Gated> {
     if !valid_id(&record.id) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad job id {:?}", record.id)));
     }
@@ -222,7 +265,7 @@ pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Chi
         .arg("gh-pr-review-job")
         .arg(store.file(&record.id, "exit"))
         .args(&record.argv)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log);
     // SAFETY: the closure runs in the child between fork and exec, and only calls setsid(2), which is
@@ -231,27 +274,40 @@ pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Chi
         cmd.pre_exec(crate::sys::new_session);
     }
     let mut child = cmd.spawn()?;
-    let pid = child.id();
-    // Unreaped, the wrapper is there (a zombie, if it ended already): its identity is read now.
-    let id = match identify(pid) {
-        Ok(Some(id)) if id.pgid == pid => Ok(id),
-        Ok(_) => Err(io::Error::other("the job's process is not its group's leader")),
-        Err(e) => Err(io::Error::other(format!("can't read the job's process (ps): {e}"))),
-    };
-    let saved = id.and_then(|id| {
-        record.pid = pid;
-        record.pgid = pid;
-        record.proc_start = Some(id.start);
-        record.started_at = now;
-        store.save(record)
-    });
-    if let Err(e) = saved {
-        // A job without its record would run untracked.
-        crate::sys::signal_group(pid, crate::sys::SIGKILL);
+    let Some(gate) = child.stdin.take() else {
+        let _ = child.kill();
         let _ = child.wait();
-        return Err(e);
+        return Err(io::Error::other("no pipe to the job's wrapper"));
+    };
+    Ok(Gated { child, gate })
+}
+
+/// Starts the job of `record` (its `argv`): the wrapper, its identity, then the record (with the PID, the process's
+/// start time and `now`), and only then the command. The job is the returned child: reap it (`try_wait`) so that its
+/// end shows. On an error nothing runs, and the wrapper is reaped.
+pub fn launch(store: &Store, record: &mut JobRecord, now: i64) -> io::Result<Child> {
+    let gated = spawn_gated(store, record)?;
+    let pid = gated.pid();
+    let abort = |gated: Gated, e: io::Error| {
+        gated.abort();
+        let _ = fs::remove_file(store.file(&record.id, "log"));
+        Err(e)
+    };
+    // The wrapper waits at the gate: it is alive, and its own group's leader.
+    let id = match identify(pid) {
+        Ok(Some(id)) if id.pgid == pid => id,
+        Ok(_) => return abort(gated, io::Error::other("the job's process is not its group's leader")),
+        Err(e) => return abort(gated, io::Error::other(format!("can't read the job's process (ps): {e}"))),
+    };
+    record.pid = pid;
+    record.pgid = pid;
+    record.proc_start = Some(id.start);
+    record.started_at = now;
+    if let Err(e) = store.save(record) {
+        // Without its record the job would run untracked: it does not run.
+        return abort(gated, e);
     }
-    Ok(child)
+    Ok(gated.open())
 }
 
 /// A process as `ps` sees it: its process group, and the time it started (to the second; `ps -o lstart`, in UTC and
@@ -512,6 +568,76 @@ mod tests {
         assert!(other.wait().unwrap().code().is_none());
         assert_eq!(identity(&r), Identity::Gone);
         assert_eq!(identify(pid).unwrap(), None);
+    }
+
+    /// The wrapper runs nothing before its gate opens: closed unopened (the record could not be saved), it exits
+    /// without running the command and removes its log, as no record names it. Opened, the command runs.
+    #[test]
+    fn the_wrapper_waits_for_its_gate() {
+        let tmp = TempDir::new("gate");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let marker = tmp.0.join("ran");
+        let r = record("j-6", &["touch", marker.to_str().unwrap()]);
+        let gated = spawn_gated(&store, &r).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!marker.exists(), "it ran before the gate opened");
+        gated.abort();
+        assert!(!marker.exists());
+        assert!(!store.file("j-6", "log").exists() && !store.file("j-6", "exit").exists());
+        let mut child = spawn_gated(&store, &r).unwrap().open();
+        child.wait().unwrap();
+        assert!(marker.exists());
+        assert_eq!(store.exit("j-6").unwrap().0.trim(), "0");
+    }
+
+    /// A record that can't be saved (its name taken by a folder): the launch fails, the command never runs, the
+    /// wrapper is reaped and the log goes.
+    #[test]
+    fn a_job_whose_record_cant_be_saved_runs_nothing() {
+        let tmp = TempDir::new("unsaved");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        fs::create_dir_all(store.file("j-9", "json").join("x")).unwrap();
+        let marker = tmp.0.join("ran");
+        let mut r = record("j-9", &["touch", marker.to_str().unwrap()]);
+        assert!(launch(&store, &mut r, 0).is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the command ran without its record");
+        assert!(!store.file("j-9", "log").exists());
+    }
+
+    /// Run by `a_dashboard_that_dies_before_the_gate_runs_nothing` in a process of its own (the variable names its
+    /// folder): it starts a job's wrapper, writes the wrapper's PID, and exits without opening the gate. Without the
+    /// variable, it does nothing.
+    #[test]
+    fn gate_helper() {
+        let Some(dir) = std::env::var_os("GH_PR_REVIEW_DASH_GATE_HELPER") else { return };
+        let dir = PathBuf::from(dir);
+        let store = Store::open(dir.join("jobs")).unwrap();
+        let marker = dir.join("ran");
+        let r = record("j-7", &["touch", marker.to_str().unwrap()]);
+        let gated = spawn_gated(&store, &r).unwrap();
+        fs::write(dir.join("pid"), gated.pid().to_string()).unwrap();
+        // The dashboard dies here: before the record is saved and the gate opened.
+        std::process::exit(0);
+    }
+
+    /// A dashboard that dies between starting a job's wrapper and saving its record: the wrapper sees the gate close
+    /// and exits without running the command; no log is left without a record.
+    #[test]
+    fn a_dashboard_that_dies_before_the_gate_runs_nothing() {
+        let tmp = TempDir::new("gate-dies");
+        fs::create_dir_all(&tmp.0).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "launcher::tests::gate_helper", "--test-threads=1"])
+            .env("GH_PR_REVIEW_DASH_GATE_HELPER", &tmp.0)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let pid: u32 = fs::read_to_string(tmp.0.join("pid")).unwrap().trim().parse().unwrap();
+        wait_for("the wrapper to exit", || !crate::sys::process_exists(pid));
+        assert!(!tmp.0.join("ran").exists(), "the command ran without its record");
+        let store = Store::open(tmp.0.join("jobs")).unwrap();
+        assert!(!store.file("j-7", "log").exists() && !store.file("j-7", "exit").exists());
     }
 
     /// A wrapper killed outright leaves no exit file: once its process is gone, the job is lost.
