@@ -36,18 +36,28 @@ parse_findings() { # <markdown-file>
 	jq -c -Rs -L "${LIB_DIR:?}" 'include "records"; parse_findings' "$1"
 }
 
-# A "Ready to merge?" value as yes, yes-with-fixes (any qualified yes), no, or unknown. A value that starts with a
-# list of verdicts ("Yes | No | Yes with fixes", "Yes (with fixes) / No", "Yes \| No" as Markdown escapes it, the
-# template echoed without a choice) is unknown: it chose nothing. A verdict is yes or no as a whole word, with any
-# "with fixes" qualifier the verdict itself accepts; a separator later in the explanation ("No — the a | b pipeline
-# …", "No | Not safe on upgrade") is no list.
+# A "Ready to merge?" value as yes, yes-with-fixes (any qualified yes), no, or unknown. A value that lists the
+# alternatives instead of choosing one is unknown: the template echoed ("Yes | No | Yes with fixes"), with slashes,
+# commas or "or" ("Yes, No, or Yes with fixes"), escaped pipes ("Yes \| No"), or qualified spellings ("Yes (with
+# fixes) | No", "Yes-with-fixes / No"). It is a list when its first two items, split at | / , and " or ", are each a
+# whole verdict: "No | No migration path is provided" and "No — the a | b pipeline …" are a no with its reason.
 normalize_ready() { # <text>
-	local v verdict list
-	verdict='(yes|no)([[:space:]]*[,;:(—–-]*[[:space:]]*with[[:space:]]+fixes[)]?)?'
-	list="^\\[?[[:space:]]*${verdict}[[:space:]]*[|/][[:space:]]*${verdict}([^[:alnum:]]|$)"
+	local v items next i qualified='yes[[:space:]]*[,;:(—–-]*[[:space:]]*with[[:space:]-]+fixes[)]?'
 	v=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[*_`]//g; s/\\|/|/g; s/^[[:space:]]*//; s/[[:space:]]*$//')
 	v=${v%.}
-	[[ "$v" =~ $list ]] && v=""
+	items=${v//[\[\]]/}
+	while [[ "$items" =~ $qualified ]]; do
+		next=${items/"${BASH_REMATCH[0]}"/yeswithfixes}
+		[[ "$next" == "$items" ]] && break
+		items=$next
+	done
+	items=${items// or /|}
+	items=${items//[\/,]/|}
+	IFS='|' read -r -a items <<<"$items"
+	for i in 0 1; do
+		items[i]=$(printf '%s' "${items[i]:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^or[[:space:]]\{1,\}//')
+	done
+	[[ ${#items[@]} -ge 2 && "${items[0]}" =~ ^(yes|no|yeswithfixes)$ && "${items[1]}" =~ ^(yes|no|yeswithfixes)$ ]] && v=""
 	case "$v" in
 	yes | yes!) echo yes ;;
 	yes[[:space:],\;:\(—–-]*) echo yes-with-fixes ;;

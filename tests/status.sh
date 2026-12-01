@@ -105,9 +105,17 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(28; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
 		reviews: {nodes: [rv("me"; "APPROVED"; 30) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
+			rv("ann"; "APPROVED"; 24) + {body: gen(marker(0; "yes") + {round: 2, ready_overridden: false})}]}}),
+	pr(29; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
+		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
+		reviews: {nodes: [rv("me"; "APPROVED"; 30) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
+			rv("ann"; "COMMENTED"; 24) + {body: gen(marker(2; "no") + {round: 2, ready_overridden: false})}]}}),
+	pr(30; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
+		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
+		reviews: {nodes: [rv("me"; "COMMENTED"; 30) + {body: gen(marker(1; "no") + {ready_overridden: false})},
 			rv("ann"; "APPROVED"; 24) + {body: gen(marker(0; "yes") + {round: 2, ready_overridden: false})}]}})]'
 status --json
-expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 28 ]]'
+expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 30 ]]'
 while IFS='~' read -r n want; do
 	expect "turn: #$n is $want" '[[ $(turn "$n") == "$want" ]]'
 done <<'T'
@@ -139,6 +147,8 @@ done <<'T'
 26~others: waiting on a review from dave
 27~merge: approved by me · checks green
 28~others: waiting on a review from dave
+29~others: waiting on a review from dave
+30~author: you left 1 open finding in round 1
 T
 while IFS='~' read -r n want; do
 	expect "label: #$n is $want" '[[ $(field "$n" "[.label, (.rounds | length), (.loop_check != null)]") == "$want" ]]'
