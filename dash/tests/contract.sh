@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes what the real CLI prints for the dashboard, into <out-dir>: gh pr-review status --json and show <PR> --json,
-# run against the stub gh of tests/status.sh and tests/show.sh (their stubs and test data, read from those files, so
-# the samples follow the CLI's tests). tests/contract.rs parses each file with the dashboard's model.
+# run against the stub gh of tests/status.sh and tests/show.sh (tests/lib/status-stub.sh and tests/lib/show-stub.sh,
+# which those tests source too, so the samples follow the CLI's tests). tests/contract.rs parses each file with the
+# dashboard's model.
 #   status.json         three accounts, one failed; my turn, merge, author, others; Churning (a stop), Early, Unknown,
 #                       a Rethink round, flags; a PR superseded by its restart; hidden bots, stale and ignored; a
 #                       worktree; gc_candidates a number
@@ -24,28 +25,12 @@ unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN XDG_STAT
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Prints the lines of <file> from the first one that starts with <start> to the one before the next that starts with
-# <end>; with <end> "}", to that line (a function's end). Fails when there is no such part.
-part() { # <file> <start> <end>
-	awk -v s="$2" -v e="$3" '
-		!on && index($0, s) == 1 { on = 1 }
-		on && (e == "}" ? $0 == e : index($0, e) == 1) { if (e == "}") print; found = 1; exit }
-		on { print }
-		END { exit !found }' "$1" || {
-		echo "contract.sh: no part from '$2' to '$3' in $1: update this script" >&2
-		exit 1
-	}
-}
-
-# ── status --json: tests/status.sh's stub gh, test data, setup, status and config, and its pr_state ──
+# ── status --json: the stub gh of tests/status.sh, its test data, setup, status, config and pr_state ──
 stub=$work/status
 mkdir -p "$stub"
-{
-	part "$root/tests/status.sh" 'cat >"$stub/gh" <<' 'expect() {'
-	part "$root/tests/status.sh" 'pr_state() {' '}'
-} >"$work/status-stub.sh"
-# shellcheck source=/dev/null
-source "$work/status-stub.sh"
+# shellcheck source=/dev/null # tests/lib/status-stub.sh, linted on its own
+source "$root/tests/lib/status-stub.sh"
+status_stub_init
 
 # A record by hand for the shapes t.jq's marker has not: a Rethink round (no code review) and an unknown count.
 cat >>"$stub/t.jq" <<'J'
@@ -101,13 +86,12 @@ touch "$stub/fail.gc"
 status --json
 sample status-gc-null.json "status --json (gc query failing)"
 
-# ── show --json: tests/show.sh's reviews, threads, compares and stub gh, and its run ──
+# ── show --json: the stub gh of tests/show.sh, its reviews, threads and compares, and its run ──
 stub=$work/show
 mkdir -p "$stub"
-nl=$'\n'
-part "$root/tests/show.sh" '# Round 1 is posted' 'expect() {' >"$work/show-stub.sh"
-# shellcheck source=/dev/null
-source "$work/show-stub.sh"
+# shellcheck source=/dev/null # tests/lib/show-stub.sh, linted on its own
+source "$root/tests/lib/show-stub.sh"
+show_stub_init
 run show https://h/o/r/pull/1 --json
 sample show.json "show --json"
 echo '[{"body": "plain human review", "commit_id": "aaaaaaa1", "submitted_at": "2026-01-01T08:00:00Z",
