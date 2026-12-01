@@ -192,6 +192,13 @@ rec=$(build_record "$(jq -c '.ready = "yes"' <<<"$meta2")" \
 check "ready yes, nothing blocking: not overridden" "$(jq -c '[.ready_overridden, .counts.open_blocking]' \
 	<<<"$rec")" '[false,0]'
 check "ready no: not overridden" "$(r3 '[]' | jq .ready_overridden)" false
+# Only an open Critical overrides a yes: open Important findings are follow-ups of an approval.
+rec=$(build_record "$meta" '[{"severity":"important","title":"a"},{"severity":"minor","title":"b"}]' null)
+check "ready yes with fixes, only Important open: not overridden" \
+	"$(jq -c '[.ready, .counts.open_blocking, .counts.critical, .ready_overridden]' <<<"$rec")" \
+	'["yes-with-fixes",1,0,false]'
+rec=$(build_record "$(jq -c '.ready = "yes"' <<<"$meta")" '[{"severity":"critical","title":"a"}]' null)
+check "ready yes, a Critical open: overridden" "$(jq -c '[.counts.critical, .ready_overridden]' <<<"$rec")" '[1,true]'
 rec=$(build_record "$(jq -c '.mode = "full" | .mode_reason = "the previous head is gone"' <<<"$meta2")" '[]' "$prev2")
 check "mode and mode_reason kept" "$(jq -c '[.mode, .mode_reason]' <<<"$rec")" '["full","the previous head is gone"]'
 rec=$(build_record "$(jq -c '.code_review = false | .approach = "rethink"' <<<"$meta2")" \

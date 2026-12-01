@@ -563,7 +563,7 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
         notes.push("? unknown count".to_string());
     }
     if rows.iter().any(|r| r.ready_overridden) {
-        notes.push("* said ready with blockers open".to_string());
+        notes.push("* said ready with a Critical open".to_string());
     }
     if !notes.is_empty() {
         lines.push(Line::from(Span::styled(notes.join(&format!(" {} ", t.dot())), t.muted())));
@@ -595,7 +595,7 @@ fn rounds_table(app: &App, pr: &Pr, show: &Detail, focused: bool, _width: usize)
     Text::from(lines)
 }
 
-/// The Ready column: five characters, `*` when the review said ready with blockers open.
+/// The Ready column: five characters, `*` when the review said ready with a Critical finding open.
 fn ready_short(r: Option<&str>, overridden: bool) -> &'static str {
     match (r, overridden) {
         (Some("yes"), true) => "Yes*",
@@ -695,7 +695,10 @@ fn round_facts(t: &Theme, show: &Show, r: &RoundRecord, width: usize) -> Vec<Lin
             t,
             "Ready",
             vec![Span::styled(
-                format!("the review said {}, but blockers are open: the record wins", ready_name(r.ready.as_deref())),
+                format!(
+                    "the review said {}, but a Critical finding is open: the record wins",
+                    ready_name(r.ready.as_deref())
+                ),
                 t.warn(),
             )],
             width,

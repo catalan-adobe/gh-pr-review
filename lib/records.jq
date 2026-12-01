@@ -495,8 +495,9 @@ def build_record($meta; $findings; $prev):
 		previous_head_sha: ($meta.previous_head_sha // ($prev // {}).head_sha),
 		approach: $meta.approach,
 		ready: $meta.ready,
+		# A yes with Critical findings still open: the record wins, and the round is not an approval.
 		ready_overridden: ($code_review and ($meta.ready == "yes" or $meta.ready == "yes-with-fixes")
-			and $counts.open_blocking > 0),
+			and $counts.critical > 0),
 		decision: $meta.decision,
 		preview: ($meta.preview == true),
 		code_review: $code_review,
@@ -594,7 +595,10 @@ def backfill_record($review; $prev; $round; $pr; $approach; $ready; $code_review
 		| .last_ids.L += $later
 		| if $blocking == null then .
 		else .counts.open_blocking = $blocking
-			| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes") and $blocking > 0) end
+			# A blocker it carried without showing may be Critical: only those shown as Important are known not to be.
+			| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes")
+				and $blocking - (.counts.important // 0) > 0)
+		end
 	end;
 
 # The first line of every body gh-pr-review posts.
