@@ -198,21 +198,27 @@ pub fn render_dialog(frame: &mut Frame, app: &App, area: Rect) {
             vec![Line::from(Span::styled(format!("Running the loop check{}", t.ellipsis()), t.muted()))],
         ),
         Dialog::Launch(l) => launch_lines(app, l, inner),
-        Dialog::StopJob { id, .. } => {
+        Dialog::StopJob { id, queued, note, .. } => {
             let job = app.jobs.get(id);
             let what = job.map_or("the job".to_string(), |j| {
                 format!("the {} of {}", j.record.kind.name(), PrRef::parse(&j.record.pr).short())
             });
-            (
-                " Stop the job ".into(),
-                vec![
-                    Line::raw(format!("Stop {what}?")),
-                    Line::from(Span::styled(
-                        "Its process group gets SIGTERM, then SIGKILL. A round that has not posted yet posts nothing.",
-                        t.muted(),
-                    )),
-                ],
-            )
+            let mut v = Vec::new();
+            if let Some(note) = note {
+                v.push(Line::from(Span::styled(note.clone(), t.warn())));
+            }
+            if *queued {
+                v.push(Line::raw(format!("Take {what} off the queue?")));
+                v.push(Line::from(Span::styled("It has not started: it never will.", t.muted())));
+                (" Remove the job ".into(), v)
+            } else {
+                v.push(Line::raw(format!("Stop {what}?")));
+                v.push(Line::from(Span::styled(
+                    "Its process group gets SIGTERM, then SIGKILL. A round that has not posted yet posts nothing.",
+                    t.muted(),
+                )));
+                (" Stop the job ".into(), v)
+            }
         }
         Dialog::Quit { .. } => {
             let (running, queued, stopping) = (app.jobs.running(), app.jobs.queued(), app.stopping());

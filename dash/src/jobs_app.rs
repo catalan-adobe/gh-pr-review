@@ -72,6 +72,8 @@ pub enum Choice {
         force: bool,
     },
     Stop,
+    /// Take a queued job off the queue.
+    Unqueue,
     Quit,
     Cancel,
 }
@@ -86,8 +88,12 @@ pub enum Dialog {
     },
     /// The check's answer and the job it would start.
     Launch(Box<Launch>),
+    /// Stop the job `id`, or take it off the queue (`queued`): bound to the job and to what it was when asked.
     StopJob {
         id: String,
+        queued: bool,
+        /// Why it is asked again: the job started while the dialog to take it off the queue was open.
+        note: Option<String>,
         selected: usize,
     },
     Quit {
@@ -121,6 +127,7 @@ impl Dialog {
                 Ok(_) if l.forced() => vec![("Run anyway", Choice::Start { force: true }), ("Cancel", Choice::Cancel)],
                 Ok(_) => vec![("Start", Choice::Start { force: false }), ("Cancel", Choice::Cancel)],
             },
+            Dialog::StopJob { queued: true, .. } => vec![("Remove", Choice::Unqueue), ("Cancel", Choice::Cancel)],
             Dialog::StopJob { .. } => vec![("Stop", Choice::Stop), ("Cancel", Choice::Cancel)],
             Dialog::Quit { .. } => vec![("Quit", Choice::Quit), ("Cancel", Choice::Cancel)],
         }
@@ -258,8 +265,12 @@ impl App {
                     self.info(text);
                 }
             }
-            JobsMsg::NotQueued { state, .. } => match state {
-                Some(JobState::Running) => self.info("That job has started: K again stops it"),
+            JobsMsg::NotQueued { id, state } => match state {
+                // It started while the dialog was open: removing it from the queue is not stopping it. Ask that.
+                Some(JobState::Running) => {
+                    let note = "It started while you were asked: it is running now.".to_string();
+                    self.set_dialog(Some(Dialog::StopJob { id, queued: false, note: Some(note), selected: 1 }));
+                }
                 Some(_) => self.info("That job has ended"),
                 None => {}
             },
@@ -483,9 +494,22 @@ impl App {
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
+            (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
             (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
             _ => {}
         }
+    }
+
+    /// Takes a queued job off the queue, as confirmed. One that started meanwhile is not stopped: it is asked again.
+    fn unqueue(&mut self, id: String) {
+        let Some(job) = self.jobs.get(&id) else { return };
+        if job.state == JobState::Running {
+            let note = "It started while you were asked: it is running now.".to_string();
+            self.set_dialog(Some(Dialog::StopJob { id, queued: false, note: Some(note), selected: 1 }));
+            return;
+        }
+        self.unqueued_pr = Some((id.clone(), number(&job.record.pr)));
+        self.send_job(JobCmd::Unqueue(id));
     }
 
     /// `q`: with jobs running or queued, ask first; running ones keep running (the ones being stopped are stopped
@@ -604,13 +628,12 @@ impl App {
 
     // ── K and c ─────────────────────────────────────────────────────────────
 
-    /// `K`: a confirm for a running job; a queued one goes off the queue.
+    /// `K`: a confirm, bound to the job: stop it when it runs, take it off the queue when it waits.
     pub(crate) fn ask_stop(&mut self, id: &str) {
-        match self.jobs.get(id).map(|j| (j.state, number(&j.record.pr))) {
-            Some((JobState::Running, _)) => self.set_dialog(Some(Dialog::StopJob { id: id.to_string(), selected: 0 })),
-            Some((JobState::Queued, pr)) => {
-                self.unqueued_pr = Some((id.to_string(), pr));
-                self.send_job(JobCmd::Unqueue(id.to_string()));
+        match self.jobs.get(id).map(|j| j.state) {
+            Some(state @ (JobState::Running | JobState::Queued)) => {
+                let queued = state == JobState::Queued;
+                self.set_dialog(Some(Dialog::StopJob { id: id.to_string(), queued, note: None, selected: 0 }));
             }
             Some(_) => self.info("That job has ended: c clears the finished jobs"),
             None => {}
