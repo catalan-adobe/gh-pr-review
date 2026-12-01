@@ -1142,10 +1142,13 @@ expect "partial batch: gh failed without errors: the next run reads every PR of 
 	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P1,P3 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 warm=1 status --json
 expect "partial node (control): a run without errors is reused by the next" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
-# ── The cache: a PR more than one search finds: their updatedAt differ, it is read again; else the last one's checks ──
+# ── The cache: a PR more than one search finds: their updatedAt differ, it is read again; their checks differ (the
+# searches run at once: none of them is the latest), it is read again, and only it; else their checks ──
 rm -rf "$stub/state"
 setup '[pr(6; {roles: ["author", "reviewed"], reviewDecision: "APPROVED",
-	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}),
+	pr(7; {roles: ["author", "reviewed"], reviewDecision: "APPROVED",
+	reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}}), pr(8; {})]'
 status --json
 expect "searches (control): approved, checks green" '[[ $rc == 0 && $(turn 6) == "merge: approved by bob · checks green" ]]'
 jq '{P6: .P6 | {updatedAt, commits}}' "$stub/prs.json" >"$stub/seen.author.json"
@@ -1156,11 +1159,36 @@ warmout=$out warmrc=$rc
 status --json
 expect "searches: the author search sees the old updatedAt, a later one the new: the PR is read again, as cold" \
 	'[[ $warmrc == "$rc" && $(turn 6) == "me: checks fail" && "$(nojson "$warmout")" == "$(nojson "$out")" ]]'
-jq '{P6: .P6 | {commits: (.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS")}}' "$stub/prs.json" \
-	>"$stub/seen.author.json"
+cold=$out
+rm "$stub/seen.author.json"
+# The checks of P6 as a search for <role> sees them: <state>, on the last commit, or on [another last commit] (a date).
+seen() { # <role> <state> [another last commit]
+	jq --arg s "$2" --arg c "${3:-}" '{P6: {commits: (.P6.commits | .nodes[0].commit.statusCheckRollup.state = $s
+		| if $c == "" then . else .nodes[0].commit.committedDate = $c end)}}' "$stub/prs.json" >"$stub/seen.$1.json"
+}
+seen reviewed SUCCESS
 warm=1 status --json
-expect "searches: the same updatedAt, other checks: not read again, the last search's checks" \
-	'[[ $rc == 0 && ! -s "$stub/nodes.log" && $(turn 6) == "me: checks fail" ]]'
+expect "searches: the same updatedAt, the last search's checks green and stale: P6 is read again, only it, as cold" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && $(turn 6) == "me: checks fail" &&
+		"$(nojson "$out")" == "$(nojson "$cold")" ]]'
+jq '.P6.commits.nodes[0].commit.statusCheckRollup.state = "SUCCESS"' "$stub/prs.json" >"$stub/p" &&
+	mv "$stub/p" "$stub/prs.json"
+rm "$stub/seen.reviewed.json"
+status --json
+cold=$out
+seen reviewed FAILURE
+warm=1 status --json
+expect "searches: the same updatedAt, the last search's checks red and stale: P6 is read again, only it, as cold" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && $(turn 6) == "merge: approved by bob · checks green" &&
+		"$(nojson "$out")" == "$(nojson "$cold")" ]]'
+seen reviewed SUCCESS 2020-01-01T00:00:00Z
+warm=1 status --json
+expect "searches: the same updatedAt and checks, another last commit: P6 is read again, only it" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P6 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+rm "$stub/seen.reviewed.json"
+warm=1 status --json
+expect "searches (control): the same updatedAt and checks: no PR read again" \
+	'[[ $rc == 0 && ! -s "$stub/nodes.log" && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 # ── The cache: one file, one run's result: --short and --cached say the same, --cached reads it once ──
 rm -rf "$stub/state"
 setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),

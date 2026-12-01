@@ -214,16 +214,17 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		fi
 	fi
 	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. A PR
-	# that more than one search found is read again when they saw different updatedAt (it changed between them); else
-	# its checks are the last search's (group_by keeps the searches' order), since checks change without moving it.
-	# When the cache's entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
+	# that more than one search found is read again when they saw different updatedAt (it changed between them), or
+	# different checks (its last commit, or their state): checks change without moving updatedAt, and the searches run
+	# at once, so none of them is known to be the latest. Else its checks are the ones they saw. When the cache's
+	# entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
 	# shellcheck disable=SC2016 # $c etc. are jq variables
 	if ! jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
 		(now - $age) as $since | (reduce $c[] as $e ({}; .[$e.node.id] = $e)) as $cached
-		| group_by(.id)[] | . as $seen | .[0] as $s | $cached[$s.id]
+		| group_by(.id)[] | . as $seen | .[0] as $s | [$seen[].commits | select(. != null)] as $checks | $cached[$s.id]
 		| if . != null and all($seen[]; .updatedAt == $s.updatedAt) and .node.updatedAt == $s.updatedAt
-			and (.fetched_at // 0) > $since
-		then .node.commits = ([$seen[].commits | select(. != null)] | last // $cached[$s.id].node.commits)
+			and ($checks | unique | length) <= 1 and (.fetched_at // 0) > $since
+		then .node.commits = ($checks[0] // .node.commits)
 		else {id: $s.id, node: null} end' "$tmp/roles.jsonl" \
 		>"$tmp/found.jsonl" 2>/dev/null; then
 		status_cache_ignored "$me" "$host"

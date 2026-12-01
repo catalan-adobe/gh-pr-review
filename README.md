@@ -573,8 +573,10 @@ all: a temporary file next to it, then renamed; it holds no token, only where ea
 run still searches, and the search gives each PR's `updatedAt` and its checks: it reads again only the PRs that are new,
 whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), or that it read over an hour
 ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
-the checks come from the search, so they are always current (the last search's, for a PR more than one finds; one that
-they saw with a different `updatedAt` is read again). A PR's rounds are worked out again only when its reviews changed.
+the checks come from the search, so they are current. A PR that more than one search finds (author and reviewed, say) is
+read again when they saw it with a different `updatedAt`, or with different checks (another last commit, or another
+state): the searches run at the same time, and none of them is known to be the latest. A PR's rounds are worked out
+again only when its reviews changed.
 A PR GitHub answered with an error (a field it could not give) is listed, and read again by the next run.
 Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again. So a run
 with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not JSON, or an
