@@ -14,7 +14,7 @@
 #
 # Options:
 #   --model <id>    Pi model ID (default: github-copilot/gpt-5.6-sol)
-#   -u, --user <login>  gh account to use for this run only (global gh auth is untouched)
+#   -u, --user <login>  gh account to use for this run only, a login of the PR's host (global gh auth is untouched)
 #   --no-post       Print review but don't post to GitHub
 #   --skip-approach Skip the maintainer's approach pass; run the code review only
 #   --instructions <text>  Extra guidance for both passes (a file: "$(cat notes.md)")
@@ -223,7 +223,10 @@ exec 3>&1
 [[ "$CHECK_JSON" == "true" ]] && exec 1>&2
 
 # ── per-run gh account (env token only; never runs `gh auth switch`) ─────────
-use_gh_user "$GH_USER"
+# The login of the PR's host, as show and rounds take it: a github.com one for a bare number. Every gh call of the run
+# (the PR reads, the history, the account's login, the post) and git's credential helper then use its token for that
+# host; pr.json saves the login as given, which gc looks up on the PR's host too.
+use_gh_user "$GH_USER" "$(url_api_host "$TARGET")"
 
 # ── pr context ─────────────────────────────────────────────────────────────────────
 # The author's description and the discussion, as files both passes read after forming their own view.

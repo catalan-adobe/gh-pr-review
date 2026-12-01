@@ -56,8 +56,9 @@ url_api_host() { # <URL | number>
 # Uses another logged-in gh account for this run only: an env token, never `gh auth switch`. Without <host>, or with
 # github.com, a github.com account (README): gh looks the login up on github.com, not on the host GH_HOST may name (an
 # Enterprise host, which uses its own stored login, or one gh refuses, GHE.example.com:443), and its token is GH_TOKEN.
-# With another <host> (as gh_api_host gives it: the PR's, for show and rounds), the login gh has on that host, whose
-# token is the one gh reads for it: GH_ENTERPRISE_TOKEN, and GH_TOKEN as well for a GHE.com host (*.ghe.com).
+# With another <host> (as gh_api_host gives it: the PR's, for a review run, show, rounds and gc), the login gh has on
+# that host, whose token is the one gh reads for it: GH_ENTERPRISE_TOKEN, and GH_TOKEN as well for a GHE.com host
+# (*.ghe.com).
 use_gh_user() { # <login> (empty: keep the active account) [host]
 	local host=${2:-github.com} token
 	[[ -z "$1" ]] && return 0
