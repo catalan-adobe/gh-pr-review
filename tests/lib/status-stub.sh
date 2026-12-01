@@ -9,10 +9,13 @@
 # stored token, as gh auth token prints it) or env-<login> (one a test puts in the environment), none, or "other", never
 # another value. search.json: role → PR IDs, for me (or no token); search.<login>.json for another login (none: no PRs).
 # prs.json: ID → GraphQL PR, or "forbidden" for one the token can't read (a null node and an error, as GitHub gives it;
-# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
-# GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
-# token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments,
-# nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json, or
+# an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search (fail.<role>.<login>
+# that login's only), errors.<role> adds a GraphQL error to its data, count.<role> sets its issueCount (else the IDs it
+# has), fail.pages the older comments, token.fail the token (notoken.<login> one login's), user.fail the login.
+# pages.log logs each read of older comments, nodes.log the IDs of each query for PRs' data, searches.log the start and
+# the end of each search (start|end <login> <role>), which first sleeps search.sleep.<login>'s seconds, else
+# search.sleep's, when there is one (pause: pids.log has the PIDs that sleep); a query for PRs' data first sleeps
+# nodes.sleep's, between start|end <login> nodes. A search gives each PR's updatedAt and last commit, from prs.json, or
 # from seen.<role>.json (ID → the fields that role's search sees instead). errors.nodes (ID → a field) gives that field
 # null in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query;
 # fail.nodes makes gh fail on it after its data, without errors.
@@ -45,6 +48,15 @@ case "$host" in *:* | */*)
 	exit 1
 	;;
 esac
+# Sleeps <seconds>, as one process: its PID and the sleep's in pids.log; a TERM stops both, as it stops gh.
+pause() { # <seconds>
+	sleep "$1" &
+	pause=$!
+	trap 'kill "$pause" 2>/dev/null; exit 143' TERM
+	printf '%s\n%s\n' "$$" "$pause" >>"$stub/pids.log"
+	wait "$pause"
+	trap - TERM
+}
 # Prints the response, and its errors as gh does: on stderr, exit 1.
 respond() {
 	printf '%s\n' "$1"
@@ -74,7 +86,12 @@ case "$*" in
 	*reviewed-by:*) role=reviewed ;;
 	*author:*) role=author ;;
 	esac
-	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
+	echo "start $login $role" >>"$stub/searches.log"
+	pause=$stub/search.sleep.$login
+	[[ -e "$pause" ]] || pause=$stub/search.sleep
+	[[ ! -e "$pause" ]] || pause "$(cat "$pause")"
+	echo "end $login $role" >>"$stub/searches.log"
+	[[ -e "$stub/fail.$role" || -e "$stub/fail.$role.$login" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
 	seen=$stub/seen.$role.json
 	[[ -e "$seen" ]] || seen=$stub/empty.json
 	respond "$(jq -c --arg r "$role" --argjson teams "$teams" --slurpfile p "$stub/prs.json" --slurpfile s "$seen" \
@@ -117,6 +134,11 @@ case "$*" in
 		[[ -e "$stub/fail.pages" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
 		respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'
 			.variables as $v | {data: {node: {comments: ($p[0][$v.id] | page($v.before))}}}' <<<"$in")"
+	fi
+	if [[ -e "$stub/nodes.sleep" ]]; then
+		echo "start $login nodes" >>"$stub/searches.log"
+		pause "$(cat "$stub/nodes.sleep")"
+		echo "end $login nodes" >>"$stub/searches.log"
 	fi
 	jq -r '.variables.ids | join(",")' <<<"$in" >>"$stub/nodes.log"
 	fields=$stub/errors.nodes
@@ -180,7 +202,8 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
 	echo '{}' >"$stub/states.json"
 	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/seen.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
-		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
+		"$stub"/search.sleep* "$stub/nodes.sleep" "$stub/auth.json" "$stub/auth.fail" \
+		"$stub/config/gh-pr-review/config.json"
 }
 status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state); its cache is
 	# removed first unless $warm is set
@@ -188,6 +211,7 @@ status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder 
 	: >"$stub/pages.log"
 	: >"$stub/gc.log"
 	: >"$stub/nodes.log"
+	: >"$stub/searches.log"
 	local dir=${statedir:-$stub/state}
 	[[ -n "${warm:-}" ]] || rm -f "$dir/status-cache.json" 2>/dev/null || true
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="${statedir:-$stub/state}" \
