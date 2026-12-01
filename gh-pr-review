@@ -5,6 +5,7 @@
 #   gh pr-review <PR-URL | PR-number> [options]
 #   gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 #   gh pr-review show <PR-URL | PR-number> --json [-u <login>]
+#   gh pr-review delta <PR-URL> [--color]   (what changed since the last round, from the local refs)
 #   gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #                       [--refresh | --cached]
 #   gh pr-review status --short
@@ -79,7 +80,7 @@ state_root_pin
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
-rounds | status | show | shepherd | dash | gc)
+rounds | status | show | delta | shepherd | dash | gc)
 	SUBCOMMAND="$1"
 	shift
 	if declare -F "cmd_${SUBCOMMAND}" >/dev/null; then

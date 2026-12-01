@@ -208,3 +208,109 @@ delta_blob() { # <repo-dir> <commit> <path>
 		rgit --literal-pathspecs -C "$1" ls-tree -z --full-tree "$2" -- "$3" | tr '\0' '\n' | awk -F '\t' 'NR == 1 { print $1 }'
 	)
 }
+
+# ── the delta subcommand ─────────────────────────────────────────────────────
+
+# The `gh pr-review delta <PR-URL> [--color]` subcommand: what changed on the PR since its last round, as git shows it
+# (the dashboard's `d` pages it). It only reads, and only on this machine: the PR's clone, which its pr.json names, and
+# the refs the runs keep there. The last round is the highest K with a <pr_refs>/round-<K> ref (the last round posted
+# from this machine), the head <pr_refs>/head, as the last round or preview fetched it: nothing is fetched, so commits
+# pushed since are not in it. pick_delta picks how to show it (a diff, or a range-diff after a rebase) with its network
+# off (rgit_net fails), and git writes nothing into the clone: the tree a merged-in base needs goes to a temporary object
+# folder. A delta it can't narrow to the PR's own changes (full) is a plain diff of the two heads, and says so.
+# --color colors git's output. Fails (1) with a message when there is no clone, no round ref or no head ref.
+cmd_delta() { # <PR-URL> [--color]
+	local target="" color=() usage host key refs clone ref k="" n head prev_head prev_base base
+	usage="Usage: gh pr-review delta <PR-URL> [--color]"
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--color)
+			color=(--color=always)
+			shift
+			;;
+		-h | --help)
+			echo "$usage"
+			echo "What changed on the PR since its last round posted from this machine, from the refs its clone keeps."
+			echo "Reads only: no fetch, no GitHub call (the head is the one the last round or preview fetched)."
+			return 0
+			;;
+		-*)
+			echo "Unknown option for delta: $1" >&2
+			return 1
+			;;
+		*)
+			[[ -z "$target" ]] || {
+				echo "Extra argument: $1" >&2
+				return 1
+			}
+			target="$1"
+			shift
+			;;
+		esac
+	done
+	# A URL only: a bare number needs GitHub (gh repo view) to name the repository.
+	if [[ ! "$target" =~ ^https?://[^/]+/[^/]+/[^/]+/pull/[0-9]+ ]]; then
+		echo "$usage" >&2
+		return 1
+	fi
+	resolve_target "$target"
+	host=$(host_key "$GH_HOST_NAME") || {
+		echo "Error: not a usable host: $GH_HOST_NAME" >&2
+		return 1
+	}
+	# OWNER, REPO and PR_NUM are resolve_target's; PR_STATE_DIR is pr_json_get's.
+	# shellcheck disable=SC2153,SC2034
+	key=$(pr_key "$host" "$OWNER" "$REPO" "$PR_NUM") && refs=$(pr_refs "$key") &&
+		PR_STATE_DIR=$(pr_state_dir "$host" "$OWNER" "$REPO" "$PR_NUM") && clone=$(pr_json_get clone) || return 1
+	if [[ -z "$clone" || ! -d "$clone" ]]; then
+		echo "Error: no clone of $OWNER/$REPO#$PR_NUM here (no round or preview of it ran on this machine, or gc" \
+			"removed it): nothing to compare" >&2
+		return 1
+	fi
+	while IFS= read -r ref; do
+		n=${ref#"$refs/round-"}
+		[[ "$ref" == "$refs/round-$n" && "$n" =~ ^[0-9]+$ ]] || continue
+		[[ -n "$k" && "$((10#$n))" -le "$((10#$k))" ]] || k=$n
+	done < <(rgit -C "$clone" for-each-ref --format='%(refname)' "$refs/" 2>/dev/null)
+	if [[ -z "$k" ]]; then
+		echo "Error: no round of $OWNER/$REPO#$PR_NUM was posted from this machine (no $refs/round-<K> in $clone):" \
+			"nothing to compare with" >&2
+		return 1
+	fi
+	if ! head=$(rgit -C "$clone" rev-parse --verify --quiet "$refs/head^{commit}") ||
+		! prev_head=$(rgit -C "$clone" rev-parse --verify --quiet "$refs/round-$k^{commit}"); then
+		echo "Error: the refs of $OWNER/$REPO#$PR_NUM in $clone can't be read" >&2
+		return 1
+	fi
+	prev_base=$(rgit -C "$clone" rev-parse --verify --quiet "$refs/round-$k-base^{commit}") || prev_base=""
+	base=$(rgit -C "$clone" merge-base "$head" "$refs/base" 2>/dev/null) || base=""
+	echo "Delta of $OWNER/$REPO#$PR_NUM since round $k: ${prev_head:0:12} -> ${head:0:12}"
+	echo "The head is the one the last round or preview fetched; a new one fetches the newest."
+	if [[ "$prev_head" == "$head" ]]; then
+		echo "No new commits since round $k."
+		return 0
+	fi
+	(
+		# Reads only: no fetch (rgit_net fails), and the objects git makes (merge-tree's) go to a folder of their own.
+		rgit_net() { return 1; }
+		objects=$(mktemp -d) || exit 1
+		trap 'rm -rf "$objects"' EXIT
+		common=$(cd "$clone" && cd "$(rgit rev-parse --git-common-dir)" && pwd -P) || exit 1
+		export GIT_OBJECT_DIRECTORY="$objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects"
+		delta=$(pick_delta "$clone" "$prev_head" "$prev_base" "$head" "$base") || exit 1
+		if [[ "$(jq -r .mode <<<"$delta")" == full ]]; then
+			echo "A plain diff of the two heads: what the base brought is in it too ($(jq -r .reason <<<"$delta"))."
+			commands=("git diff --stat $prev_head $head" "git diff $prev_head $head")
+		else
+			echo "$(jq -r '.mode + ": " + .reason' <<<"$delta")."
+			commands=()
+			while IFS= read -r line; do commands+=("$line"); done < <(jq -r '.commands[]' <<<"$delta")
+		fi
+		for line in "${commands[@]}"; do
+			echo ""
+			# Each command is git, a subcommand and options or object IDs: no spaces inside a word.
+			read -r -a words <<<"$line"
+			rgit -C "$clone" "${words[1]}" ${color[@]+"${color[@]}"} "${words[@]:2}" || exit 1
+		done
+	)
+}
