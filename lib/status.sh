@@ -30,11 +30,11 @@ STATUS_CACHE_SCHEMA=1
 STATUS_CACHE_MAX_AGE=3600
 
 # What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account). The
-# state leaves out a PR merged or closed since the search.
+# state leaves out a PR merged or closed since the search; the body tells a restart (status_relations in lib/status.jq).
 # shellcheck disable=SC2016 # $ids is a GraphQL variable
 STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
-  id number url title state isDraft repository { nameWithOwner } additions deletions changedFiles createdAt updatedAt
-  reviewDecision headRefOid
+  id number url title body state isDraft repository { nameWithOwner } additions deletions changedFiles createdAt
+  updatedAt reviewDecision headRefOid
   author { __typename login }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer {
@@ -624,11 +624,11 @@ status_short() {
 
 # The status subcommand: the usage says its options.
 cmd_status() {
-	local as_json=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}" given=false
-	local refresh=false cached=false
+	local as_json=false as_md=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}"
+	local given=false refresh=false cached=false
 	local ignore accounts h u src raw raws="" parts gc file state content="" reuse="" at="" status
-	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
-	usage+=" [--refresh | --cached] | --short"
+	local usage="Usage: gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing]"
+	usage+=" [-u <login>] [--refresh | --cached] | --short"
 	if [[ $# -eq 1 && "$1" == --short ]]; then
 		status_short
 		return 0
@@ -637,6 +637,10 @@ cmd_status() {
 		case "$1" in
 		--json)
 			as_json=true
+			shift
+			;;
+		--md)
+			as_md=true
 			shift
 			;;
 		--all)
@@ -687,6 +691,8 @@ cmd_status() {
 			echo "A run keeps its result in the state folder (status-cache.json), and reads again only the PRs"
 			echo "updated since. --refresh reads them all. --cached prints the last result, without a gh call."
 			echo "--short prints one line from it, ⚑ your turn and ✓ ready to merge, or nothing without one."
+			echo "A PR that a newer one by its author restarts (the same title, or \"replaces #N\" in its description)"
+			echo "is superseded. --json: the whole model; --md: the table in Markdown."
 			return 0
 			;;
 		--short)
@@ -700,6 +706,10 @@ cmd_status() {
 			;;
 		esac
 	done
+	if [[ "$as_json" == true && "$as_md" == true ]]; then
+		echo "Error: --json and --md can't be used together" >&2
+		return 1
+	fi
 	if [[ "$cached" == true ]] && [[ "$refresh" == true || "$given" == true ]]; then
 		echo "Error: --cached prints the last result, of the accounts it read: no --refresh or -u with it" >&2
 		return 1
@@ -765,15 +775,15 @@ cmd_status() {
 		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days"
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
-	elif [[ "$cached" == true ]]; then
-		# The table's last line, the one that counts hidden PRs (it starts with a blank line), says when it was made.
-		jq -r -L "${LIB_DIR:?}" 'include "status";
-			"cached, from \(.generated_at | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M"))" as $at
-			| [status_table]
-			| if .[-1] | startswith("\n") then .[:-1][], .[-1] + " · " + $at else .[], "\n" + $at end' \
-			<<<"$status"
 	else
-		jq -r -L "${LIB_DIR:?}" 'include "status"; status_table' <<<"$status"
+		# The table, or with --md the table in Markdown. With --cached, its last line, the one that counts hidden PRs
+		# (it starts with a blank line: status_footer), says when it was made.
+		jq -r -L "${LIB_DIR:?}" --argjson md "$as_md" --argjson cached "$cached" 'include "status";
+			"cached, from \(.generated_at | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M"))" as $at
+			| [if $md then status_md else status_table end]
+			| if $cached | not then .[]
+			elif .[-1] | startswith("\n") then .[:-1][], .[-1] + " · " + $at else .[], "\n" + $at end' \
+			<<<"$status"
 	fi
 	jq -e '.accounts != [] and all(.accounts[]; .ok)' <<<"$status" >/dev/null || return 1
 }
