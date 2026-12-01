@@ -17,11 +17,13 @@ def loop_blocking: if loop_code_review then (.counts.open_blocking | numbers) //
 def loop_bad: . == "nit-loop" or . == "churning";
 
 # Ready, as posting decides an approve: a yes (bare or with fixes), no open Critical finding, and no override by the
-# record. Open Important and Minor findings are follow-ups. A record without a Critical count is ready only when its
-# blocking count (Critical plus Important) is 0.
+# record. Open Important and Minor findings are follow-ups. A record that stores no override decision (one posted
+# before markers, or a marker without the field) is read with the rule of its time: ready only with no blocker open.
 def loop_ready:
-  (.ready == "yes" or .ready == "yes-with-fixes") and .ready_overridden != true
-  and (if (.counts.critical | type) == "number" then .counts.critical == 0 else loop_blocking == 0 end);
+  (.ready == "yes" or .ready == "yes-with-fixes")
+  and (if has("ready_overridden") | not then loop_blocking == 0
+    else .ready_overridden != true
+      and (if (.counts.critical | type) == "number" then .counts.critical == 0 else loop_blocking == 0 end) end);
 
 # One label per record. N and B(K−2) count code-review rounds only, so a Rethink round neither breaks nor extends
 # a run of bad rounds. A code-review round whose blocking count is unknown is "unknown": never ready, never bad, and

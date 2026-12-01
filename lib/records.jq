@@ -547,6 +547,10 @@ def later_round_body:
 	| ($lines[0:8] | any(test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i")))
 		or ($lines | any(test("<summary>\\s*(fixed since|later\\b)"; "i")));
 
+# True for a round 2 or later body whose progress line says its open blocking count is unknown.
+def progress_blocking_unknown:
+	later_round_body and ([split("\n")[0:8][] | test("open blocking: unknown")] | any);
+
 # The open blocking count of a round 2 or later body's progress line ("· open blocking: 3 (was 4) ·"), or null. It
 # counts every open blocker, also the carried ones its Markdown leaves out.
 def progress_blocking:
@@ -593,13 +597,14 @@ def backfill_record($review; $prev; $round; $pr; $approach; $ready; $code_review
 		| del(.findings, .later) | .findings_dropped = true
 		| .last_ids.F = ([.last_ids.F, $shown] | max)
 		| .last_ids.L += $later
-		| if $blocking == null then .
-		else .counts.open_blocking = $blocking
-			# A blocker it carried without showing may be Critical: only those shown as Important are known not to be.
-			| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes")
-				and $blocking - (.counts.important // 0) > 0)
-		end
-	end;
+		| if $blocking != null then .counts.open_blocking = $blocking
+		# A progress line that says its count is unknown: what the Markdown shows cannot make it known.
+		elif $body | progress_blocking_unknown then .counts |= map_values(null)
+		else . end
+	end
+	# No marker, so no override decision stored: read with the rule of the reviews posted before markers (and
+	# conservatively for a later one that lost its marker), a yes with any blocker open is overridden.
+	| .ready_overridden = ((.ready == "yes" or .ready == "yes-with-fixes") and ((.counts.open_blocking | numbers) // 0) > 0);
 
 # The first line of every body gh-pr-review posts.
 def generated_header: "<!-- gh-pr-review generated -->";

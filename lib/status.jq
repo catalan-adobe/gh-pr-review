@@ -38,7 +38,7 @@ def status_plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)"
 # Whose turn it is, {who, reason}, from the facts status_pr gathers. The first rule that holds wins: my PR's failing
 # checks; Ready and approved; my requested review not given since the last push; a review or comment by someone else
 # on my PR since my last push; my review since the last push, when my change request stands or my round since the push
-# left open blockers. "My review" is my latest one, whatever its state; my change request stands while it is my latest
+# left open blockers (unless that round is the last one and Ready: an approval whose open findings are follow-ups). "My review" is my latest one, whatever its state; my change request stands while it is my latest
 # approval or change request (a comment after it leaves it, a dismissal clears it), as GitHub counts it. A gh-pr-review
 # round is a review, whoever posted it. The last push is the last commit's date.
 def status_turn:
@@ -56,7 +56,9 @@ def status_turn:
     {who: "author", reason: ("you asked for changes"
       + (if $myround != null and $myround.review_id == $f.opinion.id then " in round \($myround.round)" else "" end))}
   elif $reviewed and $myround != null and ($myround.posted_at // "") > $f.push
-    and ($myround.counts.open_blocking // 0) > 0 then
+    and ($myround.counts.open_blocking // 0) > 0
+    # A Ready round approved: its open findings are follow-ups, not the author's turn.
+    and (($f.label == "ready" and ($f.rounds | last) == $myround) | not) then
     {who: "author",
       reason: "you left \(status_plural($myround.counts.open_blocking; "open finding")) in round \($myround.round)"}
   elif $f.waiting != [] then {who: "others", reason: "waiting on a review from \($f.waiting | join(", "))"}

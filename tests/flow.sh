@@ -1102,13 +1102,21 @@ run
 expect "round trip: round 1 posted, on the reviewed commit, approved with its Important finding as a follow-up" \
 	'[[ $rc == 0 && $flag == --approve && $commit == head1 ]]'
 # GitHub's copy of what was posted: the body and the commit the review API got.
-landed() { # id state time -> appends the last posted review to the stub's history
-	jq --arg body "$body" --arg commit "$commit" --argjson id "$1" --arg state "$2" --arg at "$3" '. + [{id: $id,
+landed() { # id state time -> appends the last posted review to the stub's history; state "posted": the last run's event
+	local state=$2
+	if [[ "$state" == posted ]]; then
+		case "$flag" in
+		--approve) state=APPROVED ;;
+		--request-changes) state=CHANGES_REQUESTED ;;
+		*) state=COMMENTED ;;
+		esac
+	fi
+	jq --arg body "$body" --arg commit "$commit" --argjson id "$1" --arg state "$state" --arg at "$3" '. + [{id: $id,
 		user: {login: "me", type: "User"}, state: $state, commit_id: $commit, submitted_at: $at, body: $body}]' \
 		"$stub/rest-reviews.json" >"$stub/r.json"
 	mv "$stub/r.json" "$stub/rest-reviews.json"
 }
-landed 11 APPROVED 2026-05-01T10:00:00Z
+landed 11 posted 2026-05-01T10:00:00Z
 (cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
 	"$ext_bash" "$root/gh-pr-review" rounds https://github.com/o/r/pull/1 --json >"$stub/rounds.json" 2>"$stub/out.log") && rc=0 || rc=$?
 expect "round trip: rounds --json reads the posted record back" \
@@ -1181,7 +1189,7 @@ second_body="$body"
 body="$first_body" commit="$first_commit"
 landed 21 CHANGES_REQUESTED 2026-06-01T10:00:00Z
 body="$second_body"
-landed 22 COMMENTED 2026-06-01T10:00:00Z
+landed 22 posted 2026-06-01T10:00:00Z
 echo head2 >"$stub/heads"
 printf '%s' $'**Ready to merge?** No\n\n```json findings\n[{"severity":"minor","title":"one more"}]\n```' >"$stub/review.out"
 run

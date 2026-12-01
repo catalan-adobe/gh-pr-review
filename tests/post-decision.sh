@@ -98,5 +98,8 @@ check "yes with fixes, record overridden: comment" "$ywf" bob me '' '' --comment
 check "explicit approve with a Critical open stays" 'x' bob me approve '' --approve x "$crit"
 # The template's alternatives echoed without a choice are no verdict, even with a known zero.
 check "unselected alternatives: comment" '**Ready to merge?** Yes | No | Yes with fixes' bob me '' '' --comment
+check "unselected alternatives with slashes: comment" '**Ready to merge?** Yes / No / Yes with fixes' bob me '' '' --comment
+check "a no whose reason holds a pipe: request changes" '**Ready to merge?** No — the a | b pipeline loses the exit status' \
+	bob me '' '' --request-changes
 finished=true
 exit "$fail"

@@ -681,9 +681,11 @@ Important) of each round:
 
 - **Ready:** the review said Yes (or Yes with fixes), no Critical finding
   is open, and the record did not override it: the rule that approves, so an
-  approved PR with Important follow-ups is Ready, and `status` says merge. A
-  round posted before that rule keeps the override it was posted with (a Yes
-  with any blocking finding open).
+  approved PR with Important follow-ups is Ready, and `status` says merge (or
+  names the review still required). A round that stores no override decision
+  (one read back from its Markdown, or a marker without the field, as for
+  rounds posted before this rule) is read with the old one: Ready only with no
+  blocking finding open.
 - **Converging:** the count drops (to 1 or less, or by 30% over two rounds).
   The round runs.
 - **Nit loop** (3 or fewer, no Critical) or **Churning** (anything else) after

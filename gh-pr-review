@@ -1164,8 +1164,8 @@ softened. Vague findings like "improve error handling" are not actionable and sh
 trigger (what must happen for it to fail) and how likely that trigger is in normal use of this code.
 - **Critical** blocks the merge: the failure is likely in normal use, or exploitable by an outside attacker,
   AND its impact is data loss, a security hole, or broken core functionality of what this PR delivers.
-- **Important** should be fixed, ideally in this PR: a real defect with a plausible trigger in normal use, or a
-  missing test for new core logic.
+- **Important** should be fixed soon, but does not block the merge: a real defect with a plausible trigger in normal
+  use, or a missing test for new core logic.
 - **Minor** is hardening and polish. It includes any defect whose trigger needs concurrent misuse of the tool, an
   unusual configuration or environment, a malicious local user, an operator doing what the docs advise against, or
   another bug happening first. Such defects are real, but they do not block a merge.
@@ -1178,9 +1178,10 @@ PR, in code it did not change, goes under Recommendations, not under Issues.
 **Focus rule:** The checklist above is for coverage, not a quota. Raise at most 5 new Important findings, the most
 significant first; put any others under Recommendations, one line each.
 
-**Ready rule:** "No" requests changes on the PR: answer No only for an open Critical finding or a fundamental
-problem with the change. "Yes" and "Yes with fixes" approve it, and its open Important and Minor findings become
-follow-ups: answer Yes when they can wait for a later PR, Yes with fixes when they should be fixed in this PR first.
+**Ready rule:** "Yes" and "Yes with fixes" both mean the PR is safe to merge now: either one approves it, and its
+open Important and Minor findings become follow-ups. Answer Yes with fixes when they are worth fixing soon, Yes when
+they can wait. "No" requests changes: answer No only for an open Critical finding or a fundamental problem with the
+change.
 
 PART4
 		if later_round; then output_format_later; else output_format_first; fi

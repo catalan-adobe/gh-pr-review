@@ -27,8 +27,8 @@ rep() { # word n
 
 # Prints a records array, oldest first. Each list holds one value per round, separated by spaces; a blocking
 # value of `null` is a Rethink round (no code review, null counts). Approach letters: q questionable, s sound,
-# r rethink, - skipped. Round K has head "sha<K>". These are rounds posted before an approve needed only 0 open
-# Critical findings: each carries ready_overridden as it was posted then, true for a yes with any blocker open.
+# r rethink, - skipped. Round K has head "sha<K>". Like the rounds of the calibration, posted before markers, they
+# store no override decision.
 records() { # blocking critical ready approach-letters
 	jq -cn --arg b "$1" --arg c "$2" --arg r "$3" --arg a "$4" '
 		($b | split(" ")) as $b | ($c | split(" ")) as $c | ($r | split(" ")) as $r | ($a | split("")) as $a
@@ -38,8 +38,6 @@ records() { # blocking critical ready approach-letters
 			head_sha: "sha\($i + 1)",
 			approach: $approach[$a[$i]],
 			ready: $r[$i],
-			ready_overridden: ($b[$i] != "null" and ($r[$i] == "yes" or $r[$i] == "yes-with-fixes")
-				and ($b[$i] | tonumber) > 0),
 			code_review: ($b[$i] != "null"),
 			counts: (if $b[$i] == "null" then {open_blocking: null, critical: null}
 				else {open_blocking: ($b[$i] | tonumber), critical: ($c[$i] | tonumber)} end)
@@ -160,6 +158,19 @@ eq "unknown count: not ready, series null" "$(jq -c '[.decision, .label, .series
 recs=$(unknown_at "$(records "9 12 8 10 9" "1 1 1 1 1" "no no no no no" sssss)" 2)
 eq "unknown count: counts as a round, no B(K-2) from it" "$(letters "$recs")" "ee?CC"
 eq "unknown count: two bad rounds after it still stop" "$(stop_round "$recs")" 6
+# The calibration's rounds were posted before markers: read back through backfill, as rounds reads them, they keep
+# the rule of their time. #504's six qualified yeses with Important findings open still stop at round 5.
+backfilled=$(jq -cn -L "$LIB_DIR" 'include "records";
+	def body($n): "### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n"
+		+ ([range($n) | "- **`a\(.).ts:1`** — finding \(.)."] | join("\n")) + "\n\n**Ready to merge?** Yes with fixes";
+	reduce ([1, 1, 3, 2, 3, 3] | to_entries[]) as $e ([];
+		. + [backfill_record({body: body($e.value), commit_id: "sha\($e.key + 1)", user: {login: "rev"}};
+			(last // null); $e.key + 1; null; "sound"; "yes-with-fixes"; true)])')
+eq "#504 backfilled: overridden as posted then" "$(jq -c 'map(.ready_overridden)' <<<"$backfilled")" \
+	'[true,true,true,true,true,true]'
+eq "#504 backfilled: labels" "$(letters "$backfilled")" eennnn
+eq "#504 backfilled: still stops at round 5" "$(stop_round "$backfilled")" 5
+
 # Rounds posted with Critical-only approval: a yes with only Important findings open is Ready, as posting approves it
 # (so status says merge); a yes with a Critical open, or one the record overrode, is not.
 now=$(jq -c 'map(.ready_overridden = false)' <<<"$(records "6 4 2" "1 0 0" "no yes-with-fixes yes" sss)")
