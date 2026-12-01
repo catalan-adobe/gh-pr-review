@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 pub fn lines(app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let mut out = Vec::new();
-    for area in [Area::Move, Area::Views, Area::Pr] {
+    for area in [Area::Move, Area::Views, Area::Pr, Area::Jobs] {
         let actions: Vec<Action> = Action::ALL.into_iter().filter(|a| a.area() == area && a.available()).collect();
         let rows: Vec<(String, &str)> = actions
             .iter()
@@ -46,13 +46,14 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
     }
     out.push(Line::raw(""));
     out.push(Line::from(Span::styled(
-        "Actions on a PR (round, preview, agent, worktree, delta, browser, copy, mute), jobs and",
+        "In a dialog: enter chooses, tab moves, y says yes, esc or n cancels. The Jobs keys work in J.",
         t.muted(),
     )));
     out.push(Line::from(Span::styled(
-        "shepherd drafts come in later versions. Keys: dash.keys in the config.",
+        "The other actions on a PR (agent, worktree, delta, browser, copy, mute) and shepherd drafts",
         t.muted(),
     )));
+    out.push(Line::from(Span::styled("come in later versions. Keys: dash.keys in the config.", t.muted())));
     out
 }
 

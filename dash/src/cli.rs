@@ -5,7 +5,8 @@
 //! `<dir>/show/<key>.json` instead, for development and demos.
 
 use crate::app::{Effect, WorkerMsg};
-use crate::model::{DataError, Show, Status, parse_show, parse_status};
+use crate::jobs::CheckAnswer;
+use crate::model::{DataError, LoopDecision, Show, Status, parse_show, parse_status};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -101,6 +102,45 @@ impl Source {
         };
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
+
+    /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
+    /// 0 (run), 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error.
+    ///
+    /// The answer names who the job runs as, on the PR's host: that login, which the job gets as `-u` too, and which
+    /// the CLI looks up on that host. A login gh does not store there (an environment token's) can't be named with
+    /// `-u`, and without it the round would post as whichever account gh uses when it runs, which can be another one
+    /// by then: the check fails, saying so, and no round starts. So does a PR no account lists.
+    pub fn check(&self, key: &str, url: &str, account: Option<&str>) -> Result<CheckAnswer, String> {
+        let argv = match self {
+            Source::Fixtures(_) => return Err("the loop check needs the CLI, not --fixtures".into()),
+            Source::Cli(argv) => argv,
+        };
+        let target = if url.is_empty() { pr_url(key) } else { url.to_string() };
+        let host = crate::model::PrRef::parse(key).host.to_ascii_lowercase();
+        let Some(login) = account.filter(|a| !a.is_empty()) else {
+            return Err("no account lists this PR: can't tell who the round would post as".into());
+        };
+        let once = || -> Result<(i32, LoopDecision), String> {
+            let args = [target.as_str(), "--check", "--json", "-u", login];
+            let out = run_output(argv, &args, Duration::from_secs(90))?;
+            match out.code {
+                Some(code @ (0 | 3 | 5)) => {
+                    let decision: LoopDecision =
+                        serde_json::from_str(out.stdout.trim()).map_err(|e| format!("invalid JSON: {e}"))?;
+                    Ok((code, decision))
+                }
+                _ => Err(out.failure.unwrap_or_else(|| "exited with code 0".into())),
+            }
+        };
+        match once() {
+            Ok((code, decision)) => Ok(CheckAnswer { code, decision, login: login.to_string(), host }),
+            Err(e) if e.contains("no gh login for") => Err(format!(
+                "no stored gh login for {login} on {host}: the round could post as another account; \
+                 run gh auth login --hostname {host}"
+            )),
+            Err(e) => Err(format!("loop check: {e}")),
+        }
+    }
 }
 
 /// `github.com/acme/widgets#813` → `https://github.com/acme/widgets/pull/813`.
@@ -132,6 +172,8 @@ pub fn run(argv: &[String], args: &[&str], timeout: Duration) -> Result<String, 
 /// What a command that ran to its end printed.
 pub struct Output {
     pub stdout: String,
+    /// The exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
     /// Why it failed (a status other than 0, with stderr's last line), or `None`.
     pub failure: Option<String>,
 }
@@ -142,21 +184,8 @@ static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// How long a process group has between SIGTERM and SIGKILL.
 const GRACE: Duration = Duration::from_millis(500);
 
-/// Sends `signal` to the process group `pgid`. False when there is no such group (left, or never was).
 #[cfg(unix)]
-fn signal_group(pgid: u32, signal: i32) -> bool {
-    unsafe extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    let Ok(pgid) = i32::try_from(pgid) else { return false };
-    // SAFETY: kill(2) takes two integers and touches no memory of ours; a negative pid names a process group.
-    pgid > 1 && unsafe { kill(-pgid, signal) } == 0
-}
-
-#[cfg(unix)]
-const SIGTERM: i32 = 15;
-#[cfg(unix)]
-const SIGKILL: i32 = 9;
+use crate::sys::{SIGKILL, SIGTERM, signal_group};
 
 /// Stops the process group `pgid`: SIGTERM, so the CLI's traps clean up, then SIGKILL once `done` says the group let
 /// go of the pipes, or after `GRACE`. Nothing when the group is gone.
@@ -286,7 +315,7 @@ pub fn run_output(argv: &[String], args: &[&str], timeout: Duration) -> Result<O
         let code = status.code().map_or("a signal".to_string(), |c| format!("code {c}"));
         if last.is_empty() { format!("exited with {code}") } else { format!("exited with {code}: {last}") }
     });
-    Ok(Output { stdout, failure })
+    Ok(Output { stdout, code: status.code(), failure })
 }
 
 /// Runs an effect in a worker thread; the result comes back on `tx`.
@@ -308,6 +337,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         Effect::LoadShow(req) => {
             let result = source.show(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { id: req.id, key: req.key, result }));
+        }
+        Effect::Check(req) => {
+            let result = source.check(&req.key, &req.url, req.account.as_deref());
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
         }
     });
 }
@@ -493,6 +526,68 @@ mod tests {
             calls(),
             "show https://github.com/o/r/pull/3 --json -u nobody\nshow https://github.com/o/r/pull/3 --json\n"
         );
+    }
+
+    /// A fake `gh` in `dir`: `gh pr-review …` logs its arguments, fails for `-u nobody` as `use_gh_user` does for a
+    /// login gh does not store, and answers the loop check with `dir/code`.
+    #[cfg(unix)]
+    fn fake_gh(dir: &TempDir) -> Source {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            r#"#!/bin/sh
+            d='{d}'
+            shift
+            echo "$*" >>"$d/calls"
+            case " $* " in *" -u nobody "*) echo "Error: no gh login for 'nobody' on h — see: gh auth status" >&2; exit 1 ;; esac
+            code=$(cat "$d/code"); [ "$code" = 1 ] && {{ echo 'Error: down' >&2; exit 1; }}
+            echo '{{"next_round":3,"label":"churning","decision":"stop","reason":"two churning rounds"}}'; exit "$code""#,
+            d = dir.0.display()
+        );
+        let gh = dir.0.join("gh");
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Source::Cli(vec![gh.display().to_string(), "pr-review".into()])
+    }
+
+    /// The loop check: its JSON on 0, 3 and 5, as the account that listed the PR; anything else is an error.
+    #[cfg(unix)]
+    #[test]
+    fn the_loop_check_answers_with_its_code_and_account() {
+        let dir = TempDir::new("check");
+        let src = fake_gh(&dir);
+        let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
+        for code in [0, 3, 5] {
+            std::fs::write(dir.0.join("code"), code.to_string()).unwrap();
+            let a = src.check("h/o/r#1", "https://h/o/r/pull/1", Some("me")).unwrap();
+            assert_eq!((a.code, a.decision.next_round), (code, Some(3)));
+            assert_eq!((a.login.as_str(), a.host.as_str()), ("me", "h"));
+        }
+        assert_eq!(calls().lines().last(), Some("https://h/o/r/pull/1 --check --json -u me"));
+        std::fs::write(dir.0.join("code"), "1").unwrap();
+        assert_eq!(src.check("h/o/r#1", "", Some("me")).unwrap_err(), "loop check: exited with code 1: Error: down");
+        let err = fixtures().check("h/o/r#1", "", None).unwrap_err();
+        assert!(err.contains("--fixtures"), "{err}");
+    }
+
+    /// A login gh does not store on the PR's host: `-u` can't name it, and without it the round could post as another
+    /// account; the check fails, saying so, and is not run again without `-u`. No account at all: refused, unasked.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_gh_does_not_store_is_refused() {
+        let dir = TempDir::new("check-fallback");
+        let src = fake_gh(&dir);
+        std::fs::write(dir.0.join("code"), "0").unwrap();
+        let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
+        let err = src.check("ghe.example.com/o/r#1", "https://ghe.example.com/o/r/pull/1", Some("nobody")).unwrap_err();
+        assert_eq!(
+            err,
+            "no stored gh login for nobody on ghe.example.com: the round could post as another account; \
+             run gh auth login --hostname ghe.example.com"
+        );
+        assert_eq!(calls(), "https://ghe.example.com/o/r/pull/1 --check --json -u nobody\n");
+        let err = src.check("ghe.example.com/o/r#1", "", None).unwrap_err();
+        assert_eq!(err, "no account lists this PR: can't tell who the round would post as");
+        assert_eq!(calls().lines().count(), 1, "checked without an account");
     }
 
     /// A folder for a test's files, removed at the end.

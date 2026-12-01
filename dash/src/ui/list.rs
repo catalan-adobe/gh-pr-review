@@ -145,6 +145,12 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         *room = room.saturating_sub(width(&text));
         spans.push(Span::styled(text, style));
     };
+    // A job on the PR: running, or waiting in the queue.
+    if let Some(job) = app.jobs.active_for(&pr.key) {
+        let style = if job.state == crate::jobs::JobState::Running { t.accent() } else { t.muted() };
+        let sym = if job.state == crate::jobs::JobState::Running { t.spinner() } else { t.sym("◌", ".") };
+        push(&mut spans, format!("{sym} "), style, &mut room);
+    }
     if !pr.flags.is_empty() {
         let flags: Vec<&str> = pr.flags.iter().map(|f| flag_short(f)).collect();
         push(&mut spans, format!("{}{} ", t.flag(), flags.join(",")), t.warn(), &mut room);

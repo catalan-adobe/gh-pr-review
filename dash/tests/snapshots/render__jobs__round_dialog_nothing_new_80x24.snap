@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                 │
+│ ╭ Run round 3 on api#331 ──────────────────────────────────────────────────╮ │
+│ │ PR       acme/api#331  Add rate-limit headers to the public…             │ │
+│▌│ As       ana on github.com                                               │ │
+│ │ Loop     Early · blocking 5 3                                            │ │
+│ │ Check    nothing new: no new commits since round 2                       │ │
+│ │ Why      no new commits since round 2                                    │ │
+│ │                                                                          │ │
+│ │ Run anyway: --force-round runs it past the check, and posts its review   │ │
+│ │ on the PR.                                                               │ │
+│ │ Posts the review it writes; p previews it without posting.               │ │
+│ │ $ gh pr-review https://github.com/acme/api/pull/331 -y -u ana            │ │
+│ │ --force-round                                                            │ │
+│ │                                                                          │ │
+│ │  Run anyway    Cancel                                                    │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────╯

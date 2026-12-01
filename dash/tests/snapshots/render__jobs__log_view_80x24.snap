@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  round of widgets#813 · running · 4m 10s · following                         │
+│  $ gh pr-review                                                              │
+│                                                                              │
+│      line 26: reviewing src/file26.rs                                        │
+│      line 27: reviewing src/file27.rs                                        │
+│      line 28: reviewing src/file28.rs                                        │
+│      line 29: reviewing src/file29.rs                                        │
+│      line 30: reviewing src/file30.rs                                        │
+│      line 31: reviewing src/file31.rs                                        │
+│      line 32: reviewing src/file32.rs                                        │
+│      line 33: reviewing src/file33.rs                                        │
+│      line 34: reviewing src/file34.rs                                        │
+│      line 35: reviewing src/file35.rs                                        │
+│      line 36: reviewing src/file36.rs                                        │
+│      line 37: reviewing src/file37.rs                                        │
+│      line 38: reviewing src/file38.rs                                        │
+│      line 39: reviewing src/file39.rs                                        │
+│      line 40: reviewing src/file40.rs                                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  F follow  G end  K stop  esc back  ? help  q quit                │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -365,3 +365,281 @@ fn schema_mismatch_shows_an_error_line_80x24() {
     app.on_worker(WorkerMsg::Status { cached: false, result: bad.status(false) });
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
+
+// ── jobs ───────────────────────────────────────────────────────────────────
+
+mod jobs {
+    use super::*;
+    use gh_pr_review_dash::app::{View, WorkerMsg};
+    use gh_pr_review_dash::jobs::{CheckAnswer, Job, JobKind, JobRecord, JobState, Level, Toast};
+    use gh_pr_review_dash::jobs_app::LogView;
+    use gh_pr_review_dash::model::LoopDecision;
+
+    /// The fixtures' app with jobs on, `gh pr-review` as the CLI: its jobs worker has no folder (one under
+    /// `/dev/null` can't be made), so that nothing these tests do runs a job. The jobs are put in by hand.
+    fn app(_name: &str) -> App {
+        let mut app = super::app(&DARK);
+        let (tx, _) = std::sync::mpsc::channel();
+        app.enable_jobs(PathBuf::from("/dev/null/jobs"), vec!["gh".into(), "pr-review".into()], tx);
+        app
+    }
+
+    fn job(app: &App, id: &str, pr: &str, kind: JobKind, state: JobState, ago: i64, took: Option<i64>) -> Job {
+        let started_at = app.now - ago;
+        Job {
+            record: JobRecord {
+                id: id.into(),
+                kind,
+                pr: format!("github.com/acme/{pr}"),
+                url: String::new(),
+                account: Some("me".into()),
+                argv: vec!["gh".into(), "pr-review".into()],
+                login: Some("me".into()),
+                started_at,
+                pid: 0,
+                pgid: 0,
+                proc_start: None,
+                stop_requested: false,
+                notified: true,
+            },
+            state,
+            ended_at: took.map(|t| started_at + t),
+            last_line: (state == JobState::Running).then(|| "    Pass 2/2: code review (reading the diff)".into()),
+        }
+    }
+
+    /// Every state: running, queued, then finished (latest first).
+    fn with_jobs(app: &mut App) {
+        use JobKind::*;
+        use JobState::*;
+        let jobs = [
+            job(app, "a", "widgets#813", Round, Running, 250, None),
+            job(app, "b", "api#504", Preview, Running, 65, None),
+            job(app, "c", "widgets#823", Round, Queued, 10, None),
+            job(app, "d", "api#331", Round, Done, 3600, Some(420)),
+            job(app, "e", "widgets#790", Round, LoopStop, 3000, Some(12)),
+            job(app, "f", "api#512", Preview, NothingNew, 2900, Some(9)),
+            job(app, "g", "cli#88", Round, Failed(Some(1)), 2800, Some(80)),
+            job(app, "h", "api#486", Round, Failed(Some(6)), 2700, Some(600)),
+            job(app, "i", "docs#142", Round, Stopped, 2600, Some(30)),
+            job(app, "j", "cli#91", Preview, Lost, 2500, Some(100)),
+        ];
+        app.jobs.jobs.extend(jobs);
+    }
+
+    #[test]
+    fn jobs_view_120x40() {
+        let mut app = app("view");
+        with_jobs(&mut app);
+        press(&mut app, "Jj");
+        assert_eq!(app.view, View::Jobs);
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    }
+
+    #[test]
+    fn jobs_view_80x24() {
+        let mut app = app("view-narrow");
+        with_jobs(&mut app);
+        press(&mut app, "J");
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// A job's log, full screen, following its end.
+    #[test]
+    fn log_view_80x24() {
+        let mut app = app("log");
+        with_jobs(&mut app);
+        press(&mut app, "J");
+        app.view = View::Log;
+        let lines = (1..=40).map(|i| format!("    line {i}: reviewing src/file{i}.rs")).collect();
+        app.log = Some(LogView { id: "a".into(), lines, size: 1, follow: true, ..LogView::default() });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+        // Scrolling up leaves follow mode; F goes back to it.
+        press(&mut app, "kk");
+        assert!(!app.log.as_ref().unwrap().follow);
+        press(&mut app, "F");
+        assert!(app.log.as_ref().unwrap().follow);
+    }
+
+    /// The dashboard with jobs: counts in the header, a spinner on the PR's row (◌ for a queued one), the job's last
+    /// log line in the Overview, and a toast above the footer.
+    #[test]
+    fn jobs_in_the_dashboard_160x45() {
+        let mut app = app("dashboard");
+        with_jobs(&mut app);
+        press(&mut app, ON_813);
+        app.push_toast(Toast {
+            text: "Round 3 posted · #331 · blocking 5 (was 6) · converging".into(),
+            level: Level::Good,
+        });
+        app.push_toast(Toast { text: "Review of #88 failed · see the log".into(), level: Level::Bad });
+        insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    }
+
+    #[test]
+    fn jobs_header_and_toast_80x24() {
+        let mut app = app("header");
+        with_jobs(&mut app);
+        app.push_toast(Toast {
+            text: "Loop check stopped #790 · churning · see the diagnosis".into(),
+            level: Level::Warn,
+        });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// `r`: the dialog once the loop check answered, as `code` and `decision`.
+    fn round_dialog(name: &str, keys: &str, code: i32, decision: &str) -> App {
+        let mut app = app(name);
+        press(&mut app, keys);
+        press(&mut app, "r");
+        let id = match &app.effects.last() {
+            Some(gh_pr_review_dash::app::Effect::Check(req)) => req.id,
+            other => panic!("{other:?}"),
+        };
+        let decision: LoopDecision = serde_json::from_str(decision).unwrap();
+        let answer = CheckAnswer { code, decision, login: "ana".into(), host: "github.com".into() };
+        app.on_worker(WorkerMsg::Check { id, result: Box::new(Ok(answer)) });
+        app
+    }
+
+    #[test]
+    fn round_dialog_run_160x45() {
+        let mut app = round_dialog(
+            "run",
+            "j",
+            0,
+            r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#,
+        );
+        insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    }
+
+    #[test]
+    fn round_dialog_stop_120x40() {
+        let mut app = round_dialog(
+            "stop",
+            ON_813,
+            3,
+            r#"{"next_round":15,"label":"churning","flags":["approach-stuck"],"series":[9,12,8,11,9,10,10,11,12,8,10,10,9,12],
+              "decision":"stop","reason":"Churning in rounds 12 and 14: blocking findings do not go down",
+              "suggestion":"Settle the approach before the next round: answer the approach questions"}"#,
+        );
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    }
+
+    #[test]
+    fn round_dialog_nothing_new_80x24() {
+        let mut app = round_dialog(
+            "nothing-new",
+            "jj",
+            5,
+            r#"{"next_round":3,"label":"early","series":[5,3],"decision":"nothing-new","reason":"no new commits since round 2"}"#,
+        );
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// A loop check that failed: the dialog shows the error, and only closes.
+    #[test]
+    fn round_dialog_check_failed_80x24() {
+        let mut app = app("failed");
+        press(&mut app, "r");
+        let id = match &app.effects.last() {
+            Some(gh_pr_review_dash::app::Effect::Check(req)) => req.id,
+            other => panic!("{other:?}"),
+        };
+        app.on_worker(WorkerMsg::Check {
+            id,
+            result: Box::new(Err("loop check: exited with code 1: Error: no token".into())),
+        });
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("Error: no token") && out.contains(" Close "), "{out}");
+    }
+
+    /// Long log lines wrap: the log scrolls by screen rows, `G` goes to the end, `F` follows it.
+    #[test]
+    fn log_view_wraps_long_lines_80x24() {
+        let mut app = app("log-wrap");
+        with_jobs(&mut app);
+        press(&mut app, "J");
+        app.view = View::Log;
+        let mut lines: Vec<String> = (1..=6).map(|i| format!("    line {i}")).collect();
+        lines.push(format!("A paragraph of the review, as the preview prints it: {}", "the words go on ".repeat(12)));
+        lines.push("the end".into());
+        app.log = Some(LogView { id: "a".into(), lines, size: 1, follow: false, ..LogView::default() });
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!(out);
+        assert!(out.contains("the words go on the words go on"), "{out}");
+        let log = app.log.as_ref().unwrap();
+        assert_eq!((log.rows, log.view_height), (11, 15));
+        // Short enough to show whole: no scroll. Narrower, it scrolls by rows: G to the last one.
+        render(&mut app, 40, 12);
+        let log = app.log.as_ref().unwrap();
+        assert!(log.rows > log.view_height + 8, "{log:?}");
+        press(&mut app, "G");
+        let out = text(&render(&mut app, 40, 12));
+        assert_eq!(app.log.as_ref().unwrap().scroll, app.log.as_ref().unwrap().max_scroll());
+        assert!(out.contains("the end"), "{out}");
+        press(&mut app, "ggF");
+        let out = text(&render(&mut app, 40, 12));
+        assert!(app.log.as_ref().unwrap().follow && out.contains("the end"), "{out}");
+    }
+
+    /// A long diagnosis in a short terminal: the buttons stay on screen, the text above them scrolls, and the round
+    /// starts only once all of the text (the command included) has been on screen.
+    #[test]
+    fn round_dialog_long_diagnosis_80x24() {
+        let reason = "Churning in rounds 12 and 14: blocking findings do not go down. ".repeat(6);
+        let suggestion = "Settle the approach before the next round: answer the approach questions. ".repeat(6);
+        let decision = format!(
+            r#"{{"next_round":15,"label":"churning","series":[9,12,8,11],"decision":"warn","reason":"{}","suggestion":"{}"}}"#,
+            reason.trim(),
+            suggestion.trim()
+        );
+        let mut app = round_dialog("long", ON_813, 0, &decision);
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!(out);
+        assert!(out.contains(" Start ") && out.contains("more below"), "{out}");
+        assert!(!out.contains("$ gh pr-review"), "the command shows at once: no need to scroll");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some(), "it started with the command off screen");
+        assert_eq!(app.message.as_ref().unwrap().text, "Read the whole dialog first: j or ↓ scrolls it");
+        // Scrolled to the end (each step drawn): the command shows, and Start starts.
+        for _ in 0..30 {
+            press(&mut app, "j");
+            render(&mut app, 80, 24);
+        }
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("$ gh pr-review") && out.contains(" Start ") && !out.contains("more below"), "{out}");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none());
+        assert_eq!(app.message.as_ref().unwrap().text, "Starting the round of #813…");
+        // A dialog that fits is seen once drawn: Start at once.
+        let mut app = round_dialog("long-fits", ON_813, 0, &decision);
+        render(&mut app, 160, 45);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none());
+        // Never drawn (the answer and the key in one batch of events): not seen.
+        let mut app = round_dialog("long-undrawn", ON_813, 0, &decision);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some());
+    }
+
+    /// Every jobs screen at every size, without a panic.
+    #[test]
+    fn never_panics_with_jobs() {
+        let sizes = [(1, 1), (20, 6), (40, 10), (60, 12), (99, 23), (100, 24), (160, 45)];
+        for (w, h) in sizes {
+            for keys in ["J", "Jjjj\n", "q", "Jjj\nK"] {
+                let mut app = app("panics");
+                with_jobs(&mut app);
+                app.push_toast(Toast { text: "x".repeat(200), level: Level::Bad });
+                press(&mut app, keys);
+                if app.view == View::Log {
+                    app.log.as_mut().unwrap().lines = vec!["y".repeat(300); 50];
+                }
+                render(&mut app, w, h);
+            }
+            let mut app = round_dialog("panics-dialog", ON_813, 3, r#"{"reason":"r","suggestion":"s"}"#);
+            render(&mut app, w, h);
+        }
+    }
+}

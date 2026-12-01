@@ -326,3 +326,55 @@ fn fixtures_have_the_shapes_the_cli_prints() {
         &[".rounds.[].findings", ".rounds.[].later", ".rounds.[].findings.[].title"],
     );
 }
+
+/// The dashboard finds the CLI's state folder (for `<state>/jobs/`) by the CLI's own rule: `state_root` and
+/// `state_root_pin` of `lib/state.sh`, run here with the same environments.
+#[test]
+fn the_state_root_is_the_clis() {
+    let root = dash_dir().join("..");
+    if !root.join("lib/state.sh").is_file() {
+        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
+        assert!(!required, "the contract test can't run: the gh-pr-review repo is not around dash/");
+        eprintln!("skipping: the gh-pr-review repo is not around dash/");
+        return;
+    }
+    let cwd = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let cases: [(Option<&str>, Option<&str>); 7] = [
+        (None, None),
+        (Some(""), Some("")),
+        (None, Some("/x/state")),
+        (None, Some("relative")),
+        (Some("/abs/state"), Some("/x")),
+        (Some("./rel/state"), None),
+        (Some("."), None),
+    ];
+    for (state, xdg) in cases {
+        let mut cmd = Command::new("bash");
+        cmd.current_dir(&cwd)
+            .arg("-c")
+            .arg(r#"set -euo pipefail; source "$1/lib/state.sh"; state_root_pin; state_root"#)
+            .arg("bash")
+            .arg(&root)
+            .env("HOME", "/home/me")
+            .env_remove("GH_PR_REVIEW_STATE")
+            .env_remove("XDG_STATE_HOME");
+        if let Some(s) = state {
+            cmd.env("GH_PR_REVIEW_STATE", s);
+        }
+        if let Some(x) = xdg {
+            cmd.env("XDG_STATE_HOME", x);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let cli = String::from_utf8(out.stdout).unwrap().trim_end().to_string();
+        let cwd = std::fs::canonicalize(&cwd).unwrap();
+        let ours = gh_pr_review_dash::launcher::state_root_from(
+            state.map(std::ffi::OsStr::new),
+            xdg.map(std::ffi::OsStr::new),
+            Some(std::ffi::OsStr::new("/home/me")),
+            &cwd,
+        )
+        .unwrap();
+        assert_eq!(PathBuf::from(cli), ours, "GH_PR_REVIEW_STATE={state:?} XDG_STATE_HOME={xdg:?}");
+    }
+}

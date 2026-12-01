@@ -1,7 +1,7 @@
 //! The `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`.
 //!
 //! Everything has a default and a missing file is fine. Keys the dashboard does not know yet
-//! (`max_jobs`, `agent`, `launcher`, …) are ignored, so one config serves every version.
+//! (`agent`, `launcher`, …) are ignored, so one config serves every version.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -11,14 +11,38 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct Config {
     pub refresh_minutes: f64,
+    /// Jobs running at once; more wait in a queue.
+    pub max_jobs: usize,
+    /// What a job's end does on top of the toast.
+    pub notify: Notify,
+    /// `--model` for jobs; `None`: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own).
+    pub model: Option<String>,
     pub theme: ThemeConfig,
     pub keys: BTreeMap<String, KeySpec>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { refresh_minutes: 5.0, theme: ThemeConfig::default(), keys: BTreeMap::new() }
+        Config {
+            refresh_minutes: 5.0,
+            max_jobs: 3,
+            notify: Notify::Toast,
+            model: None,
+            theme: ThemeConfig::default(),
+            keys: BTreeMap::new(),
+        }
     }
+}
+
+/// `dash.notify`: a job's end always shows a toast; `bell` rings the terminal bell too, `desktop` sends a desktop
+/// notification through OSC 9 (for terminals that support it).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Notify {
+    #[default]
+    Toast,
+    Bell,
+    Desktop,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -90,6 +114,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
             if cfg.refresh_minutes.is_nan() || cfg.refresh_minutes <= 0.0 {
                 return Err("dash.refresh_minutes must be a positive number".into());
             }
+            if cfg.max_jobs == 0 {
+                return Err("dash.max_jobs must be 1 or more".into());
+            }
+            if cfg.model.as_deref().is_some_and(|m| m.trim().is_empty() || m.starts_with('-')) {
+                return Err("dash.model must be a model ID".into());
+            }
             Ok(cfg)
         }
     }
@@ -123,21 +153,27 @@ mod tests {
     #[test]
     fn reads_the_dash_section_and_ignores_later_keys() {
         let cfg = parse(
-            r#"{"dash": {"refresh_minutes": 2, "max_jobs": 3, "agent": {"command": "pi"},
+            r#"{"dash": {"refresh_minutes": 2, "max_jobs": 2, "notify": "bell", "model": "m/x", "agent": {"command": "pi"},
                 "theme": {"mode": "light", "accent": "magenta"},
                 "keys": {"move_down": ["j", "n"], "run_round": "r"}}}"#,
         )
         .unwrap();
         assert_eq!(cfg.refresh_minutes, 2.0);
+        assert_eq!((cfg.max_jobs, cfg.notify, cfg.model.as_deref()), (2, Notify::Bell, Some("m/x")));
         assert_eq!(cfg.theme.mode, ThemeMode::Light);
         assert_eq!(cfg.theme.accent, "magenta");
         assert_eq!(cfg.keys["move_down"].keys(), vec!["j", "n"]);
+        let cfg = parse(r#"{"dash": {}}"#).unwrap();
+        assert_eq!((cfg.max_jobs, cfg.notify, cfg.model), (3, Notify::Toast, None));
     }
 
     #[test]
     fn bad_values_are_errors() {
         assert!(parse(r#"{"dash": {"theme": {"mode": "sepia"}}}"#).is_err());
         assert!(parse(r#"{"dash": {"refresh_minutes": 0}}"#).is_err());
+        assert!(parse(r#"{"dash": {"max_jobs": 0}}"#).is_err());
+        assert!(parse(r#"{"dash": {"notify": "email"}}"#).is_err());
+        assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
         assert!(parse("{").is_err());
     }
 

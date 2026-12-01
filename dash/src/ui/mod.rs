@@ -2,12 +2,13 @@
 
 pub mod detail;
 pub mod help;
+pub mod jobs;
 pub mod list;
 pub mod markdown;
 pub mod palette;
 pub mod sparkline;
 
-use crate::app::{App, Freshness, LayoutMode, Mode, ShowState};
+use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
 use crate::keys::{Action, Focus};
 use crate::model::{Group, age, parse_time};
 use crate::theme::Theme;
@@ -203,8 +204,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         frame.render_widget(m, Rect { x: msg.x + 1, width: msg.width.saturating_sub(1), ..msg });
     }
 
-    match app.layout() {
-        LayoutMode::Wide => {
+    match (app.view, app.layout()) {
+        (View::Jobs, _) => jobs::render_jobs(frame, app, body),
+        (View::Log, _) => jobs::render_log(frame, app, body),
+        (_, LayoutMode::Wide) => {
             let list_w = (body.width / 2).max(40);
             let list_area = Rect::new(body.x, body.y, list_w, body.height);
             let detail_area =
@@ -222,7 +225,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             list::render(frame, app, list_area);
             detail::render(frame, app, detail_area);
         }
-        LayoutMode::Stacked => {
+        (_, LayoutMode::Stacked) => {
             let list_h = (body.height * 45 / 100).max(6).min(body.height.saturating_sub(4));
             let list_area = Rect::new(body.x, body.y, body.width, list_h);
             let sep_y = body.y + list_h;
@@ -231,7 +234,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             list::render(frame, app, list_area);
             detail::render(frame, app, detail_area);
         }
-        LayoutMode::Narrow => {
+        (_, LayoutMode::Narrow) => {
             if app.fullscreen {
                 let detail_area = Rect::new(body.x + 1, body.y, body.width.saturating_sub(1), body.height);
                 detail::render(frame, app, detail_area);
@@ -241,7 +244,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
 
-    let hints = footer_line(app);
+    let hints = footer_line(app, footer.width as usize);
     let hints_width = hints.width() as u16;
     frame.render_widget(Paragraph::new(hints), footer);
     if let Some(gc) = gc_line(app) {
@@ -252,11 +255,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
 
+    // Above the footer's separator, over the body's bottom right.
+    jobs::render_toasts(frame, app, Rect::new(inner.x, body.y, inner.width, sep2.y - body.y));
     match app.mode {
         Mode::Help => help::render(frame, app, area),
         Mode::Palette => palette::render(frame, app, area),
         _ => {}
     }
+    jobs::render_dialog(frame, app, area);
 
     if !theme.color {
         strip_colors(frame.buffer_mut());
@@ -271,6 +277,13 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
 
     let mut right: Vec<Span> = Vec::new();
     let dot = format!(" {} ", t.dot());
+    let jobs = jobs::counts_text(app);
+    // Narrow, the running jobs come first: the accounts and the time are cut before them.
+    let jobs_first = area.width < 100;
+    if let Some(jobs) = jobs.clone().filter(|_| jobs_first) {
+        right.push(Span::styled(jobs, t.accent()));
+        right.push(Span::raw(dot.clone()));
+    }
     if let Some(status) = &app.status {
         let n = status.accounts.len();
         if n > 0 {
@@ -296,6 +309,12 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
             let text = if ago == "now" { "refreshed just now".to_string() } else { format!("refreshed {ago} ago") };
             right.push(Span::raw(text));
         }
+    }
+    if let Some(jobs) = jobs.filter(|_| !jobs_first) {
+        if !right.is_empty() {
+            right.push(Span::raw(dot.clone()));
+        }
+        right.push(Span::styled(jobs, t.accent()));
     }
     if app.refreshing {
         if !right.is_empty() {
@@ -404,7 +423,8 @@ fn gc_line(app: &App) -> Option<Line<'static>> {
     ]))
 }
 
-fn footer_line(app: &App) -> Line<'static> {
+/// The keys that apply now, as many as fit in `room` columns: the first ones matter most.
+fn footer_line(app: &App, room: usize) -> Line<'static> {
     let t = &app.theme;
     let km = &app.keymap;
     let a = t.ascii;
@@ -416,6 +436,34 @@ fn footer_line(app: &App) -> Line<'static> {
     let up_down = if a { "up/down" } else { "↑/↓" };
     let enter = if a { "enter" } else { "⏎" };
     let items: Vec<(Option<String>, &str)> = match app.mode {
+        _ if app.dialog.is_some() => vec![
+            (Some(enter.into()), "choose"),
+            (
+                (app.dialog_view.rows > app.dialog_view.height).then(|| if a { "j/k" } else { "j/k ↓/↑" }.into()),
+                "scroll",
+            ),
+            (Some("tab".into()), "move"),
+            (Some("y".into()), "yes"),
+            (Some("esc".into()), "cancel"),
+        ],
+        Mode::Normal if app.view == View::Log => vec![
+            (pair(Action::MoveDown, Action::MoveUp), "scroll"),
+            (hint(Action::FollowLog), "follow"),
+            (hint(Action::Last), "end"),
+            (hint(Action::StopJob), "stop"),
+            (hint(Action::Back), "back"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
+        ],
+        Mode::Normal if app.view == View::Jobs => vec![
+            (pair(Action::MoveDown, Action::MoveUp), "move"),
+            (hint(Action::Open), "log"),
+            (hint(Action::StopJob), "stop"),
+            (hint(Action::ClearJobs), "clear finished"),
+            (hint(Action::Back), "back"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
+        ],
         Mode::Filter => vec![
             (Some("type".into()), "to filter"),
             (Some(up_down.into()), "move"),
@@ -451,17 +499,25 @@ fn footer_line(app: &App) -> Line<'static> {
         Mode::Normal => vec![
             (pair(Action::MoveDown, Action::MoveUp), "move"),
             (hint(Action::Open), "open"),
-            (pair(Action::PrevGroup, Action::NextGroup), "group"),
+            (hint(Action::RunRound), "round"),
+            (hint(Action::Preview), "preview"),
+            (hint(Action::Jobs), "jobs"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),
             (hint(Action::Refresh), "refresh"),
-            (hint(Action::Help), "help"),
-            (hint(Action::Quit), "quit"),
         ],
     };
     let mut spans = vec![Span::raw(" ")];
+    let mut used = 1;
     for (k, label) in items {
         let Some(k) = k else { continue };
+        let w = width(&k) + width(label) + 1;
+        if used + w > room {
+            break;
+        }
+        used += w + 2;
         spans.push(Span::styled(k, t.accent()));
         spans.push(Span::styled(format!(" {label}  "), t.muted()));
     }

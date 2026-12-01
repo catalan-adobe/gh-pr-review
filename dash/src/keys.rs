@@ -1,8 +1,8 @@
 //! The keymap: a key sequence and the focused pane give an action.
 //!
 //! Every action has a config name (`dash.keys`), a title (help, palette) and an area. Actions
-//! of later phases (D2 jobs and actions, D3 shepherd) are listed already, with no default key,
-//! so they slot in without a new structure.
+//! of later phases (the rest of D2's actions, D3 shepherd) are listed already, with no default
+//! key, so they slot in without a new structure.
 
 use crate::config::KeySpec;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -47,6 +47,8 @@ pub enum Action {
     Mute,
     Jobs,
     StopJob,
+    ClearJobs,
+    FollowLog,
     // Phase D3: inbox and shepherd drafts.
     Inbox,
     ApproveDraft,
@@ -76,7 +78,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 40] = [
+    pub const ALL: [Action; 42] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -113,6 +115,8 @@ impl Action {
         Action::Mute,
         Action::Jobs,
         Action::StopJob,
+        Action::ClearJobs,
+        Action::FollowLog,
         Action::Inbox,
         Action::ApproveDraft,
         Action::EditDraft,
@@ -159,6 +163,8 @@ impl Action {
             Mute => "mute",
             Jobs => "jobs",
             StopJob => "stop_job",
+            ClearJobs => "clear_jobs",
+            FollowLog => "follow_log",
             Inbox => "inbox",
             ApproveDraft => "approve_draft",
             EditDraft => "edit_draft",
@@ -208,8 +214,10 @@ impl Action {
             OpenBrowser => "Open in the browser",
             CopyUrl => "Copy the PR URL",
             Mute => "Mute the PR",
-            Jobs => "Jobs",
-            StopJob => "Stop the job",
+            Jobs => "Jobs: running, queued, finished",
+            StopJob => "Stop the job (or unqueue it)",
+            ClearJobs => "Clear finished jobs",
+            FollowLog => "Follow the log on or off",
             Inbox => "Shepherd inbox",
             ApproveDraft => "Approve the draft",
             EditDraft => "Edit the draft",
@@ -228,7 +236,7 @@ impl Action {
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
             | CopyUrl | Mute => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
-            StopJob => Area::Jobs,
+            StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
     }
 
@@ -236,8 +244,7 @@ impl Action {
     pub fn phase(self) -> Option<&'static str> {
         use Action::*;
         match self {
-            RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser | CopyUrl
-            | Mute | Jobs | StopJob => Some("D2"),
+            AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser | CopyUrl | Mute => Some("D2"),
             Inbox | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
             _ => None,
         }
@@ -253,19 +260,31 @@ impl Action {
 pub enum Focus {
     List,
     Detail,
+    /// The Jobs view or a job's log.
+    Jobs,
 }
 
 /// Where a binding applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Global,
+    /// The list and the detail: the selected PR's actions.
+    Dashboard,
     List,
     Detail,
+    Jobs,
 }
 
 impl Scope {
     fn applies(self, focus: Focus) -> bool {
-        matches!((self, focus), (Scope::Global, _) | (Scope::List, Focus::List) | (Scope::Detail, Focus::Detail))
+        matches!(
+            (self, focus),
+            (Scope::Global, _)
+                | (Scope::Dashboard, Focus::List | Focus::Detail)
+                | (Scope::List, Focus::List)
+                | (Scope::Detail, Focus::Detail)
+                | (Scope::Jobs, Focus::Jobs)
+        )
     }
 }
 
@@ -492,6 +511,12 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("?", Help, Global),
         ("R", Refresh, Global),
         ("q", Quit, Global),
+        ("r", RunRound, Dashboard),
+        ("p", Preview, Dashboard),
+        ("J", Action::Jobs, Global),
+        ("K", StopJob, Scope::Jobs),
+        ("c", ClearJobs, Scope::Jobs),
+        ("F", FollowLog, Scope::Jobs),
     ]
 }
 
@@ -629,9 +654,38 @@ mod tests {
     }
 
     #[test]
+    fn job_keys() {
+        let map = Keymap::default();
+        for focus in [Focus::List, Focus::Detail] {
+            assert_eq!(map.lookup(&seq("r"), focus), Lookup::Action(Action::RunRound));
+            assert_eq!(map.lookup(&seq("p"), focus), Lookup::Action(Action::Preview));
+            assert_eq!(map.lookup(&seq("J"), focus), Lookup::Action(Action::Jobs));
+            // The Jobs view's own keys do nothing on the dashboard.
+            for k in ["K", "c", "F"] {
+                assert_eq!(map.lookup(&seq(k), focus), Lookup::None, "{k}");
+            }
+        }
+        assert_eq!(map.lookup(&seq("K"), Focus::Jobs), Lookup::Action(Action::StopJob));
+        assert_eq!(map.lookup(&seq("c"), Focus::Jobs), Lookup::Action(Action::ClearJobs));
+        assert_eq!(map.lookup(&seq("F"), Focus::Jobs), Lookup::Action(Action::FollowLog));
+        assert_eq!(map.lookup(&seq("J"), Focus::Jobs), Lookup::Action(Action::Jobs));
+        assert_eq!(map.lookup(&seq("G"), Focus::Jobs), Lookup::Action(Action::Last));
+        assert_eq!(map.lookup(&seq("enter"), Focus::Jobs), Lookup::Action(Action::Open));
+        // A PR's actions are not the Jobs view's.
+        assert_eq!(map.lookup(&seq("r"), Focus::Jobs), Lookup::None);
+        assert_eq!(map.lookup(&seq("p"), Focus::Jobs), Lookup::None);
+        // An override keeps the action's scope.
+        let mut o = BTreeMap::new();
+        o.insert("stop_job".to_string(), KeySpec::One("x".into()));
+        let (map, _) = Keymap::with_overrides(&o);
+        assert_eq!(map.lookup(&seq("x"), Focus::Jobs), Lookup::Action(Action::StopJob));
+        assert_eq!(map.lookup(&seq("x"), Focus::List), Lookup::None);
+    }
+
+    #[test]
     fn later_phase_actions_are_not_bound() {
         let map = Keymap::default();
-        for k in ["r", "p", "a", "w", "d", "e", "s", "o", "y", "x", "A", "E", "X", "K", "I", "J"] {
+        for k in ["a", "w", "d", "e", "s", "o", "y", "x", "A", "E", "X", "I"] {
             assert_eq!(map.lookup(&seq(k), Focus::List), Lookup::None, "{k}");
             assert_eq!(map.lookup(&seq(k), Focus::Detail), Lookup::None, "{k}");
         }
@@ -646,15 +700,15 @@ mod tests {
         let mut o = BTreeMap::new();
         o.insert("move_down".to_string(), KeySpec::Many(vec!["n".into(), "down".into()]));
         o.insert("refresh".to_string(), KeySpec::One("j".into()));
-        o.insert("run_round".to_string(), KeySpec::One("r".into()));
+        o.insert("ask_agent".to_string(), KeySpec::One("a".into()));
         o.insert("bogus".to_string(), KeySpec::One("z".into()));
         o.insert("help".to_string(), KeySpec::One("ctrl+b".into()));
         let (map, warnings) = Keymap::with_overrides(&o);
         assert_eq!(map.lookup(&seq("n"), Focus::List), Lookup::Action(Action::MoveDown));
         assert_eq!(map.lookup(&seq("j"), Focus::List), Lookup::Action(Action::Refresh));
         assert_eq!(map.lookup(&seq("R"), Focus::List), Lookup::None);
-        // D2 actions stay unbound in D1.
-        assert_eq!(map.lookup(&seq("r"), Focus::List), Lookup::None);
+        // Actions of a later phase stay unbound.
+        assert_eq!(map.lookup(&seq("a"), Focus::List), Lookup::None);
         // A bad entry keeps the default key.
         assert_eq!(map.lookup(&seq("?"), Focus::List), Lookup::Action(Action::Help));
         assert_eq!(warnings.len(), 2, "{warnings:?}");

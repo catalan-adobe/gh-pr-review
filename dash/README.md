@@ -8,7 +8,9 @@ It is a thin client: it reads `gh pr-review status --json` and `gh pr-review sho
 about reviews itself. The design is in
 [docs/superpowers/specs/2026-11-26-review-dashboard-design.md](../docs/superpowers/specs/2026-11-26-review-dashboard-design.md).
 
-This is phase D1: read-only. Running rounds, asking an agent, jobs and the shepherd inbox come in D2 and D3.
+This is phase D2a: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background
+jobs, with a Jobs view, each job's log and a toast when one ends. Asking an agent, the worktree, the delta and the
+other actions on a PR come next; the shepherd inbox in D3. It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -65,6 +67,7 @@ gh-pr-review-dash [--fixtures <dir>] [--ascii] [--theme auto|dark|light]
 | `GH_PR_REVIEW_BIN` | The CLI to run. Default `gh pr-review` (`gh pr-review dash` sets the script's path). A path to the script, or a command line |
 | `NO_COLOR` | No colors. Symbols, bold and dim still carry the meaning |
 | `XDG_CONFIG_HOME` | Where the config lives (below) |
+| `GH_PR_REVIEW_STATE`, `XDG_STATE_HOME` | The CLI's state folder, whose `jobs/` holds the jobs' files, read as the CLI reads them |
 
 On start it paints `status --json --cached` at once (the last run's result; nothing when there is none yet), then runs
 `status --json` in the background. It refreshes again every `dash.refresh_minutes` and on `R`. A PR's detail comes from
@@ -78,21 +81,118 @@ process it started. A `status` run that exits 1 because an account failed still 
 with the account marked `✗`. A file with another `"schema"` major version is refused with a message that names both
 versions.
 
+## Jobs
+
+`r` runs a round on the selected PR, `p` a preview (`--no-post`). Each first runs the loop check,
+`gh pr-review <PR> --check --json` (as the PR's account, 90 s at most), and shows what it says in a dialog with the
+PR, the account the job runs as (on the PR's host) and the exact command:
+
+- **run** (or **warn**, with its reason): Start or Cancel.
+- **stop** (exit 3): the diagnosis (label, blocking series, reason, suggested move) and Run anyway
+  (`--force-round`) or Cancel, Cancel selected. Asking an agent instead comes with `a`, in a later version.
+- **nothing new** (exit 5): no new commits since the last round; Run anyway (`--force-round`) or Cancel.
+- A check that fails shows its error.
+
+`enter` takes the selected button, `tab` moves, `y` takes the first, `esc` or `n` cancels. The buttons always show;
+a dialog taller than the screen scrolls its text above them (`j`/`k`, the arrows, `space`, `G`), and Start (or Run
+anyway) is taken only once all of the text, the command included, has been on screen.
+
+**What the confirm shows.** The design's "confirm dialog that shows the exact text" is for what the dashboard posts
+itself (shepherd drafts, in D3). A round's review does not exist before the round writes it: the dialog shows the
+command, the account and what the loop check says, and says that the round posts the review it writes; `p` runs the
+same round with `--no-post`, to read the review first.
+
+**The account.** The dialog names the account the round posts as, and its host: the login that listed the PR, which
+the check and the job both get as `-u`, and which the CLI looks up on the PR's host. When gh stores no login of that
+name there (an environment token's), `-u` can't name it, and without `-u` the round would post as whichever account gh
+uses when it runs, which can be another one by then: the dialog says so ("no stored gh login for <login> on <host>:
+the round could post as another account; run gh auth login --hostname <host>"), with only Close, and starts nothing.
+
+A job is one command: `gh pr-review <PR-URL> -y -u <login> [--model <id>] [--no-post] [--force-round]`. `-y`
+makes a loop-check stop exit 3 instead of asking. It runs as the account the dialog names, with the CLI's model unless
+`dash.model` sets one. At most `dash.max_jobs` run at once, counted over every dashboard that shares the jobs folder;
+more wait in a queue, first in first out. A PR has one job at a time: `r` or `p` on a PR whose job is queued or running
+(in this dashboard or another) says so.
+
+**The jobs worker.** A thread of the dashboard owns the jobs folder and the jobs' processes: it starts the jobs, reads
+their files every 200 ms, reads the open log, saves the records, verifies the processes and signals its own, and tells
+the screen what changed. The keys and the drawing do no file or process work for jobs, so a slow or stalled disk slows
+the jobs, not the dashboard.
+
+**The inline launcher.** A job runs in a session of its own (`setsid`), with stdin from `/dev/null`, so it outlives
+the dashboard and its terminal. Its wrapper waits at a gate (a pipe from the dashboard) before it runs the command:
+the dashboard opens it once the job's record is saved, so that no job runs without a record the next dashboard reads.
+A dashboard that dies before that (or can't save the record) closes the pipe, and the wrapper exits without running
+anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state folder
+(`gh pr-review --doctor` prints it: `$GH_PR_REVIEW_STATE`, else `$XDG_STATE_HOME/gh-pr-review`, else
+`~/.local/state/gh-pr-review`). The folder is 0700, the files 0600:
+
+| File | Holds |
+| --- | --- |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round` or `preview`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.log` | stdout and stderr |
+| `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
+| `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
+
+**Its process.** A PID outlives its process and may name another one later. The record keeps the wrapper's PID,
+process group and start time, which tell a later dashboard whether the job still runs: a record whose PID now names
+another process is lost. Signals go only to a job that this dashboard process started, through its wrapper, which it
+keeps as an unreaped child until the job is over: while it does, the group's number can't name another group. A job
+found at start (another dashboard session started it) is followed, its log, state and toast, but `K` refuses it and
+names its process group: "This job was started by another dashboard session (PID 4242, process group 4242); stop it
+with `kill -TERM -4242` if it's still yours".
+
+**Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
+process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status (and so the PR's
+detail) and shows a toast above the footer for a few seconds:
+
+| Exit | State | Toast |
+| --- | --- | --- |
+| 0 | done | `Round 3 posted · #823 · blocking 5 (was 6) · converging`, from the status read after the round: the round posted while the job ran (by its time). When that is not one round (another reviewer's came after it, or none has a time), `Round posted · #823`. A preview: `Preview of #823 done · see the log` |
+| 3 | stopped by the loop check | `Loop check stopped #813 · churning · see the diagnosis` |
+| 5 | nothing to review | `#823 · no new commits since round 2` |
+| 6 | failed: rounds changed | `#823 · the rounds changed while it ran · see the log` |
+| 1, 4, other | failed (exit N) | `Review of #823 failed · see the log` |
+| | stopped (`K`) | `Stopped the round of #823` |
+| | lost | `Lost the round of #823: it ended without an exit code · see the log` |
+
+At most three toasts show at once; more wait their turn, and a record is marked `notified` when its toast shows.
+`dash.notify` adds the terminal bell (`bell`) or a desktop notification through OSC 9 (`desktop`) to the toast.
+
+**Progress.** The header counts the running and queued jobs, a PR's row is marked `⟳` while its job runs (`◌`
+queued), and the detail's Overview has a Job line: the job, how long it has run, and its log's last line.
+
+**The Jobs view** (`J`) lists running, queued and finished jobs: kind, PR, start, duration, state, and the log's last
+line. `enter` opens a job's log full screen, following its end while it runs (`F` follow on or off, `G` the end,
+`j`/`k` scroll); long lines wrap. `K` stops a running job, after a confirm: its process group gets SIGTERM, then
+SIGKILL once the wrapper has recorded the end, or after 5 s; the wrapper outlives the SIGTERM to record how the command
+ended. On a queued job, `K` asks to take it off the queue; if it started meanwhile, confirming does not stop it: the
+dialog asks again. A log whose job goes from the list closes, saying why. `c` clears the finished jobs and deletes
+their files, the record last; it names the jobs it could not clear, which stay listed.
+
+**Quitting** with jobs running asks first, then leaves them running; queued jobs do not start. A stop under way is
+finished first, SIGKILL included (5 s at most). The next start reads the jobs folder: a job that ended meanwhile shows
+its toast then (once: its record keeps `notified`), a running one is followed (`K` refuses it), and one whose process
+is gone without an exit code is lost. A stop asked for whose process is still there is not resumed: that dashboard no
+longer owns the job.
+
+With `--fixtures` there are no jobs.
+
 ## Screen
 
-- **Header:** accounts (a red `✗` on one that failed), when the data was generated, a refresh in progress, the count
-  per group, and the filter.
+- **Header:** accounts (a red `✗` on one that failed), when the data was generated, the running and queued jobs, a
+  refresh in progress, the count per group, and the filter.
 - **List:** groups Your turn, Waiting on author, Ready to merge, Others, by the PR's turn; a superseded PR is in
   Others whatever its turn, as `status` lists it. Inside a group: Churning, Nit loop, Converging, Early, Unknown,
   Ready, New, In review, then superseded PRs (whatever their own label), stale ones and the rest, most recently
   updated first. A row: label symbol and name, `repo#N`, rounds, a sparkline of blocking findings per round (a gap for
   a Rethink round, `?` for an unknown count; green when the last value is lower than the first, red when not), flags
-  (`⚑big,stuck`), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
+  (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
 - **Detail tabs:** 1 Overview, 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
   Open, New, Regressed, Later, Fixed, Declined; a dropped list says so), 4 Threads (open, outdated, then resolved
   folded), 5 Shepherd (the pending count).
-- **Footer:** the keys, and on the right the review worktrees `gh pr-review gc` would clean up (`gc: 3 worktrees`;
+- **Footer:** the keys (as many as fit), and on the right the review worktrees `gh pr-review gc` would clean up (`gc: 3 worktrees`;
   `?` when `status` could not tell; nothing when there are none), when there is room.
 - **Layout:** 140 columns or more: list and detail side by side. 100 to 139: detail below the list. Less than 100
   columns or 24 rows: the list only; Enter opens the detail full screen and `esc` goes back.
@@ -129,19 +229,36 @@ versions.
 | `:` | Command palette |
 | `?` | Help |
 | `R` | Refresh now |
-| `q` | Quit |
+| `r` | Run a round on the selected PR: the loop check, then a confirm dialog (see [Jobs](#jobs)) |
+| `p` | Preview a round (`--no-post`): the same |
+| `J` | The Jobs view (again, or `esc`: back) |
+| `q` | Quit (asks when jobs run: they keep running) |
+
+In the Jobs view and a job's log:
+
+| Key | Does |
+| --- | --- |
+| `j` `k` `gg` `G` `ctrl+d` `ctrl+u` | Move (in the log: scroll; `G` the end) |
+| `enter` | The job's log, full screen |
+| `F` | Follow the log on or off |
+| `K` | Stop the running job, or take a queued one off the queue (after a confirm) |
+| `c` | Clear the finished jobs and their files |
+| `esc` | Back |
 
 `ctrl+b`, `ctrl+a` and `ctrl+space` are never bound: they are the usual multiplexer prefixes.
 
 ## Config
 
 The dashboard reads the `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`. The file is
-optional and every key has a default. Keys for later phases (`max_jobs`, `agent`, `launcher`, `notify`) are ignored.
+optional and every key has a default. Keys for later phases (`agent`, `launcher`) are ignored.
 
 ```json
 {
   "dash": {
     "refresh_minutes": 5,
+    "max_jobs": 3,
+    "notify": "toast",
+    "model": "github-copilot/claude-sonnet-5",
     "theme": { "mode": "auto", "accent": "cyan" },
     "keys": { "move_down": ["j", "down", "n"], "refresh": "ctrl+r" }
   }
@@ -151,6 +268,9 @@ optional and every key has a default. Keys for later phases (`max_jobs`, `agent`
 | Key | Default | Does |
 | --- | --- | --- |
 | `refresh_minutes` | `5` | Minutes between background refreshes |
+| `max_jobs` | `3` | Jobs running at once; more wait in a queue |
+| `notify` | `toast` | A job's end: `toast` only, `bell` (the terminal bell too) or `desktop` (an OSC 9 desktop notification too, for terminals that support it) |
+| `model` | — | `--model` for jobs. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own) |
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
@@ -160,10 +280,10 @@ Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `
 
 Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`,
 `next_group`, `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`,
-`tab_shepherd`, `prev_tab`, `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`. The names of
-later actions (`run_round`, `preview`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `shepherd`, `open_browser`,
-`copy_url`, `mute`, `jobs`, `stop_job`, `inbox`, `approve_draft`, `edit_draft`, `reject_draft`) are accepted and
-ignored until their phase ships.
+`tab_shepherd`, `prev_tab`, `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `run_round`,
+`preview`, `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions (`ask_agent`, `worktree`,
+`delta`, `edit_finding`, `shepherd`, `open_browser`, `copy_url`, `mute`, `inbox`, `approve_draft`, `edit_draft`,
+`reject_draft`) are accepted and ignored until their phase ships.
 
 ## The JSON it reads
 
@@ -286,6 +406,17 @@ too), and writes what they print into `<dir>`. The test reads each file with the
 dashboard shows, that the labels the CLI prints are the ones the `label` row above documents, and that the fixtures'
 objects have the keys the CLI prints. It needs bash, jq and the repo around `dash/`; without them `cargo test` skips it,
 unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
+
+`tests/jobs.rs` runs jobs end to end through the jobs worker and the real launcher, against
+`tests/fake-gh-pr-review.sh`: a fake `gh` and CLI that print a status and a loop check, refuse a login gh does not
+store, sleep, write a log and exit with the code a test chooses. It covers a round's end (toast and refresh),
+`--force-round` after a stop, the queue and the one-job-per-PR rule, `K` (nothing of the job's group is left; nothing
+sent to a job another dashboard started, even when its process is verified), a job that outlives the dashboard (its
+toast shows once on the next start), a lost job, a jobs folder whose reads block (the keys and the screen go on), no
+round for an Enterprise login gh does not store, a quit during a stop (in a dashboard process of its own), a stop not
+resumed on the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a
+folder that can't be cleared.
+`tests/contract.rs` also checks that the dashboard finds the state folder by the CLI's rule (`lib/state.sh`).
 
 Render tests draw the fixtures with Ratatui's `TestBackend` and compare them with the `insta` snapshots in
 `tests/snapshots/`. After a deliberate change to the screen, update them with `INSTA_UPDATE=always cargo test` (or

@@ -1,0 +1,867 @@
+//! Jobs end to end, through the jobs worker and the real launcher, with a fake `gh` and `gh-pr-review`
+//! (`tests/fake-gh-pr-review.sh`) that prints fixtures, sleeps, writes a log and exits with a chosen code: `r` and `p`
+//! with their loop check and dialog, a job's end (toast and refresh), the queue, `K`, a job that outlives the dashboard,
+//! a lost job; a slow jobs folder, a reused PID, the account a round posts as, a quit during a stop, two dashboards on
+//! one folder, taking a job off the queue, toasts that wait their turn, a folder that can't be cleared.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use gh_pr_review_dash::Event;
+use gh_pr_review_dash::app::{App, View};
+use gh_pr_review_dash::cli::{self, Source};
+use gh_pr_review_dash::config::Config;
+use gh_pr_review_dash::jobs::{JobKind, JobRecord, JobState};
+use gh_pr_review_dash::jobs_app::{Dialog, unix_now};
+use gh_pr_review_dash::keys::Keymap;
+use gh_pr_review_dash::launcher::{self, Store};
+use gh_pr_review_dash::theme::{Mode, Theme};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const URL1: &str = "https://github.com/o/r/pull/1";
+
+fn status(rounds: &str, label: &str) -> String {
+    format!(
+        r#"{{"schema":1,"generated_at":"2026-11-26T09:00:00Z","accounts":[{{"host":"github.com","user":"me","ok":true}}],
+        "prs":[
+        {{"key":"github.com/o/r#1","url":"{URL1}","account":"me","turn":{{"who":"me"}},"label":"{label}","rounds":{rounds}}},
+        {{"key":"github.com/o/r#2","url":"https://github.com/o/r/pull/2","account":"me","turn":{{"who":"me"}},"label":"new"}}]}}"#
+    )
+}
+
+const TWO_ROUNDS: &str =
+    r#"[{"round":1,"blocking":6,"at":"2026-01-01T00:00:00Z"},{"round":2,"blocking":4,"at":"2026-01-02T00:00:00Z"}]"#;
+/// Round 3 posted when the fake job ends (`@NOW@`).
+const THREE_ROUNDS: &str = r#"[{"round":1,"blocking":6,"at":"2026-01-01T00:00:00Z"},
+    {"round":2,"blocking":4,"at":"2026-01-02T00:00:00Z"},{"round":3,"blocking":2,"at":"@NOW@"}]"#;
+
+/// A test's folder: the fake gh and its answers, and the state folder.
+struct Fake(PathBuf);
+
+impl Fake {
+    fn new(name: &str) -> Fake {
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-jobs-{name}-{}", std::process::id()));
+        Fake::at(dir, true)
+    }
+
+    fn at(dir: PathBuf, fresh: bool) -> Fake {
+        if fresh {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let gh = dir.join("gh");
+            std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-gh-pr-review.sh"), &gh).unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let fake = Fake(dir);
+        if fresh {
+            fake.set("status.json", &status(TWO_ROUNDS, "early"));
+            fake.set("status-after.json", &status(THREE_ROUNDS, "converging"));
+            fake.set("check.json", r#"{"next_round":3,"label":"early","series":[6,4],"decision":"run","reason":null}"#);
+        }
+        fake
+    }
+
+    fn set(&self, name: &str, text: &str) {
+        std::fs::write(self.0.join(name), text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
+    }
+
+    fn argv(&self) -> Vec<String> {
+        vec![self.0.join("gh").display().to_string(), "pr-review".into()]
+    }
+
+    fn source(&self) -> Source {
+        Source::Cli(self.argv())
+    }
+
+    fn jobs_dir(&self) -> PathBuf {
+        self.0.join("state/jobs")
+    }
+
+    fn store(&self) -> Store {
+        Store::open(self.jobs_dir()).unwrap()
+    }
+
+    /// A dashboard on the fake, started, with jobs on: its workers answer on `l`.
+    fn app(&self, config: Config, l: &Loop) -> App {
+        let mut app = App::new(config, Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+        app.now = unix_now();
+        app.start();
+        app.enable_jobs(self.jobs_dir(), self.argv(), l.tx.clone());
+        app
+    }
+
+    /// The job calls the fake saw (not status, show or the loop check).
+    fn job_calls(&self) -> Vec<String> {
+        self.read("calls")
+            .lines()
+            .filter(|l| !l.starts_with("status") && !l.starts_with("show") && !l.contains("--check"))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Waits for the file `name` to have a line.
+    fn wait_for(&self, name: &str) -> String {
+        wait("the file ".to_string() + name, || self.read(name).ends_with('\n'));
+        self.read(name).trim().to_string()
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wait(what: impl std::fmt::Display, cond: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    while !cond() {
+        assert!(Instant::now() < until, "not {what} in 15 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The event loop of a test: runs the app's effects in worker threads, feeds it their answers, the jobs worker's
+/// messages and ticks, and draws it (as the dashboard does after each batch of events) until `done`, for at most 15 s.
+struct Loop {
+    source: Source,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+    term: std::cell::RefCell<Terminal<TestBackend>>,
+}
+
+impl Loop {
+    fn new(fake: &Fake) -> Loop {
+        let (tx, rx) = mpsc::channel();
+        let term = std::cell::RefCell::new(Terminal::new(TestBackend::new(160, 45)).unwrap());
+        Loop { source: fake.source(), tx, rx, term }
+    }
+
+    fn step(&self, app: &mut App) {
+        for effect in app.effects.drain(..) {
+            cli::spawn(&self.source, effect, self.tx.clone());
+        }
+        if let Ok(Event::Worker(msg)) = self.rx.recv_timeout(Duration::from_millis(20)) {
+            app.on_worker(msg);
+        }
+        app.now = unix_now();
+        app.tick(Instant::now());
+        self.draw(app);
+    }
+
+    fn draw(&self, app: &mut App) {
+        self.term.borrow_mut().draw(|f| gh_pr_review_dash::ui::draw(f, app)).unwrap();
+    }
+
+    fn until(&self, app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+        let until = Instant::now() + Duration::from_secs(15);
+        while !done(app) {
+            assert!(Instant::now() < until, "not {what} in 15 s");
+            self.step(app);
+        }
+    }
+
+    /// Up to the first `status --json` answered.
+    fn started(&self, app: &mut App) {
+        self.until(app, "refreshed", |a| !a.refreshing && a.status.is_some());
+    }
+
+    /// The screen's text, row by row.
+    fn screen(&self) -> String {
+        let term = self.term.borrow();
+        let buf = term.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Runs the loop for `d`.
+    fn idle(&self, app: &mut App, d: Duration) {
+        let until = Instant::now() + d;
+        while Instant::now() < until {
+            self.step(app);
+        }
+    }
+}
+
+fn press(app: &mut App, keys: &str) {
+    for c in keys.chars() {
+        let ev = match c {
+            '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            '\x1b' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+        };
+        app.handle_key(ev);
+    }
+}
+
+fn toasts(app: &App) -> Vec<String> {
+    app.toasts.iter().map(|t| t.toast.text.clone()).collect()
+}
+
+fn message(app: &App) -> String {
+    app.message.as_ref().map(|m| m.text.clone()).unwrap_or_default()
+}
+
+fn job_state(app: &App, key: &str) -> Option<JobState> {
+    app.jobs.jobs.iter().rev().find(|j| j.record.pr == key).map(|j| j.state)
+}
+
+fn launch_dialog(app: &App) -> bool {
+    matches!(app.dialog, Some(Dialog::Launch(_)))
+}
+
+fn running(key: &'static str) -> impl Fn(&App) -> bool {
+    move |a| job_state(a, key) == Some(JobState::Running)
+}
+
+/// Whether the process `pid` is gone, within 3 seconds.
+fn gone(pid: &str) -> bool {
+    for _ in 0..150 {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = Command::new("kill").args(["-9", pid]).status();
+    false
+}
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// A record of a job started before this dashboard, by hand.
+fn record(id: &str, pr: u32, kind: JobKind, pid: u32) -> JobRecord {
+    JobRecord {
+        id: id.into(),
+        kind,
+        pr: format!("github.com/o/r#{pr}"),
+        url: format!("https://github.com/o/r/pull/{pr}"),
+        account: Some("me".into()),
+        login: Some("me".into()),
+        argv: vec!["gh".into(), "pr-review".into()],
+        started_at: unix_now() - 60,
+        pid,
+        pgid: pid,
+        proc_start: None,
+        stop_requested: false,
+        notified: false,
+    }
+}
+
+/// A process that is gone: its PID names nothing now (most likely).
+fn dead_pid() -> u32 {
+    let mut dead = Command::new("true").spawn().unwrap();
+    dead.wait().unwrap();
+    dead.id()
+}
+
+/// `r`: the loop check, the dialog with the exact command, then the job; its end refreshes the status, and the
+/// toast's numbers come from the status read after it.
+#[test]
+fn a_round_ends_with_a_toast_from_the_refreshed_status() {
+    let fake = Fake::new("round");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    assert_eq!(app.selected.as_deref(), Some("github.com/o/r#1"));
+    press(&mut app, "r");
+    assert!(matches!(app.dialog, Some(Dialog::Checking { .. })));
+    l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    let argv = app.launch_argv(launch);
+    assert_eq!(&argv[2..], [URL1, "-y", "-u", "me"]);
+    press(&mut app, "\n");
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Done));
+    assert_eq!(fake.job_calls(), [format!("{URL1} -y -u me")]);
+    // The files: the record (shown), the log, the exit code.
+    let store = fake.store();
+    wait("marked shown", || store.records().first().is_some_and(|r| r.notified));
+    let [record] = &store.records()[..] else { panic!("{:?}", store.records()) };
+    assert_eq!((record.kind, record.argv[2..].join(" ")), (JobKind::Round, format!("{URL1} -y -u me")));
+    assert_eq!(record.login.as_deref(), Some("me"));
+    assert_eq!(store.exit(&record.id).unwrap().0.trim(), "0");
+    let log = std::fs::read_to_string(store.file(&record.id, "log")).unwrap();
+    assert!(log.contains("reading the diff") && log.ends_with("done: exit 0\n"), "{log}");
+    // The detail of the PR is read again for the new list.
+    assert_eq!(app.status.as_ref().unwrap().find("github.com/o/r#1").unwrap().rounds.len(), 3);
+}
+
+/// A loop-check stop (3) and no new commits (5): the dialog says so, Cancel is the default, and "run anyway" runs the
+/// job with `--force-round`. A preview runs with `--no-post`.
+#[test]
+fn a_stop_or_nothing_new_offers_force_round() {
+    let fake = Fake::new("force");
+    fake.set(
+        "check.json",
+        r#"{"next_round":3,"label":"churning","series":[6,7],"decision":"stop","reason":"two churning rounds","suggestion":"Split the PR"}"#,
+    );
+    fake.set("check.code", "3");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    assert!(app.dialog.is_none());
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(app.jobs.jobs.is_empty(), "enter on the default button cancels");
+
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    assert!(launch.forced());
+    assert_eq!(app.launch_argv(launch).last().map(String::as_str), Some("--force-round"));
+    press(&mut app, "y");
+    l.until(&mut app, "done", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Done));
+
+    fake.set("check.code", "5");
+    fake.set("job.code", "5");
+    press(&mut app, "p");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\t\n");
+    l.until(&mut app, "the preview ended", |a| toasts(a).len() == 2);
+    assert_eq!(toasts(&app)[1], "#1 · no new commits since round 3");
+    assert_eq!(
+        fake.job_calls(),
+        [format!("{URL1} -y -u me --force-round"), format!("{URL1} -y -u me --no-post --force-round")]
+    );
+}
+
+/// At most `dash.max_jobs` run; more wait, first in first out; one job per PR.
+#[test]
+fn the_queue_and_one_job_per_pr() {
+    let fake = Fake::new("queue");
+    fake.set("job.sleep", "1");
+    fake.set("job.code", "1");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config { max_jobs: 1, ..Config::default() }, &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    // The same PR again, before the worker answered: refused, without a loop check.
+    press(&mut app, "p");
+    assert!(app.dialog.is_none());
+    assert_eq!(message(&app), "r#1 already has a round starting");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "p");
+    assert!(app.dialog.is_none());
+    assert_eq!(message(&app), "r#1 already has a round running");
+    press(&mut app, "j");
+    press(&mut app, "p");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "queued", |a| message(a).contains("queued"));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Queued));
+    assert_eq!((app.jobs.running(), app.jobs.queued()), (1, 1));
+    assert_eq!(message(&app), "The preview of #2 is queued: 1 jobs run (dash.max_jobs)");
+    l.until(&mut app, "the first ended", |a| job_state(a, "github.com/o/r#1") != Some(JobState::Running));
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Failed(Some(1))));
+    l.until(&mut app, "the second started", |a| job_state(a, "github.com/o/r#2") != Some(JobState::Queued));
+    l.until(&mut app, "both ended", |a| a.jobs.running() + a.jobs.queued() == 0 && a.toasts.len() == 2);
+    assert_eq!(toasts(&app), ["Review of #1 failed · see the log", "Preview of #2 failed · see the log"]);
+}
+
+/// `K` in the Jobs view stops a running job with its whole process group: nothing of it is left.
+#[test]
+fn stopping_a_job_stops_its_whole_group() {
+    let fake = Fake::new("stop");
+    fake.set("job.sleep", "30");
+    fake.set("with-child", "");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    let child = fake.wait_for("child.pid");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    let wrapper = app.jobs.jobs[0].record.pid.to_string();
+    let job = fake.read("job.pid").trim().to_string();
+    press(&mut app, "J");
+    assert_eq!(app.view, View::Jobs);
+    press(&mut app, "K");
+    assert!(matches!(app.dialog, Some(Dialog::StopJob { queued: false, .. })));
+    press(&mut app, "\n");
+    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Stopped the round of #1"]);
+    for (what, pid) in [("wrapper", &wrapper), ("job", &job), ("child", &child)] {
+        assert!(gone(pid), "the {what} {pid} is still running");
+    }
+    // c clears it, with its files.
+    press(&mut app, "c");
+    l.until(&mut app, "cleared", |a| message(a).starts_with("Cleared"));
+    assert_eq!(message(&app), "Cleared 1 finished job");
+    assert!(app.jobs.jobs.is_empty() && fake.store().records().is_empty());
+    let left: Vec<_> = std::fs::read_dir(fake.store().dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n != ".lock")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// A job outlives the dashboard that started it (asked on quit); the next one reads its files and shows its end once,
+/// after a status read since; the one after that shows nothing.
+#[test]
+fn a_job_that_outlives_the_dashboard_shows_its_end_once() {
+    let fake = Fake::new("outlive");
+    fake.set("job.sleep", "1");
+    {
+        let l = Loop::new(&fake);
+        let mut app = fake.app(Config::default(), &l);
+        l.started(&mut app);
+        press(&mut app, "r");
+        l.until(&mut app, "checked", launch_dialog);
+        press(&mut app, "\n");
+        l.until(&mut app, "running", running("github.com/o/r#1"));
+        press(&mut app, "q");
+        assert!(matches!(app.dialog, Some(Dialog::Quit { .. })));
+        press(&mut app, "y");
+        assert!(app.should_quit);
+        assert!(app.shutdown_jobs());
+    }
+    let store = fake.store();
+    let id = store.records()[0].id.clone();
+    wait("the job's end", || store.exit(&id).is_some());
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
+    wait("marked shown", || store.records()[0].notified);
+    // Once: the next dashboard lists it, done, and says nothing.
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "listed", |a| !a.jobs.jobs.is_empty());
+    l.idle(&mut app, Duration::from_millis(500));
+    assert!(app.toasts.is_empty());
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Done));
+    assert!(!app.refreshing && app.effects.is_empty(), "no refresh for a job already shown");
+}
+
+/// A job whose process is gone and that left no exit file is lost, and says so.
+#[test]
+fn a_job_gone_without_an_exit_file_is_lost() {
+    let fake = Fake::new("lost");
+    let store = fake.store();
+    store.save(&record("1-2-3", 2, JobKind::Preview, dead_pid())).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.until(&mut app, "lost", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Lost));
+    l.started(&mut app);
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Lost the preview of #2: it ended without an exit code · see the log"]);
+    wait("marked shown", || store.records()[0].notified);
+}
+
+// ── review round 1 ──────────────────────────────────────────────────────────
+
+/// The jobs folder's files block (a record that is a FIFO nobody writes: reading it waits): the jobs worker waits, the
+/// keys and the drawing do not.
+#[test]
+fn a_blocking_jobs_folder_does_not_stall_the_keys_or_the_screen() {
+    let fake = Fake::new("fifo");
+    let dir = fake.jobs_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("1-1-1.json");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let (done_tx, done_rx) = mpsc::channel();
+    let fake_dir = fake.0.clone();
+    let ui = std::thread::spawn(move || {
+        let fake = Fake::at(fake_dir, false);
+        let l = Loop::new(&fake);
+        let mut app = fake.app(Config::default(), &l);
+        let start = Instant::now();
+        for keys in ["J", "j", "k", "\x1b", "j", "?", "\x1b", "J", "c", "\x1b"] {
+            press(&mut app, keys);
+            l.draw(&mut app);
+            app.tick(Instant::now());
+        }
+        // `c`, `J`: commands the worker takes when it can; the screen goes on.
+        let took = start.elapsed();
+        done_tx.send(took).unwrap();
+        // Keep the app (and its worker) until the FIFO is opened.
+        std::thread::sleep(Duration::from_millis(500));
+        std::mem::forget(fake);
+    });
+    let took = done_rx.recv_timeout(Duration::from_secs(5));
+    // Let the worker go on: a writer opens the FIFO, writes nothing that reads as a record, and closes it.
+    std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    ui.join().unwrap();
+    let took = took.expect("keys and drawing waited for the jobs folder");
+    assert!(took < Duration::from_secs(1), "took {took:?}");
+}
+
+/// A record whose PID is another process's now (a process-group leader, as a wrapper is): restored, it is lost, not
+/// running; `K` does nothing to it, and the other process is left alone. A record whose process can't be verified (no
+/// start time) shows running while its PID is there, but `K` refuses to signal it: another dashboard started it.
+#[test]
+fn k_never_signals_a_process_it_cant_verify() {
+    let fake = Fake::new("reused");
+    let store = fake.store();
+    let mut other = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let mut reused = record("1-1-1", 1, JobKind::Round, other.id());
+    reused.proc_start = Some("Thu Jan  1 00:00:00 1970".into());
+    store.save(&reused).unwrap();
+    let mut unknown = record("1-1-2", 2, JobKind::Preview, other.id());
+    unknown.proc_start = None;
+    store.save(&unknown).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "restored", |a| a.jobs.jobs.len() == 2);
+    l.until(&mut app, "lost", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Lost));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Running));
+    // The Jobs view: the running one first, then the lost one.
+    press(&mut app, "JjK");
+    assert_eq!(message(&app), "That job has ended: c clears the finished jobs");
+    assert!(app.dialog.is_none());
+    press(&mut app, "kK");
+    assert!(matches!(&app.dialog, Some(Dialog::StopJob { id, queued: false, .. }) if id == "1-1-2"));
+    press(&mut app, "\n");
+    l.until(&mut app, "refused", |a| message(a).contains("another dashboard session"));
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(other.try_wait().unwrap().is_none(), "the other process was signalled");
+    assert!(!fake.store().records().iter().any(|r| r.stop_requested));
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
+/// A job found at start (another dashboard session started it) is followed, but `K` sends it nothing, even when its
+/// process is still its wrapper (the same PID, group and start time): this dashboard does not own it, so its group's
+/// number could name another group by the time a signal is sent. The message names its process group, to stop it by
+/// hand.
+#[test]
+fn k_refuses_a_job_another_dashboard_started() {
+    let fake = Fake::new("restored-stop");
+    let store = fake.store();
+    let mut leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let pid = leader.id();
+    let mut r = record("1-1-1", 1, JobKind::Round, pid);
+    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
+    store.save(&r).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "JK\n");
+    l.until(&mut app, "refused", |a| message(a).contains("another dashboard session"));
+    assert_eq!(
+        message(&app),
+        format!(
+            "This job was started by another dashboard session (PID {pid}, process group {pid}); \
+             stop it with `kill -TERM -{pid}` if it's still yours"
+        )
+    );
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(leader.try_wait().unwrap().is_none(), "the restored job's process was signalled");
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Running));
+    assert!(!fake.store().records()[0].stop_requested);
+    leader.kill().unwrap();
+    leader.wait().unwrap();
+}
+
+/// A record that asks for a stop, found at start with its process still there (an earlier dashboard quit in the
+/// middle of it, or died): this dashboard does not own it, and sends it nothing; it is followed until it ends.
+#[test]
+fn a_stop_found_at_start_sends_nothing() {
+    let fake = Fake::new("resume-stop");
+    let store = fake.store();
+    let mut leader = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    let pid = leader.id();
+    let mut r = record("1-1-1", 1, JobKind::Round, pid);
+    r.proc_start = Some(launcher::identify(pid).unwrap().unwrap().start);
+    r.stop_requested = true;
+    store.save(&r).unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "restored", |a| !a.jobs.jobs.is_empty());
+    l.idle(&mut app, Duration::from_millis(500));
+    assert!(leader.try_wait().unwrap().is_none(), "the restored job's process was signalled");
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Running));
+    leader.kill().unwrap();
+    leader.wait().unwrap();
+}
+
+/// A GHE PR whose listing account gh does not store on that host: `-u` can't name it, and without `-u` the round
+/// could post as whichever account gh uses when it runs (another one by then). No job starts: the dialog says why,
+/// with only Close. Once gh stores the login, the job runs with `-u <login>`, as the account the dialog names.
+#[test]
+fn no_round_without_a_stored_login_for_the_prs_account() {
+    let fake = Fake::new("ghe");
+    let url = "https://ghe.example.com/o/r/pull/7";
+    fake.set(
+        "status.json",
+        &format!(
+            r#"{{"schema":1,"accounts":[{{"host":"ghe.example.com","user":"gm","ok":true}}],
+            "prs":[{{"key":"ghe.example.com/o/r#7","url":"{url}","account":"gm","turn":{{"who":"me"}},"label":"new"}}]}}"#
+        ),
+    );
+    fake.set("nologin.gm", "");
+    std::fs::remove_file(fake.0.join("status-after.json")).unwrap();
+    fake.set("active.ghe.example.com", "gm-bot\n");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let screen = l.screen();
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    assert_eq!(
+        launch.check.as_ref().unwrap_err(),
+        "no stored gh login for gm on ghe.example.com: the round could post as another account; \
+         run gh auth login --hostname ghe.example.com"
+    );
+    assert_eq!(app.dialog.as_ref().unwrap().buttons().len(), 1, "only Close");
+    assert!(screen.contains("no stored gh login for gm on ghe.example.com"), "the dialog does not say why");
+    press(&mut app, "y");
+    assert!(app.dialog.is_none());
+    l.idle(&mut app, Duration::from_millis(500));
+    assert!(app.jobs.jobs.is_empty() && fake.store().records().is_empty(), "a job started");
+    assert!(fake.job_calls().is_empty() && fake.read("posted-as").is_empty());
+    // gh stores the login now: the job runs with -u, as that account.
+    std::fs::remove_file(fake.0.join("nologin.gm")).unwrap();
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let screen = l.screen();
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    assert_eq!(&app.launch_argv(launch)[2..], [url, "-y", "-u", "gm"]);
+    assert!(screen.contains("gm on ghe.example.com"), "the dialog does not name the account");
+    press(&mut app, "\n");
+    l.until(&mut app, "done", |a| job_state(a, "ghe.example.com/o/r#7") == Some(JobState::Done));
+    assert_eq!(fake.read("posted-as"), "gm\n", "the job ran as another account than the dialog named");
+    let record = &fake.store().records()[0];
+    assert_eq!((record.account.as_deref(), record.login.as_deref()), (Some("gm"), Some("gm")));
+}
+
+/// Run by `quitting_finishes_a_stop_under_way` in a process of its own (the variable names the fake's folder): a
+/// dashboard starts a job that ignores SIGTERM, stops it with `K`, and quits at once, as `main` does: it waits for the
+/// stop (`shutdown_jobs`), then exits. Without the variable, it does nothing.
+#[test]
+fn quit_helper() {
+    let Some(dir) = std::env::var_os("GH_PR_REVIEW_DASH_QUIT_HELPER") else { return };
+    let fake = Fake::at(PathBuf::from(dir), false);
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    fake.wait_for("child.pid");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "JK\n");
+    l.until(&mut app, "stopping", |a| a.stopping() == 1);
+    press(&mut app, "qy");
+    assert!(app.should_quit);
+    assert!(app.shutdown_jobs());
+    std::mem::forget(fake);
+    std::process::exit(0);
+}
+
+/// A quit while a stop is under way finishes it, SIGKILL included, before the dashboard's process exits (at most 5 s):
+/// a job that ignores SIGTERM is not left running. The process boundary is real: the dashboard is a process of its own.
+#[test]
+fn quitting_finishes_a_stop_under_way() {
+    let fake = Fake::new("quit-stop");
+    fake.set("job.sleep", "30");
+    fake.set("with-child", "");
+    fake.set("ignore-term", "");
+    let start = Instant::now();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "quit_helper", "--test-threads=1", "--nocapture"])
+        .env("GH_PR_REVIEW_DASH_QUIT_HELPER", &fake.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let took = start.elapsed();
+    let (job, child) = (fake.read("job.pid").trim().to_string(), fake.read("child.pid").trim().to_string());
+    assert!(!job.is_empty() && !child.is_empty());
+    // Gone when the dashboard exited: killed (they ignore SIGTERM), so only their reaping (by init) can be pending.
+    assert!(gone(&job), "the job {job} outlived the quit");
+    assert!(gone(&child), "its child {child} outlived the quit");
+    assert!(took < Duration::from_secs(15), "took {took:?}");
+}
+
+/// Two dashboards on one jobs folder share `dash.max_jobs` and the one-job-per-PR rule: admission reads the records
+/// under the folder's lock. With one job at most, the second dashboard's job waits for the first's; on the same PR,
+/// the second refuses.
+#[test]
+fn two_dashboards_share_the_limit_and_the_pr_rule() {
+    let fake = Fake::new("two");
+    fake.set("job.sleep", "2");
+    let config = || Config { max_jobs: 1, ..Config::default() };
+    let (la, lb) = (Loop::new(&fake), Loop::new(&fake));
+    let (mut a, mut b) = (fake.app(config(), &la), fake.app(config(), &lb));
+    la.started(&mut a);
+    lb.started(&mut b);
+    // A runs a round on #1.
+    press(&mut a, "r");
+    la.until(&mut a, "checked", launch_dialog);
+    press(&mut a, "\n");
+    la.until(&mut a, "running", running("github.com/o/r#1"));
+    // B, opened before: a preview of #2 waits, as one job runs.
+    press(&mut b, "jp");
+    lb.until(&mut b, "checked", launch_dialog);
+    press(&mut b, "\n");
+    lb.until(&mut b, "admitted", |b| !message(b).starts_with("Starting"));
+    assert_eq!(job_state(&b, "github.com/o/r#2"), Some(JobState::Queued));
+    assert_eq!(message(&b), "The preview of #2 is queued: 1 jobs run (dash.max_jobs)");
+    // B on #1: refused, A runs one.
+    press(&mut b, "kr");
+    lb.until(&mut b, "checked", launch_dialog);
+    press(&mut b, "\n");
+    lb.until(&mut b, "refused", |b| message(b).contains("already has a round running"));
+    assert_eq!(message(&b), "Did not start the round of #1: r#1 already has a round running (another dashboard)");
+    assert_eq!(job_state(&b, "github.com/o/r#1"), None);
+    // A's ends: B's starts, after it.
+    lb.until(&mut b, "started", |b| job_state(b, "github.com/o/r#2") != Some(JobState::Queued));
+    la.until(&mut a, "A's ended", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Done));
+    lb.until(&mut b, "B's ended", |b| job_state(b, "github.com/o/r#2") == Some(JobState::Done));
+    let store = fake.store();
+    let records = store.records();
+    let (ra, rb) = (
+        records.iter().find(|r| r.kind == JobKind::Round).unwrap(),
+        records.iter().find(|r| r.kind == JobKind::Preview).unwrap(),
+    );
+    assert!(store.exit(&ra.id).unwrap().1 <= rb.started_at, "B's job started while A's ran");
+    assert_eq!(fake.job_calls().len(), 2);
+}
+
+/// `K` on a queued job asks first; confirmed, it takes the job off the queue. If the job started while the dialog was
+/// open, confirming does not stop it: the dialog asks again, to stop it. The log of a job taken off the queue closes.
+#[test]
+fn taking_a_job_off_the_queue_asks_and_never_stops_one_that_started() {
+    let fake = Fake::new("unqueue");
+    fake.set("job.sleep", "2");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config { max_jobs: 1, ..Config::default() }, &l);
+    l.started(&mut app);
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "jp");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "queued", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Queued));
+    // In the Jobs view, the queued job is the second row.
+    press(&mut app, "JjK");
+    assert!(matches!(&app.dialog, Some(Dialog::StopJob { queued: true, .. })));
+    press(&mut app, "\x1b");
+    l.idle(&mut app, Duration::from_millis(200));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Queued), "Esc took it off");
+    // Asked again, and left open until the job starts.
+    press(&mut app, "K");
+    assert!(matches!(&app.dialog, Some(Dialog::StopJob { queued: true, .. })));
+    l.until(&mut app, "started", running("github.com/o/r#2"));
+    press(&mut app, "\n");
+    l.idle(&mut app, Duration::from_millis(300));
+    assert!(
+        matches!(&app.dialog, Some(Dialog::StopJob { queued: false, note: Some(_), selected: 1, .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Running), "confirming the removal stopped it");
+    press(&mut app, "\x1b");
+    l.until(&mut app, "ended", |a| a.jobs.running() == 0);
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Done));
+
+    // A queued job's log, then K: confirmed, the log closes with a message.
+    fake.set("job.sleep", "3");
+    press(&mut app, "\x1b");
+    l.until(&mut app, "dashboard", |a| a.view == View::Dashboard);
+    press(&mut app, "kr");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "running", running("github.com/o/r#1"));
+    press(&mut app, "jp");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "queued", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Queued));
+    press(&mut app, "Jggj\n");
+    assert_eq!(app.view, View::Log);
+    let id = app.log.as_ref().unwrap().id.clone();
+    assert_eq!(app.jobs.get(&id).unwrap().state, JobState::Queued);
+    press(&mut app, "K\n");
+    l.until(&mut app, "the log closed", |a| message(a).starts_with("Took"));
+    assert_eq!(app.view, View::Jobs);
+    assert!(app.log.is_none() && app.jobs.get(&id).is_none());
+    assert_eq!(message(&app), "Took the job of #2 off the queue: its log closed");
+}
+
+/// Four jobs that ended while no dashboard ran: their toasts show three at a time, the fourth when one goes; each
+/// record is marked shown when its toast is on screen, not before.
+#[test]
+fn restored_ends_show_every_toast_in_turn() {
+    let fake = Fake::new("toasts");
+    let store = fake.store();
+    for (i, code) in [(1, "0"), (2, "1"), (3, "5"), (4, "1")] {
+        let id = format!("1-1-{i}");
+        store.save(&record(&id, i, JobKind::Preview, dead_pid())).unwrap();
+        std::fs::write(store.file(&id, "exit"), format!("{code}\n")).unwrap();
+    }
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "three toasts", |a| a.toasts.len() == 3);
+    assert_eq!(app.toast_queue.len(), 1);
+    let notified = || store.records().iter().filter(|r| r.notified).map(|r| r.id.clone()).collect::<Vec<_>>();
+    wait("three marked", || notified().len() == 3);
+    l.idle(&mut app, Duration::from_millis(300));
+    assert_eq!(notified(), ["1-1-1", "1-1-2", "1-1-3"], "the fourth is marked before it shows");
+    // The first three go; the fourth shows, and is marked.
+    app.tick(Instant::now() + Duration::from_secs(9));
+    assert_eq!(toasts(&app), ["Preview of #4 failed · see the log"]);
+    wait("four marked", || notified().len() == 4);
+}
+
+/// `c` in a folder where files can't be deleted: the jobs stay, listed and on disk, and the message names them.
+#[test]
+fn clearing_says_which_jobs_could_not_be_cleared() {
+    if Command::new("id").arg("-u").output().is_ok_and(|o| o.stdout.starts_with(b"0\n")) {
+        eprintln!("skipped: root deletes files in a read-only folder");
+        return;
+    }
+    let fake = Fake::new("clear");
+    let store = fake.store();
+    store.save(&record("1-1-1", 2, JobKind::Preview, dead_pid())).unwrap();
+    std::fs::write(store.file("1-1-1", "exit"), "0\n").unwrap();
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "done", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Done));
+    std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    press(&mut app, "Jc");
+    l.until(&mut app, "answered", |a| message(a).starts_with("Cleared"));
+    std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let text = message(&app);
+    assert!(text.starts_with("Cleared 0 finished jobs; could not clear the preview of #2 ("), "{text}");
+    assert!(app.message.as_ref().unwrap().error);
+    assert_eq!(app.jobs.jobs.len(), 1);
+    assert_eq!(store.records().len(), 1);
+    assert!(store.file("1-1-1", "exit").exists());
+    press(&mut app, "c");
+    l.until(&mut app, "cleared", |a| message(a) == "Cleared 1 finished job");
+    assert!(app.jobs.jobs.is_empty() && store.records().is_empty());
+}

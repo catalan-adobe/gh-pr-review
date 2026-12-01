@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: out
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ ╭ Run round 15 on widgets#813 ─────────────────────────────────────────────╮ │
+├─│ PR       acme/widgets#813  Rework the widget export pipelin…             │─┤
+│ │ As       ana on github.com                                               │ │
+│ │ Loop     Churning · blocking 9 12 8 11                                   │ │
+│ │ Check    warn: the round runs, with a warning                            │ │
+│ │ Why      Churning in rounds 12 and 14: blocking findings do not go down. │ │
+│ │ Churning in rounds 12 and 14: blocking findings do not go down. Churning │ │
+│ │ in rounds 12 and 14: blocking findings do not go down. Churning in       │ │
+│ │ rounds 12 and 14: blocking findings do not go down. Churning in rounds   │ │
+│ │ 12 and 14: blocking findings do not go down. Churning in rounds 12 and   │ │
+│ │ 14: blocking findings do not go down.                                    │ │
+│ │ Next     Settle the approach before the next round: answer the approach  │ │
+│ │ questions. Settle the approach before the next round: answer the         │ │
+│ │ approach questions. Settle the approach before the next round: answer    │ │
+│ │ the approach questions. Settle the approach before the next round:       │ │
+│ │ answer the approach questions. Settle the approach before the next       │ │
+│ │ round: answer the approach questions. Settle the approach before the     │ │
+│ │ next round: answer the approach questions.                               │ │
+│▌│                                                                          │ │
+│ │ ↓ more below: j or ↓ scrolls                                             │ │
+├─│  Start    Cancel                                                         │─┤
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────╯

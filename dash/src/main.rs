@@ -6,8 +6,10 @@ use gh_pr_review_dash::app::App;
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::{self, ThemeMode};
 use gh_pr_review_dash::keys::Keymap;
+use gh_pr_review_dash::launcher;
 use gh_pr_review_dash::theme::Theme;
 use gh_pr_review_dash::ui;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
@@ -30,6 +32,8 @@ Environment:
   GH_PR_REVIEW_BIN  The CLI to run (default: gh pr-review)
   NO_COLOR          No colors
   XDG_CONFIG_HOME   The config is ${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json
+  GH_PR_REVIEW_STATE, XDG_STATE_HOME
+                    The CLI's state folder: jobs keep their files in its jobs/ folder
 
 Keys: ? in the dashboard lists them all.
 ";
@@ -106,10 +110,27 @@ fn main() {
         app.warn(w);
     }
     app.start();
+    let (tx, rx) = mpsc::channel::<Event>();
+    // Jobs run the CLI and keep their files in its state folder: not with fixtures. The jobs worker makes the folder.
+    if let Source::Cli(argv) = &source {
+        match launcher::state_root() {
+            Some(root) => app.enable_jobs(root.join("jobs"), argv.clone(), tx.clone()),
+            None => app.warn("No jobs: no state folder (HOME is not set)"),
+        }
+    }
 
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut app, &source);
+    let result = run(&mut terminal, &mut app, &source, tx, rx);
     ratatui::restore();
+    // The stops under way finish (SIGTERM, then SIGKILL; at most 5 s): a quit does not leave a job half stopped. The
+    // jobs left running go on.
+    let stopping = app.stopping();
+    if stopping > 0 {
+        eprintln!("gh-pr-review-dash: stopping {stopping} job{}…", if stopping == 1 { "" } else { "s" });
+    }
+    if !app.shutdown_jobs() {
+        eprintln!("gh-pr-review-dash: the jobs worker did not answer: a stop may not have finished");
+    }
     // The CLI calls still running, with every process they started, end with the dashboard.
     cli::stop_all();
     if let Err(e) = result {
@@ -118,9 +139,13 @@ fn main() {
     }
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, source: &Source) -> std::io::Result<()> {
-    let (tx, rx) = mpsc::channel::<Event>();
-
+fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    source: &Source,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+) -> std::io::Result<()> {
     // Terminal events.
     let input_tx = tx.clone();
     thread::spawn(move || {
@@ -146,6 +171,14 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App, source: &Source) 
             cli::spawn(source, effect, tx.clone());
         }
         terminal.draw(|f| ui::draw(f, app))?;
+        // dash.notify: a bell or a desktop notification (OSC 9) for a job's end.
+        if !app.alerts.is_empty() {
+            let mut out = std::io::stdout();
+            for alert in app.alerts.drain(..) {
+                out.write_all(alert.as_bytes())?;
+            }
+            out.flush()?;
+        }
 
         let Ok(first) = rx.recv() else { break };
         let mut pending = vec![first];
