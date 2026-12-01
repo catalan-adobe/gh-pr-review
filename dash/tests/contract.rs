@@ -378,3 +378,32 @@ fn the_state_root_is_the_clis() {
         assert_eq!(PathBuf::from(cli), ours, "GH_PR_REVIEW_STATE={state:?} XDG_STATE_HOME={xdg:?}");
     }
 }
+
+/// `a` writes its brief in the PR's folder, which the dashboard names as `pr_state_dir` of `lib/state.sh` does.
+#[test]
+fn the_prs_folder_is_the_clis() {
+    let root = dash_dir().join("..");
+    if !root.join("lib/state.sh").is_file() {
+        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
+        assert!(!required, "the contract test can't run: the gh-pr-review repo is not around dash/");
+        eprintln!("skipping: the gh-pr-review repo is not around dash/");
+        return;
+    }
+    for (host, owner, repo, n) in
+        [("github.com", "acme", "widgets", "813"), ("GHE.local:8443", "Acme", ".github", "2"), ("h", "O", "R.x", "7")]
+    {
+        let out = Command::new("bash")
+            .arg("-c")
+            .arg(r#"set -euo pipefail; source "$1/lib/state.sh"; pr_state_dir "$2" "$3" "$4" "$5""#)
+            .arg("bash")
+            .arg(&root)
+            .args([host, owner, repo, n])
+            .env("GH_PR_REVIEW_STATE", "/s")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let cli = String::from_utf8(out.stdout).unwrap().trim_end().to_string();
+        let ours = gh_pr_review_dash::actions::pr_state_dir(Path::new("/s"), &format!("{host}/{owner}/{repo}#{n}"));
+        assert_eq!(ours.unwrap(), PathBuf::from(cli), "{host}/{owner}/{repo}#{n}");
+    }
+}

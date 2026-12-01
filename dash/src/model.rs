@@ -652,6 +652,67 @@ pub struct Finding {
     pub unverified: bool,
 }
 
+/// Where a finding is listed in the Findings tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindingGroup {
+    Open,
+    New,
+    Regressed,
+    Later,
+    Fixed,
+    Declined,
+    Other,
+}
+
+impl FindingGroup {
+    pub fn title(self) -> &'static str {
+        match self {
+            FindingGroup::Open => "Open",
+            FindingGroup::New => "New",
+            FindingGroup::Regressed => "Regressed",
+            FindingGroup::Later => "Later",
+            FindingGroup::Fixed => "Fixed",
+            FindingGroup::Declined => "Declined",
+            FindingGroup::Other => "Other",
+        }
+    }
+}
+
+/// A round's findings in the order the Findings tab lists them: Open, New, Regressed (each by severity), Later (as
+/// findings), Fixed, Declined, Other. The tab's cursor counts in this order.
+pub fn listed_findings(r: &RoundRecord) -> Vec<(FindingGroup, Finding)> {
+    let mut sorted: Vec<&Finding> = r.findings().iter().collect();
+    sorted.sort_by_key(|f| f.severity);
+    let of = |status: FindingStatus| sorted.iter().filter(move |f| f.status == status).map(|f| (*f).clone());
+    let mut out = Vec::new();
+    for (g, s) in [
+        (FindingGroup::Open, FindingStatus::Open),
+        (FindingGroup::New, FindingStatus::New),
+        (FindingGroup::Regressed, FindingStatus::Regressed),
+    ] {
+        out.extend(of(s).map(|f| (g, f)));
+    }
+    out.extend(r.later.iter().map(|l| {
+        let f = Finding {
+            id: l.id.clone(),
+            severity: l.severity.unwrap_or_default(),
+            file: l.file.clone(),
+            line: l.line,
+            title: l.title.clone(),
+            ..Finding::default()
+        };
+        (FindingGroup::Later, f)
+    }));
+    for (g, s) in [
+        (FindingGroup::Fixed, FindingStatus::Fixed),
+        (FindingGroup::Declined, FindingStatus::Declined),
+        (FindingGroup::Other, FindingStatus::Other),
+    ] {
+        out.extend(of(s).map(|f| (g, f)));
+    }
+    out
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct LaterItem {
     #[serde(default)]

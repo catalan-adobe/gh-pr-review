@@ -206,7 +206,8 @@ pub fn approach_trend(approaches: &[Option<&str>], arrow: &str, times: &str) -> 
         .join(&format!(" {arrow} "))
 }
 
-fn turn_text(pr: &Pr) -> String {
+/// Whose turn it is and why: `yours: 2 commits since round 2`.
+pub fn turn_text(pr: &Pr) -> String {
     let who = match pr.turn.who {
         Who::Me => "yours",
         Who::Author => "the author's",

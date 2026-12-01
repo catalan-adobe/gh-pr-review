@@ -7,10 +7,12 @@
 #[cfg(not(unix))]
 compile_error!("gh-pr-review-dash runs on Unix (macOS, Linux)");
 
+pub mod actions;
 pub mod app;
 pub mod cli;
 pub mod config;
 pub mod handover;
+pub mod ignore;
 pub mod jobs;
 pub mod jobs_app;
 pub mod jobs_worker;
