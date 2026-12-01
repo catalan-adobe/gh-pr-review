@@ -54,7 +54,7 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
-gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]
+gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 ```
 
@@ -249,13 +249,15 @@ that names it.
   "clones": {
     "github.com/owner/repo": "~/src/repo",
     "ghe.local:8443/team/app": "/Volumes/code/app"
-  }
+  },
+  "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
+  "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"]
 }
 ```
 
 `roots`: the folders the scan looks in, a list or one string; `[]` turns the scan off. `clones`: a clone per
-`<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `gh pr-review --doctor` prints the
-state folder, the config file and the roots.
+`<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `accounts` and `ignore` are for
+[`status`](#status). `gh pr-review --doctor` prints the state folder, the config file and the roots.
 
 ### Cleaning up
 
@@ -436,10 +438,32 @@ K + 7, or 5 without rounds. Paginated lists take one call per page.
 
 ## Status
 
+```
+gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+```
+
 `gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
-and those you reviewed, each once. It reads one account (`-u <login>`, else the active one) on github.com, or on the
-host `GH_HOST` names. It only reads: no lock, clone or write. A review requested from a team you are in, and not from
-you, does not list the PR yet.
+and those you reviewed, each once. It only reads: no lock, clone or write. A review requested from a team you are in,
+and not from you, does not list the PR yet.
+
+It reads every account, one after the other: the config's `accounts` list in its order (`host` defaults to github.com),
+else every login that `gh auth status --json hosts` lists, on every host, a login it lists twice on a host once (when gh
+lists none, or has no `--json`, the active account). `-u <login>` (or `GH_PR_REVIEW_USER`) reads that one account, on
+github.com or the host `GH_HOST` names. Each account is read with its own token, and only on its host: the token `gh`
+stores for the login (`gh auth token --user`), or, for a login whose token `gh auth status` says comes from the
+environment (its `tokenSource`: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`), that
+variable's token. A login that `-u` or the config's list names is read with its stored token only, and `gh auth status`
+is not asked: one that only an environment token gives fails (read it without `-u` or a config list). An account that
+fails is listed in `--json`'s `accounts` with its error; the others are still read, and the exit status is 1.
+
+`--mine` keeps the PRs you authored, `--reviewing` those where your review is requested or you reviewed. Each account
+is filtered on its own roles: a PR you authored with one account and were asked to review with another is mine for the
+first, reviewing for the second.
+
+A PR that two accounts see is listed once, with the roles of each account that kept it, under the account whose turn
+is the most yours: `me`, then `merge`, then `author`, then `others`, and the first account in the order above when
+they tie. So a PR you authored with one account, and whose review was requested from another, is listed under the
+reviewer, `me: review requested`, with both roles; `--mine` lists it under the author.
 
 ```
 TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
@@ -447,13 +471,14 @@ me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 
         ↳ approach-stuck · too-big
 author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
 
-53 hidden: 41 bots · 12 stale  (--all shows them)
+53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes
 ```
 
-Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside
-a label. BLOCKING is the blocking count of the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳`
-line. A PR with gh-pr-review rounds gets the loop label of its rounds (the same rounds and label as `rounds`); one
-without gets `new` (no review yet) or `in-review` (reviews by people only).
+Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside a
+label. PR is `owner/repo#N`, with the host before it for a host other than github.com. BLOCKING is the blocking count of
+the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳` line. A PR with gh-pr-review rounds
+gets the loop label of its rounds (the same rounds and label as `rounds`); one without gets `new` (no review yet) or
+`in-review` (reviews by people only).
 
 Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
 a review, whoever posted it):
@@ -467,15 +492,38 @@ a review, whoever posted it):
 | `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
-PRs by bots and PRs without an update for `--stale-days` days (default 30) are hidden and counted on the last line;
-`--all` lists them. `--json` prints the whole model, for scripts and the dashboard: its fields are described in [the
-dashboard's design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). It makes one API
-call for your login (none with `-u`), one search per role, one query per 20 PRs, one more per PR with over 100 reviews,
-and one per 100 older comments when a PR has over 100 and the answer depends on the older ones (whether someone
-commented on your PR since your last push, or lifted a loop-check stop since the last round). If a call fails, or GitHub
-answers part of it with an error (a PR the account can't read, or one gone since the search), it prints what it could
-read, marks the account `ok: false` with the error, and exits 1, as it does when a role matches more PRs than a search
-can read (1,000). A PR merged or closed since the search is left out.
+PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
+are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
+is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared
+in lowercase.
+
+The last line also counts the review worktrees of merged or closed PRs, the ones [`gc`](#cleaning-up) looks at: the PR
+folders in the state folder whose `pr.json` names a review worktree that is still there, and whose PR is merged or
+closed (`gc_candidates` in `--json`). It does not say which ones `gc` removes: `gc` decides that, and leaves a dirty
+worktree or one whose PR a run holds the lock of; `gh pr-review gc --dry-run` lists them. A PR an account listed as open
+is not asked about; the others are asked in one GraphQL query per host, with the host's first account of this run that
+read it, with that account's own token, and the ones it can't read (`NOT_FOUND` or `FORBIDDEN` on that PR: a private
+repo of another account) again with the next; the ones read stand. No other credential is used: a host that no account
+of this run read (a former Enterprise host, or one `-u` left out) is not asked at all, nor is one with a port other than
+https's (`gh` can't address it); its PRs can't be counted, and `gc_candidates` is `null`, with a warning that names the
+host. A PR that no account of this run can read may be merged or closed: `gc_candidates` is `null`, with a warning that
+names it, rather than a count that may be short. The state folder counts the same however it is spelled (a link to it, a
+trailing slash), and links in it are followed, as `gc` follows them; without one, the count is 0. When the state folder
+is there but can't be searched, a `pr.json` can't be read or is not one JSON object (the warning names it), or a query
+fails as a whole (no data, or an error on no one PR, such as a rate limit), `gc_candidates` is `null`, with a warning on
+stderr; the accounts stay `ok`.
+
+`--json` prints the whole model, for scripts and the dashboard: its fields are described in [the dashboard's
+design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
+(none with the config's `accounts` or `-u`, which use stored tokens only; it checks each login with GitHub); then,
+per account, one search per role, one query per 20 PRs, one more per PR with over 100 reviews, and one per 100 older
+comments when a PR has over 100 and the answer depends on the older ones (whether someone commented on your PR since
+your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
+worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
+login asked). A PR two accounts see is read by both. If a call fails, or GitHub answers part of it with an error (a PR
+the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false` with
+the error, and exits 1, as it does when a role matches more PRs than a search can read (1,000). A PR merged or closed
+since the search is left out.
 
 ## Round 2 and later
 

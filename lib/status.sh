@@ -94,15 +94,39 @@ status_worktree() { # <host> <owner> <repo> <N>
 	jq -r '.worktree | strings' "$dir/pr.json" 2>/dev/null || true
 }
 
-# Prints one account's part of the status as one JSON object, {account: {host, user, ok, error}, hidden, prs}: the open
-# PRs that <user> authored, was asked to review (directly, not through a team) or reviewed on <host>, each with its
-# roles (author, reviewer: review requested, reviewed). A step that fails is the account's error (ok false), and what
-# could be read is still printed. Runs in a subshell: the account's token stays in it. API calls: one for the login
-# (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
-# and one per 100 older comments a PR's answer needs (STATUS_OLDER).
-status_account() ( # <host> <user, empty: the active account> <all:true|false> <stale-days>
-	local given=$1 me=$2 host tmp token role q rc failure count batch node info h o r n more reviews records worktree pr
-	local cursor merged
+# The environment variables gh takes a token from, as gh auth status --json hosts names them in an account's
+# tokenSource. Any other tokenSource (keyring, oauth_token) is a token gh stores for the login.
+STATUS_ENV_TOKENS=" GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN "
+
+# Prints the account's credential on two lines, its source then its token, or fails (1) when it has none. <host> is
+# host_key's name, <source> where gh auth status found the login's token: one of STATUS_ENV_TOKENS gives that
+# variable's token, which gh auth status found for <login> on <host> (it is used on that host only); any other, or none
+# (-u, the config's list), the token gh stores for <login> on <host> (gh auth token, source "stored"), only: a login
+# that -u or the config's list names is never looked up in gh auth status, which checks every host it knows. API calls:
+# none.
+status_credential() { # <host> <login> <source>
+	local src=${3:-stored} token
+	case "$STATUS_ENV_TOKENS" in
+	*" $src "*) token=${!src:-} ;;
+	*)
+		src=stored
+		token=$(gh auth token --hostname "$1" --user "$2" 2>/dev/null) || return 1
+		;;
+	esac
+	[[ -n "$token" ]] || return 1
+	printf '%s\n%s\n' "$src" "$token"
+}
+
+# Prints one account's part of the status as one JSON object (status_account in lib/status.jq, with source: where its
+# token came from, status_credential's, or "ambient" for the active account): the open PRs that <user> authored, was
+# asked to review (directly, not through a team) or reviewed on <host>, each with its roles (author, reviewer: review
+# requested, reviewed). A step that fails is the account's error (ok false), and what could be read is still printed.
+# Runs in a subshell: the account's token stays in it, and every call it makes is to <host>. API calls: one for the
+# login (none with <user>), one per role and 100 PRs found, one per STATUS_BATCH PRs, one per PR with more than 100
+# reviews, and one per 100 older comments a PR's answer needs (STATUS_OLDER).
+status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> <stale-days>
+	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch node info h o r n more reviews
+	local records worktree pr cursor merged
 	STATUS_ERROR=""
 	# The host as gh takes it: lowercase, without https's default port (gh refuses GHE.example.com:443). host_key's
 	# name, which is also the host in each PR's key. The account's entry keeps the host as given.
@@ -112,13 +136,17 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 	: >"$tmp/nodes.jsonl"
 	: >"$tmp/prs.jsonl"
 	if [[ -n "$me" ]]; then
-		if token=$(gh auth token --hostname "$host" --user "$me" 2>/dev/null) && [[ -n "$token" ]]; then
+		if cred=$(status_credential "$host" "$me" "$source"); then
+			source=${cred%%$'\n'*}
+			token=${cred#*$'\n'}
 			export GH_TOKEN="$token" GH_ENTERPRISE_TOKEN="$token"
 		else
-			status_error "no gh login for '$me' on $host — see: gh auth status"
+			failure="no stored gh login for '$me' on $host (gh auth login); a login that only an environment token"
+			status_error "$failure gives is read when status runs without -u or a config accounts list"
 		fi
-	elif ! me=$(operator_login "$host"); then
-		STATUS_ERROR="could not read the account's login on $host"
+	else
+		source=ambient
+		me=$(operator_login "$host") || STATUS_ERROR="could not read the account's login on $host"
 	fi
 	if [[ -z "$STATUS_ERROR" ]]; then
 		for role in author reviewer reviewed; do
@@ -208,19 +236,205 @@ status_account() ( # <host> <user, empty: the active account> <all:true|false> <
 	done 3<"$tmp/nodes.jsonl"
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	jq -n -c -L "${LIB_DIR:?}" --slurpfile prs "$tmp/prs.jsonl" --slurpfile roles "$tmp/roles.jsonl" \
-		--arg host "$given" --arg keyhost "$host" --arg me "$me" \
-		--arg failure "$STATUS_ERROR" --argjson all "$3" --argjson days "$4" '
+		--arg host "$given" --arg keyhost "$host" --arg me "$me" --arg source "$source" \
+		--arg failure "$STATUS_ERROR" --argjson days "$4" '
 		include "loop"; include "records"; include "status";
 		[$prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
 				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
-		| status_account(.; $roles; $host; $keyhost; $me; $failure; $all; $days)'
+		| status_account(.; $roles; $host; $keyhost; $me; $failure; $days) + {source: $source}'
 	rm -rf "$tmp"
 )
 
-cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
-	local as_json=false all=false days=30 user="${GH_PR_REVIEW_USER:-}" host="${GH_HOST:-github.com}" parts status
-	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [-u <login>]"
+# Prints the accounts status reads, one per line, <host> TAB <login> TAB <token source>: <login from -u> on GH_HOST's
+# host (github.com by default); else the config's accounts list, in its order, each host github.com by default; else
+# every login that `gh auth status --json hosts` lists, on every host, in its order, with its tokenSource (where gh
+# found its token: status_credential), a login it lists twice on a host (from the environment and stored) once, the
+# first; else (it lists none, or this gh has no --json) the active account on GH_HOST's host, an empty login. -u and
+# the config's list say no token source (status_credential: the stored token only). Empty fields are last: read splits
+# on tabs.
+status_accounts() { # <login from -u>
+	local list
+	if [[ -n "$1" ]]; then
+		printf '%s\t%s\t\n' "${GH_HOST:-github.com}" "$1"
+		return 0
+	fi
+	list=$(config_get .accounts "") || return 1
+	if [[ -n "$list" ]] && ! list=$(jq -r 'if type == "array" and all(.[]; type == "object"
+		and (.user | type == "string" and . != "") and (.host | . == null or type == "string"))
+		then .[] | [(.host // "" | if . == "" then "github.com" else . end), .user, ""] | @tsv
+		else error("accounts") end' \
+		<<<"$list" 2>/dev/null); then
+		echo "Error: the config's accounts must be a list of {\"host\": <host>, \"user\": <login>}: $(config_file)" >&2
+		return 1
+	fi
+	[[ -n "$list" ]] || list=$(gh auth status --json hosts 2>/dev/null | jq -r '[.hosts | to_entries[] | .key as $h
+		| .value[]? | [.host // $h, .login, (.tokenSource | strings // "")]
+		| select(.[1] | type == "string" and . != "")]
+		| reduce .[] as $a ({seen: {}, out: []};
+			(($a[0] | ascii_downcase | sub(":443$"; "")) + " " + ($a[1] | ascii_downcase)) as $k
+			| if .seen[$k] then . else .seen[$k] = true | .out += [$a] end)
+		| .out[] | @tsv' 2>/dev/null) || list=""
+	[[ -n "$list" ]] || list="${GH_HOST:-github.com}"$'\t\t'
+	printf '%s\n' "$list"
+}
+
+# Prints why gc_candidates can't be told, as a warning.
+status_gc_warn() { # <why>
+	echo "Warning: could not count the review worktrees of merged or closed PRs: $1" >&2
+}
+
+# Prints the accounts that may ask <host> (host_key's name) the states of PRs, one per line, <login> TAB <source>, in
+# the accounts' order: those of this run that read it (ok), with where their token came from (status_account).
+status_gc_accounts() { # <parts> <host>
+	jq -r --arg h "$2" 'select(.account.ok and .keyhost == $h and (.account.user | type == "string"))
+		| [.account.user, .source // "stored"] | @tsv' <<<"$1"
+}
+
+# Prints how many review worktrees of merged or closed PRs gc looks at, or null when it can't tell: the PR folders in
+# the state folder whose pr.json names a review worktree that is there, and whose PR is merged or closed. Which of them
+# gc removes is gc's to decide (a dirty worktree, a held lock). A PR an account read as open (the open list of each of
+# <parts>) is not asked about. The others are asked in one GraphQL query per host, with the credential of the host's
+# first account of this run that read it (status_gc_accounts), never another; the ones it can't read (an error on their
+# alias: NOT_FOUND, FORBIDDEN, a private repo of another account) are asked again with the next account, and the ones
+# read stand. No state folder: 0. A host without such an account, or with a port, a state folder that is there but can't
+# be searched, a pr.json that can't be read or is not one JSON object (named), a query that fails as a whole, or a PR
+# that no account can read (named: whether it is merged or closed is unknown), is a warning, and null; the accounts stay
+# ok. API calls: per host with PRs to ask, one query per account until all are read, and one gh auth token per stored
+# account asked. Read-only: no lock.
+status_gc() { # <parts: one account part per line>
+	local parts=$1 root real found f rel h o r n wt open cands hosts host user src cred pending query rc result
+	local token tmp count=0
+	root=$(state_root)
+	if path_absent "$root"; then
+		echo 0
+		return 0
+	fi
+	tmp=$(mktemp -d) || {
+		echo null
+		return 0
+	}
+	# The folder itself, whatever the spelling (a link to it, a trailing slash): the PR folders are named from it. Links
+	# below it are followed, as gc follows them (gc_walk).
+	if ! real=$(cd -P -- "$root" 2>/dev/null && pwd -P) ||
+		! found=$(cd -- "$real" && find -L . -mindepth 5 -maxdepth 5 -name pr.json 2>/dev/null); then
+		status_gc_warn "$root could not be searched"
+		rm -rf "$tmp"
+		echo null
+		return 0
+	fi
+	open=$(jq -s -c 'map(.open[]?)' <<<"$parts")
+	: >"$tmp/cands"
+	# A pr.json read, as gc reads it (one JSON object), names a worktree or none; one that can't be read or isn't one
+	# object leaves its PR unknown: it is named, and the count can't be told.
+	while IFS= read -r f; do
+		rel=${f#./}
+		rel=${rel%/pr.json}
+		IFS=/ read -r h o r n <<<"$rel"
+		[[ "$(pr_key "$h" "$o" "$r" "$n" 2>/dev/null)" == "$rel" && -f "$real/$rel/pr.json" ]] || continue
+		if ! wt=$(jq -r -s 'if length == 1 and (.[0] | type) == "object" then .[0].worktree | strings
+			else error("not one JSON object") end' "$real/$rel/pr.json" 2>/dev/null); then
+			status_gc_warn "${root%/}/$rel/pr.json could not be read, or is not one JSON object"
+			count=null
+		elif [[ -n "$wt" && -d "$wt" ]]; then
+			printf '%s\n' "$rel" >>"$tmp/cands"
+		fi
+	done <<<"$found"
+	if [[ "$count" == null ]]; then
+		rm -rf "$tmp"
+		echo null
+		return 0
+	fi
+	cands=$(jq -R -s -c --argjson open "$open" 'split("\n") - [""] - $open | sort' "$tmp/cands")
+	hosts=$(jq -r 'map(split("/")[0]) | unique[]' <<<"$cands")
+	# A host is asked only with the accounts of this run that read it, each with its own credential: one without such
+	# an account, or one gh can't address (a port other than https's: gh refuses it, and the host without it may be
+	# another service), is not asked at all, and its PRs can't be counted. Then no host is asked: the count is null.
+	for host in $hosts; do
+		if [[ "$host" == *:* ]]; then
+			status_gc_warn "gh can't address $host (its port), so its PRs are not asked about"
+			count=null
+		elif [[ -z "$(status_gc_accounts "$parts" "$host")" ]]; then
+			status_gc_warn "no account of this run read $host, so its PRs are not asked about"
+			count=null
+		fi
+	done
+	if [[ "$count" == null ]]; then
+		rm -rf "$tmp"
+		echo null
+		return 0
+	fi
+	for host in $hosts; do
+		pending=$(jq -c --arg h "$host" 'map(select(split("/")[0] == $h))' <<<"$cands")
+		while IFS=$'\t' read -r user src; do
+			# The names are a PR key's (pr_key): letters, digits, ".", "_" and "-", safe in a GraphQL string.
+			query=$(jq -r 'to_entries | map(.key as $i | .value | split("/") as [$h, $o, $r, $n]
+				| "p\($i): repository(owner: \"\($o)\", name: \"\($r)\") { pullRequest(number: \($n)) { state } }")
+				| "query { \(join(" ")) }"' <<<"$pending")
+			rc=0
+			# The account's token for this call only, from where the account's came from (status_credential); none for
+			# the active account (ambient): gh's own login on the host, the one it read the host with.
+			token=""
+			if [[ "$src" != ambient ]]; then
+				if cred=$(status_credential "$host" "$user" "$src"); then
+					token=${cred#*$'\n'}
+				else
+					echo "no gh login for '$user' on $host" >"$tmp/err"
+					: >"$tmp/out"
+					rc=1
+				fi
+			fi
+			if [[ "$rc" != 0 ]]; then
+				:
+			elif [[ -n "$token" ]]; then
+				jq -n -c --arg q "$query" '{query: $q}' | GH_TOKEN=$token GH_ENTERPRISE_TOKEN=$token \
+					gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			else
+				jq -n -c --arg q "$query" '{query: $q}' |
+					gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
+			fi
+			# An error whose path starts at a PR's alias (NOT_FOUND, FORBIDDEN: a repository the account can't see)
+			# leaves that PR to the next account; the PRs read stand. Any other error (no path: a rate limit, …), a
+			# response without data, or a gh failure without such errors, is the whole query's: null.
+			# shellcheck disable=SC2016 # $r, $p, $n and $a are jq variables
+			if ! result=$(jq -c -s --argjson p "$pending" --argjson rc "$rc" '
+				def alias($n): if type == "array" and length > 0 and (.[0] | type == "string" and test("^p[0-9]+$"))
+					and (.[0][1:] | tonumber) < $n then .[0] else null end;
+				.[0] as $r | ($p | length) as $n
+				| select(($r | type) == "object" and ($r.data | type) == "object")
+				| [$r.errors[]? | .path | alias($n)] as $erred
+				| select(all($r.errors[]?; .path | alias($n) != null) and ($rc == 0 or $erred != []))
+				| [$p | to_entries[] | "p\(.key)" as $a | {key: .value,
+					state: (if any($erred[]; . == $a) then null else $r.data[$a].pullRequest.state? end)}]
+				| {n: map(select(.state == "MERGED" or .state == "CLOSED")) | length,
+					left: map(select(.state | type != "string") | .key)}' "$tmp/out" 2>/dev/null) ||
+				[[ -z "$result" ]]; then
+				status_gc_warn "the states of PRs on $host: $(status_gh_failure "$tmp/out" "$tmp/err" "$rc" ||
+					echo "no data in the response")"
+				count=null
+				break 2
+			fi
+			count=$((count + $(jq .n <<<"$result")))
+			pending=$(jq -c .left <<<"$result")
+			[[ "$pending" != "[]" ]] || break
+		done < <(status_gc_accounts "$parts" "$host")
+		# A PR that no account of this run can read may be merged or closed: the count can't be told. Leaving it out
+		# would print a count that may be short.
+		if [[ "$pending" != "[]" ]]; then
+			status_gc_warn "no account of this run can read the state of $(jq -r 'map(sub("/(?<n>[0-9]+)$"; "#\(.n)"))
+				| join(", ")' <<<"$pending")"
+			count=null
+			break
+		fi
+	done
+	rm -rf "$tmp"
+	echo "$count"
+}
+
+cmd_status() { # [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+	local as_json=false all=false days=30 role=null user="${GH_PR_REVIEW_USER:-}" ignore accounts h u part parts="" gc
+	local status
+	local usage="Usage: gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json)
@@ -229,6 +443,15 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		--all)
 			all=true
+			shift
+			;;
+		--mine | --reviewing)
+			[[ "$role" == null ]] || {
+				echo "Error: --mine and --reviewing can't be used together" >&2
+				return 1
+			}
+			role='"author"'
+			[[ "$1" == --mine ]] || role='"reviewer"'
 			shift
 			;;
 		--stale-days)
@@ -249,8 +472,11 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		-h | --help)
 			echo "$usage"
-			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and whose"
-			echo "turn it is. Bots and PRs without an update for --stale-days (default 30) are hidden; --all shows them."
+			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and"
+			echo "whose turn it is, for each gh account: the config's accounts, else every login gh auth status"
+			echo "lists; -u, one. --mine: only the PRs you authored; --reviewing: only those you are asked to"
+			echo "review or reviewed. Bots, PRs without an update for --stale-days (default 30) and the config's"
+			echo "ignore list are hidden, and counted on the last line; --all shows them."
 			return 0
 			;;
 		*)
@@ -260,9 +486,25 @@ cmd_status() { # [--json] [--all] [--stale-days <n>] [-u <login>]
 			;;
 		esac
 	done
-	# One account on one host for now; more accounts are more parts.
-	parts=$(status_account "$host" "$user" "$all" "$days")
-	status=$(jq -s -L "${LIB_DIR:?}" 'include "status"; status_merge(null)' <<<"$parts") || return 1
+	ignore=$(config_get .ignore '[]') || return 1
+	jq -e 'type == "array" and all(.[]; type == "string")' <<<"$ignore" >/dev/null 2>&1 || {
+		echo "Error: the config's ignore must be a list of strings (owner/repo, owner/* or owner/repo#N, each with an" \
+			"optional host/): $(config_file)" >&2
+		return 1
+	}
+	accounts=$(status_accounts "$user") || return 1
+	# One account after the other, in that order: of two accounts whose turn on a PR ties, the first lists it.
+	while IFS=$'\t' read -r h u src; do
+		part=$(status_account "$h" "$u" "$src" "$days" </dev/null)
+		[[ -n "$part" ]] || part=$(jq -n -c --arg h "$h" --arg u "$u" '{account: {host: $h,
+			user: (if $u == "" then null else $u end), ok: false, error: "the account could not be read"},
+			keyhost: $h, open: [], prs: []}')
+		parts+=$part$'\n'
+	done <<<"$accounts"
+	gc=$(status_gc "$parts")
+	status=$(jq -s -L "${LIB_DIR:?}" --argjson gc "$gc" --argjson all "$all" --argjson ignore "$ignore" \
+		--argjson role "$role" 'include "status"; status_merge($gc; {all: $all, ignore: $ignore, role: $role})' \
+		<<<"$parts") || return 1
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
 	else

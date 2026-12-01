@@ -111,31 +111,55 @@ def status_pr($keyhost; $me; $time; $stale):
     restart_of: null, superseded_by: null, worktree: .worktree, shepherd_pending: 0,
     loop_check: (if $records == [] then null else $loop end)}};
 
-# One account's part: {account, hidden, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Hidden PRs are
-# counted, and listed only with $show_all (then none is counted).
-def status_account($prs; $roles; $host; $keyhost; $me; $failure; $show_all; $stale_days):
+# One account's part: {account, keyhost, open, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Each PR is
+# status_pr's {hide, pr}; open is the folder of each open PR read, hidden or not, as gc names it (host/owner/repo/N in
+# lowercase).
+def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days):
   now as $time
   | (reduce $roles[] as $r ({}; .[$r.id] += [$r.role])) as $rolemap
-  | [$prs[] | ($rolemap[.node.id] // []) as $r
-    | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
-    | status_pr($keyhost; $me; $time; $stale_days * 86400)] as $each
   | {account: {host: $host, user: (if $me == "" then null else $me end), ok: ($failure == ""),
       error: (if $failure == "" then null else $failure end)},
-    hidden: {bots: (if $show_all then 0 else [$each[] | select(.hide == "bots")] | length end),
-      stale: (if $show_all then 0 else [$each[] | select(.hide == "stale")] | length end), ignored: 0},
-    prs: [$each[] | select($show_all or .hide == null) | .pr]};
+    keyhost: $keyhost,
+    open: [$prs[].node | "\($keyhost)/\(.repository.nameWithOwner)/\(.number)" | ascii_downcase],
+    prs: [$prs[] | ($rolemap[.node.id] // []) as $r
+      | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
+      | status_pr($keyhost; $me; $time; $stale_days * 86400)]};
+
+# True when the config's ignore list $patterns names the PR whose key is the input (host/owner/repo#N): owner/repo,
+# owner/* or owner/repo#N, each with an optional host/ before it (without one, any host), in lowercase, a host without
+# https's default port.
+def status_ignored($patterns):
+  (ascii_downcase | capture("^(?<h>[^/]+)/(?<o>[^/]+)/(?<r>[^/#]+)#(?<n>[0-9]+)$")) as $k
+  | any($patterns[] | ascii_downcase | split("/") | if length == 2 then [null] + . else . end | select(length == 3);
+    (.[0] == null or (.[0] | sub(":443$"; "")) == $k.h) and .[1] == $k.o
+    and (.[2] == "*" or .[2] == $k.r or .[2] == "\($k.r)#\($k.n)"));
 
 def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
 
-# The whole status from the accounts' parts: my turn first, then Churning, Nit loop, Converging, Early, Ready and the
-# rest, then the most recently updated first.
-def status_merge($gc):
-  {schema: 1, generated_at: (now | todate), accounts: map(.account),
-    hidden: {bots: (map(.hidden.bots) | add // 0), stale: (map(.hidden.stale) | add // 0),
-      ignored: (map(.hidden.ignored) | add // 0)},
+# The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
+# ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only
+# when that account's own roles match. A PR that more than one account read is listed once: its kept row whose turn is
+# the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
+# kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
+# counted, and an ignored one is flagged ignored). My turn first, then Churning, Nit loop, Converging, Early, Ready and
+# the rest, then the most recently updated first.
+def status_merge($gc; $opts):
+  . as $parts
+  | [to_entries[] | .key as $i | .value.prs[] | .i = $i
+    | select($opts.role == null or any(.pr.roles[]; . == $opts.role or ($opts.role == "reviewer" and . == "reviewed")))]
+  | [group_by(.pr.key | ascii_downcase)[]
+    | . as $g
+    | sort_by([({me: 0, merge: 1, author: 2}[.pr.turn.who] // 3), .i]) | .[0] | del(.i)
+    | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))
+    | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end] as $each
+  | {schema: 1, generated_at: (now | todate), accounts: ($parts | map(.account)),
+    hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
+      | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),
+        ignored: ($h | map(select(. == "ignored")) | length)}),
     gc_candidates: $gc,
-    prs: (map(.prs[]) | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
-      -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
+    prs: ([$each[] | select($opts.all or .hide == null) | .pr]
+      | sort_by([(if .turn.who == "me" then 0 else 1 end), (.label | status_rank),
+        -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
 
 def status_age($time):
   ($time - (try fromdateiso8601 catch $time)) as $s
@@ -145,14 +169,16 @@ def status_age($time):
 def status_label_name:
   if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
 
-# The table for a person: one row per PR, its flags on a ↳ line below it, and the hidden PRs on the last line.
+# The table for a person: one row per PR (its key without the host when that is github.com), its flags on a ↳ line
+# below it, and on the last line the hidden PRs and the review worktrees of merged or closed PRs, which gc looks at.
 def status_table:
   def dash: if . == null or . == "" then "–" else tostring end;
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
   now as $time
   | . as $s
   | ([["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"]]
-    + [$s.prs[] | [.turn.who, (.key | sub("^[^/]*/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+    + [$s.prs[] | [.turn.who, (.key | sub("^github\\.com/"; "")), (.label | status_label_name),
+      (.rounds | length | tostring),
       ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
         | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
       (.rounds | last | .approach | dash),
@@ -165,6 +191,9 @@ def status_table:
     | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
     (select($i > 0) | $s.prs[$i - 1].flags | select(length > 0) | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
   (select($s.prs == []) | "No open PRs to show."),
-  ($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
-    | "\n\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
-      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)");
+  ([($s.hidden | (.bots + .stale + .ignored) as $n | select($n > 0)
+    | "\($n) hidden: " + ([(select(.bots > 0) | "\(.bots) bots"), (select(.stale > 0) | "\(.stale) stale"),
+      (select(.ignored > 0) | "\(.ignored) ignored")] | join(" · ")) + "  (--all shows them)"),
+    ($s.gc_candidates | numbers | select(. > 0) | status_plural(.; "review worktree")
+      + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
+  | select(length > 0) | "\n" + join(" · "));
