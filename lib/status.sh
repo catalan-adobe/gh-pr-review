@@ -130,14 +130,15 @@ status_credential() { # <host> <login> <source>
 # Prints one account's data as one JSON object, which status_parts makes its part of the status: {host (as given),
 # keyhost (host_key's), me, source (where its token came from, status_credential's, or "ambient" for the active
 # account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
-# (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at})}. A
-# step that fails is the account's error, and what could be read is still printed. A PR whose entry in <cache> (the
-# file of a status_cache_state ok, or empty: none) has the updatedAt the search gives, and was read less than
-# STATUS_CACHE_MAX_AGE ago, is not read again: its entry is kept, with the checks the search gives and its worktree
-# read again; the records of one read again are kept when its reviews are the same. Runs in a subshell: the account's
-# token stays in it, and every call it makes is to <host>. API calls: one for the login (none with <user>), one per
-# role and 100 PRs found, and, for the PRs read again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews,
-# and one per 100 older comments a PR's answer needs (STATUS_OLDER).
+# (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
+# it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
+# and what could be read is still printed. A PR whose entry in <cache> (the file of a status_cache_state ok, or empty:
+# none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read again: its
+# entry is kept, with the checks the search gives and its worktree read again; the records of one read again are kept
+# when its reviews are the same. Runs in a subshell: the account's token stays in it, and every call it makes is to
+# <host>. API calls: one for the login (none with <user>), one per role and 100 PRs found, and, for the PRs read again,
+# one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older comments a PR's answer needs
+# (STATUS_OLDER).
 status_account() ( # <host> <user, empty: the active account> <token source, from gh auth status> <cache>
 	local given=$1 me=$2 source=$3 host tmp cred token role q rc failure count batch entry info id h o r n more cached
 	local reviews records worktree pr cursor merged
@@ -216,8 +217,16 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 		jq -cn --arg q "$STATUS_PR_QUERY" --argjson ids "$batch" '{query: $q, variables: {ids: $ids}}' |
 			gh api graphql --hostname "$host" --input - >"$tmp/out" 2>"$tmp/err" || rc=$?
 		# A PR gone since the search, or one the token can't read, is a null node with an error: the other nodes still
-		# count, and the error makes the account incomplete. One merged or closed since the search is left out.
-		jq -c '.data?.nodes? // [] | .[] | select(. != null and .state == "OPEN") | {node: .}' "$tmp/out" \
+		# count, and the error makes the account incomplete. One merged or closed since the search is left out. A node
+		# with an error on its path (a field GitHub could not give, now null) is partial: listed, but not reused by the
+		# next run (no fetched_at). An error whose path names no node, or gh failing without errors, makes every node of
+		# the query partial.
+		# shellcheck disable=SC2016 # $e etc. are jq variables
+		jq -c --argjson rc "$rc" 'def at: if type == "array" and length >= 2 and .[0] == "nodes"
+				and (.[1] | type == "number") then .[1] else null end;
+			[.errors[]? | .path? | at] as $e
+			| .data?.nodes? // [] | to_entries[] | .key as $i | .value | select(. != null and .state == "OPEN")
+			| {node: ., partial: (($rc != 0 and $e == []) or any($e[]; . == null or . == $i))}' "$tmp/out" \
 			>>"$tmp/nodes.jsonl" 2>/dev/null || true
 		if failure=$(status_gh_failure "$tmp/out" "$tmp/err" "$rc"); then
 			status_error "could not read the data of $(jq -r length <<<"$batch") PRs on $host: $failure"
@@ -259,7 +268,8 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 			}
 			pr=$(printf '%s\n%s\n%s\n' "$entry" "$reviews" "$records" |
 				jq -c -s --arg wt "$worktree" '{node: .[0].node, reviews: .[1], records: .[2],
-					worktree: (if $wt == "" then null else $wt end), fetched_at: (now | floor)}') || {
+					worktree: (if $wt == "" then null else $wt end),
+					fetched_at: (if .[0].partial then null else now | floor end)}') || {
 				status_error "could not read the data of $o/$r#$n"
 				continue
 			}

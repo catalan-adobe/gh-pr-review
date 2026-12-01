@@ -24,7 +24,8 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 # token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments,
 # nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json, or
 # from seen.<role>.json (ID → the fields that role's search sees instead). errors.nodes (ID → a field) gives that field
-# null in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query.
+# null in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query;
+# fail.nodes makes gh fail on it after its data, without errors.
 # auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
 # <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
 # can read (another gets NOT_FOUND on the repository; with error: "FORBIDDEN", FORBIDDEN on the pull request); gc.log
@@ -128,7 +129,7 @@ case "$*" in
 	jq -r '.variables.ids | join(",")' <<<"$in" >>"$stub/nodes.log"
 	fields=$stub/errors.nodes
 	[[ -e "$fields" ]] || fields=$stub/empty.json
-	respond "$(jq -c --slurpfile p "$stub/prs.json" --slurpfile f "$fields" \
+	r=$(jq -c --slurpfile p "$stub/prs.json" --slurpfile f "$fields" \
 		--arg b "$( [[ -e "$stub/errors.batch" ]] && cat "$stub/errors.batch")" "$page"'
 		[.variables.ids | to_entries[] | .value as $i | {i: .key, id: $i, v: $p[0][$i], f: $f[0][$i]}] as $r
 		| {data: {nodes: [$r[] | .f as $f | .v
@@ -139,7 +140,9 @@ case "$*" in
 			($r[] | select(.f != null and (.v | type == "object"))
 				| {path: ["nodes", .i, .f], message: "Something went wrong while executing your query."}),
 			(select($b != "") | {message: $b})]
-			| if . == [] then {} else {errors: .} end)' <<<"$in")" ;;
+			| if . == [] then {} else {errors: .} end)' <<<"$in")
+	[[ -e "$stub/fail.nodes" ]] && { printf '%s\n' "$r"; echo "gh: HTTP 502" >&2; exit 1; }
+	respond "$r" ;;
 */reviews*) jq --arg n "$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" '.[$n]' "$stub/rest.json" ;;
 *comments*) echo '[]' ;;
 *"pr view"*) jq --arg n "$3" '.[] | select(.number == ($n | tonumber))
@@ -1029,6 +1032,35 @@ warm=1 status --json
 expect "cache shape (control): the cache as written is reused, without a warning" \
 	'[[ $rc == 0 && ! -s "$stub/nodes.log" && ! -s "$stub/err" && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
 rm -rf "$stub/jqfail" "$stub/c0"
+# ── The cache: a PR read with an error on one of its fields is listed, but read again on the next run ──
+rm -rf "$stub/state"
+setup '[pr(1; {}), pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+status --json
+cold=$out
+echo '{"P3": "reviewDecision"}' >"$stub/errors.nodes"
+status --json
+expect "partial node (control): an error on a field of a PR: the run fails, and the PR is listed" \
+	'[[ $rc == 1 && $(field 3 .key) != "" && $(turn 3) != "merge: "* ]]'
+rm "$stub/errors.nodes"
+warm=1 status --json
+expect "partial node: the error gone, the next run reads that PR again, and only it: the cold run's result and exit" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P3 && $(turn 3) == "merge: "* && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+echo "Something went wrong" >"$stub/errors.batch"
+status --json
+expect "partial batch (control): an error on no PR: the run fails" '[[ $rc == 1 ]]'
+rm "$stub/errors.batch"
+warm=1 status --json
+expect "partial batch: the next run reads every PR of that query again" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P1,P3 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+touch "$stub/fail.nodes"
+status --json
+expect "partial batch (control): gh fails after the data, without errors: the run fails" '[[ $rc == 1 ]]'
+rm "$stub/fail.nodes"
+warm=1 status --json
+expect "partial batch: gh failed without errors: the next run reads every PR of that query again" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == P1,P3 && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+warm=1 status --json
+expect "partial node (control): a run without errors is reused by the next" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \
