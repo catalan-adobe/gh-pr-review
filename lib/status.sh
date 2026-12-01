@@ -481,7 +481,9 @@ cmd_status() { # [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewin
 			echo "whose turn it is, for each gh account: the config's accounts, else every login gh auth status"
 			echo "lists; -u, one. --mine: only the PRs you authored; --reviewing: only those you are asked to"
 			echo "review or reviewed. Bots, PRs without an update for --stale-days (default 30) and the config's"
-			echo "ignore list are hidden, and counted on the last line; --all shows them."
+			echo "ignore list are hidden, and counted on the last line; --all shows them. A PR that a newer one"
+			echo "by its author restarts (the same title, or \"replaces #N\" in its description) is superseded."
+			echo "--json: the whole model; --md: the table in Markdown."
 			return 0
 			;;
 		*)

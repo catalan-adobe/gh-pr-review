@@ -54,7 +54,7 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
-gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 ```
 
@@ -439,7 +439,7 @@ K + 7, or 5 without rounds. Paginated lists take one call per page.
 ## Status
 
 ```
-gh pr-review status [--json] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 ```
 
 `gh pr-review status` lists the open PRs that involve you: those you authored, those where your review is requested,
@@ -467,9 +467,11 @@ reviewer, `me: review requested`, with both roles; `--mine` lists it under the a
 
 ```
 TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
-me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
-        ↳ approach-stuck · too-big
+me      acme/widgets#823  Early       2       9 7        questionable  3.2k 62f   1d   Rework the widget export…
+        ↳ too-big · restart of #813 (14 rounds, Churning)
 author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
+me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
+        ↳ approach-stuck · too-big · superseded by #823
 
 53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes
 ```
@@ -479,6 +481,28 @@ label. PR is `owner/repo#N`, with the host before it for a host other than githu
 the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳` line. A PR with gh-pr-review rounds
 gets the loop label of its rounds (the same rounds and label as `rounds`); one without gets `new` (no review yet) or
 `in-review` (reviews by people only).
+
+A PR is superseded by a newer one (created later) by the same author in the same repo that has the same title (trimmed,
+in any case) or whose description says it replaces it: `replaces`, `supersedes`, `restarts` or `restart of`, in any
+case and as a word of its own, an optional `:`, then `#N` or the PR's URL (`https://<host>/<owner>/<repo>/pull/N`, any
+case, what follows the number such as `/files` aside). `fixes #N`, `see #N`, `replaced #N`, `owner/repo#N` or an issue
+URL do not count. This is told among all the PRs read, hidden ones too (with `--mine` or `--reviewing`, the ones they
+keep). The old PR gets `superseded_by` in `--json` (the newest of the PRs that supersede it) and the new one
+`restart_of` (the most recent of the PRs it supersedes), each a PR key; the ↳ line says `superseded by #N` and
+`restart of #N (14 rounds, Churning)`, the rounds and label of the old PR (`hidden` when it is not listed). Each keeps
+its own rounds and label: the old PR's loop label still says how its rounds went, which its restart's line quotes, so
+`superseded_by` marks it rather than a `superseded` label. It is listed with the rest, after your turn and the loop
+labels, whatever its turn.
+
+`--md` prints the same rows, order and last line as a Markdown table, for a daily note or a chat message: the PR is a
+link, the title is whole, `\`, `|`, `` ` `` and `<` in it are escaped, and the ↳ line goes in the title's cell after a
+`<br>` (GitHub and Obsidian render it as a second line). It can't be used with `--json`.
+
+```
+| TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| me | [acme/widgets#823](https://github.com/acme/widgets/pull/823) | Early | 2 | 9 7 | questionable | 3.2k 62f | 1d | Rework the widget export<br>↳ too-big · restart of #813 (14 rounds, Churning) |
+```
 
 Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
 a review, whoever posted it):
