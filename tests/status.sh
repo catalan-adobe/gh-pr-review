@@ -22,7 +22,9 @@ unset XDG_STATE_HOME GH_PR_REVIEW_STATE
 # an ID it lacks is NOT_FOUND). rest.json: number → REST reviews. fail.<role> fails that search, errors.<role> adds a
 # GraphQL error to its data, count.<role> sets its issueCount (else the IDs it has), fail.pages the older comments,
 # token.fail the token (notoken.<login> one login's), user.fail the login. pages.log logs each read of older comments,
-# nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json.
+# nodes.log the IDs of each query for PRs' data. A search gives each PR's updatedAt and last commit, from prs.json, or
+# from seen.<role>.json (ID → the fields that role's search sees instead). errors.nodes (ID → a field) gives that field
+# null in a query for PRs' data, with an error on its path; errors.batch adds an error without a path to that query.
 # auth.json is what gh auth status --json hosts prints (default: me on github.com; auth.fail fails it). states.json:
 # <host>/<owner>/<repo>#N → the state of a PR that gc_candidates asks about, or {state, login} for one only that login
 # can read (another gets NOT_FOUND on the repository; with error: "FORBIDDEN", FORBIDDEN on the pull request); gc.log
@@ -80,13 +82,15 @@ case "$*" in
 	*author:*) role=author ;;
 	esac
 	[[ -e "$stub/fail.$role" ]] && { echo "gh: HTTP 502" >&2; exit 1; }
-	respond "$(jq -c --arg r "$role" --argjson teams "$teams" --slurpfile p "$stub/prs.json" \
+	seen=$stub/seen.$role.json
+	[[ -e "$seen" ]] || seen=$stub/empty.json
+	respond "$(jq -c --arg r "$role" --argjson teams "$teams" --slurpfile p "$stub/prs.json" --slurpfile s "$seen" \
 		--arg e "$( [[ -e "$stub/errors.$role" ]] && cat "$stub/errors.$role")" \
 		--arg n "$( [[ -e "$stub/count.$role" ]] && cat "$stub/count.$role")" '
 		((.[$r] // []) + (if $teams then .team // [] else [] end)) as $ids
 		| {data: {search: {issueCount: ($n | tonumber? // ($ids | length)), pageInfo: {hasNextPage: false, endCursor: null},
 			nodes: ($ids | map(. as $i | {id: $i}
-				+ ($p[0][$i] | if type == "object" then {updatedAt, commits} else {} end))) + [{}]}}}
+				+ ($p[0][$i] | if type == "object" then {updatedAt, commits} + ($s[0][$i] // {}) else {} end))) + [{}]}}}
 		+ (if $e == "" then {} else {errors: [{message: $e}]} end)' "$search")" ;;
 *graphql*--input*)
 	in=$(cat)
@@ -122,12 +126,19 @@ case "$*" in
 			.variables as $v | {data: {node: {comments: ($p[0][$v.id] | page($v.before))}}}' <<<"$in")"
 	fi
 	jq -r '.variables.ids | join(",")' <<<"$in" >>"$stub/nodes.log"
-	respond "$(jq -c --slurpfile p "$stub/prs.json" "$page"'[.variables.ids | to_entries[] | .value as $i
-		| {i: .key, id: $i, v: $p[0][$i]}] as $r
-		| {data: {nodes: [$r[] | .v | if type == "object" then .comments = page(null) else null end]}}
-		+ ([$r[] | select(.v | type != "object") | {path: ["nodes", .i]} + if .v == null
+	fields=$stub/errors.nodes
+	[[ -e "$fields" ]] || fields=$stub/empty.json
+	respond "$(jq -c --slurpfile p "$stub/prs.json" --slurpfile f "$fields" \
+		--arg b "$( [[ -e "$stub/errors.batch" ]] && cat "$stub/errors.batch")" "$page"'
+		[.variables.ids | to_entries[] | .value as $i | {i: .key, id: $i, v: $p[0][$i], f: $f[0][$i]}] as $r
+		| {data: {nodes: [$r[] | .f as $f | .v
+			| if type == "object" then .comments = page(null) | if $f then .[$f] = null else . end else null end]}}
+		+ ([($r[] | select(.v | type != "object") | {path: ["nodes", .i]} + if .v == null
 			then {type: "NOT_FOUND", message: "Could not resolve to a node with the global id of '\''\(.id)'\''"}
-			else {type: "FORBIDDEN", message: "Resource not accessible by personal access token"} end]
+			else {type: "FORBIDDEN", message: "Resource not accessible by personal access token"} end),
+			($r[] | select(.f != null and (.v | type == "object"))
+				| {path: ["nodes", .i, .f], message: "Something went wrong while executing your query."}),
+			(select($b != "") | {message: $b})]
 			| if . == [] then {} else {errors: .} end)' <<<"$in")" ;;
 */reviews*) jq --arg n "$(sed -E 's#.*pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" '.[$n]' "$stub/rest.json" ;;
 *comments*) echo '[]' ;;
@@ -171,7 +182,7 @@ setup() { # jq expression: the PRs, each with its roles, and the login whose sea
 	done
 	[[ -e "$stub/rest.json" ]] || echo '{}' >"$stub/rest.json"
 	echo '{}' >"$stub/states.json"
-	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
+	rm -f "$stub"/fail.* "$stub"/errors.* "$stub"/seen.* "$stub"/count.* "$stub"/notoken.* "$stub/token.fail" "$stub/user.fail" \
 		"$stub/auth.json" "$stub/auth.fail" "$stub/config/gh-pr-review/config.json"
 }
 status() { # args → out, rc; stderr in $stub/err. $statedir: the state folder (default $stub/state); its cache is
@@ -983,6 +994,41 @@ warm=1 status --json
 expect "cache: checks that pass now, on a PR from the cache, read the older comments its turn needs" \
 	'[[ ! -s "$stub/nodes.log" && $(cut -d" " -f1 "$stub/pages.log") == P80 &&
 		$(turn 80) == "me: carol commented after your last push" ]]'
+# ── The cache: an account or PR entry of the wrong shape is not reused: a warning, and every PR read ──
+rm -rf "$stub/state"
+setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),
+	pr(3; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 0; "yes"), rv("bob"; "APPROVED"; 20)]}})]'
+status --json
+cold=$out coldrc=$rc
+cp "$cache" "$stub/c0"
+for bad in '.accounts[0].prs += [null]' '.accounts[0].prs = "x"' '.accounts[0].prs[0] |= del(.node)' \
+	'.accounts[0].prs[0].node.id = 7' '.accounts[0].prs[0].reviews = null' '.accounts[0].prs[0].fetched_at = "x"' \
+	'.accounts[0] = 3' '.accounts[0].keyhost = null'; do
+	jq "$bad" "$stub/c0" >"$cache"
+	warm=1 status --json
+	expect "cache shape: $bad: a warning, every PR read, the cold run's result and exit" \
+		'[[ $rc == "$coldrc" && $(cat "$stub/nodes.log") == "P1,P2,P3" && "$(nojson "$out")" == "$(nojson "$cold")" &&
+			$(cat "$stub/err") == "Warning: "*"$cache"* ]]'
+done
+jq '.accounts[0].prs += [null]' "$stub/c0" >"$cache"
+warm=1 status --json --cached
+expect "cache shape: --cached refuses one with null among an account's PRs" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: "*"$cache"*"(run gh pr-review status)" ]]'
+# A jq that fails on the command that matches the search's PRs to the cache's entries.
+mkdir "$stub/jqfail"
+printf '#!/usr/bin/env bash\ncase "$*" in *"--argjson age"*) exit 5 ;; esac\nexec %q "$@"\n' "$(command -v jq)" \
+	>"$stub/jqfail/jq"
+chmod +x "$stub/jqfail/jq"
+cp "$stub/c0" "$cache"
+PATH="$stub/jqfail:$PATH" warm=1 status --json
+expect "cache: matching the searches to it fails: a warning, every PR read, the cold run's result" \
+	'[[ $rc == "$coldrc" && $(cat "$stub/nodes.log") == "P1,P2,P3" && "$(nojson "$out")" == "$(nojson "$cold")" &&
+		$(cat "$stub/err") == "Warning: "* ]]'
+cp "$stub/c0" "$cache"
+warm=1 status --json
+expect "cache shape (control): the cache as written is reused, without a warning" \
+	'[[ $rc == 0 && ! -s "$stub/nodes.log" && ! -s "$stub/err" && "$(nojson "$out")" == "$(nojson "$cold")" ]]'
+rm -rf "$stub/jqfail" "$stub/c0"
 rm -rf "$stub/state"
 warm=1 status --short
 expect "--short: nothing without a cache, no gh call" \

@@ -541,8 +541,9 @@ whose `updatedAt` moved (a push, a review, a comment, a review request, an edit 
 ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
 the checks come from the search, so they are always current. A PR's rounds are worked out again only when its reviews
 changed. Hidden-as-stale, ages and the review worktrees are worked out on every run, and `gc_candidates` asked again.
-So a run with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read is ignored
-with a warning; one from another version of gh-pr-review is ignored.
+So a run with nothing new makes the `gh auth status` call and the searches only. A cache that can't be read (not
+JSON, or an account or PR entry of another shape) is ignored with a warning, and every PR read; one from another
+version of gh-pr-review is ignored.
 
 - `--refresh` reads every PR again, and rewrites the cache.
 - `--cached` prints the last result, as a table or `--json`, with `--all`, `--mine`, `--reviewing` and `--stale-days`

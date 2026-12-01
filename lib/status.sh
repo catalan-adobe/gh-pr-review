@@ -187,17 +187,28 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 			fi
 		done
 		# The cache's entries of this account's PRs: the same host and login.
-		[[ -z "$4" ]] || jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me)
-			| .prs[]' "$4" >"$tmp/cached.jsonl" 2>/dev/null || : >"$tmp/cached.jsonl"
+		if [[ -n "$4" ]] && ! jq -c --arg h "$host" --arg me "$me" '.accounts[] | select(.keyhost == $h and .me == $me)
+			| .prs[]' "$4" >"$tmp/cached.jsonl" 2>/dev/null; then
+			status_cache_ignored "$me" "$host"
+			: >"$tmp/cached.jsonl"
+		fi
 	fi
-	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it.
+	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. When
+	# the cache's entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
 	# shellcheck disable=SC2016 # $c etc. are jq variables
-	jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
+	if ! jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
 		(now - $age) as $since | (reduce $c[] as $e ({}; .[$e.node.id] = $e)) as $cached
 		| group_by(.id)[] | .[0] as $s | $cached[$s.id]
 		| if . != null and .node.updatedAt == $s.updatedAt and (.fetched_at // 0) > $since
 		then .node.commits = ($s.commits // .node.commits) else {id: $s.id, node: null} end' "$tmp/roles.jsonl" \
-		>"$tmp/found.jsonl"
+		>"$tmp/found.jsonl" 2>/dev/null; then
+		status_cache_ignored "$me" "$host"
+		: >"$tmp/cached.jsonl"
+		jq -c -s 'group_by(.id)[] | {id: .[0].id, node: null}' "$tmp/roles.jsonl" >"$tmp/found.jsonl" || {
+			: >"$tmp/found.jsonl"
+			status_error "could not read the PRs found on $host"
+		}
+	fi
 	jq -c 'select(.node != null)' "$tmp/found.jsonl" >"$tmp/nodes.jsonl"
 	while IFS= read -r batch; do
 		[[ -n "$batch" ]] || continue
@@ -281,6 +292,11 @@ status_account() ( # <host> <user, empty: the active account> <token source, fro
 			roles: [$roles[] | {id, role}], prs: $prs}'
 	rm -rf "$tmp"
 )
+
+# Warns that the cache's data of an account is not used: every PR it found is read.
+status_cache_ignored() { # <login> <host>
+	echo "Warning: ignoring the status cache's data of $1 on $2, which could not be read: $(status_cache_file)" >&2
+}
 
 # Prints each account's part of the status, one per line: {account, keyhost, open, prs} (status_account in
 # lib/status.jq) and its source, from the account's data on stdin, one per line (status_account's). Its PRs' hidden
@@ -495,16 +511,28 @@ status_cache_tool() {
 
 # Prints what the cache file is: none (not there), ok (this schema, from this code), tool (this schema, from other
 # code: its result can be printed, its data not reused), schema (another schema) or corrupt (one that can't be read,
-# is not JSON or not a cache).
+# is not JSON, or not a cache: an account or a PR entry of another shape than status_cache_save writes).
+# shellcheck disable=SC2016 # $s and $tool are jq variables
 status_cache_state() { # <file>
 	[[ -e "$1" ]] || {
 		echo none
 		return 0
 	}
 	jq -r -s --argjson s "$STATUS_CACHE_SCHEMA" --arg tool "$(status_cache_tool)" '
+		def str: type == "string";
+		def entry: type == "object"
+			and (.node | type == "object" and (.id | str) and (.updatedAt | str) and (.url | str)
+				and (.number | type == "number"))
+			and (.reviews | type == "array") and (.records | type == "array")
+			and (.fetched_at | type == "number" or . == null) and (.worktree | . == null or str);
+		def account: type == "object" and (.host | str) and (.keyhost | str) and (.me | str) and (.failure | str)
+			and (.source | . == null or str)
+			and (.roles | type == "array" and all(.[]; type == "object" and (.id | str) and (.role | str)))
+			and (.prs | type == "array" and all(.[]; entry));
 		if length != 1 or (.[0] | type) != "object" or (.[0].schema | type) != "number" then "corrupt"
 		else .[0] | if .schema != $s then "schema"
-		elif (.accounts | type) != "array" or (.generated_at | type) != "string" then "corrupt"
+		elif (.accounts | type) != "array" or (.generated_at | str | not) or (all(.accounts[]; account) | not)
+			or (.gc_candidates | . != null and type != "number") then "corrupt"
 		elif .tool != $tool then "tool" else "ok" end end' "$1" 2>/dev/null || echo corrupt
 }
 
