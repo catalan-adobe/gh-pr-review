@@ -37,17 +37,26 @@ check() { # name got want
 	fi
 }
 
-# gh: `auth token --hostname github.com --user <login>` knows alice, bob and carol, github.com logins. `pr view <N>
-# --repo h/<owner>/<repo> --json state …` prints the state in $t/gh/<owner>_<repo>_<N>, and fails when there is none.
-# Each call is logged with its GH_TOKEN.
+# gh: `auth token --hostname <host> --user <login>` knows alice, bob and carol, logins of github.com and of h (the
+# token token-<login>), and alice on ghe.example.com (token-alice-ghe). `pr view <N> --repo <host>/<owner>/<repo>
+# --json state …` prints the state in $t/gh/<owner>_<repo>_<N>, and fails when there is none. Each call is logged with
+# the token gh reads for the host it goes to (that of --repo, else github.com): GH_TOKEN for github.com,
+# GH_ENTERPRISE_TOKEN for another host ("-": none).
 cat >"$t/bin/gh" <<S
 #!/usr/bin/env bash
-echo "\${GH_TOKEN:--}|\$*" >>"$t/gh.log"
+h=github.com prev=""
+for a in "\$@"; do
+	[[ "\$prev" != --repo ]] || h=\${a%%/*}
+	prev=\$a
+done
+if [[ "\$h" == github.com ]]; then tok=\${GH_TOKEN:--}; else tok=\${GH_ENTERPRISE_TOKEN:--}; fi
+echo "\$tok|\$*" >>"$t/gh.log"
 case "\$*" in
-"auth token --hostname github.com --user "*)
-	case "\${*: -1}" in
-	alice | bob | carol) echo "token-\${*: -1}" ;;
-	*) echo "no account \${*: -1}" >&2; exit 1 ;;
+"auth token --hostname "*" --user "*)
+	case "\$4 \${*: -1}" in
+	"github.com alice" | "github.com bob" | "github.com carol" | "h alice" | "h bob" | "h carol") echo "token-\${*: -1}" ;;
+	"ghe.example.com alice") echo token-alice-ghe ;;
+	*) echo "no oauth token found for \$4 account \${*: -1}" >&2; exit 1 ;;
 	esac ;;
 "pr view "*)
 	f="$t/gh/\$(tr / _ <<<"\${5#*/}")_\$3"
@@ -1169,5 +1178,38 @@ check "unlisted: a state folder that can't be told to be there: exit 1, named" "
 	"1 $t/sealed/state: failed: it could not be listed (it is not a folder that can be read and searched), so the PRs in it were not looked at"
 GH_PR_REVIEW_STATE="$t/never-made" gc
 check "unlisted: control: a state folder that is not there: exit 0" "$rc $(cat "$t/out")" "0 No PRs in $t/never-made."
+unset GH_PR_REVIEW_STATE
+
+# -u's login, saved in pr.json, is a login of the PR's host (the state folder's), its token the one gh reads for that
+# host. A GitHub Enterprise PR reviewed with -u alice: gc reads its state with alice's token there, and removes what it
+# can. A github.com PR (a control): alice's github.com login, as before. A pr.json whose login gh has on github.com but
+# not on the PR's host (bob: one an earlier version saved, a github.com login): skipped, the host and the login named,
+# its state not read, the other PRs still done; exit 1, as for any PR whose state can't be read.
+scenario s-hosts
+mkdir -p "$states/ghe.example.com/e/r/7" "$states/github.com/g/r/8" "$states/ghe.example.com/e/r/9"
+echo '{"user":"alice"}' >"$states/ghe.example.com/e/r/7/pr.json"
+echo '{"user":"alice"}' >"$states/github.com/g/r/8/pr.json"
+echo '{"user":"bob"}' >"$states/ghe.example.com/e/r/9/pr.json"
+pr_state e/r 7 MERGED
+pr_state g/r 8 OPEN
+pr_state e/r 9 MERGED
+gc
+check "hosts: exit 1 (the login missing on the PR's host)" "$rc" 1
+check "hosts: the Enterprise PR: removed" "$(line 'ghe.example.com/e/r#7')" \
+	"ghe.example.com/e/r#7: removed (merged): nothing to remove"
+check "hosts: the Enterprise PR: alice looked up there, its state read with her token there" \
+	"$(grep -c '^-|auth token --hostname ghe.example.com --user alice$' "$t/gh.log")|$(grep -c \
+		'^token-alice-ghe|pr view 7 --repo ghe.example.com/e/r --json state' "$t/gh.log")" "1|1"
+check "hosts: control: the github.com PR: kept, read with alice's github.com token" \
+	"$(line 'github.com/g/r#8')|$(grep -c '^-|auth token --hostname github.com --user alice$' "$t/gh.log")|$(grep -c \
+		'^token-alice|pr view 8 --repo github.com/g/r --json state' "$t/gh.log")" "github.com/g/r#8: kept (open)|1|1"
+check "hosts: no such login on the PR's host: skipped, the host and the login named, its state not read" \
+	"$(line 'ghe.example.com/e/r#9')|$(grep -c 'pr view 9 ' "$t/gh.log")" \
+	"ghe.example.com/e/r#9: skipped: could not read its state: no gh login for 'bob' on ghe.example.com — see: gh auth status|0"
+check "hosts: the total" "$(tail -1 "$t/out")" "3 PRs: 1 removed, 1 kept, 1 skipped, 0 failed."
+# -u names the login for every PR, each looked up on its own host.
+gc --dry-run -u alice
+check "hosts: -u alice: each PR's state read with alice's token on its host" \
+	"$rc|$(grep '|pr view' "$t/gh.log" | cut -d'|' -f1 | sort -u | paste -sd' ' -)" "0|token-alice token-alice-ghe"
 unset GH_PR_REVIEW_STATE
 exit "$fail"
