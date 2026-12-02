@@ -404,6 +404,26 @@ expect "prompt (control): no later action in the catalog" '[[ $prompt != *"revie
 expect "pi: the run folder keeps the prompt, the reply and the context" \
 	'run=$(field "$p1" .run_dir) && [[ -f $run/prompt.md && -f $run/reply.md && -f $run/context/rounds.json && -f $run/context/pr-discussion.md && -f $run/context/catalog.json ]]'
 expect "pi: nothing posted" '[[ ! -s "$stub/posts.log" ]] && ! grep -q -- "-X POST" "$stub/shep.log"'
+# The status cache: the shepherd reads the status, and never writes its cache: none made, and one there left as it is,
+# with -u too (one account's result must not replace all of them).
+pi_reset
+reply '{"action": "none", "reason": "r"}'
+shep --dry-run
+expect "status cache: a dry run makes none" '[[ $rc == 0 && ! -e "$stub/state/status-cache.json" ]]'
+shep --pr https://github.com/o/r/pull/1
+expect "status cache: a run makes none" '[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 && ! -e "$stub/state/status-cache.json" ]]'
+PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json >/dev/null 2>&1 || true
+cp "$stub/state/status-cache.json" "$stub/cache.before"
+expect "status cache (control): status made one" '[[ -s "$stub/cache.before" ]]'
+for args in "--dry-run" "--dry-run -u me" "-u me" ""; do
+	rm -rf "$stub/state/github.com"
+	# shellcheck disable=SC2086 # the arguments' words
+	shep $args
+	expect "status cache: shepherd ${args:-(a run)}: the cache byte for byte as it was" \
+		'[[ $rc == 0 ]] && cmp -s "$stub/cache.before" "$stub/state/status-cache.json"'
+done
+rm -f "$stub/cache.before"
+
 # The prompt's size: a long discussion is cut, and the prompt stays within the cap.
 pi_reset
 jq -n '{body: ("A long description.\n" * 20000)}' >"$stub/view.1.json"

@@ -789,7 +789,9 @@ cmd_shepherd_run() {
 	max=$(shepherd_config_int max_prs_per_run 5) || return 1
 	shepherd_config_int min_days_between_comments 3 >/dev/null || return 1
 	# The status of every account (or -u's), hidden PRs included: a stale one with my review requested is a candidate.
-	status=$(cmd_status --json --all ${user:+-u "$user"}) || rc=$?
+	# Read only: the shepherd never writes the status cache (STATUS_SAVE=false), so a dry run writes nothing, and one
+	# account's result (-u) never replaces the cache of all of them.
+	status=$(STATUS_SAVE=false cmd_status --json --all ${user:+-u "$user"}) || rc=$?
 	if ! jq -e '.prs | type == "array"' <<<"$status" >/dev/null 2>&1; then
 		echo "Error: could not read the status of your PRs (gh pr-review status says why)" >&2
 		return 1
