@@ -129,11 +129,12 @@ herdr tab bar.
   prebuilt binary of the release `dash-v<version>` of the checkout's GitHub repo, checked against its `SHA256SUMS`
   and its `--version`, else `cargo install --locked --path <checkout>/dash`, run in `<checkout>/dash` (never the
   caller's folder, whose `rust-toolchain.toml` rustup would read). Each candidate runs for its `--version` as a
-  temporary file beside the managed binary (a temporary folder may be noexec), then is renamed in place. The releases are
-  built by `.github/workflows/dash-release.yml` (macOS aarch64 and x86_64, static Linux x86_64 and aarch64; plain
-  cargo, not cargo-dist), once per version: CI's `dash-version` job makes a PR that changes the dashboard's build bump
-  the version, and the release run fails when `dash-v<version>` exists but was built from other build inputs
-  (`.github/dash-release-check.sh`: two PRs bumped to the same version).
+  temporary file beside the managed binary (a temporary folder may be noexec), then is renamed in place. The
+  releases are built by `.github/workflows/dash-release.yml` (macOS aarch64 and x86_64, static Linux x86_64 and
+  aarch64; plain cargo, not cargo-dist), once per version, one run at a time with none cancelled (`queue: max`): CI's
+  `dash-version` job makes a PR that changes the dashboard's build bump the version, and the release run fails when
+  `dash-v<version>` exists but was built from other build inputs (`.github/dash-release-check.sh`: two PRs bumped to
+  the same version).
 - The crate lives in `dash/` in this repo. CI runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`
   there.
 
