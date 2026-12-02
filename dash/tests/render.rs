@@ -227,10 +227,27 @@ fn threads_tab_160x45() {
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
+/// The Shepherd tab: the PR's draft, as the inbox shows it (api#504's follow-ups issue).
 #[test]
 fn shepherd_tab_120x40() {
     let mut app = app(&DARK);
     press(&mut app, "5");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// widgets#813's loop-check comment, the detail focused: the drafts' keys in the footer.
+#[test]
+fn shepherd_tab_focused_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, &format!("{ON_813}5\t"));
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// A PR without drafts: what `s` does.
+#[test]
+fn shepherd_tab_empty_120x40() {
+    let mut app = app(&DARK);
+    press(&mut app, "jj5");
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
 }
 

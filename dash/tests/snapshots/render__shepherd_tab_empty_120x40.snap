@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                                                         │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatures                                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
+│▌ ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
+│  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
+│  WAITING ON AUTHOR 3                                                                                                 │
+│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  READY TO MERGE 1                                                                                                    │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
+│  OTHERS 6                                                                                                            │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middleware                                       │
+│  ◇ New        cli#91                      draft Bump the minimum Node version to 22                                  │
+│  ◇ New        docs#142                    Document the new export API                                                │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ acme/api#331  Add rate-limit headers to the public API                                                               │
+│ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
+│                                                                                                                      │
+│ No shepherd draft waits for this PR.                                                                                 │
+│ gh pr-review shepherd --pr <URL> drafts the next move when the PR needs one.                                         │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
