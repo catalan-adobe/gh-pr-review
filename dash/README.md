@@ -383,7 +383,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `refresh_minutes` | `5` | Minutes between background refreshes |
 | `max_jobs` | `3` | Jobs running at once; more wait in a queue |
 | `notify` | `toast` | A job's end: `toast` only, `bell` (the terminal bell too) or `desktop` (an OSC 9 desktop notification too, for terminals that support it) |
-| `model` | — | `--model` for jobs, `<provider>/<model>` (no spaces; the model may hold `/`). Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own, as `gh pr-review --default-model` prints it). `m` sets it from the dashboard (see [Jobs](#jobs)) |
+| `model` | — | `--model` for jobs: `<provider>/<model>` (no spaces; the model may hold `/`), which `m` asks for. A model ID saved before (a bare `gpt-5`) still loads and is passed as it is, with a warning at start on the message line (`dash.model gpt-5 is not <provider>/<model>; m changes it`), and `m` shows it as not a model until it is edited; empty or starting with `-` is a config error. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own, as `gh pr-review --default-model` prints it). `m` sets it from the dashboard (see [Jobs](#jobs)) |
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |

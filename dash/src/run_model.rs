@@ -349,6 +349,47 @@ mod tests {
         assert_eq!(app.mode, Mode::Normal);
     }
 
+    /// A `dash.model` saved before the pattern (a bare ID) still runs the rounds, as `--model`; the start says once
+    /// that it is not `<provider>/<model>`, and the input it fills shows it as not one until it is edited.
+    #[test]
+    fn a_bare_model_from_the_config() {
+        let (mut app, _d) = app("bare");
+        app.config.model = Some("gpt-5".into());
+        app.start();
+        let m = app.message.as_ref().expect("a warning");
+        assert!(m.error);
+        assert_eq!(m.text, "dash.model gpt-5 is not <provider>/<model>; m changes it");
+        assert_eq!(app.model_text(), "gpt-5 (dashboard default)");
+        let launch = Launch {
+            kind: JobKind::Round,
+            key: "github.com/o/r#1".into(),
+            url: "u".into(),
+            check: Err("no".into()),
+            selected: 0,
+        };
+        assert_eq!(app.launch_argv(&launch).join(" "), "u -y --model gpt-5", "passed as it is");
+        app.message = None;
+        app.handle_key(key('m'));
+        assert_eq!((app.mode, app.model_input.as_str()), (Mode::Model, "gpt-5"));
+        assert!(matches!(input_model(&app.model_input), Some(Err(_))), "shown as not a model");
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.mode, Mode::Model, "not saved as it is");
+        assert!(app.effects.iter().all(|e| !matches!(e, Effect::SaveModel(_))));
+        app.handle_key(code(KeyCode::Esc));
+        assert!(app.message.is_none(), "once: at start only");
+    }
+
+    /// Control: a `<provider>/<model>` from the config, or none, starts without a warning.
+    #[test]
+    fn a_valid_model_from_the_config_gives_no_warning() {
+        for model in [Some("github-copilot/claude-sonnet-5"), None] {
+            let (mut app, _d) = app("valid");
+            app.config.model = model.map(String::from);
+            app.start();
+            assert!(app.message.is_none(), "{model:?}: {:?}", app.message.as_ref().map(|m| &m.text));
+        }
+    }
+
     #[test]
     fn the_input_is_a_model_or_empty() {
         assert_eq!(input_model("  "), None);

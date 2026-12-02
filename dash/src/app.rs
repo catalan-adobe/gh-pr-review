@@ -437,6 +437,10 @@ impl App {
         self.refresh_started_at = crate::jobs_app::unix_now();
         self.effects.push(Effect::LoadInitial);
         self.effects.push(Effect::DefaultModel);
+        // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
+        if let Some(m) = self.config.model.as_deref().filter(|m| !crate::config::valid_model(m)) {
+            self.warn(format!("dash.model {m} is not <provider>/<model>; m changes it"));
+        }
     }
 
     pub fn layout(&self) -> LayoutMode {

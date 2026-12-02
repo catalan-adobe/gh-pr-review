@@ -121,9 +121,9 @@ pub fn config_path() -> Option<PathBuf> {
     Some(base.join("gh-pr-review").join("config.json"))
 }
 
-/// A model ID as `dash.model` takes it: `<provider>/<model>`, the provider without `/` or whitespace, the model not
-/// empty and without whitespace (it may hold `/`: `openrouter/anthropic/claude`). Not starting with `-`, which the CLI
-/// would read as an option.
+/// A model ID as `m` takes it for `dash.model`: `<provider>/<model>`, the provider without `/` or whitespace, the model
+/// not empty and without whitespace (it may hold `/`: `openrouter/anthropic/claude`). Not starting with `-`, which the
+/// CLI would read as an option. A loaded `dash.model` need not match (`parse`): one saved before is warned about.
 pub fn valid_model(id: &str) -> bool {
     let Some((provider, model)) = id.split_once('/') else { return false };
     let plain = |s: &str| !s.is_empty() && !s.chars().any(char::is_whitespace);
@@ -193,8 +193,10 @@ pub fn parse(text: &str) -> Result<Config, String> {
             if cfg.max_jobs == 0 {
                 return Err("dash.max_jobs must be 1 or more".into());
             }
-            if let Some(m) = cfg.model.as_deref().filter(|m| !valid_model(m)) {
-                return Err(format!("dash.model must be <provider>/<model>, without spaces, not {m:?}"));
+            // As it always was: a model ID, which the CLI would not read as an option. `<provider>/<model>` is for
+            // new input (`m`): a bare ID saved before keeps working, and the start says it (`App::start`).
+            if cfg.model.as_deref().is_some_and(|m| m.trim().is_empty() || m.starts_with('-')) {
+                return Err("dash.model must be a model ID".into());
             }
             if cfg.agent.command.trim().is_empty() {
                 return Err("dash.agent.command must be a command line".into());
@@ -259,12 +261,13 @@ mod tests {
         assert!(parse(r#"{"dash": {"max_jobs": 0}}"#).is_err());
         assert!(parse(r#"{"dash": {"notify": "email"}}"#).is_err());
         assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
-        // dash.model is <provider>/<model>: a bare model, an empty part or whitespace is an error that says so.
-        for bad in ["gpt-5", "/gpt-5", "github-copilot/", "github copilot/gpt-5", "a/b c", " a/b", "a/b\n", "-x/y"] {
+        // On load, dash.model is a model ID as it always was: not empty, no leading `-`. The `<provider>/<model>`
+        // pattern is for new input (`m`), so a saved bare ID keeps working, and so does the rest of the config.
+        for bad in ["", " ", "-x/y", "--no-post"] {
             let err = parse(&format!(r#"{{"dash": {{"model": {}}}}}"#, serde_json::Value::from(bad))).unwrap_err();
-            assert!(err.starts_with("dash.model must be <provider>/<model>, without spaces, not "), "{bad}: {err}");
+            assert_eq!(err, "dash.model must be a model ID", "{bad:?}");
         }
-        for good in ["github-copilot/gpt-5.6-sol", "openrouter/anthropic/claude-sonnet-5", "a/b"] {
+        for good in ["github-copilot/gpt-5.6-sol", "openrouter/anthropic/claude-sonnet-5", "a/b", "gpt-5", "a/b c"] {
             let text = format!(r#"{{"dash": {{"model": {}}}}}"#, serde_json::Value::from(good));
             assert_eq!(parse(&text).unwrap().model.as_deref(), Some(good));
         }
@@ -274,6 +277,16 @@ mod tests {
         let err = parse(r#"{"dash": {"agent": {"command": "pi 'Read {brief}'"}}}"#).unwrap_err();
         assert!(err.starts_with("dash.agent.command: {brief} is inside single quotes"), "{err}");
         assert!(parse("{").is_err());
+    }
+
+    /// A bare model ID saved before the pattern (`gpt-5`): the config keeps it and all its other settings.
+    #[test]
+    fn a_bare_model_id_keeps_the_config() {
+        let cfg =
+            parse(r#"{"dash": {"max_jobs": 1, "model": "gpt-5", "agent": {"command": "my-agent {brief}"}}}"#).unwrap();
+        assert_eq!((cfg.max_jobs, cfg.model.as_deref()), (1, Some("gpt-5")));
+        assert_eq!(cfg.agent.command, "my-agent {brief}");
+        assert!(!valid_model("gpt-5"), "not new input");
     }
 
     struct Dir(PathBuf);
