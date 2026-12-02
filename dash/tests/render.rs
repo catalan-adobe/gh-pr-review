@@ -516,6 +516,67 @@ mod jobs {
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
     }
 
+    /// The dialog advertises the `set_model` key it takes, and only that one: the first single key of the binding
+    /// that is not one of the dialog's own (a sequence, `gm`, can't be pressed in it). The dialog's own letters compare
+    /// the modifiers: `ctrl+y` bound to `set_model` opens the input, and `y` still starts.
+    #[test]
+    fn round_dialog_model_key_follows_the_binding() {
+        let decision =
+            r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#;
+        let ctrl_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+        // set_model's keys, the key the dialog shows and takes (none: no hint), and a key it shows that it takes.
+        let cases: [(&[&str], Option<&str>, Option<KeyEvent>); 5] = [
+            (&["m"], Some("m"), Some(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE))),
+            (&["ctrl+y"], Some("ctrl+y"), Some(ctrl_y)),
+            (&["gm"], None, None),
+            (&["gm", "M"], Some("M"), Some(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT))),
+            (&["y"], None, None),
+        ];
+        for (keys, shown, press_it) in cases {
+            let mut app = round_dialog("model-key", "j", 0, decision);
+            // Never written: no enter in the input.
+            app.config_path = Some(std::env::temp_dir().join("gh-pr-review-dash-render-model-key/config.json"));
+            let spec = gh_pr_review_dash::config::KeySpec::Many(keys.iter().map(|k| k.to_string()).collect());
+            let overrides = [("set_model".to_string(), spec)].into_iter().collect();
+            let (keymap, warnings) = Keymap::with_overrides(&overrides);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            app.keymap = keymap;
+            let screen = text(&render(&mut app, 160, 45));
+            match shown {
+                Some(k) => {
+                    assert!(screen.contains(&format!("  {k} changes it")), "{keys:?}: {screen}");
+                    assert!(screen.contains(&format!("  {k} model  ")), "{keys:?}: the footer: {screen}");
+                }
+                None => {
+                    assert!(!screen.contains("changes it"), "{keys:?}: {screen}");
+                    assert!(!screen.contains(" model  esc"), "{keys:?}: the footer: {screen}");
+                }
+            }
+            app.dialog_view.seen_all = true;
+            if let Some(ev) = press_it {
+                app.handle_key(ev);
+                assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Model, "{keys:?}");
+                assert!(app.dialog.is_some(), "{keys:?}: the dialog stays under the input");
+                press(&mut app, "\x1b");
+            }
+            // `ctrl+y`, unbound or set_model's: never the dialog's `y`.
+            app.handle_key(ctrl_y);
+            assert!(app.dialog.is_some(), "{keys:?}: ctrl+y started the round");
+            if app.mode == gh_pr_review_dash::app::Mode::Model {
+                press(&mut app, "\x1b");
+            }
+            // `gm`: no model input in the dialog.
+            if keys == ["gm"] {
+                press(&mut app, "gm");
+                assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Normal);
+                assert!(app.dialog.is_some());
+            }
+            // `y` starts, whichever key set_model has.
+            press(&mut app, "y");
+            assert!(app.dialog.is_none(), "{keys:?}: y did not start");
+        }
+    }
+
     /// `m` in the `r` dialog: the input over it, then the dialog with the new model and its command.
     #[test]
     fn round_dialog_model_120x40() {

@@ -132,9 +132,12 @@ hold `/`: `openrouter/anthropic/claude`). `enter` saves it in the config file, `
 `dash.model`: the rounds use the CLI's default again, which the message line names. A worker writes the file, as for
 `x` (only `dash.model` changes, `dash` is made when missing: see [The ignore list](#actions-on-a-pr)), and the
 dashboard takes the new model once it is saved. `m` works in the `r`/`p` dialog too: the dialog then shows the new
-model and its command, to be read again before Start (which waits for the save). `q` while the model is being saved
-quits once it is saved; when the save fails, the dashboard stays, with the error on the message line. A job already
-queued or running keeps the command it was started with, its model included.
+model and its command, to be read again before Start (which waits for the save). There, the key is the first of
+`set_model`'s that is one key and not one of the dialog's own (`y`, `n`, `a`, `j`, `k`, `h`, `l`, `G`, `space`, `esc`,
+`enter`, the arrows…, which keep their meaning; `ctrl+y` is not `y`): the dialog shows that one, and a sequence
+(`g m`) is neither shown nor taken there. `q` while the model is being saved quits once it is saved; when the save
+fails, the dashboard stays, with the error on the message line. A job already queued or running keeps the command it
+was started with, its model included.
 
 **The jobs worker.** A thread of the dashboard owns the jobs folder and the jobs' processes: it starts the jobs, reads
 their files every 200 ms, reads the open log, saves the records, verifies the processes and signals its own, and tells

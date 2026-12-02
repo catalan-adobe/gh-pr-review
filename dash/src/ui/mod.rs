@@ -478,7 +478,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             ),
             (Some("tab".into()), "move"),
             (Some("y".into()), "yes"),
-            (hint(Action::SetModel), "model"),
+            (app.dialog_model_key().map(|k| k.display(a)), "model"),
             (Some("esc".into()), "cancel"),
         ],
         _ if app.dialog.is_some() => vec![

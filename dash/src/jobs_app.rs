@@ -575,7 +575,29 @@ impl App {
 
     // ── dialogs ─────────────────────────────────────────────────────────────
 
+    /// The `set_model` key of the `r`/`p` dialog, which it shows and takes: the first of the binding's keys that is one
+    /// key (the dialog takes one key at a time: a sequence, `g m`, is neither shown nor taken there) and not one of the
+    /// dialog's own (`y`, `j`, `esc`…, which keep their meaning). None: the dialog has no key for the model.
+    pub fn dialog_model_key(&self) -> Option<KeyChord> {
+        self.keymap.keys_for(Action::SetModel).into_iter().find_map(|keys| match keys {
+            [k] if !dialog_own_key(k) => Some(*k),
+            _ => None,
+        })
+    }
+
     pub(crate) fn dialog_key(&mut self, ev: KeyEvent) {
+        let chord = KeyChord::from_event(&ev);
+        // `m` (set_model): the rounds' model, from the dialog that shows it; its command follows.
+        if matches!(&self.dialog, Some(Dialog::Launch(l)) if l.check.is_ok()) && self.dialog_model_key() == Some(chord)
+        {
+            self.open_model_input();
+            return;
+        }
+        // The dialog's letters are plain ones: `ctrl+y` is not `y`.
+        let code = match ev.code {
+            KeyCode::Char(_) if !chord.mods.is_empty() => KeyCode::Null,
+            code => code,
+        };
         let Some(dialog) = self.dialog.as_mut() else { return };
         let buttons = dialog.buttons();
         let n = buttons.len();
@@ -587,7 +609,7 @@ impl App {
             }
         };
         let page = (view.height / 2).max(1) as isize;
-        let chosen = match ev.code {
+        let chosen = match code {
             KeyCode::Esc | KeyCode::Char('n') => Some(Choice::Cancel),
             KeyCode::Enter => Some(buttons[dialog.selected().min(n - 1)].1),
             // `y`: the dialog's action, whichever button is selected.
@@ -621,13 +643,6 @@ impl App {
             KeyCode::End | KeyCode::Char('G') => {
                 scroll(view, isize::MAX / 2);
                 None
-            }
-            // `m` (set_model): the rounds' model, from the dialog that shows it; its command follows.
-            _ if matches!(dialog, Dialog::Launch(l) if l.check.is_ok())
-                && self.keymap.keys_for(Action::SetModel).contains(&[KeyChord::from_event(&ev)].as_slice()) =>
-            {
-                self.open_model_input();
-                return;
             }
             _ => None,
         };
@@ -813,6 +828,17 @@ impl App {
             return;
         }
         self.send_job(JobCmd::Clear(finished));
+    }
+}
+
+/// Whether `dialog_key` takes this key for the dialog itself: its keys other than letters with any modifier, its
+/// letters (and space) plain. Kept in step with `dialog_key`'s arms.
+fn dialog_own_key(k: &KeyChord) -> bool {
+    use KeyCode::*;
+    match k.code {
+        Esc | Enter | Tab | BackTab | Right | Left | Down | Up | PageDown | PageUp | End => true,
+        Char(c) => k.mods.is_empty() && "nyalhjk G".contains(c),
+        _ => false,
     }
 }
 

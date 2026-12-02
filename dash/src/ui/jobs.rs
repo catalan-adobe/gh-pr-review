@@ -421,7 +421,7 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
             lines.push(kv("As", who));
             // The model the job runs with: the command has --model only for the dashboard's.
             let mut model = vec![Span::raw(app.model_text())];
-            if let Some(k) = app.keymap.hint(crate::keys::Action::SetModel, t.ascii) {
+            if let Some(k) = app.dialog_model_key().map(|k| k.display(t.ascii)) {
                 model.push(Span::styled(format!("  {k} changes it"), t.muted()));
             }
             lines.push(kv("Model", model));
