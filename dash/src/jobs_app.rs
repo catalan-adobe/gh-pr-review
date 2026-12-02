@@ -648,7 +648,7 @@ impl App {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
-            (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
+            (Choice::Quit, Dialog::Quit { .. }) => self.quit_now(),
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
@@ -674,7 +674,15 @@ impl App {
         if self.jobs.running() + self.jobs.queued() > 0 {
             self.set_dialog(Some(Dialog::Quit { selected: 0 }));
         } else {
-            self.should_quit = true;
+            self.quit_now();
+        }
+    }
+
+    /// The dashboard quits, once the model is saved when it is being saved (`App::quitting`).
+    fn quit_now(&mut self) {
+        self.should_quit = true;
+        if self.model_saving.is_some() {
+            self.info(format!("Saving the model{}: quits once it is saved", self.theme.ellipsis()));
         }
     }
 

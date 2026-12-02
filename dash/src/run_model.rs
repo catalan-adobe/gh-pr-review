@@ -84,6 +84,12 @@ impl App {
         self.cli_model = Some(result);
     }
 
+    /// Whether the dashboard quits now: once asked to (`q`), and not while the model is being saved, which would be
+    /// lost (the worker that saves it is not waited for at exit). A save that fails cancels the quit.
+    pub fn quitting(&self) -> bool {
+        self.should_quit && self.model_saving.is_none()
+    }
+
     /// `m`: the input, with `dash.model` in it (empty when it is unset).
     pub(crate) fn open_model_input(&mut self) {
         if self.config_path.is_none() {
@@ -137,6 +143,8 @@ impl App {
         let edit = match result {
             Ok(edit) => edit,
             Err(e) => {
+                // A quit asked for meanwhile waits: the error is to be seen first.
+                self.should_quit = false;
                 self.warn(format!("Could not save the model: {e}"));
                 return;
             }
@@ -300,6 +308,41 @@ mod tests {
         let m = app.message.as_ref().unwrap();
         assert!(m.error && m.text.starts_with("Could not save the model: "), "{}", m.text);
         assert_eq!(std::fs::read_to_string(d.0.join("config.json")).unwrap(), "{");
+    }
+
+    /// enter, then `q` before the worker answers (one batch of events): the dashboard does not quit until the model is
+    /// saved, then quits.
+    #[test]
+    fn q_right_after_enter_waits_for_the_save() {
+        let (mut app, d) = app("quit");
+        app.handle_key(key('m'));
+        typed(&mut app, "a/b");
+        app.handle_key(code(KeyCode::Enter));
+        app.handle_key(key('q'));
+        assert!(!app.quitting(), "not while the model is being saved");
+        assert!(message(&app).starts_with("Saving the model"), "{}", message(&app));
+        run_save(&mut app);
+        assert!(app.quitting(), "saved: it quits");
+        assert_eq!(crate::config::load(Some(&d.0.join("config.json"))).0.model.as_deref(), Some("a/b"));
+    }
+
+    /// The same, with a save that fails: no quit, and the error stays on the message line.
+    #[test]
+    fn q_right_after_a_failed_save_does_not_quit() {
+        let (mut app, d) = app("quit-fail");
+        std::fs::write(d.0.join("config.json"), "{").unwrap();
+        app.handle_key(key('m'));
+        typed(&mut app, "a/b");
+        app.handle_key(code(KeyCode::Enter));
+        app.handle_key(key('q'));
+        assert!(!app.quitting());
+        run_save(&mut app);
+        assert!(!app.quitting() && !app.should_quit, "the error is to be seen");
+        let m = app.message.as_ref().unwrap();
+        assert!(m.error && m.text.starts_with("Could not save the model: "), "{}", m.text);
+        // Control: q now quits.
+        app.handle_key(key('q'));
+        assert!(app.quitting());
     }
 
     /// In the `r`/`p` dialog, `m` changes the model: the dialog's command takes it once saved (and is to be read
