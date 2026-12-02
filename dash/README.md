@@ -282,7 +282,9 @@ PR already ignored (flag `ignored`) is not listed; without any: "No stale PRs to
 list scrolls; `space` checks or unchecks a PR, `a` all of the cursor's group (none when all were); `enter` asks first
 ("Mute 45 PRs? They stay open on GitHub; :unmute brings any back.", with their keys), then the worker adds the checked
 PRs' keys to the `ignore` list in one edit (one read and one write, under the lock: see the ignore list below), and the
-status is read again: "Muted N PRs (:unmute lists them)". `esc` cancels, from the confirm back to the list. Nothing is
+status is read again: "Muted N PRs (:unmute lists them)". `q` before that quits once they are in the list (`Muting N
+PRs…: quits once they are in the ignore list`); when the edit fails, the dashboard stays, with the error on the
+message line. `esc` cancels, from the confirm back to the list. Nothing is
 posted on GitHub: the CLI runs `status` only, and the PRs stay open. `status`, the dashboard and the shepherd stop
 showing them; `:unmute` brings any back, one at a time. The palette's command has no key; `dash.keys.mute_stale` gives
 it one.

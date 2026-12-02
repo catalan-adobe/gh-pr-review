@@ -384,6 +384,9 @@ pub struct App {
     pub unmute_selected: usize,
     /// `:mute-stale`: the stale PRs, checked or not.
     pub mute_stale: Option<crate::mute_stale::StaleList>,
+    /// The confirmed `:mute-stale` edit under way, from the confirm to the worker's answer: (its request's id, the
+    /// number of keys).
+    pub muting: Option<(u64, usize)>,
     /// The CLI's default model (`--default-model`): `None` while it is read.
     pub cli_model: Option<Result<String, String>>,
     /// `m`'s input, and the save under way (its request's id).
@@ -457,6 +460,7 @@ impl App {
             unmute_entries: Vec::new(),
             unmute_selected: 0,
             mute_stale: None,
+            muting: None,
             cli_model: None,
             model_input: String::new(),
             model_saving: None,

@@ -518,7 +518,7 @@ impl App {
             },
             (IgnoreOp::AddAll(keys), result) => {
                 let result = result.map(|a| if let IgnoreAnswer::Added(n) = a { n } else { 0 });
-                self.mute_all_answered(&keys, result)
+                self.mute_all_answered(id, &keys, result)
             }
         }
     }

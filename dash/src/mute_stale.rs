@@ -235,17 +235,26 @@ impl App {
         self.mute_stale = None;
     }
 
-    /// The confirm's Mute: the worker adds the keys, in one edit; the answer says how it went.
+    /// The confirm's Mute: the worker adds the keys, in one edit; the answer says how it went. Until it answers, a quit
+    /// waits (`App::quitting`).
     pub(crate) fn mute_all(&mut self, keys: Vec<String>) {
         self.close_mute_stale();
         let Some(path) = self.config_path.clone() else { return };
         let id = self.next_check_id;
         self.next_check_id += 1;
+        self.muting = Some((id, keys.len()));
         self.effects.push(Effect::Ignore(crate::actions_app::IgnoreRequest { id, path, op: IgnoreOp::AddAll(keys) }));
     }
 
-    /// The worker added `n` of `keys` (the others were there already): a refresh when the list changed.
-    pub(crate) fn mute_all_answered(&mut self, keys: &[String], result: Result<usize, String>) {
+    /// The worker added `n` of `keys` (the others were there already): a refresh when the list changed. A quit asked
+    /// for meanwhile goes on, unless the edit failed: the error is to be seen first.
+    pub(crate) fn mute_all_answered(&mut self, id: u64, keys: &[String], result: Result<usize, String>) {
+        if self.muting.is_some_and(|(m, _)| m == id) {
+            self.muting = None;
+        }
+        if result.is_err() {
+            self.should_quit = false;
+        }
         match result {
             Ok(0) => self.info(format!("The {} {} in the ignore list already", prs(keys.len()), were(keys.len()))),
             Ok(n) => {

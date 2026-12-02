@@ -813,12 +813,19 @@ impl App {
         }
     }
 
-    /// The dashboard quits, once the model is saved when it is being saved, and once the shepherd command asked for
-    /// has answered (`App::quitting`).
+    /// The dashboard quits, once the model is saved when it is being saved, once the shepherd command asked for has
+    /// answered, and once the PRs of `:mute-stale` are in the ignore list (`App::quitting`).
     fn quit_now(&mut self) {
         self.should_quit = true;
         if self.model_saving.is_some() {
             self.info(format!("Saving the model{}: quits once it is saved", self.theme.ellipsis()));
+        } else if let Some((_, n)) = self.muting {
+            let text = format!(
+                "Muting {}{}: quits once they are in the ignore list",
+                crate::mute_stale::prs(n),
+                self.theme.ellipsis()
+            );
+            self.info(text);
         } else if let Some((_, op)) = &self.inbox.busy {
             let what =
                 if matches!(op, crate::inbox_app::ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };

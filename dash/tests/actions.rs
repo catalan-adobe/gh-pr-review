@@ -599,6 +599,46 @@ fn mute_stale_prs() {
     assert!(!app.refreshing && app.effects.is_empty(), "{:?}", app.effects);
 }
 
+/// Mute, then `q` before the worker answers (one batch of events, as a quick "enter, q" is): the dashboard does not
+/// quit until the checked keys are in the ignore list, then quits.
+#[test]
+fn q_right_after_mute_stale_waits_for_the_edit() {
+    let dir = Dir::new("mute-stale-quit");
+    let src = stale_cli(&dir);
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, ":mute-stale\n");
+    pump(&mut app, &src, |a| a.mode == Mode::MuteStale);
+    press(&mut app, "\n\nq");
+    assert!(app.should_quit && !app.quitting(), "not while the mute is being saved");
+    assert_eq!(message(&app), "Muting 14 PRs…: quits once they are in the ignore list");
+    pump(&mut app, &src, |a| a.quitting());
+    assert_eq!(message(&app), "Muted 14 PRs (:unmute lists them)");
+    assert_eq!(std::fs::read_to_string(&config).unwrap().matches("github.com/").count(), 13);
+}
+
+/// The same, with a write that fails (a malformed config): no quit, the error stays on the message line; `q` then
+/// quits.
+#[test]
+fn q_right_after_a_failed_mute_stale_does_not_quit() {
+    let dir = Dir::new("mute-stale-quit-fail");
+    let src = stale_cli(&dir);
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{ roots: [] }").unwrap();
+    press(&mut app, ":mute-stale\n");
+    pump(&mut app, &src, |a| a.mode == Mode::MuteStale);
+    press(&mut app, "\n\nq");
+    assert!(!app.quitting());
+    pump(&mut app, &src, |a| a.message.as_ref().is_some_and(|m| m.error));
+    assert!(!app.quitting() && !app.should_quit, "the error is to be seen");
+    assert!(message(&app).starts_with("Could not mute the 14 PRs: "), "{}", message(&app));
+    assert_eq!(std::fs::read_to_string(dir.path("config.json")).unwrap(), "{ roots: [] }");
+    // Control: q now quits at once.
+    press(&mut app, "q");
+    assert!(app.quitting());
+}
+
 /// Without a status cache, `:mute-stale` reads GitHub (`status --json --all`) and says so; with nothing checked,
 /// enter mutes nothing; a malformed config is refused and left as it is; esc closes.
 #[test]
