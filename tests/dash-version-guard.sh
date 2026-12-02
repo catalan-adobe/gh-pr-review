@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks .github/dash-version-guard.sh (CI's check that a change to the dashboard's build bumps its version) and
+# Checks .github/dash-version-guard.sh (CI's check that a change to the dashboard's build bumps its version),
+# .github/dash-release-check.sh (the release workflow's: a tag of that version built from other sources fails) and
 # dash_cargo_version (lib/dash.sh) with real git in a temp repo: each case commits a change on a branch from main and
-# runs the guard on main and the branch.
+# runs the guard on main and the branch, or the check on a commit with or without a tag.
 # Conditions are single-quoted on purpose: expect() evals them after each run sets out and rc.
 # shellcheck disable=SC2016,SC2034
 set -euo pipefail
@@ -20,7 +21,7 @@ export HOME="$t/home" GIT_CONFIG_GLOBAL="$t/home/.gitconfig" GIT_CONFIG_NOSYSTEM
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir -p "$HOME"
 fail=0
-out="" rc=0
+out="" err="" rc=0
 
 expect() { # name condition
 	if eval "$2"; then echo "ok   $1"; else
@@ -103,6 +104,47 @@ case_on removed 'git rm -rq dash'
 expect "guard: dash/ removed: passes, nothing to compare" '[[ $rc == 0 && $out == *"no version to compare"* ]]'
 out=$(bash "$root/.github/dash-version-guard.sh" main 2>&1) && rc=0 || rc=$?
 expect "guard: one revision: usage, exit 2" '[[ $rc == 2 && $out == *"Usage:"* ]]'
+
+# .github/dash-release-check.sh: build=… on stdout (out), messages on stderr (err).
+check() { # <version> <commit>
+	out=$(bash "$root/.github/dash-release-check.sh" "$@" 2>"$t/err") && rc=0 || rc=$?
+	err=$(cat "$t/err")
+}
+commit_on() { # <branch> <change>: commits <change> on <branch> (created from main when new); main stays checked out
+	git checkout -q "$1" 2>/dev/null || git checkout -q -b "$1" main
+	eval "$2"
+	git add -A && git commit -qm "$1"
+	git checkout -q main
+}
+check 0.2.0 main
+expect "release check: no tag: build" '[[ $rc == 0 && $out == build=true && $err == *"dash-v0.2.0 does not exist yet"* ]]'
+git tag dash-v0.2.0 main
+check 0.2.0 main
+expect "release check: the tag at this commit: no build" \
+	'[[ $rc == 0 && $out == build=false && $err == *"dash-v0.2.0 exists, built from the same sources"* ]]'
+commit_on docs 'echo more >>dash/README.md; echo "// y" >>dash/tests/t.rs; echo "echo ho" >gh-pr-review'
+check 0.2.0 docs
+expect "release check: the tag at an earlier commit, no build input changed since: no build" \
+	'[[ $rc == 0 && $out == build=false ]]'
+git tag -a -m v dash-v0.2.1 main
+check 0.2.1 docs
+expect "release check: an annotated tag: its commit" '[[ $rc == 0 && $out == build=false ]]'
+# Two PRs bump 0.2.0 to 0.3.0 from the same main; the first merges and is released, then the second.
+commit_on first 'echo "// first" >>dash/src/main.rs; '"$bump"
+commit_on second 'echo "pub fn second() {}" >dash/src/second.rs; '"$bump"
+git merge -q --no-edit first
+git tag dash-v0.3.0 HEAD
+git merge -q --no-edit second
+check 0.3.0 HEAD
+expect "release check: two PRs to the same version, the second merged after the first's release: fails, says so" \
+	'[[ $rc == 1 && -z $out && $err == *"dash-v0.3.0 exists but was built from different sources: bump dash/Cargo.toml"* &&
+		$err == *"  dash/src/second.rs"* && $err != *main.rs* ]]'
+commit_on dep2 'sed -i.bak "s/^serde = \"1\"/serde = \"1.0.2\"/" dash/Cargo.toml && rm dash/Cargo.toml.bak'
+check 0.2.0 dep2
+expect "release check: dash/Cargo.toml changed other than its version: fails" \
+	'[[ $rc == 1 && $err == *"  dash/Cargo.toml"* ]]'
+check 0.2.0
+expect "release check: one argument: usage, exit 2" '[[ $rc == 2 && $err == *"Usage:"* ]]'
 
 finished=true
 exit "$fail"

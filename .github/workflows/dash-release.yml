@@ -3,8 +3,9 @@ name: dash-release
 # Publishes the dashboard's prebuilt binaries as the release dash-v<version>, where <version> is dash/Cargo.toml's,
 # once per version: `gh pr-review dash` installs the release of the version in its own checkout. A merge to main that
 # changes dash/ with a new version publishes it (ci.yml's dash-version job makes a PR that changes the dashboard's build
-# bump the version); with a version that already has its tag, nothing runs past the first job. workflow_dispatch on
-# another branch builds the binaries without releasing them.
+# bump the version); with a version that already has its tag, nothing runs past the first job, or that job fails when
+# the tag was built from other sources (.github/dash-release-check.sh). workflow_dispatch on another branch builds the
+# binaries without releasing them.
 on:
   push:
     branches: [main]
@@ -30,9 +31,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.tag.outputs.build }}
     steps:
+      # Every tag too (fetch-depth 0): the check below reads dash-v<version>'s commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: dash/Cargo.toml's version
         id: version
         run: |
@@ -40,23 +43,13 @@ jobs:
           version=$(dash_cargo_version <dash/Cargo.toml)
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "dash/Cargo.toml: $version"
-      # Read only: the tag's ref, 404 when there is none. Another error stops the run.
+      # No tag: build. A tag at a commit with the same build inputs (dash/src, dash/Cargo.lock, dash/Cargo.toml but its
+      # version): nothing to do. A tag built from other sources (two PRs bumped to the same version): the run fails.
       - name: Is dash-v<version> released?
         id: tag
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/dash-v$VERSION" --silent 2>err.txt; then
-            echo "dash-v$VERSION exists: nothing to release."
-            echo "build=false" >>"$GITHUB_OUTPUT"
-          elif grep -q 'HTTP 404' err.txt; then
-            echo "dash-v$VERSION does not exist yet: building it."
-            echo "build=true" >>"$GITHUB_OUTPUT"
-          else
-            cat err.txt >&2
-            exit 1
-          fi
+        run: bash .github/dash-release-check.sh "$VERSION" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
 
   build:
     needs: version

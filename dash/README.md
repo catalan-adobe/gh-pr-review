@@ -42,9 +42,14 @@ A release is cut by bumping `version` in `dash/Cargo.toml` (then `cargo check` u
 changes the dashboard. CI's `dash-version` job fails a PR that changes `dash/src`, `dash/Cargo.lock` or
 `dash/Cargo.toml` (other than its version) without a bump; a change to this README or the tests needs none. Once the
 PR is merged, the `dash-release` workflow builds the four binaries and publishes them, with `SHA256SUMS`, as the
-release `dash-v<version>` at the merged commit; it does nothing for a version that already has its tag. Users get it
-with their next `gh extension upgrade` and `gh pr-review dash`. Until the release is published (a few minutes),
-`gh pr-review dash` builds that version with cargo when it can, or starts the one it had.
+release `dash-v<version>` at the merged commit. For a version that already has its tag, it does nothing when the tag's
+commit has the same build inputs, and fails when they differ ("dash-v<version> exists but was built from different
+sources: bump dash/Cargo.toml"; `.github/dash-release-check.sh`): two PRs that bumped to the same version, each passing
+against the same base, then both merged. The fix is a new PR with another bump. To catch that before the merge, we
+recommend that branch protection on `main` requires the `dash-version` check with branches up to date before merging
+(a repository setting). Users get it with their next `gh extension upgrade` and `gh pr-review dash`. Until the
+release is published (a few minutes), `gh pr-review dash` builds that version with cargo when it can, or starts the
+one it had.
 
 ## Try it on fixtures
 
