@@ -116,30 +116,34 @@ pub fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
         head.push(Span::styled(format!("  {} reading", t.spinner()), t.muted()));
     }
     out.push(Line::from(head));
+    // The error and the empty inbox's words wrap; the rows don't.
+    let mut notices = Vec::new();
     if let Some(e) = &app.inbox.error {
         let what = if app.inbox.data.is_some() {
             "could not read the inbox again, showing the last one"
         } else {
             "could not read the inbox"
         };
-        out.push(Line::from(Span::styled(format!(" {} {what}: {e}", t.cross()), t.bad())));
+        notices.push(Line::from(Span::styled(format!("{} {what}: {e}", t.cross()), t.bad())));
     }
     if app.inbox.data.is_none() && app.inbox.error.is_none() {
-        out.push(Line::from(Span::styled(format!(" Loading{}", t.ellipsis()), t.muted())));
+        notices.push(Line::from(Span::styled(format!("Loading{}", t.ellipsis()), t.muted())));
     } else if n == 0 && app.inbox.data.is_some() {
-        out.push(Line::raw(""));
-        out.push(Line::from(Span::styled(" No drafts wait for you.", t.muted())));
+        notices.push(Line::raw(""));
+        notices.push(Line::from(Span::styled("No drafts wait for you.", t.muted())));
         let s = app.keymap.hint(crate::keys::Action::Shepherd, t.ascii);
         let run = match s {
             Some(k) => format!(
-                " {k} runs the shepherd on the PR selected in the dashboard; gh pr-review shepherd, on every PR that \
+                "{k} runs the shepherd on the PR selected in the dashboard; gh pr-review shepherd, on every PR that \
                  needs a move."
             ),
-            None => " gh pr-review shepherd drafts the next move of every PR that needs one.".into(),
+            None => "gh pr-review shepherd drafts the next move of every PR that needs one.".into(),
         };
-        out.push(Line::from(Span::styled(run, t.muted())));
+        notices.push(Line::from(Span::styled(run, t.muted())));
     }
-    let head_rows = out.len();
+    let notices = Paragraph::new(notices).wrap(Wrap { trim: false });
+    let notice_rows = (notices.line_count(area.width.saturating_sub(2)) as u16).min(area.height.saturating_sub(1));
+    let head_rows = 1 + notice_rows as usize;
     let room = (area.height as usize).saturating_sub(head_rows).max(1);
     let selected = app.inbox.selected_row();
     // The selected row in view.
@@ -183,7 +187,12 @@ pub fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
     drop(pending);
     app.inbox.list_offset = offset;
     app.inbox.list_height = room;
-    frame.render_widget(Paragraph::new(out), area);
+    let rows = out.split_off(1);
+    frame.render_widget(Paragraph::new(out), Rect { height: 1.min(area.height), ..area });
+    let notice_area = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: notice_rows };
+    frame.render_widget(notices, notice_area);
+    let rows_area = Rect { y: area.y + 1 + notice_rows, height: area.height.saturating_sub(1 + notice_rows), ..area };
+    frame.render_widget(Paragraph::new(rows), rows_area);
 }
 
 /// The selected draft's text, scrolled where the reader left it: beside the list (140 columns or more), below it (100

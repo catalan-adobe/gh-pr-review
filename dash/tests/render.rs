@@ -289,6 +289,8 @@ fn inbox_empty_120x40() {
     app.set_inbox(gh_pr_review_dash::model::parse_inbox(r#"{"schema":1,"proposals":[]}"#).map_err(|e| e.to_string()));
     press(&mut app, "I");
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    app.size = (80, 24);
+    insta::assert_snapshot!("inbox_empty_80x24", text(&render(&mut app, 80, 24)));
 }
 
 /// An inbox that can't be read: its error in the view, and the drafts read before stay.
