@@ -182,7 +182,7 @@ pub fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
     let ref_w = pending.iter().map(|p| width(&p.pr_ref().short())).max().unwrap_or(8).min(18);
     let action_w = pending.iter().map(|p| width(&p.action)).max().unwrap_or(8).min(20);
     let acct_w = pending.iter().map(|p| p.account.as_ref().map_or(1, |a| width(&a.user))).max().unwrap_or(4).min(14);
-    let focused = !app.inbox.text_focus;
+    let focused = !app.inbox.on_text();
     let total = (area.width as usize).saturating_sub(1);
     for (i, p) in pending.iter().enumerate().skip(offset).take(room) {
         let is_sel = selected == Some(i);

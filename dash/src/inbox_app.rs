@@ -6,7 +6,7 @@
 //! Approve and reject are short CLI commands run in a worker, not jobs: their answer goes on the message line, then the
 //! inbox and the status are read again. Edit hands the terminal over to `gh pr-review shepherd edit <id>`.
 
-use crate::app::{App, Effect, LayoutMode, View};
+use crate::app::{App, Effect, View};
 use crate::keys::Action;
 use crate::model::{Inbox, Proposal};
 
@@ -54,12 +54,12 @@ pub struct InboxState {
     pub(crate) before: std::collections::HashMap<String, Vec<String>>,
     /// The shepherd command running (approve, reject): its request and the draft's id.
     pub busy: Option<(u64, ShepherdOp)>,
-    /// The Inbox view: the selected draft (by id: it stays selected when the inbox is read again), its row, whether
-    /// the keys scroll its text (`tab`), and the text full screen (narrow screens).
+    /// The Inbox view: the selected draft (by id: it stays selected when the inbox is read again), its row, and
+    /// whether the keys scroll its text (`tab`, `enter`): one focus, which the renderer reads too (`on_text`): beside
+    /// the list on a wide screen, full screen on a narrow one, whatever the size was when it was given.
     pub selected: Option<String>,
     pub cursor: usize,
     pub text_focus: bool,
-    pub fullscreen: bool,
     /// The text's scroll, its rows and the rows on screen: written by the renderer, as the detail's.
     pub scroll: u16,
     pub content_height: u16,
@@ -91,6 +91,11 @@ impl InboxState {
         let pending = self.pending();
         let by_id = self.selected.as_deref().and_then(|id| pending.iter().find(|p| p.id == id).copied());
         by_id.or_else(|| pending.get(crate::app::cursor_within(self.cursor, pending.len())).copied())
+    }
+
+    /// Whether the keys scroll the selected draft's text, which then shows: full screen on a narrow screen.
+    pub fn on_text(&self) -> bool {
+        self.text_focus && self.selected_draft().is_some()
     }
 
     /// The selected draft's row.
@@ -327,8 +332,7 @@ impl App {
         if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
             return false;
         }
-        let narrow = self.layout() == LayoutMode::Narrow;
-        let on_text = self.inbox.text_focus || self.inbox.fullscreen;
+        let on_text = self.inbox.on_text();
         let page = |h: usize| (h / 2).max(1) as isize;
         let delta = match action {
             MoveDown => 1,
@@ -350,22 +354,11 @@ impl App {
                 let row = self.inbox.selected_row().unwrap_or(0) as isize;
                 self.inbox.select(row.saturating_add(delta).max(0) as usize);
             }
-            FocusNext | FocusPrev if narrow => {
-                self.inbox.fullscreen = !self.inbox.fullscreen && self.inbox.selected_draft().is_some()
-            }
-            FocusNext | FocusPrev => self.inbox.text_focus = !self.inbox.text_focus,
-            Open if self.inbox.selected_draft().is_some() => {
-                if narrow {
-                    self.inbox.fullscreen = true;
-                } else {
-                    self.inbox.text_focus = true;
-                }
-            }
-            Back if self.inbox.fullscreen => self.inbox.fullscreen = false,
-            Back if self.inbox.text_focus => self.inbox.text_focus = false,
+            FocusNext | FocusPrev => self.inbox.text_focus = !on_text && self.inbox.selected_draft().is_some(),
+            Open if self.inbox.selected_draft().is_some() => self.inbox.text_focus = true,
+            Back if on_text => self.inbox.text_focus = false,
             Back | Inbox => {
                 self.view = View::Dashboard;
-                self.inbox.fullscreen = false;
                 self.inbox.text_focus = false;
             }
             Jobs => self.open_jobs_view(),
@@ -527,13 +520,13 @@ mod tests {
         app.set_inbox(Ok(inbox(&["a"])));
         app.handle_key(key('I'));
         app.handle_key(code(KeyCode::Enter));
-        assert!(app.inbox.fullscreen);
+        assert!(app.inbox.on_text());
         app.handle_key(code(KeyCode::Esc));
-        assert!(!app.inbox.fullscreen && app.view == View::Inbox);
+        assert!(!app.inbox.on_text() && app.view == View::Inbox);
         // Nothing to read in an empty inbox.
         app.set_inbox(Ok(inbox(&[])));
         app.handle_key(code(KeyCode::Enter));
-        assert!(!app.inbox.fullscreen);
+        assert!(!app.inbox.on_text());
     }
 
     /// A pending draft for PR 1: `risk` and `rest` (the preview and the revision) as the CLI's JSON gives them.
@@ -768,6 +761,50 @@ mod tests {
         let mut app = self::app();
         app.handle_key(key('q'));
         assert!(app.quitting() && app.exit_note.is_none());
+    }
+
+    /// One focus, which the screen and the keys read alike: the text focused on a wide screen, then the terminal made
+    /// narrow, shows the text full screen, and `j` scrolls it (not a hidden text behind the list); `esc` gives the
+    /// keys back to the list, which shows. Narrow to wide keeps the text focused, beside the list.
+    #[test]
+    fn the_focus_survives_a_resize() {
+        use crossterm::event::KeyCode;
+        let mut app = app();
+        app.set_inbox(Ok(inbox(&["c", "b", "a"])));
+        app.size = (160, 45);
+        app.handle_key(key('I'));
+        app.handle_key(code(KeyCode::Tab));
+        app.size = (80, 24);
+        let screen = |app: &mut App| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(app.size.0, app.size.1)).unwrap();
+            t.draw(|f| crate::ui::draw(f, app)).unwrap();
+            let b = t.backend().buffer().clone();
+            (0..b.area.height)
+                .map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let narrow = screen(&mut app);
+        assert!(!narrow.contains("SHEPHERD DRAFTS"), "the text full screen, not the list: {narrow}");
+        app.inbox.content_height = 30;
+        app.inbox.view_height = 10;
+        app.handle_key(key('j'));
+        assert_eq!((app.inbox.scroll, app.inbox.selected_draft().unwrap().id.as_str()), (1, "c"), "j scrolls the text");
+        app.handle_key(code(KeyCode::Esc));
+        let list = screen(&mut app);
+        assert!(list.contains("SHEPHERD DRAFTS"), "{list}");
+        app.handle_key(key('j'));
+        assert_eq!(app.inbox.selected_draft().unwrap().id, "b", "j moves the list it shows");
+        // Narrow, enter: the text; wide again: still the keys' (scrolls, the list's selection stays).
+        app.handle_key(code(KeyCode::Enter));
+        app.size = (160, 45);
+        let wide = screen(&mut app);
+        assert!(wide.contains("SHEPHERD DRAFTS"), "{wide}");
+        app.inbox.content_height = 30;
+        app.inbox.view_height = 10;
+        app.handle_key(key('j'));
+        assert_eq!(app.inbox.selected_draft().unwrap().id, "b");
+        assert!(app.inbox.scroll > 0);
     }
 
     /// `E` on a draft that posts nothing: nothing to edit; else the terminal goes to `shepherd edit <id>`.

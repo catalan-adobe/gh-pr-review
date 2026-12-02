@@ -218,7 +218,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         (View::Jobs, _) => jobs::render_jobs(frame, app, body),
         (View::Log, _) => jobs::render_log(frame, app, body),
         (View::Inbox, LayoutMode::Narrow) => {
-            if app.inbox.fullscreen && app.inbox.selected_draft().is_some() {
+            if app.inbox.on_text() {
                 let text_area = Rect::new(body.x + 1, body.y, body.width.saturating_sub(1), body.height);
                 inbox::render_text(frame, app, text_area);
             } else {
@@ -550,7 +550,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::Quit), "quit"),
         ],
         Mode::Normal if app.view == View::Inbox => {
-            let on_text = app.inbox.text_focus || app.inbox.fullscreen;
+            let on_text = app.inbox.on_text();
             let narrow = app.layout() == LayoutMode::Narrow;
             let some = app.inbox.selected_draft().is_some();
             let mut v = vec![(pair(Action::MoveDown, Action::MoveUp), if on_text { "scroll" } else { "move" })];

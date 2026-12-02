@@ -278,7 +278,7 @@ fn inbox_80x24() {
     press(&mut app, "\n");
     insta::assert_snapshot!("inbox_80x24_text", text(&render(&mut app, 80, 24)));
     press(&mut app, "\x1b");
-    assert!(!app.inbox.fullscreen && app.view == gh_pr_review_dash::app::View::Inbox);
+    assert!(!app.inbox.on_text() && app.view == gh_pr_review_dash::app::View::Inbox);
     press(&mut app, "\x1b");
     assert_eq!(app.view, gh_pr_review_dash::app::View::Dashboard);
 }

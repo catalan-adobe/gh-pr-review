@@ -323,7 +323,8 @@ each text it posts, rendered as Markdown. Both are the CLI's `preview`, the text
 the code that posts them: a comment on the PR; for a nudge, then a review re-requested from its reviewers; for
 `issue.follow-ups`, the issue's title and body, then the PR comment that links it (`<issue URL>` stands for the URL
 the issue gets). The dashboard has no wording of its own for them. `j`/`k`
-move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. An empty inbox says how
+move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. The keys' text always
+shows: focused on a wide screen, it shows full screen once the terminal is narrow. An empty inbox says how
 to get drafts. The header counts the drafts, and a PR's row is marked `✎`. **The Shepherd tab** (`5`) shows the selected
 PR's newest draft the same way (and how many older ones wait), with the same keys.
 
