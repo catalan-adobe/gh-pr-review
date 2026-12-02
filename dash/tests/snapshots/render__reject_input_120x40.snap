@@ -1,0 +1,45 @@
+---
+source: tests/render.rs
+assertion_line: 354
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  SHEPHERD DRAFTS 2╭ Reject api-504-261125T160500 ────────────────────────────────────────────────╮                   │
+│  widgets#813  comm│ > after the release▏                                                         │lat; the restart … │
+│▌ api#504      issu│ enter rejects it, with this reason                                           │or items, which c… │
+│                   │                                                                              │                   │
+├───────────────────│ Draft     issue.follow-ups on acme/api#504                                   │───────────────────┤
+│ acme/api#504  Vali│ Why       A nit loop: the last three rounds found only minor items, which    │                   │
+│ issue.follow-ups ·│           can wait in an issue.                                              │                   │
+│                   │                                                                              │                   │
+│ As        mira-wor│ The shepherd won't propose issue.follow-ups on #504 again until the PR       │                   │
+│ Why       A nit lo│ changes.                                                                     │                   │
+│ Posts     an issue╰──────────────────────────────────────────────────────────────────────────────╯                   │
+│                                                                                                                      │
+│ ── the text it posts ────────────────────────────────────────                                                        │
+│ Issue     Follow-ups from the review of #504                                                                         │
+│                                                                                                                      │
+│ Findings from the review of #504 that can wait until after it merges:                                                │
+│                                                                                                                      │
+│ - [ ] L1 src/webhooks/verify.ts:88 Log the rejected signature's key id, not only the delivery id.                    │
+│ - [ ] L2 src/webhooks/verify.ts:120 The tolerance window is a constant: make it a setting.                           │
+│ - [ ] F9 test/webhooks.test.ts:40 The replay test sleeps for a second; use a fake clock.                             │
+│                                                                                                                      │
+│ ---                                                                                                                  │
+│                                                                                                                      │
+│ Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting       │
+│                                                                                                                      │
+│ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                                                              │
+│                                                                                                                      │
+│ Then on #504, a comment that links it: "The findings that can wait are follow-ups: <the issue's URL>"                │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ type the reason  ⏎ reject (empty: no reason)  esc cancel                                             gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

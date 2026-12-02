@@ -72,6 +72,8 @@ pub struct InboxState {
     /// The list's first row on screen and its height, written by the renderer.
     pub list_offset: usize,
     pub list_height: usize,
+    /// `X`: the draft to reject, and the reason typed so far.
+    pub reject: Option<(Proposal, String)>,
 }
 
 impl InboxState {
@@ -249,6 +251,43 @@ impl App {
         });
     }
 
+    /// `X`: a one-line input for the reason, then `shepherd reject <id> --reason <text>` in a worker.
+    pub(crate) fn ask_reject(&mut self) {
+        let Some(draft) = self.draft_for(Action::RejectDraft) else { return };
+        self.inbox.reject = Some((draft, String::new()));
+        self.mode = crate::app::Mode::Reject;
+    }
+
+    /// The reason's keys: type, backspace, ctrl+u clears, enter rejects (an empty reason too: the CLI keeps none),
+    /// esc cancels.
+    pub(crate) fn reject_key(&mut self, ev: crossterm::event::KeyEvent) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        let Some((_, input)) = self.inbox.reject.as_mut() else {
+            self.mode = crate::app::Mode::Normal;
+            return;
+        };
+        match ev.code {
+            KeyCode::Esc => {
+                self.mode = crate::app::Mode::Normal;
+                self.inbox.reject = None;
+            }
+            KeyCode::Enter => {
+                self.mode = crate::app::Mode::Normal;
+                if let Some((draft, reason)) = self.inbox.reject.take() {
+                    let reason = reason.trim().to_string();
+                    self.request_shepherd(ShepherdOp::Reject { id: draft.id, reason });
+                }
+            }
+            KeyCode::Char('u') if ctrl => input.clear(),
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char(c) if !ctrl && !c.is_control() => input.push(c),
+            _ => {}
+        }
+    }
+
     /// `I`: the inbox, the dashboard's selection kept.
     pub(crate) fn open_inbox(&mut self) {
         if self.view == View::Log {
@@ -311,6 +350,7 @@ impl App {
             Jobs => self.open_jobs_view(),
             ApproveDraft => self.approve_draft(),
             EditDraft => self.edit_draft(),
+            RejectDraft => self.ask_reject(),
             _ => {}
         }
         true
@@ -553,6 +593,42 @@ mod tests {
         let h = app.handover.take().unwrap();
         assert_eq!(h.program.argv, ["gh", "pr-review", "shepherd", "edit", "d1"]);
         assert!(h.reads_inbox);
+    }
+
+    /// `X`: the reason, typed; enter rejects (in a worker), esc cancels; an empty reason is none.
+    #[test]
+    fn reject_asks_for_a_reason() {
+        use crate::app::Mode as AppMode;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "comment.nudge", Some(Ok("x".into())))));
+        app.handle_key(key('I'));
+        app.handle_key(key('X'));
+        assert_eq!(app.mode, AppMode::Reject);
+        for c in "not nowx".chars() {
+            app.handle_key(key(c));
+        }
+        app.handle_key(code(KeyCode::Backspace));
+        // j and q are text here, not keys.
+        assert_eq!(app.inbox.reject.as_ref().unwrap().1, "not now");
+        app.handle_key(code(KeyCode::Esc));
+        assert!(app.mode == AppMode::Normal && app.inbox.reject.is_none() && app.effects.is_empty());
+        app.handle_key(key('X'));
+        for c in " it's early ".chars() {
+            app.handle_key(key(c));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        for c in "it's early".chars() {
+            app.handle_key(key(c));
+        }
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.mode, AppMode::Normal);
+        let Some(Effect::Shepherd(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
+        assert_eq!(req.op, ShepherdOp::Reject { id: "d1".into(), reason: "it's early".into() });
+        app.on_worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result: Ok("Rejected d1: not again".into()) });
+        assert_eq!(app.message.as_ref().unwrap().text, "Rejected d1: not again");
+        assert!(app.effects.iter().any(|e| matches!(e, Effect::Inbox(_))));
     }
 
     /// The inbox is read on start and with every status refresh, one read at a time: one asked for while one runs

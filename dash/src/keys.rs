@@ -1,8 +1,7 @@
 //! The keymap: a key sequence and the focused pane give an action.
 //!
-//! Every action has a config name (`dash.keys`), a title (help, palette) and an area. Actions
-//! of later phases (D3's shepherd and inbox) are listed already, with no default key, so they
-//! slot in without a new structure.
+//! Every action has a config name (`dash.keys`), a title (help, palette) and an area. The shepherd's drafts (`A`, `E`,
+//! `X`) work on a draft on screen: in the Inbox view, and in the dashboard's Shepherd tab.
 
 use crate::config::KeySpec;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -248,19 +247,6 @@ impl Action {
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
             StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
-    }
-
-    /// `None` when the action works in this version, else the phase that brings it.
-    pub fn phase(self) -> Option<&'static str> {
-        use Action::*;
-        match self {
-            RejectDraft => Some("D3"),
-            _ => None,
-        }
-    }
-
-    pub fn available(self) -> bool {
-        self.phase().is_none()
     }
 }
 
@@ -538,6 +524,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("s", Shepherd, Dashboard),
         ("A", ApproveDraft, Scope::Drafts),
         ("E", EditDraft, Scope::Drafts),
+        ("X", RejectDraft, Scope::Drafts),
         ("I", Inbox, Global),
         ("J", Action::Jobs, Global),
         ("K", StopJob, Scope::Jobs),
@@ -559,7 +546,6 @@ impl Default for Keymap {
 impl Keymap {
     /// The defaults with `dash.keys` applied. An entry replaces every default key of its action;
     /// a key taken from another action is removed there. Returns warnings for bad entries.
-    /// Actions of a later phase are accepted and ignored, so one config serves every version.
     pub fn with_overrides(overrides: &BTreeMap<String, KeySpec>) -> (Keymap, Vec<String>) {
         let mut map = Keymap::default();
         let mut warnings = Vec::new();
@@ -568,9 +554,6 @@ impl Keymap {
                 warnings.push(format!("dash.keys: unknown action {name:?}"));
                 continue;
             };
-            if !action.available() {
-                continue;
-            }
             let mut seqs = Vec::new();
             for k in spec.keys() {
                 match parse_sequence(k) {
@@ -722,14 +705,12 @@ mod tests {
             ("s", Action::Shepherd),
         ];
         for (k, action) in keys {
-            assert!(action.available(), "{action:?}");
             for focus in [Focus::List, Focus::Detail] {
                 assert_eq!(map.lookup(&seq(k), focus), Lookup::Action(action), "{k}");
             }
             // Not in the Jobs view: K, c and F are its keys, and a PR's action does nothing there.
             assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
         }
-        assert!(Action::Unmute.available());
         assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
     }
 
@@ -741,7 +722,6 @@ mod tests {
             assert_eq!(map.lookup(&seq("m"), focus), Lookup::Action(Action::SetModel));
         }
         assert_eq!(Action::from_name("set_model"), Some(Action::SetModel));
-        assert!(Action::SetModel.available());
     }
 
     /// `I` opens the inbox from anywhere; in the Inbox view the moves, the views and the drafts' keys work, a PR's
@@ -758,16 +738,23 @@ mod tests {
         for k in ["r", "p", "a", "x", "K", "c"] {
             assert_eq!(map.lookup(&seq(k), Focus::Inbox), Lookup::None, "{k}");
         }
-        assert!(Action::Inbox.available());
     }
 
+    /// The drafts' keys, `A`, `E` and `X`: in the list, the detail and the inbox (they act on a draft on screen), not
+    /// in the Jobs view. Every action has a key but `:unmute`; none is a multiplexer prefix.
     #[test]
-    fn later_phase_actions_are_not_bound() {
+    fn draft_keys_and_every_action_bound() {
         let map = Keymap::default();
-        assert_eq!(map.lookup(&seq("X"), Focus::List), Lookup::None);
-        assert_eq!(map.lookup(&seq("X"), Focus::Detail), Lookup::None);
+        for (k, action) in [("A", Action::ApproveDraft), ("E", Action::EditDraft), ("X", Action::RejectDraft)] {
+            for focus in [Focus::List, Focus::Detail, Focus::Inbox] {
+                assert_eq!(map.lookup(&seq(k), focus), Lookup::Action(action), "{k}");
+            }
+            assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
+        }
+        for a in Action::ALL.into_iter().filter(|a| *a != Action::Unmute) {
+            assert!(!map.keys_for(a).is_empty(), "{a:?}");
+        }
         for b in map.bindings() {
-            assert!(b.action.available(), "{:?}", b.action);
             assert!(!b.keys.iter().any(KeyChord::is_reserved));
         }
     }
@@ -777,15 +764,20 @@ mod tests {
         let mut o = BTreeMap::new();
         o.insert("move_down".to_string(), KeySpec::Many(vec!["n".into(), "down".into()]));
         o.insert("refresh".to_string(), KeySpec::One("j".into()));
-        o.insert("reject_draft".to_string(), KeySpec::One("a".into()));
+        o.insert("reject_draft".to_string(), KeySpec::One("ctrl+x".into()));
+        o.insert("inbox".to_string(), KeySpec::Many(vec!["i".into(), "g i".into()]));
         o.insert("bogus".to_string(), KeySpec::One("z".into()));
         o.insert("help".to_string(), KeySpec::One("ctrl+b".into()));
         let (map, warnings) = Keymap::with_overrides(&o);
         assert_eq!(map.lookup(&seq("n"), Focus::List), Lookup::Action(Action::MoveDown));
         assert_eq!(map.lookup(&seq("j"), Focus::List), Lookup::Action(Action::Refresh));
         assert_eq!(map.lookup(&seq("R"), Focus::List), Lookup::None);
-        // Actions of a later phase stay unbound: their entry takes no key from another action.
-        assert_eq!(map.lookup(&seq("a"), Focus::List), Lookup::Action(Action::AskAgent));
+        // The drafts' actions and the inbox take keys as the others do, in their own scope.
+        assert_eq!(map.lookup(&seq("ctrl+x"), Focus::Inbox), Lookup::Action(Action::RejectDraft));
+        assert_eq!(map.lookup(&seq("X"), Focus::Inbox), Lookup::None);
+        assert_eq!(map.lookup(&seq("gi"), Focus::Jobs), Lookup::Action(Action::Inbox));
+        assert_eq!(map.lookup(&seq("i"), Focus::List), Lookup::Action(Action::Inbox));
+        assert_eq!(map.lookup(&seq("I"), Focus::List), Lookup::None);
         // A bad entry keeps the default key.
         assert_eq!(map.lookup(&seq("?"), Focus::List), Lookup::Action(Action::Help));
         assert_eq!(warnings.len(), 2, "{warnings:?}");

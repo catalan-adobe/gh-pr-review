@@ -25,5 +25,5 @@ expression: "text(&render(&mut app, 80, 24))"
 │                                                                              │
 │                                                                              │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ read  A approve  E edit  esc back  ? help  q quit  J jobs        │
+│ j/k move  ⏎ read  A approve  E edit  X reject  esc back  ? help  q quit      │
 ╰──────────────────────────────────────────────────────────────────────────────╯

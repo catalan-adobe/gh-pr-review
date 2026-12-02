@@ -344,6 +344,25 @@ fn approve_from_the_shepherd_tab() {
     assert!(screen.contains("gh pr-review shepherd approve widgets-813-261126T084000 -y"), "{screen}");
 }
 
+/// `X`: the reason's input over the inbox, and what rejecting does.
+#[test]
+fn reject_input_120x40() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, "IjX");
+    press(&mut app, "after the release");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+#[test]
+fn reject_input_80x24() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    app.size = (80, 24);
+    press(&mut app, "IX");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
 #[test]
 fn missing_detail_80x24() {
     let mut app = app(&DARK);
@@ -358,6 +377,19 @@ fn help_overlay_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("{ON_813}?"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The help lists the drafts' keys, the inbox and the shepherd, as bound.
+#[test]
+fn help_lists_the_shepherd_keys() {
+    let app = app(&DARK);
+    let lines: Vec<String> = ui::help::lines(&app).iter().map(|l| l.to_string()).collect();
+    let at = lines.iter().position(|l| l == "Shepherd drafts").expect("the drafts' area");
+    for (key, title) in [("A", "Approve the draft"), ("E", "Edit the draft"), ("X", "Reject the draft")] {
+        assert!(lines[at..].iter().any(|l| l.starts_with(key) && l.ends_with(title)), "{key}: {lines:?}");
+    }
+    assert!(lines.iter().any(|l| l.starts_with("I ") && l.ends_with("Shepherd inbox")));
+    assert!(lines.iter().any(|l| l.starts_with("s ") && l.ends_with("Run the shepherd")));
 }
 
 #[test]

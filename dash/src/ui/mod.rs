@@ -297,6 +297,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.mode == Mode::Model {
         palette::render_model(frame, app, area);
     }
+    if app.mode == Mode::Reject {
+        inbox::render_reject(frame, app, area);
+    }
 
     if !theme.color {
         strip_colors(frame.buffer_mut());
@@ -506,6 +509,11 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
     let up_down = if a { "up/down" } else { "↑/↓" };
     let enter = if a { "enter" } else { "⏎" };
     let items: Vec<(Option<String>, &str)> = match app.mode {
+        Mode::Reject => vec![
+            (Some("type".into()), "the reason"),
+            (Some(enter.into()), "reject (empty: no reason)"),
+            (Some("esc".into()), "cancel"),
+        ],
         Mode::Model => vec![
             (Some("type".into()), "<provider>/<model>"),
             (Some(enter.into()), "save (empty: the CLI's)"),

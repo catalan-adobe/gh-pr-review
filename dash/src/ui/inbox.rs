@@ -12,7 +12,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 /// What approving the draft does, in a few words: "a comment on the PR, then re-requests a review from ann".
 pub fn posts_text(p: &Proposal) -> String {
@@ -292,4 +292,71 @@ pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line
         Span::styled(crate::jobs_app::shell_line(&argv), t.accent()),
     ]));
     (title, lines)
+}
+
+/// `X`: the one-line reason, what rejecting does, and the draft it rejects.
+pub fn render_reject(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let Some((p, input)) = &app.inbox.reject else { return };
+    let w = area.width.saturating_sub(4).min(80);
+    let inner = w.saturating_sub(4) as usize;
+    let r = p.pr_ref();
+    // The end of the input shows when it is longer than the line.
+    let room = inner.saturating_sub(3);
+    let chars: Vec<char> = input.chars().collect();
+    let mut start = 0;
+    while start < chars.len() && width(&chars[start..].iter().collect::<String>()) + width(t.ellipsis()) > room {
+        start += 1;
+    }
+    let shown = if start == 0 {
+        input.clone()
+    } else {
+        format!("{}{}", t.ellipsis(), chars[start..].iter().collect::<String>())
+    };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("> ", t.accent().add_modifier(Modifier::BOLD)),
+            Span::styled(shown, t.bold()),
+            Span::styled(t.sym("▏", "_"), t.accent()),
+        ]),
+        Line::from(Span::styled(
+            pad(
+                if input.trim().is_empty() {
+                    "Optional: a reason, kept with the rejected draft"
+                } else {
+                    "enter rejects it, with this reason"
+                },
+                inner,
+                t.ellipsis(),
+            ),
+            t.muted(),
+        )),
+        Line::raw(""),
+    ];
+    let mut text = Vec::new();
+    text.extend(kv(
+        &t,
+        "Draft",
+        vec![Span::styled(p.action.clone(), t.accent()), Span::raw(format!(" on {}", r.full()))],
+        inner,
+    ));
+    let why = p.reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.extend(kv(&t, "Why", vec![Span::raw(why)], inner));
+    text.push(Line::raw(""));
+    text.push(Line::from(Span::styled(
+        format!("The shepherd won't propose {} on #{} again until the PR changes.", p.action, r.number),
+        t.muted(),
+    )));
+    lines.extend(text);
+    let para = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let h = (para.line_count(inner as u16) as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_set(super::Lines::for_theme(&t).border_set())
+        .border_style(t.accent())
+        .title(Line::from(Span::styled(format!(" Reject {} ", p.id), t.accent().add_modifier(Modifier::BOLD))))
+        .padding(ratatui::widgets::Padding::horizontal(1));
+    frame.render_widget(Clear, popup);
+    frame.render_widget(para.block(block), popup);
 }

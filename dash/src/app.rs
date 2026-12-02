@@ -85,6 +85,8 @@ pub enum Mode {
     Unmute,
     /// `m`: the one-line input for `dash.model`.
     Model,
+    /// `X`: the one-line reason for rejecting a shepherd draft.
+    Reject,
 }
 
 /// What fills the body: the list and the detail, the Jobs view, a job's log, or the shepherd's inbox.
@@ -811,6 +813,10 @@ impl App {
             self.model_key(ev);
             return;
         }
+        if self.mode == Mode::Reject {
+            self.reject_key(ev);
+            return;
+        }
         if self.dialog.is_some() {
             self.dialog_key(ev);
             return;
@@ -820,7 +826,7 @@ impl App {
             Mode::Palette => self.palette_key(ev),
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
-            Mode::Model => {}
+            Mode::Model | Mode::Reject => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
@@ -899,6 +905,7 @@ impl App {
             Shepherd => self.run_shepherd(),
             ApproveDraft => self.approve_draft(),
             EditDraft => self.edit_draft(),
+            RejectDraft => self.ask_reject(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {
@@ -916,10 +923,6 @@ impl App {
             CopyUrl => self.copy_url(),
             Mute => self.ask_mute(),
             Unmute => self.open_unmute(),
-            other => {
-                let phase = other.phase().unwrap_or("a later version");
-                self.info(format!("{} comes in phase {phase}", other.title()));
-            }
         }
     }
 
@@ -1081,7 +1084,7 @@ impl App {
 
     /// The palette's actions for the current query, best match first.
     pub fn palette_items(&mut self) -> Vec<Action> {
-        let all: Vec<Action> = Action::ALL.into_iter().filter(|a| a.available()).collect();
+        let all: Vec<Action> = Action::ALL.to_vec();
         let q = self.palette_query.trim();
         if q.is_empty() {
             return all;
@@ -1350,11 +1353,11 @@ mod tests {
         assert_eq!(app.mode, Mode::Help);
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Normal);
-        // :inbox and :unmute are; later-phase actions are not.
+        // :inbox and :unmute too, and the drafts' actions.
         app.palette_query = "inbox".into();
         assert_eq!(app.palette_items()[0], Action::Inbox);
         app.palette_query = "reject".into();
-        assert!(!app.palette_items().contains(&Action::RejectDraft));
+        assert_eq!(app.palette_items()[0], Action::RejectDraft);
         app.palette_query = "unmute".into();
         assert_eq!(app.palette_items()[0], Action::Unmute);
     }
