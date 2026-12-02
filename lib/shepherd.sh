@@ -224,7 +224,7 @@ shepherd_pending_counts() {
 }
 
 cmd_shepherd_inbox() {
-	local as_json=false json
+	local as_json=false json status n=0 partial
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json) as_json=true ;;
@@ -248,6 +248,17 @@ cmd_shepherd_inbox() {
 	jq -r '.proposals | if length == 0 then "No pending proposals." else
 		(.[] | "\(.id)  \(.key | sub("^github.com/"; ""))  \(.action)\n    \(.reason | gsub("\\s+"; " "))"),
 		"", "gh pr-review shepherd approve <id> | edit <id> | reject <id> [--reason <text>]" end' <<<"$json"
+	# The Stale PRs the shepherd drafts nothing for (shepherd_housekeeping), counted from the last status result: its
+	# cache, no gh call. None without a cache by this code. A partial one (an account not read: status prints the rows
+	# it has, and exits 1) is counted, and the line names the accounts not read.
+	status=$(cmd_status --cached --json --all 2>/dev/null) || true
+	if jq -e '.prs | type == "array"' <<<"$status" >/dev/null 2>&1 &&
+		n=$(jq -L "$LIB_DIR" 'include "shepherd"; shepherd_housekeeping(now) | .requested + .mine | length' \
+			<<<"$status" 2>/dev/null) && [[ "$n" =~ ^[1-9][0-9]*$ ]]; then
+		partial=$(jq -r '[.accounts[]? | select(.ok != true) | .user // .host // "an account"] | unique
+			| if . == [] then "" else " (partial: \(join(", ")) not read)" end' <<<"$status" 2>/dev/null) || partial=""
+		printf '\nHousekeeping: %s stale PRs%s — gh pr-review shepherd --dry-run lists them\n' "$n" "$partial"
+	fi
 }
 
 cmd_shepherd_reject() {
@@ -439,12 +450,13 @@ shepherd_busy() { # <pr-dir>
 	return 1
 }
 
-# Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
+# Looks at one candidate (shepherd_candidates' {pr, why, nudge_mine}), in a subshell of its own (the account's token stays in it):
 # skips it when a review of it is running (11, printed), before any call; reads the PR with the account that listed
-# it, and its change key. 10 when the key is its last proposal's (nothing changed since: printed). With <dry-run> true,
+# it, and its change key. 12 when that read takes it off the list (shepherd_moved: printed). 10 when the key is its last
+# proposal's (nothing changed since: printed). With <dry-run> true,
 # prints what it would look at, and why. Else drafts the proposal (shepherd_propose). Fails (1) with a message.
 shepherd_pr() { # <candidate-json> <dry-run> <model>
-	local c=$1 url key api owner repo n account view facts ckey dir last
+	local c=$1 url key api owner repo n account view facts ckey dir last moved
 	url=$(jq -r .pr.url <<<"$c")
 	key=$(jq -r .pr.key <<<"$c")
 	account=$(jq -r .pr.account <<<"$c")
@@ -468,6 +480,15 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 		! ckey=$(shepherd_key_now "$facts" "$view" "$account"); then
 		echo "Error: could not read $key" >&2
 		return 1
+	fi
+	# What the fresh read says can take it off the list (shepherd_moved): Stale now, or my PR's nudge with activity
+	# since the status was read. Skipped (12, printed) before a dry run's line or any model call.
+	# shellcheck disable=SC2016 # $l etc. are jq variables
+	moved=$(jq -r -L "$LIB_DIR" --arg l "$(jq -r .label <<<"$ckey")" --arg u "$(jq -r '.updatedAt // ""' <<<"$view")" \
+		--argjson d "$STATUS_STALE_DAYS" 'include "shepherd"; shepherd_moved($l; $u; $d) // empty' <<<"$c") || return 1
+	if [[ -n "$moved" ]]; then
+		printf '  skip %s: %s\n' "$key" "$moved"
+		return 12
 	fi
 	last=$(shepherd_last "$dir")
 	# shellcheck disable=SC2016 # $k is a jq variable
@@ -749,8 +770,8 @@ shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-
 cmd_shepherd_run() {
 	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
 	# shellcheck disable=SC2153
-	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max status rc=0 cands c
-	local looked=0 skipped=0 running=0 failed=0 left=0 code busy=""
+	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max nudge status rc=0 cands c
+	local looked=0 skipped=0 running=0 moved=0 failed=0 left=0 code busy="" hk=""
 	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -785,10 +806,12 @@ cmd_shepherd_run() {
 			echo "       gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]"
 			echo "approve --revision posts only the draft whose revision (inbox --json) it is; else it exits 7, nothing posted."
 			echo "Drafts the next move for the PRs that need one (Churning, Nit loop, a loop check that stops, Ready and"
-			echo "waiting, Stale with your review requested): one model call per PR, one proposal each, which waits in"
-			echo "the inbox for you to approve, edit or reject. Nothing is posted before you approve it. At most"
-			echo "shepherd.max_prs_per_run PRs (default 5), your turn first; a PR unchanged since its last proposal is"
-			echo "skipped. --dry-run lists the PRs it would look at, and why, with no model call. -u: one account's PRs."
+			echo "waiting, yours waiting on others for shepherd.nudge_after_days, default 7): one model call per PR,"
+			echo "one proposal each, which waits in the inbox for you to approve, edit or reject."
+			echo "Nothing is posted before you approve it. At most shepherd.max_prs_per_run PRs (default 5), your turn"
+			echo "first; a PR unchanged since its last proposal is skipped. --dry-run lists the PRs it would look at,"
+			echo "and why, with no model call."
+			echo "Stale PRs are never drafted for: the run ends with them, under Housekeeping. -u: one account's PRs."
 			echo "GH_PR_REVIEW_SHEPHERD=off turns every shepherd command off."
 			return 0
 			;;
@@ -802,7 +825,9 @@ cmd_shepherd_run() {
 	done
 	max=$(shepherd_config_int max_prs_per_run 5) || return 1
 	shepherd_config_int min_days_between_comments 3 >/dev/null || return 1
-	# The status of every account (or -u's), hidden PRs included: a stale one with my review requested is a candidate.
+	nudge=$(shepherd_config_int nudge_after_days "$(jq -n -L "$LIB_DIR" 'include "shepherd"; shepherd_nudge_after_days')") ||
+		return 1
+	# The status of every account (or -u's), hidden PRs included: the Stale ones are listed under Housekeeping.
 	# Read only: the shepherd never writes the status cache (STATUS_SAVE=false), so a dry run writes nothing, and one
 	# account's result (-u) never replaces the cache of all of them.
 	status=$(STATUS_SAVE=false cmd_status --json --all ${user:+-u "$user"}) || rc=$?
@@ -811,17 +836,22 @@ cmd_shepherd_run() {
 		return 1
 	fi
 	[[ $rc == 0 ]] || echo "Warning: some accounts could not be read; the shepherd looks at the others' PRs" >&2
+	# The Stale PRs, which it drafts nothing for: the run ends with them (not with --pr, one PR).
+	# shellcheck disable=SC2016 # $d is a jq variable
+	[[ -n "$only" ]] || hk=$(jq -r -L "$LIB_DIR" --argjson d "$STATUS_STALE_DAYS" \
+		'include "shepherd"; shepherd_housekeeping(now) | shepherd_housekeeping_text($d)' <<<"$status") || return 1
 	# shellcheck disable=SC2016 # $only is a jq variable
-	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" 'include "shepherd"; shepherd_candidates(now; $only)[]' \
-		<<<"$status") || return 1
+	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" --argjson n "$nudge" \
+		'include "shepherd"; shepherd_candidates(now; $only; {nudge_after_days: $n})[]' <<<"$status") || return 1
 	if [[ -z "$cands" ]]; then
 		if [[ -n "$only" ]]; then
 			echo "Nothing for the shepherd on $only: it is not Churning, a Nit loop, stopped by the loop check, Ready" \
-				"and waiting, or Stale with your review requested (or not among your PRs)."
+				"and waiting, or yours and waiting on others for $nudge days (and not Stale, or not among your PRs)."
 		else
 			echo "Nothing for the shepherd: no PR is Churning, a Nit loop, stopped by the loop check, Ready and" \
-				"waiting, or Stale with your review requested."
+				"waiting, or yours and waiting on others for $nudge days."
 		fi
+		[[ -z "$hk" ]] || printf '%s\n' "$hk"
 		return 0
 	fi
 	if [[ "$dry" == true ]]; then
@@ -841,6 +871,7 @@ cmd_shepherd_run() {
 		0) looked=$((looked + 1)) ;;
 		10) skipped=$((skipped + 1)) ;;
 		11) running=$((running + 1)) ;;
+		12) moved=$((moved + 1)) ;;
 		*)
 			looked=$((looked + 1))
 			failed=$((failed + 1))
@@ -849,12 +880,14 @@ cmd_shepherd_run() {
 	done <<<"$cands"
 	[[ $left == 0 ]] || echo "  … and $left more, after shepherd.max_prs_per_run ($max): the next run looks at them"
 	[[ $running == 0 ]] || busy=", $running with a review running"
+	[[ $moved == 0 ]] || busy="$busy, $moved skipped: changed since the scan"
 	if [[ "$dry" == true ]]; then
 		echo "$looked to look at, $skipped unchanged since their last proposal$busy."
 	else
 		echo "$looked looked at ($failed failed), $skipped unchanged since their last proposal$busy." \
 			"gh pr-review shepherd inbox lists the proposals."
 	fi
+	[[ -z "$hk" ]] || printf '%s\n' "$hk"
 	[[ $failed == 0 ]]
 }
 

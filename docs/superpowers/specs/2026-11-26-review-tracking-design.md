@@ -527,7 +527,8 @@ the policy differs. That is how it can become fully automatic later without a re
 ### Which PRs it looks at
 
 On each run it builds the `status` model and picks PRs that are Churning, Nit loop, Superseded, Ready and waiting on
-a merge, or Stale with a review request on me, and PRs where a loop check stopped a run. It skips a PR unless
+a merge, or mine and waiting on others for a week, and PRs where a loop check stopped a run (Stale PRs: listed for
+housekeeping, never drafted for; see v1). It skips a PR unless
 something changed since its last proposal there: a new round, a push, a human review, or a new label. At most
 `max_prs_per_run` (default 5), my turn first.
 
@@ -607,11 +608,21 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
   `shepherd inbox --json`.
 - **Model:** the reviews' (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
 - **Which PRs:** from `status --all` (every account, or `-u`'s): Churning, Nit loop, a loop check that stops the next
-  round, Ready and not mine with no update for 3 days (a nudge), and Stale with my review requested (a nudge). Bots
-  and the ignore list are left out. Superseded is left out until `pr.close-superseded`. A PR is skipped when its
+  round, Ready and not mine with no update for 3 days (a nudge), and mine, not a draft, waiting on others with no
+  update for `shepherd.nudge_after_days` (default 7) and not Stale (a nudge to the reviewers already on it, read and
+  drafted as the author's account: status keeps one account's row of a PR, which may be a reviewer's). My turn
+  stays out unless a loop rule holds. Bots and the ignore list are left out. Superseded is left out until
+  `pr.close-superseded`. Stale PRs are never drafted for: without `--pr`, a run and a dry run end with
+  **Housekeeping**, the Stale PRs with my review requested and my own Stale PRs (key, days since the last update,
+  role; 10 a list, then "… and N more"), and how to mute them (`:mute-stale`, or the ignore list), in the same groups
+  as the dashboard's `:mute-stale` (a PR of mine that also asks my review is mine). `shepherd inbox`
+  (text only) counts them in one line, from the status cache, with no gh call (a partial cache, an account not read,
+  is counted, and the line names that account). A PR is skipped when its
   change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
   label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the
-  same key. A PR whose review is running (its lock held) is skipped before anything is read. At most
+  same key. A PR whose review is running (its lock held) is skipped before anything is read. The fresh read of each
+  PR (a dry run's too) can take it off the list before any model call: Stale by then, or my PR's nudge with its
+  updatedAt newer than the status's ("changed since the scan"). At most
   `shepherd.max_prs_per_run` (default 5), my turn first. `--dry-run` lists them, and why, with no model call. The
   shepherd reads the status but never writes its cache.
 - **The pi call: the drafting model has no tools, no shell and no GitHub access.** Everything it uses is prepared
