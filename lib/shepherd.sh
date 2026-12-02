@@ -749,7 +749,7 @@ shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-
 cmd_shepherd_run() {
 	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
 	# shellcheck disable=SC2153
-	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max status rc=0 cands c
+	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max nudge status rc=0 cands c
 	local looked=0 skipped=0 running=0 failed=0 left=0 code busy=""
 	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
 	while [[ $# -gt 0 ]]; do
@@ -785,10 +785,12 @@ cmd_shepherd_run() {
 			echo "       gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]"
 			echo "approve --revision posts only the draft whose revision (inbox --json) it is; else it exits 7, nothing posted."
 			echo "Drafts the next move for the PRs that need one (Churning, Nit loop, a loop check that stops, Ready and"
-			echo "waiting, Stale with your review requested): one model call per PR, one proposal each, which waits in"
-			echo "the inbox for you to approve, edit or reject. Nothing is posted before you approve it. At most"
-			echo "shepherd.max_prs_per_run PRs (default 5), your turn first; a PR unchanged since its last proposal is"
-			echo "skipped. --dry-run lists the PRs it would look at, and why, with no model call. -u: one account's PRs."
+			echo "waiting, yours waiting on others for shepherd.nudge_after_days, default 7): one model call per PR,"
+			echo "one proposal each, which waits in the inbox for you to approve, edit or reject."
+			echo "Nothing is posted before you approve it. At most shepherd.max_prs_per_run PRs (default 5), your turn"
+			echo "first; a PR unchanged since its last proposal is skipped. --dry-run lists the PRs it would look at,"
+			echo "and why, with no model call."
+			echo "Stale PRs are never drafted for: the run ends with them, under Housekeeping. -u: one account's PRs."
 			echo "GH_PR_REVIEW_SHEPHERD=off turns every shepherd command off."
 			return 0
 			;;
@@ -802,7 +804,9 @@ cmd_shepherd_run() {
 	done
 	max=$(shepherd_config_int max_prs_per_run 5) || return 1
 	shepherd_config_int min_days_between_comments 3 >/dev/null || return 1
-	# The status of every account (or -u's), hidden PRs included: a stale one with my review requested is a candidate.
+	nudge=$(shepherd_config_int nudge_after_days "$(jq -n -L "$LIB_DIR" 'include "shepherd"; shepherd_nudge_after_days')") ||
+		return 1
+	# The status of every account (or -u's), hidden PRs included: the Stale ones are listed under Housekeeping.
 	# Read only: the shepherd never writes the status cache (STATUS_SAVE=false), so a dry run writes nothing, and one
 	# account's result (-u) never replaces the cache of all of them.
 	status=$(STATUS_SAVE=false cmd_status --json --all ${user:+-u "$user"}) || rc=$?
@@ -812,15 +816,15 @@ cmd_shepherd_run() {
 	fi
 	[[ $rc == 0 ]] || echo "Warning: some accounts could not be read; the shepherd looks at the others' PRs" >&2
 	# shellcheck disable=SC2016 # $only is a jq variable
-	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" 'include "shepherd"; shepherd_candidates(now; $only)[]' \
-		<<<"$status") || return 1
+	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" --argjson n "$nudge" \
+		'include "shepherd"; shepherd_candidates(now; $only; {nudge_after_days: $n})[]' <<<"$status") || return 1
 	if [[ -z "$cands" ]]; then
 		if [[ -n "$only" ]]; then
 			echo "Nothing for the shepherd on $only: it is not Churning, a Nit loop, stopped by the loop check, Ready" \
-				"and waiting, or Stale with your review requested (or not among your PRs)."
+				"and waiting, or yours and waiting on others for $nudge days (and not Stale, or not among your PRs)."
 		else
 			echo "Nothing for the shepherd: no PR is Churning, a Nit loop, stopped by the loop check, Ready and" \
-				"waiting, or Stale with your review requested."
+				"waiting, or yours and waiting on others for $nudge days."
 		fi
 		return 0
 	fi

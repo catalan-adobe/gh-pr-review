@@ -176,7 +176,9 @@ cands() {
 	for e in "churning others reviewed" "nit-loop me reviewer" "converging others author" \
 		"ready author reviewed" "ready merge author" "stale others reviewer" \
 		"stale others author" "churning others author" "churning others author" \
-		"churning others author" "early me author" "ready author reviewed"; do
+		"churning others author" "early me author" "ready author reviewed" \
+		"early others author" "new others author" "stale others author" "early others author" \
+		"in-review others author" "early me author" "in-review others reviewer"; do
 		i=$((i + 1))
 		# shellcheck disable=SC2086 # the entry's words: label, turn, role
 		set -- $e
@@ -186,6 +188,14 @@ cands() {
 		9) more='{flags: ["ignored"]}' ;;
 		10) more='{superseded_by: "github.com/o/r#99"}' ;;
 		12) more='{updated_at: (now - 86400 | todate)}' ;;
+		# Mine, waiting on others: 15 quiet days, 6, 40 (stale), a draft, 15 (waiting on others); mine but my turn;
+		# not mine, waiting on others.
+		13) more='{turn: {who: "others", reason: "waiting on a review from alice, carol"}, updated_at: (now - 15 * 86400 | todate)}' ;;
+		14) more='{turn: {who: "others", reason: "waiting on a review from alice"}, updated_at: (now - 6 * 86400 | todate)}' ;;
+		15) more='{updated_at: (now - 40 * 86400 | todate)}' ;;
+		16) more='{draft: true, turn: {who: "others", reason: "draft"}, updated_at: (now - 15 * 86400 | todate)}' ;;
+		17) more='{turn: {who: "others", reason: "waiting on others"}, updated_at: (now - 15 * 86400 | todate)}' ;;
+		18 | 19) more='{updated_at: (now - 15 * 86400 | todate)}' ;;
 		*) more='{}' ;;
 		esac
 		cand "$1" "$2" "[\"$3\"]" "$more + {key: \"github.com/o/r#$i\", url: \"https://github.com/o/r/pull/$i\"}"
@@ -195,11 +205,22 @@ entries=$(cands)
 pick() { jq -r -L "$root/lib" --arg only "${1:-}" 'include "shepherd"; shepherd_candidates(now; $only)
 	| map("\(.pr.key | sub(".*#"; "")):\(.why | join("+"))") | join(" ")' <<<"$entries"; }
 out=$(pick)
-expect "candidates: Churning, Nit loop, a stop, Ready and waiting (not mine), Stale and requested; my turn first" \
-	'[[ $out == "2:nit loop 1:churning 3:the loop check stops the next round 4:ready, waiting on author 6:stale, with your review requested" ]]'
+expect "candidates: Churning, Nit loop, a stop, Ready and waiting (not mine), mine waiting on others 7 days; my turn first" \
+	'[[ $out == "2:nit loop 1:churning 3:the loop check stops the next round 4:ready, waiting on author 13:waiting on alice, carol for 15 days 17:waiting on others for 15 days" ]]'
 expect "candidates (control): no bots, ignored, superseded, Converging, Early; no Ready of mine or updated lately" \
 	'[[ " $out " != *" 5:"* && " $out " != *" 7:"* && " $out " != *" 8:"* && " $out " != *" 9:"* && " $out " != *" 10:"* &&
 		" $out " != *" 11:"* && " $out " != *" 12:"* ]]'
+expect "candidates: no Stale PR, even with my review requested (housekeeping lists it)" '[[ " $out " != *" 6:"* ]]'
+expect "candidates: mine waiting on others, not after 6 days, not Stale (40 days), not a draft" \
+	'[[ " $out " != *" 14:"* && " $out " != *" 15:"* && " $out " != *" 16:"* ]]'
+expect "candidates (control): mine but my turn, or not mine, is not nudged after 15 days" \
+	'[[ " $out " != *" 18:"* && " $out " != *" 19:"* ]]'
+out=$(jq -r -L "$root/lib" 'include "shepherd"; shepherd_candidates(now; ""; {nudge_after_days: 16})
+	| map(.pr.key | sub(".*#"; "")) | join(" ")' <<<"$entries" 2>&1 || true)
+expect "candidates: nudge_after_days, 16: not after 15 days" '[[ $out == "2 1 3 4" ]]'
+out=$(jq -r -L "$root/lib" 'include "shepherd"; shepherd_candidates(now; ""; {nudge_after_days: 6})
+	| map(.pr.key | sub(".*#"; "")) | join(" ")' <<<"$entries" 2>&1 || true)
+expect "candidates: nudge_after_days, 6: after 6 days" '[[ $out == "2 1 3 4 13 14 17" ]]'
 out=$(pick https://github.com/O/r/pull/1)
 expect "candidates: --pr keeps that PR alone, its URL in any case" '[[ $out == "1:churning" ]]'
 
@@ -933,6 +954,38 @@ shep inbox --json
 expect "policy (control): the inbox is empty" '[[ $(jq ".proposals | length" <<<"$out") == 0 ]]'
 expect "hard limits: no merge, close, dismiss, approve or edit call in any run" \
 	'! grep -Eq -- "-X (PATCH|PUT|DELETE)|pr (merge|close|review|edit)|/merge|dismissals|event.*APPROVE" "$stub/shep.log"'
+
+# ── Mine, waiting on others; Stale PRs: housekeeping, not candidates ──
+# 11 mine, waiting on alice for 15 days; 12 the same, 6 days; 13 a draft, 15 days; 14 mine, Stale (40 days); 15 bob's,
+# my review requested, Stale (300 days); 16 bob's, Ready after my round, 4 days quiet.
+wait_prs='pr(11; {updatedAt: ago(15 * 24), reviewRequests: {nodes: [{requestedReviewer: {login: "alice"}}]}}),
+	pr(12; {updatedAt: ago(6 * 24), reviewRequests: {nodes: [{requestedReviewer: {login: "alice"}}]}}),
+	pr(13; {updatedAt: ago(15 * 24), isDraft: true, reviewRequests: {nodes: [{requestedReviewer: {login: "alice"}}]}}),
+	pr(14; {updatedAt: ago(40 * 24)}),
+	pr(15; bob + {roles: ["reviewer"], updatedAt: ago(300 * 24)}),
+	pr(16; bob + {roles: ["reviewed"], updatedAt: ago(4 * 24), reviews: {nodes: [round(96; 0; "yes")]}})'
+setup "[$wait_prs]"
+pi_reset
+shep --dry-run
+dry=$out
+expect "waiting: mine, waiting on alice for 15 days, looked at" \
+	'[[ $rc == 0 && $dry == *"  github.com/o/r#11  waiting on alice for 15 days  (turn: others)"* ]]'
+expect "waiting: not after 6 days, not a draft, not Stale (40 days)" \
+	'[[ $dry != *"o/r#12  "* && $dry != *"o/r#13  "* && $dry != *"o/r#14  "* ]]'
+expect "waiting: a Stale PR with my review requested is not looked at" '[[ $dry != *"o/r#15  "* ]]'
+expect "waiting (control): Ready and waiting, 3 days, as before" '[[ $dry == *"  github.com/o/r#16  ready, waiting on others  (turn: others)"* ]]'
+expect "waiting (control): a dry run writes nothing, calls no model" \
+	'[[ ! -s "$stub/pi.calls" && ! -s "$stub/posts.log" && ! -e "$stub/state" ]]'
+config '{"shepherd": {"nudge_after_days": 16}}'
+shep --dry-run
+expect "waiting: shepherd.nudge_after_days, 16: not after 15 days" '[[ $rc == 0 && $out != *"o/r#11  "* && $out == *"o/r#16  "* ]]'
+config '{"shepherd": {"nudge_after_days": 5}}'
+shep --dry-run
+expect "waiting: shepherd.nudge_after_days, 5: after 6 days" '[[ $rc == 0 && $out == *"  github.com/o/r#12  waiting on alice for 6 days"* ]]'
+config '{"shepherd": {"nudge_after_days": "x"}}'
+shep --dry-run
+expect "config: nudge_after_days must be a number" '[[ $rc == 1 ]] && grep -q "nudge_after_days must be a whole number" "$stub/err"'
+rm -f "$stub/config/gh-pr-review/config.json"
 
 # ── Help ──
 shep --help

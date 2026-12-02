@@ -70,27 +70,43 @@ def shepherd_key_changes($a; $b):
   [shepherd_key_fields[] as $f | select($a[$f] != $b[$f]) | "\($f) \($a[$f] // "none") → \($b[$f] // "none")"]
   | join(", ");
 
-# Why the shepherd looks at a status --json PR (the input): a list of reasons, empty when it does not. $now in seconds.
-# Bots and ignored PRs never; a superseded one not in v1 (its action, pr.close-superseded, comes later).
-def shepherd_why($now):
+# The quiet days before the shepherd looks at a PR: Ready and not mine, waiting on someone else (a nudge); mine and
+# waiting on others (a nudge), shepherd.nudge_after_days in the config, this by default.
+def shepherd_ready_days: 3;
+def shepherd_nudge_after_days: 7;
+
+# Whom a status --json PR (the input) waits on, from its turn's reason: the reviewers requested, else "others".
+def shepherd_waiting_on:
+  .turn.reason // "" | if startswith("waiting on a review from ") then ltrimstr("waiting on a review from ") else "others" end;
+
+# Why the shepherd looks at a status --json PR (the input): a list of reasons, empty when it does not. $now in seconds;
+# $opts: {nudge_after_days} (shepherd_nudge_after_days when missing). Bots and ignored PRs never; a superseded one not
+# in v1 (its action, pr.close-superseded, comes later); a Stale one never (shepherd_housekeeping lists it).
+def shepherd_why($now; $opts):
   . as $p
-  | if (.author | shepherd_bot) or any(.flags[]?; . == "ignored") or .superseded_by != null then []
+  | ($now - (.updated_at | fromdateiso8601)) as $quiet
+  | (any(.roles[]; . == "author")) as $mine
+  | ($opts.nudge_after_days // shepherd_nudge_after_days) as $nudge
+  | if (.author | shepherd_bot) or any(.flags[]?; . == "ignored") or .superseded_by != null or .label == "stale" then []
     else [
       (select(.label == "churning") | "churning"),
       (select(.label == "nit-loop") | "nit loop"),
       (select(.loop_check.decision? == "stop") | "the loop check stops the next round"),
-      (select(.label == "ready" and (any($p.roles[]; . == "author") | not) and .turn.who != "me"
-        and ($now - (.updated_at | fromdateiso8601)) >= 3 * 86400) | "ready, waiting on \(.turn.who)"),
-      (select(.label == "stale" and any($p.roles[]; . == "reviewer")) | "stale, with your review requested")]
+      (select(.label == "ready" and ($mine | not) and .turn.who != "me" and $quiet >= shepherd_ready_days * 86400)
+        | "ready, waiting on \(.turn.who)"),
+      (select($mine and (.draft | not) and .turn.who == "others" and $quiet >= $nudge * 86400)
+        | "waiting on \(shepherd_waiting_on) for \($quiet / 86400 | floor) days")]
     end;
+def shepherd_why($now): shepherd_why($now; {});
 
 # The PRs to look at, from status --json (the input): [{pr (the status entry), why}], my turn first, then in status's
-# order. $only: a PR's URL or key to keep alone ("" for all), compared without case.
-def shepherd_candidates($now; $only):
-  [.prs[] | {pr: ., why: shepherd_why($now)} | select(.why != [])
+# order. $only: a PR's URL or key to keep alone ("" for all), compared without case. $opts: shepherd_why's.
+def shepherd_candidates($now; $only; $opts):
+  [.prs[] | {pr: ., why: shepherd_why($now; $opts)} | select(.why != [])
     | select($only == "" or (.pr.url | ascii_downcase) == ($only | ascii_downcase)
       or (.pr.key | ascii_downcase) == ($only | ascii_downcase))]
   | to_entries | sort_by([(if .value.pr.turn.who == "me" then 0 else 1 end), .key]) | map(.value);
+def shepherd_candidates($now; $only): shepherd_candidates($now; $only; {});
 
 # The model's reply (the input, parsed) checked against the catalog: {ok: true, proposal} or {ok: false, error}.
 # $involved: the logins a nudge may re-request. Fields an action does not take are dropped.
