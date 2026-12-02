@@ -148,8 +148,9 @@ cand() { # <label> <who> <roles> [<jq: more fields>]
 	jq -nc --arg l "$1" --arg w "$2" --argjson r "$3" "{label: \$l, turn: {who: \$w}, roles: \$r, author: \"bob\",
 		flags: [], superseded_by: null, loop_check: null, updated_at: (now - 5 * 86400 | todate)} + (${4:-{\}})"
 }
-entries=$(
-	i=0
+# A function, not a command substitution: Bash 3.2 can't parse a case statement inside $( ).
+cands() {
+	local i=0 e more
 	for e in "churning others reviewed" "nit-loop me reviewer" "converging others author" \
 		"ready author reviewed" "ready merge author" "stale others reviewer" \
 		"stale others author" "churning others author" "churning others author" \
@@ -167,7 +168,8 @@ entries=$(
 		esac
 		cand "$1" "$2" "[\"$3\"]" "$more + {key: \"github.com/o/r#$i\", url: \"https://github.com/o/r/pull/$i\"}"
 	done | jq -sc '{prs: .}'
-)
+}
+entries=$(cands)
 pick() { jq -r -L "$root/lib" --arg only "${1:-}" 'include "shepherd"; shepherd_candidates(now; $only)
 	| map("\(.pr.key | sub(".*#"; "")):\(.why | join("+"))") | join(" ")' <<<"$entries"; }
 out=$(pick)
