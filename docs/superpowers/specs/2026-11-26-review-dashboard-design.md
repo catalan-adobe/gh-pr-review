@@ -28,7 +28,8 @@ good.
 
 Success test:
 
-- From start to a painted list in under 200 ms (warm cache).
+- From start to a painted list in under 200 ms (warm cache, the binary of the checkout's version; the first launch
+  after that version changes also waits for the update: see [Entry point and install](#entry-point-and-install)).
 - Every action is reachable from the keyboard, and `?` lists every binding.
 - It is usable at 80×24 (list only, detail on Enter) and comfortable at 160×45 (list and detail side by side).
 - No action posts to GitHub without a confirm dialog that shows the exact text.
@@ -112,12 +113,28 @@ herdr tab bar.
 
 ### Entry point and install
 
-- `gh pr-review dash` is a Bash subcommand. It looks for the `gh-pr-review-dash` binary on `PATH`, then in
-  `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/`, and `exec`s it with `GH_PR_REVIEW_BIN` set to the running
-  script, so the dashboard always calls the same CLI version.
-- Missing binary: it prints the install command and exits 1:
-  `cargo install --locked --git https://github.com/catalan-adobe/gh-pr-review gh-pr-review-dash`.
-- Later: release binaries (cargo-dist) and `gh pr-review dash --install`, which downloads the one for this platform.
+- `gh pr-review dash` is a Bash subcommand. It looks for the binary in this order: `GH_PR_REVIEW_DASH` when set (run
+  as is, no version check: for development, and the way to opt out of updates); else the managed binary,
+  `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/gh-pr-review-dash` (a relative `XDG_DATA_HOME` is ignored); else
+  `gh-pr-review-dash` on `PATH` (only when there is no managed binary). It `exec`s it with `GH_PR_REVIEW_BIN` set to
+  the running script, so the dashboard always calls the same CLI version.
+- The binary (managed or `PATH`) must be of the version in `dash/Cargo.toml` of the script's checkout: the update is
+  automatic, on launch, a choice made over a manual update command. When it is not, or there is none, `dash` says so
+  in one line and installs it first (`dash --install`); when that fails, it starts the old one with a warning, or
+  exits 1. A `PATH` binary of another version stays; the managed one is installed and used from then on.
+- Startup: when the version matches, the launcher adds one `--version` run of the binary to the dashboard's own
+  startup (the 200 ms success test). Only the first launch after the checkout's version changes waits for the
+  install: a download (seconds) or, before the release is published, a cargo build (a minute or two).
+- `gh pr-review dash --install [--from-source]` (phase D4, done; see the README's "The dashboard's binary"): the
+  prebuilt binary of the release `dash-v<version>` of the checkout's GitHub repo, checked against its `SHA256SUMS`
+  and its `--version`, else `cargo install --locked --path <checkout>/dash`, run in `<checkout>/dash` (never the
+  caller's folder, whose `rust-toolchain.toml` rustup would read). Each candidate runs for its `--version` as a
+  temporary file beside the managed binary (a temporary folder may be noexec), then is renamed in place. The
+  releases are built by `.github/workflows/dash-release.yml` (macOS aarch64 and x86_64, static Linux x86_64 and
+  aarch64; plain cargo, not cargo-dist), once per version, one run at a time with none cancelled (`queue: max`): CI's
+  `dash-version` job makes a PR that changes the dashboard's build bump the version, and the release run fails when
+  `dash-v<version>` exists but was built from other build inputs (`.github/dash-release-check.sh`: two PRs bumped to
+  the same version).
 - The crate lives in `dash/` in this repo. CI runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`
   there.
 
@@ -353,7 +370,7 @@ The dashboard reads the `dash` section of the shared config file
 | D1 | Read-only dashboard: list, groups, labels, sparklines, detail tabs, filter, palette, help, refresh | tracking phases 1 and 4 (`status --json`, `show --json`) |
 | D2 | Actions and jobs, inline launcher: `r`, `p`, `a`, `w`, `d`, `e`, `o`, `y`, `x`; Jobs view, log view, toasts | D1; tracking phases 2 and 3 |
 | D3 | Inbox and shepherd keys | D1; tracking phase 5 |
-| D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux | D2 |
+| D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux. Done: [Entry point and install](#entry-point-and-install), the README's "In a shell prompt or a status bar" | D2 |
 | D5 | Optional launchers: `command` templates and the `herdr` preset | D2 |
 
 D1 can start before tracking phase 4 ships: it is built and tested against synthetic `status --json` and

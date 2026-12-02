@@ -1,0 +1,6 @@
+# actionlint (1.7.12, the latest) does not know concurrency's queue key yet, which GitHub Actions accepts:
+# https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#concurrency
+paths:
+  .github/workflows/dash-release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

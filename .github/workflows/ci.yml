@@ -20,11 +20,28 @@ jobs:
       - name: Install shfmt
         run: sudo apt-get update && sudo apt-get install -y shfmt
       - name: shellcheck
-        run: shellcheck gh-pr-review lib/*.sh lib/git-ro tests/*.sh tests/lib/*.sh dash/tests/*.sh
+        run: shellcheck gh-pr-review lib/*.sh lib/git-ro tests/*.sh tests/lib/*.sh dash/tests/*.sh .github/*.sh
       - name: shfmt
-        run: shfmt -d gh-pr-review lib/*.sh lib/git-ro tests/*.sh tests/lib/*.sh dash/tests/*.sh
+        run: shfmt -d gh-pr-review lib/*.sh lib/git-ro tests/*.sh tests/lib/*.sh dash/tests/*.sh .github/*.sh
       - name: tests
         run: for t in tests/*.sh; do bash "$t" || exit 1; done
+
+  # A change to the dashboard's build (dash/src, dash/Cargo.lock, dash/Cargo.toml other than its version) needs a new
+  # version: the merge publishes the release of that version (dash-release.yml), which `gh pr-review dash` installs.
+  dash-version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # The checkout is the PR merged into its base: its first parent is the base branch.
+      - name: dash version bumped
+        run: bash .github/dash-version-guard.sh HEAD^1 HEAD
 
   dash:
     runs-on: ubuntu-latest

@@ -16,6 +16,7 @@
 #   gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
+#   gh pr-review dash --install [--from-source]   (installs or updates it: the release's binary, else cargo)
 #   gh pr-review --doctor
 #   gh pr-review --default-model   (the model a run uses without --model)
 #
@@ -53,6 +54,8 @@
 #   GH_PR_REVIEW_USER           Default gh account (same as --user)
 #   GH_PR_REVIEW_SHEPHERD       off: every shepherd command is off
 #   GH_PR_REVIEW_STATE          State folder (default: ${XDG_STATE_HOME:-~/.local/state}/gh-pr-review)
+#   GH_PR_REVIEW_DASH           The dashboard binary dash runs, as is (default: the one dash --install puts in
+#                               ${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin, else gh-pr-review-dash on PATH)
 #   GITHUB_TOKEN                For private repos (gh auth is usually sufficient)
 
 set -euo pipefail
