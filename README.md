@@ -134,6 +134,10 @@ a run starts, checkouts included, runs without `GH_TOKEN`, `GITHUB_TOKEN`,
 `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/gh-pr-review-dash`. When that binary is missing or of another
 version, as after a `gh extension upgrade` that changed the dashboard, it says so in one line and runs
 `dash --install` first. When that fails, it starts the binary it had, with a warning; with none, it fails (exit 1).
+So the dashboard updates itself on launch, only on the first launch after the checkout's dashboard version changes:
+that launch waits for the download (seconds) or, before the release is published, a cargo build (a minute or two);
+every other launch costs one `--version` run of the binary. To opt out, set `GH_PR_REVIEW_DASH=<path>` (no version
+check, no update); a `gh-pr-review-dash` on `PATH` of the right version is also used as is, when none is installed.
 
 `gh pr-review dash --install` installs that version:
 
