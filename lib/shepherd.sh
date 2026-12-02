@@ -674,6 +674,11 @@ shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-
 		return 1
 	fi
 	printf '  %s: %s (%s): %s\n' "$key" "$action" "$(jq -r .id "$file")" "$(jq -r .proposal.reason "$file")"
+	# The policy decides whether it waits for approval; applying runs approve's executor.
+	if [[ "$(shepherd_policy "$file")" == apply ]] && ! (shepherd_execute "$file" >/dev/null); then
+		echo "  $key: could not apply $(jq -r .id "$file"); it stays pending" >&2
+		return 1
+	fi
 }
 
 cmd_shepherd_run() {
@@ -783,6 +788,304 @@ cmd_shepherd_run() {
 	[[ $failed == 0 ]]
 }
 
+# ── the executor ─────────────────────────────────────────────────────────────
+
+# The policy: whether a new proposal waits for approval (draft) or is applied at once (apply), which runs the executor
+# approve runs (shepherd_execute). v1 drafts every action but none, which posts nothing. A later auto mode decides
+# here, from the action, the PR and the config.
+shepherd_policy() { # <proposal-file>
+	case "$(jq -r .proposal.action "$1")" in
+	none) echo apply ;;
+	*) echo draft ;;
+	esac
+}
+
+# Appends one line to <state>/shepherd-log.jsonl (0600) for the applied proposal in <file>.
+shepherd_log() { # <file>
+	local log line
+	log="$(state_root)/shepherd-log.jsonl"
+	line=$(jq -c '{at: .applied_at, id, key: .pr.key, url: .pr.url, action: .proposal.action, account, result}' "$1") &&
+		(umask 077 && printf '%s\n' "$line" >>"$log") || echo "Warning: could not write $log" >&2
+}
+
+# Prints the text the proposal in <file> posts: its .md, with the footer and the marker again (shepherd_wrap), so a
+# text changed by hand still carries them.
+shepherd_text() { # <file>
+	shepherd_wrap "$(jq -r .id "$1")" "$(jq -r .model "$1")" "$(cat "$(jq -r .md_path "$1")")"
+}
+
+# Prints the PR's comments (GitHub's REST issue comments), every page, as one JSON array.
+shepherd_comments() { # <api-host> <owner> <repo> <N>
+	gh api --hostname "$1" --paginate "repos/$2/$3/issues/$4/comments?per_page=100" 2>/dev/null | jq -cs 'add // []' ||
+		{
+			echo "Error: could not read the comments of $2/$3#$4 (check gh auth and network)" >&2
+			return 1
+		}
+}
+
+# POSTs <json> to <path> on <api-host> and prints GitHub's answer. Fails (1) with a message.
+shepherd_post() { # <api-host> <path> <json>
+	gh api --hostname "$1" -X POST "$2" --input - <<<"$3" || {
+		echo "Error: could not post to $2 on $1" >&2
+		return 1
+	}
+}
+
+# Posts <text> as a comment on the PR (resolve_target's) and prints its URL.
+shepherd_comment() { # <text>
+	shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/issues/$PR_NUM/comments" "$(jq -nc --arg b "$1" '{body: $b}')" |
+		jq -re '.html_url // empty'
+}
+
+# The executors, one per action: shepherd_apply_<action, . and - as _> <file> <comments-json>. Each posts what the
+# proposal says, as the account in use (shepherd_use_account), and prints its result as JSON. The PR's comments come
+# in: a comment that already carries the proposal's marker was posted by an earlier approve (not posted again).
+
+# comment.loop-check: a comment on the PR.
+shepherd_apply_comment_loop_check() { # <file> <comments-json>
+	shepherd_apply_comment "$1" "$2"
+}
+
+# comment.nudge: a comment on the PR, then a review re-requested from its reviewers (shepherd_limits: only people on
+# the PR), unless an earlier approve did.
+shepherd_apply_comment_nudge() { # <file> <comments-json>
+	local result reviewers
+	result=$(shepherd_apply_comment "$1" "$2") || return 1
+	reviewers=$(jq -c '.proposal.reviewers // []' "$1")
+	if [[ "$reviewers" != "[]" && "$(jq -r '.result.reviewers_requested // false' "$1")" != true ]]; then
+		shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/pulls/$PR_NUM/requested_reviewers" \
+			"$(jq -nc --argjson r "$reviewers" '{reviewers: $r}')" >/dev/null || return 1
+		result=$(jq -c --argjson r "$reviewers" '. + {reviewers_requested: true, reviewers: $r}' <<<"$result")
+	fi
+	printf '%s\n' "$result"
+}
+
+# The comment of <file>, unless the PR has it already: {comment_url, posted}.
+shepherd_apply_comment() { # <file> <comments-json>
+	local marker url
+	marker="$SHEPHERD_MARKER$(jq -r .id "$1") -->"
+	url=$(jq -r --arg m "$marker" '[.[] | select((.body // "") | contains($m))][0].html_url // empty' <<<"$2")
+	if [[ -n "$url" ]]; then
+		jq -nc --arg u "$url" '{comment_url: $u, posted: false}'
+		return 0
+	fi
+	url=$(shepherd_comment "$(shepherd_text "$1")") || return 1
+	jq -nc --arg u "$url" '{comment_url: $u, posted: true}'
+}
+
+# issue.follow-ups: the issue in the PR's repo, then a comment on the PR that links it. The issue is found again, not
+# opened twice: the one an earlier approve saved in the proposal, else one by this account with the same title and the
+# marker in its body.
+shepherd_apply_issue_follow_ups() { # <file> <comments-json>
+	local file=$1 id marker title url me issues answer text comment
+	id=$(jq -r .id "$file")
+	marker="$SHEPHERD_MARKER$id -->"
+	title=$(jq -r .proposal.issue.title "$file")
+	me=$(jq -r .account.user "$file")
+	url=$(jq -r '.result.issue_url // empty' "$file")
+	if [[ -z "$url" ]]; then
+		issues=$(gh api --hostname "$GH_API_HOST" \
+			"repos/$OWNER/$REPO/issues?state=all&creator=$me&sort=created&direction=desc&per_page=100" 2>/dev/null) || {
+			echo "Error: could not read the issues of $OWNER/$REPO (check gh auth and network)" >&2
+			return 1
+		}
+		url=$(jq -r --arg t "$title" --arg m "$marker" '[.[] | select(.pull_request == null and .title == $t
+			and ((.body // "") | contains($m)))][0].html_url // empty' <<<"$issues")
+	fi
+	if [[ -z "$url" ]]; then
+		answer=$(shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/issues" \
+			"$(jq -nc --arg t "$title" --arg b "$(shepherd_text "$file")" '{title: $t, body: $b}')") || return 1
+		url=$(jq -r '.html_url // empty' <<<"$answer")
+		[[ -n "$url" ]] || {
+			echo "Error: GitHub gave no URL for the new issue" >&2
+			return 1
+		}
+	fi
+	# Kept at once: an approve that stops here finds the issue again.
+	# shellcheck disable=SC2016 # $u is a jq variable
+	shepherd_update "$file" pending '.result.issue_url = $u' --arg u "$url" || return 1
+	comment=$(jq -r --arg m "$marker" '[.[] | select((.body // "") | contains($m))][0].html_url // empty' <<<"$2")
+	if [[ -z "$comment" ]]; then
+		text=$(shepherd_wrap "$id" "$(jq -r .model "$file")" "The findings that can wait are follow-ups: $url")
+		comment=$(shepherd_comment "$text") || return 1
+	fi
+	jq -nc --arg i "$url" --arg c "$comment" '{issue_url: $i, comment_url: $c}'
+}
+
+# Marks the proposal in <file> stale, with <why>, and says to run the shepherd again.
+shepherd_stale() { # <file> <why>
+	# shellcheck disable=SC2016 # $at and $w are jq variables
+	shepherd_update "$1" pending '.state = "stale" | .stale_reason = $w | .decided_at = $at' --arg w "$2" || true
+	echo "Not posted: $2. The proposal is stale: run gh pr-review shepherd --pr $(jq -r .pr.url "$1") again." >&2
+	return 1
+}
+
+# The hard limits, which no policy changes, checked on GitHub just before an action is applied: an action of the
+# catalog with an executor; a nudge re-requests only people already on the PR (<facts>' involved); and no new shepherd
+# comment within shepherd.min_days_between_comments of the last one on the PR (any id: its marker in <comments>). Never
+# merge, push, dismiss, approve or close: no executor does. Fails (1) saying which limit holds.
+shepherd_limits() { # <file> <facts-json> <comments-json>
+	local action days last
+	action=$(jq -r .proposal.action "$1")
+	# shellcheck disable=SC2016 # $a is a jq variable
+	if ! jq -en -L "${LIB_DIR:?}" --arg a "$action" 'include "shepherd"; shepherd_catalog | has($a)' >/dev/null ||
+		! declare -F "shepherd_apply_$(tr '.-' '__' <<<"$action")" >/dev/null; then
+		echo "Refused: $action is not an action the shepherd applies" >&2
+		return 1
+	fi
+	if ! jq -e --argjson f "$2" '(.proposal.reviewers // []) - $f.involved == []' "$1" >/dev/null; then
+		echo "Refused: a nudge re-requests only reviewers already on the PR; not $(jq -r --argjson f "$2" \
+			'(.proposal.reviewers // []) - $f.involved | join(", ")' "$1")" >&2
+		return 1
+	fi
+	days=$(shepherd_config_int min_days_between_comments 3) || return 1
+	last=$(jq -r --arg m "$SHEPHERD_MARKER" '[.[] | select((.body // "") | contains($m)) | .created_at] | sort | last // empty' \
+		<<<"$3")
+	if [[ -n "$last" ]] && jq -en --arg l "$last" --argjson d "$days" '(now - ($l | fromdateiso8601)) < $d * 86400' \
+		>/dev/null; then
+		echo "Refused: the last shepherd comment on the PR is from $last, less than $days days ago" \
+			"(shepherd.min_days_between_comments). The proposal stays pending." >&2
+		return 1
+	fi
+}
+
+# Releases the PR's lock that shepherd_execute took.
+shepherd_execute_exit() {
+	[[ -z "${SHEPHERD_PR_LOCK:-}" ]] || lock_release "$SHEPHERD_PR_LOCK" || true
+	SHEPHERD_PR_LOCK=""
+}
+
+# Applies the pending proposal in <file>, the one executor (approve's, and the policy's): under the PR's lock, as the
+# account that listed the PR (host-aware), after checking that the PR is open and its change key (head, rounds,
+# latest human review) still the proposal's (else stale, nothing posted), and the hard limits (shepherd_limits). A text
+# whose marker is already on the PR is not posted again. Marks it applied with its result, and logs it
+# (shepherd_log). none posts nothing. Runs in a subshell: the account's token stays in it.
+shepherd_execute() { # <file>
+	local file=$1 action dir view facts comments result
+	action=$(jq -r .proposal.action "$file")
+	if [[ "$action" != none ]]; then
+		resolve_target "$(jq -r .pr.url "$file")"
+		dir=$(shepherd_pr_dir "$file")
+		trap shepherd_execute_exit EXIT
+		lock_take "$dir/lock" "review of this PR" || {
+			echo "Not posted: a review of the PR is running; approve it once it ends." >&2
+			return 1
+		}
+		SHEPHERD_PR_LOCK="$dir/lock"
+		if [[ "$(jq -r .state "$file")" != pending ]]; then
+			echo "Not posted: the proposal is $(jq -r .state "$file") now." >&2
+			return 1
+		fi
+		shepherd_use_account "$GH_API_HOST" "$(jq -r .account.user "$file")" || return 1
+		view=$(shepherd_pr_view "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
+		# shellcheck disable=SC2016 # $me is a jq variable
+		facts=$(jq -c -L "${LIB_DIR:?}" --arg me "$(jq -r .account.user "$file")" 'include "shepherd"; shepherd_facts($me)' \
+			<<<"$view") || return 1
+		if [[ "$(jq -r .state <<<"$facts")" != OPEN ]]; then
+			shepherd_stale "$file" "the PR is $(jq -r '.state | ascii_downcase' <<<"$facts")"
+			return 1
+		fi
+		# shellcheck disable=SC2016 # $f is a jq variable
+		if ! jq -e -L "$LIB_DIR" --argjson f "$facts" 'include "shepherd"; shepherd_same_key(.change_key; $f | shepherd_key(null))' \
+			"$file" >/dev/null; then
+			shepherd_stale "$file" "the PR changed since the proposal (a push, a round or a review)"
+			return 1
+		fi
+		comments=$(shepherd_comments "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
+		# Already posted by an earlier approve: no limit applies to a text that is there.
+		if ! jq -e --arg m "$SHEPHERD_MARKER$(jq -r .id "$file") -->" 'any(.[]; (.body // "") | contains($m))' \
+			<<<"$comments" >/dev/null; then
+			shepherd_limits "$file" "$facts" "$comments" || return 1
+		fi
+		result=$("shepherd_apply_$(tr '.-' '__' <<<"$action")" "$file" "$comments") || return 1
+	else
+		result='{"posted": false}'
+	fi
+	# shellcheck disable=SC2016 # $at and $r are jq variables
+	shepherd_update "$file" pending '.state = "applied" | .applied_at = $at | .decided_at = $at
+		| .result = ((.result // {}) + $r)' --argjson r "$result" || return 1
+	shepherd_log "$file"
+	shepherd_execute_exit
+	trap - EXIT
+	printf '%s\n' "$result"
+}
+
+# Prints what approving the proposal in <file> does, and the exact text.
+shepherd_show() { # <file>
+	local action
+	action=$(jq -r .proposal.action "$1")
+	jq -r '"Proposal \(.id): \(.proposal.action) on \(.pr.key) (\(.pr.url))",
+		"  as      \(.account.user) on \(.account.host)",
+		"  why     \(.proposal.reason)"' "$1"
+	case "$action" in
+	comment.loop-check) echo "  posts   a comment on the PR" ;;
+	comment.nudge)
+		echo "  posts   a comment on the PR$(jq -r '.proposal.reviewers // [] | if . == [] then "" else
+			", then re-requests a review from \(join(", "))" end' "$1")"
+		;;
+	issue.follow-ups)
+		jq -r '"  posts   an issue in \(.pr.owner)/\(.pr.repo), \"\(.proposal.issue.title)\", then a comment on the PR that links it"' "$1"
+		;;
+	none) echo "  posts   nothing" ;;
+	esac
+	[[ "$action" == none ]] && return 0
+	echo "──────── text ────────"
+	shepherd_text "$1"
+	echo "──────────────────────"
+}
+
+cmd_shepherd_approve() {
+	local id="" yes=false file state answer result rc=0
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		-y | --yes) yes=true ;;
+		-*)
+			echo "Unknown option for shepherd approve: $1" >&2
+			return 1
+			;;
+		*)
+			[[ -z "$id" ]] || {
+				echo "Extra argument: $1" >&2
+				return 1
+			}
+			id=$1
+			;;
+		esac
+		shift
+	done
+	[[ -n "$id" ]] || {
+		echo "Usage: gh pr-review shepherd approve <id> [-y]" >&2
+		return 1
+	}
+	file=$(shepherd_find "$id") || return 1
+	state=$(jq -r .state "$file")
+	if [[ "$state" == applied ]]; then
+		echo "Already applied: $id $(jq -r '.result | [.issue_url, .comment_url] | map(strings) | join(" ")' "$file")"
+		return 0
+	fi
+	if [[ "$state" != pending ]]; then
+		echo "Error: the proposal is $state, not pending: $id" >&2
+		return 1
+	fi
+	shepherd_show "$file"
+	if [[ "$yes" != true ]]; then
+		if [[ ! -t 0 ]]; then
+			echo "Error: approve asks before it posts; without a terminal, pass -y" >&2
+			return 1
+		fi
+		read -r -p "Post it? [y/N] " answer || answer=""
+		if [[ "$answer" != [yY] && "$answer" != [yY][eE][sS] ]]; then
+			echo "Not posted: $id is still pending."
+			return 0
+		fi
+	fi
+	result=$(shepherd_execute "$file") || rc=$?
+	[[ $rc == 0 ]] || return 1
+	echo "Applied $id: $(jq -r '[.issue_url, .comment_url] | map(strings) | join(" ")
+		+ (if .posted == false and .comment_url != null then " (already on the PR: not posted again)" else "" end)' \
+		<<<"$result")"
+}
+
 # The shepherd subcommand: the usage says its forms.
 cmd_shepherd() {
 	shepherd_on || return 1
@@ -798,6 +1101,10 @@ cmd_shepherd() {
 	edit)
 		shift
 		cmd_shepherd_edit "$@"
+		;;
+	approve)
+		shift
+		cmd_shepherd_approve "$@"
 		;;
 	*)
 		cmd_shepherd_run "$@"

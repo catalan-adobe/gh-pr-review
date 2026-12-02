@@ -467,5 +467,159 @@ expect "worktree: a review of the PR running: no pi call, no proposal" \
 kill "$held" 2>/dev/null || true
 wait "$held" 2>/dev/null || true
 
+# ── approve: the executor, with a stub gh ──
+seq=10
+mkp() { # <action> [<jq on the proposal>]: a pending proposal for PR 1 whose key is the PR's now; pf its file, pid its id
+	seq=$((seq + 1))
+	lib 'shepherd_store "$1" "$2" "$3"' "$(prop 1 "$1" "2026-11-26T09:12:${seq}Z" | jq ".change_key.rounds = 3 | ${2:-.}")" \
+		"20261126T0912${seq}Z" "261126T0912$seq"
+	pf=$out
+	pid=$(field "$pf" .id)
+}
+posts() { jq -s length "$stub/posts.log"; }
+comment_at() { # <id> <days ago>: a shepherd comment on PR 1
+	jq -c --arg m "<!-- gh-pr-review shepherd id=$1 -->" --argjson d "$2" '. + [{id: 900, body: "x\n\($m)",
+		created_at: (now - $d * 86400 | todate), user: {login: "me"}, html_url: "https://github.com/o/r/pull/1#issuecomment-900"}]' \
+		"$stub/comments.json" >"$stub/c" && mv "$stub/c" "$stub/comments.json"
+}
+pi_reset
+mkp comment.loop-check
+shep approve "$pid" </dev/null
+expect "approve: asks first; without a terminal and -y, refused, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] && grep -q "pass -y" "$stub/err"'
+shep approve "$pid" -y
+expect "approve: shows the target and the exact text" \
+	'[[ $out == *"Proposal $pid: comment.loop-check on github.com/o/r#1"* && $out == *"posts   a comment on the PR"* && $out == *"<!-- gh-pr-review shepherd id=$pid -->"* ]]'
+expect "approve: one comment on the PR, the .md's text exactly" \
+	'[[ $rc == 0 && $(posts) == 1 && $(jq -r .path "$stub/posts.log") == repos/o/r/issues/1/comments && "$(jq -r .body.body "$stub/posts.log")" == "$(cat "$(field "$pf" .md_path)")" ]]'
+expect "approve: posted as the account that listed the PR" '[[ $(grep -c -- "-X POST .* token=tok-me$" "$stub/shep.log") == 1 ]]'
+expect "approve: applied, with the comment's URL" \
+	'[[ $(field "$pf" "[.state, .result.comment_url] | join(\" \")") == "applied https://github.com/o/r/pull/1#issuecomment-1" ]]'
+expect "approve: logged in shepherd-log.jsonl, 0600" \
+	'[[ $(jq -r "[.id, .action, .account.user, .result.comment_url] | join(\" \")" "$stub/state/shepherd-log.jsonl") == "$pid comment.loop-check me https://github.com/o/r/pull/1#issuecomment-1" && $(perms "$stub/state/shepherd-log.jsonl") == "-rw-------" ]]'
+shep approve "$pid" -y
+expect "approve: again: already applied, nothing posted" '[[ $rc == 0 && $(posts) == 1 && $out == "Already applied: $pid"* ]]'
+shep inbox --json
+expect "approve: out of the inbox" '[[ $(jq ".proposals | length" <<<"$out") == 0 ]]'
+
+# Idempotent: the marker is on the PR already (an approve that stopped after its post).
+pi_reset
+mkp comment.loop-check
+comment_at "$pid" 0
+shep approve "$pid" -y
+expect "idempotent: the marker on the PR: not posted again, applied" \
+	'[[ $rc == 0 && $(posts) == 0 && $(field "$pf" "[.state, .result.posted, .result.comment_url] | join(\" \")") == "applied false https://github.com/o/r/pull/1#issuecomment-900" ]]'
+
+# The interval between shepherd comments.
+pi_reset
+mkp comment.nudge
+comment_at r-1-other 1
+shep approve "$pid" -y
+expect "min days: a shepherd comment 1 day ago: refused, still pending, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] && grep -q "less than 3 days ago" "$stub/err"'
+config '{"shepherd": {"min_days_between_comments": 0}}'
+shep approve "$pid" -y
+expect "min days (control): 0 days: posted" '[[ $rc == 0 && $(posts) == 1 ]]'
+rm -f "$stub/config/gh-pr-review/config.json"
+pi_reset
+mkp comment.nudge
+comment_at r-1-other 4
+shep approve "$pid" -y
+expect "min days (control): one 4 days ago: posted" '[[ $rc == 0 && $(posts) == 1 ]]'
+
+# Stale: the PR changed, or closed, since the proposal.
+pi_reset
+mkp comment.loop-check
+echo '{"headRefOid": "pushed"}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "stale: a push since: nothing posted, stale, says to run again" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale ]] && grep -q "run gh pr-review shepherd --pr https://github.com/o/r/pull/1 again" "$stub/err"'
+shep approve "$pid" -y
+expect "stale: approve again: refused" '[[ $rc == 1 && $(posts) == 0 ]] && grep -q "stale, not pending" "$stub/err"'
+pi_reset
+mkp comment.loop-check
+echo '{"state": "CLOSED"}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "closed meanwhile: nothing posted, stale" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" "[.state, .stale_reason] | join(\" \")") == "stale the PR is closed" ]]'
+pi_reset
+mkp comment.loop-check '.change_key.last_human_review = "2026-11-20T00:00:00Z"'
+shep approve "$pid" -y
+expect "stale: the latest human review differs: nothing posted" '[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale ]]'
+
+# The account, the off switch, a running review.
+pi_reset
+mkp comment.loop-check '.account.user = "alice"'
+shep approve "$pid" -y
+expect "wrong account: gh runs as me, not alice: refused, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] && grep -q "gh runs as me on github.com, not as alice" "$stub/err"'
+pi_reset
+mkp comment.loop-check
+GH_PR_REVIEW_SHEPHERD=off shep approve "$pid" -y
+expect "off: approve refused, no gh call" '[[ $rc == 1 && ! -s "$stub/shep.log" && $(field "$pf" .state) == pending ]]'
+mkdir "$stub/state/github.com/o/r/1/lock"
+sleep 600 &
+held=$!
+echo "$held" >"$stub/state/github.com/o/r/1/lock/pid"
+shep approve "$pid" -y
+expect "a review of the PR running: refused, nothing posted" '[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]]'
+kill "$held" 2>/dev/null || true
+wait "$held" 2>/dev/null || true
+
+# A nudge: the comment, then the reviewers re-requested, only those already on the PR.
+pi_reset
+mkp comment.nudge '.proposal.reviewers = ["ann"]'
+echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "nudge: the comment, then ann re-requested" \
+	'[[ $rc == 0 && $(posts) == 2 && $(jq -sr "map(.path) | join(\" \")" "$stub/posts.log") == "repos/o/r/issues/1/comments repos/o/r/pulls/1/requested_reviewers" && $(jq -sc ".[1].body" "$stub/posts.log") == "{\"reviewers\":[\"ann\"]}" ]]'
+expect "nudge: shown first" '[[ $out == *"re-requests a review from ann"* ]]'
+pi_reset
+mkp comment.nudge '.proposal.reviewers = ["ann"]'
+shep approve "$pid" -y
+expect "nudge: ann no longer on the PR: refused, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] && grep -q "only reviewers already on the PR; not ann" "$stub/err"'
+
+# Follow-ups: the issue, then the comment that links it; never twice.
+pi_reset
+mkp issue.follow-ups
+shep approve "$pid" -y
+expect "follow-ups: an issue in the PR's repo, with the marker, then a comment that links it" \
+	'[[ $rc == 0 && $(posts) == 2 && $(jq -sr "map(.path) | join(\" \")" "$stub/posts.log") == "repos/o/r/issues repos/o/r/issues/1/comments" &&
+		$(jq -sr ".[0].body.title" "$stub/posts.log") == "Follow-ups for #1" &&
+		$(jq -sr ".[0].body.body" "$stub/posts.log") == *"<!-- gh-pr-review shepherd id=$pid -->" &&
+		$(jq -sr ".[1].body.body" "$stub/posts.log") == "The findings that can wait are follow-ups: https://github.com/o/r/issues/77"*"<!-- gh-pr-review shepherd id=$pid -->" ]]'
+expect "follow-ups: applied, with both URLs" \
+	'[[ $(field "$pf" "[.state, .result.issue_url, .result.comment_url] | join(\" \")") == "applied https://github.com/o/r/issues/77 https://github.com/o/r/pull/1#issuecomment-2" ]]'
+pi_reset
+mkp issue.follow-ups
+jq -nc --arg m "<!-- gh-pr-review shepherd id=$pid -->" '[{number: 70, title: "Follow-ups for #1", body: "x\n\($m)",
+	html_url: "https://github.com/o/r/issues/70"}]' >"$stub/issues.json"
+shep approve "$pid" -y
+expect "follow-ups: the issue is there already: not opened again; the comment links it" \
+	'[[ $rc == 0 && $(posts) == 1 && $(jq -r .path "$stub/posts.log") == repos/o/r/issues/1/comments && $(field "$pf" .result.issue_url) == https://github.com/o/r/issues/70 ]]'
+pi_reset
+mkp issue.follow-ups
+jq -nc --arg m "<!-- gh-pr-review shepherd id=other -->" '[{number: 70, title: "Follow-ups for #1", body: "x\n\($m)",
+	html_url: "https://github.com/o/r/issues/70"}]' >"$stub/issues.json"
+shep approve "$pid" -y
+expect "follow-ups (control): an issue with the title but another marker: a new one" '[[ $rc == 0 && $(posts) == 2 ]]'
+pi_reset
+mkp issue.follow-ups
+touch "$stub/fail.post"
+shep approve "$pid" -y
+expect "follow-ups: a failed post: nothing applied, still pending" '[[ $rc == 1 && $(field "$pf" .state) == pending ]]'
+
+# none: the policy applies it at once, nothing posted.
+pi_reset
+reply '{"action": "none", "reason": "Waiting on CI."}'
+shep --pr https://github.com/o/r/pull/1
+expect "policy: none is applied at once: nothing posted, logged, not in the inbox" \
+	'[[ $rc == 0 && $(posts) == 0 && $(field "$(proposals)" .state) == applied && $(jq -r .action "$stub/state/shepherd-log.jsonl") == none ]]'
+shep inbox --json
+expect "policy (control): the inbox is empty" '[[ $(jq ".proposals | length" <<<"$out") == 0 ]]'
+expect "hard limits: no merge, close, dismiss, approve or edit call in any run" \
+	'! grep -Eq -- "-X (PATCH|PUT|DELETE)|pr (merge|close|review|edit)|/merge|dismissals|event.*APPROVE" "$stub/shep.log"'
+
 finished=true
 exit "$fail"
