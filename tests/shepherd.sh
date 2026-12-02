@@ -970,12 +970,33 @@ shep --dry-run
 dry=$out
 expect "waiting: mine, waiting on alice for 15 days, looked at" \
 	'[[ $rc == 0 && $dry == *"  github.com/o/r#11  waiting on alice for 15 days  (turn: others)"* ]]'
+# The PRs a dry run would look at: its lines, not the housekeeping's.
+looks() { grep "^  github.com/" <<<"$1" || true; }
 expect "waiting: not after 6 days, not a draft, not Stale (40 days)" \
-	'[[ $dry != *"o/r#12  "* && $dry != *"o/r#13  "* && $dry != *"o/r#14  "* ]]'
-expect "waiting: a Stale PR with my review requested is not looked at" '[[ $dry != *"o/r#15  "* ]]'
+	'[[ $(looks "$dry") != *"o/r#12  "* && $(looks "$dry") != *"o/r#13  "* && $(looks "$dry") != *"o/r#14  "* ]]'
+expect "waiting: a Stale PR with my review requested is not looked at" '[[ $(looks "$dry") != *"o/r#15  "* ]]'
 expect "waiting (control): Ready and waiting, 3 days, as before" '[[ $dry == *"  github.com/o/r#16  ready, waiting on others  (turn: others)"* ]]'
 expect "waiting (control): a dry run writes nothing, calls no model" \
 	'[[ ! -s "$stub/pi.calls" && ! -s "$stub/posts.log" && ! -e "$stub/state" ]]'
+hk() { sed -n '/^Housekeeping: /,$p' <<<"$1"; }
+want_hk="Housekeeping: 2 Stale PRs (no update for over 30 days), nothing drafted for them:
+  Your review requested (1):
+    github.com/o/r#15  300 days  reviewer
+  Yours (1):
+    github.com/o/r#14  40 days  author
+  Mute them from the dashboard (:mute-stale), or add them to the config's ignore list."
+expect "housekeeping: a dry run ends with the Stale PRs, my review requested then mine: key, days, role" \
+	'[[ "$(hk "$dry")" == "$want_hk" && $dry == *"proposal."$'"'"'\n\n'"'"'"Housekeeping: "* ]]'
+shep --dry-run --pr https://github.com/o/r/pull/11
+expect "housekeeping: not with --pr" '[[ $rc == 0 && $out == *"o/r#11  waiting on alice"* && $out != *Housekeeping* ]]'
+# A run: the model's reply none (applied, nothing posted); the same section after its summary.
+reply '{"action": "none", "reason": "Nothing yet."}'
+shep
+expect "housekeeping: a run ends with it too, after its summary" \
+	'[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 2 && "$(hk "$out")" == "$want_hk" && $out == *"inbox lists the proposals."$'"'"'\n\n'"'"'"Housekeeping: "* ]]'
+expect "housekeeping: no proposal for a Stale PR, nothing posted" \
+	'[[ -z $(find "$stub/state" -path "*/1[45]/shepherd/*" 2>/dev/null) && ! -s "$stub/posts.log" ]]'
+pi_reset
 config '{"shepherd": {"nudge_after_days": 16}}'
 shep --dry-run
 expect "waiting: shepherd.nudge_after_days, 16: not after 15 days" '[[ $rc == 0 && $out != *"o/r#11  "* && $out == *"o/r#16  "* ]]'
@@ -985,6 +1006,24 @@ expect "waiting: shepherd.nudge_after_days, 5: after 6 days" '[[ $rc == 0 && $ou
 config '{"shepherd": {"nudge_after_days": "x"}}'
 shep --dry-run
 expect "config: nudge_after_days must be a number" '[[ $rc == 1 ]] && grep -q "nudge_after_days must be a whole number" "$stub/err"'
+rm -f "$stub/config/gh-pr-review/config.json"
+# More than 10 of each: 10 listed, the most recently updated first, and how many more. Nothing else to look at.
+setup '[range(30; 42) | pr(.; bob + {roles: ["reviewer"], updatedAt: ago((100 + .) * 24)})]
+	+ [range(50; 61) | pr(.; {updatedAt: ago((300 + .) * 24)})]'
+pi_reset
+shep --dry-run
+expect "housekeeping: nothing to look at, still listed" \
+	'[[ $rc == 0 && $out == "Nothing for the shepherd: "*$'"'"'\n\n'"'"'"Housekeeping: 23 Stale PRs"* ]]'
+expect "housekeeping: 10 of each, the most recent first, then how many more" \
+	'[[ $(grep -c "^    github.com/o/r#" <<<"$out") == 20 && $(grep -m 1 "^    github" <<<"$out") == "    github.com/o/r#30  130 days  reviewer" &&
+		$out == *"o/r#39  139 days  reviewer"$'"'"'\n'"'"'"    … and 2 more"$'"'"'\n'"'"'"  Yours (11):"* &&
+		$out == *"o/r#59  359 days  author"$'"'"'\n'"'"'"    … and 1 more"$'"'"'\n'"'"'"  Mute them"* ]]'
+expect "housekeeping (control): a dry run writes nothing" '[[ ! -e "$stub/state" && ! -s "$stub/pi.calls" ]]'
+# An ignored Stale PR is not listed.
+config '{"ignore": ["o/r#30", "o/r#50"]}'
+shep --dry-run
+expect "housekeeping: not the ignored ones" \
+	'[[ $out == *"Housekeeping: 21 Stale PRs"* && $out != *"o/r#30  "* && $out != *"o/r#50  "* ]]'
 rm -f "$stub/config/gh-pr-review/config.json"
 
 # ── Help ──

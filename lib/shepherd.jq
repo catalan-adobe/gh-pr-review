@@ -108,6 +108,28 @@ def shepherd_candidates($now; $only; $opts):
   | to_entries | sort_by([(if .value.pr.turn.who == "me" then 0 else 1 end), .key]) | map(.value);
 def shepherd_candidates($now; $only): shepherd_candidates($now; $only; {});
 
+# The Stale PRs the shepherd drafts nothing for, from status --json (the input), for a person to mute or ignore:
+# {requested (my review requested), mine}, each [{key, days (since its last update), role}], in status's order (the
+# most recently updated first). Ignored ones are left out; a bot's PR is never Stale.
+def shepherd_housekeeping($now):
+  [.prs[] | select(.label == "stale" and (any(.flags[]?; . == "ignored") | not) and (.author | shepherd_bot | not))
+    | {key, days: (($now - (.updated_at | fromdateiso8601)) / 86400 | floor),
+      role: (if any(.roles[]; . == "reviewer") then "reviewer" elif any(.roles[]; . == "author") then "author"
+        else null end)}
+    | select(.role != null)]
+  | {requested: map(select(.role == "reviewer")), mine: map(select(.role == "author"))};
+
+# shepherd_housekeeping's output (the input) for a person: the lines that end a run, after an empty one, at most 10
+# PRs a list; none when there is no Stale PR. $days: status's stale days.
+def shepherd_housekeeping_text($days):
+  def list($title):
+    select(length > 0) | "  \($title) (\(length)):", (.[:10][] | "    \(.key)  \(.days) days  \(.role)"),
+      (select(length > 10) | "    … and \(length - 10) more");
+  select(.requested + .mine != [])
+  | "", "Housekeeping: \(.requested + .mine | length) Stale PRs (no update for over \($days) days), nothing drafted for them:",
+    (.requested | list("Your review requested")), (.mine | list("Yours")),
+    "  Mute them from the dashboard (:mute-stale), or add them to the config's ignore list.";
+
 # The model's reply (the input, parsed) checked against the catalog: {ok: true, proposal} or {ok: false, error}.
 # $involved: the logins a nudge may re-request. Fields an action does not take are dropped.
 def shepherd_check($involved):

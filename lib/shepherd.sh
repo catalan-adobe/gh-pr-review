@@ -750,7 +750,7 @@ cmd_shepherd_run() {
 	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
 	# shellcheck disable=SC2153
 	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max nudge status rc=0 cands c
-	local looked=0 skipped=0 running=0 failed=0 left=0 code busy=""
+	local looked=0 skipped=0 running=0 failed=0 left=0 code busy="" hk=""
 	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -815,6 +815,10 @@ cmd_shepherd_run() {
 		return 1
 	fi
 	[[ $rc == 0 ]] || echo "Warning: some accounts could not be read; the shepherd looks at the others' PRs" >&2
+	# The Stale PRs, which it drafts nothing for: the run ends with them (not with --pr, one PR).
+	# shellcheck disable=SC2016 # $d is a jq variable
+	[[ -n "$only" ]] || hk=$(jq -r -L "$LIB_DIR" --argjson d "$STATUS_STALE_DAYS" \
+		'include "shepherd"; shepherd_housekeeping(now) | shepherd_housekeeping_text($d)' <<<"$status") || return 1
 	# shellcheck disable=SC2016 # $only is a jq variable
 	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" --argjson n "$nudge" \
 		'include "shepherd"; shepherd_candidates(now; $only; {nudge_after_days: $n})[]' <<<"$status") || return 1
@@ -826,6 +830,7 @@ cmd_shepherd_run() {
 			echo "Nothing for the shepherd: no PR is Churning, a Nit loop, stopped by the loop check, Ready and" \
 				"waiting, or yours and waiting on others for $nudge days."
 		fi
+		[[ -z "$hk" ]] || printf '%s\n' "$hk"
 		return 0
 	fi
 	if [[ "$dry" == true ]]; then
@@ -859,6 +864,7 @@ cmd_shepherd_run() {
 		echo "$looked looked at ($failed failed), $skipped unchanged since their last proposal$busy." \
 			"gh pr-review shepherd inbox lists the proposals."
 	fi
+	[[ -z "$hk" ]] || printf '%s\n' "$hk"
 	[[ $failed == 0 ]]
 }
 
