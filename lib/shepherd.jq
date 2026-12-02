@@ -2,8 +2,9 @@
 # that tells whether a PR moved since its last proposal. Load with: jq -L "$LIB_DIR" 'include "shepherd"; …'
 
 # The actions the shepherd may propose: what each is for, what it must not do, and the fields its proposal needs. One
-# entry here and one executor function (shepherd_apply_<action> in lib/shepherd.sh, dots and dashes as _) add an
-# action. needs: "body" (the Markdown posted on the PR), "issue" ({title, body}: the issue opened in the PR's repo);
+# entry here, one executor function (shepherd_apply_<action> in lib/shepherd.sh, dots and dashes as _) and its steps in
+# shepherd_preview (lib/shepherd.sh: what approving it posts) add an action. risk: what inbox --json says of it (the
+# dashboard's default button). needs: "body" (the Markdown posted on the PR), "issue" ({title, body}: the issue opened in the PR's repo);
 # optional: "reviewers" (logins re-requested, only those already on the PR). none is never posted.
 def shepherd_catalog: {
   "comment.loop-check": {
@@ -123,8 +124,9 @@ def shepherd_check($involved):
     end
   end;
 
-# One proposal of inbox --json, from a proposal file (the input) and its path.
+# One proposal of inbox --json, from a proposal file (the input) and its path: risk is the catalog's (null for an
+# action not in it). inbox adds the preview and the revision.
 def shepherd_inbox_entry($path):
   {id, key: .pr.key, url: .pr.url, title: .pr.title, account, action: .proposal.action, reason: .proposal.reason,
-    created_at, state, model,
+    risk: shepherd_catalog[.proposal.action // ""].risk, created_at, state, model,
     reviewers: (.proposal.reviewers // []), issue_title: .proposal.issue.title, md_path, json_path: $path};

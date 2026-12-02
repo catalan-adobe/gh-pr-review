@@ -196,10 +196,24 @@ shepherd_update() { # <file> <state> <jq> [--arg name value]...
 
 # ── inbox, reject, edit ─────────────────────────────────────────────────────────
 
-# Prints inbox --json: {schema, generated_at, proposals}, the pending proposals, newest first.
+# Prints inbox --json: {schema, generated_at, proposals}, the pending proposals, newest first, each with its preview
+# (what approving it posts, exactly: shepherd_preview) and its revision (shepherd_revision); both null when its text
+# can't be read.
 shepherd_inbox_json() {
-	shepherd_scan 'include "shepherd"; select(type == "object" and .state == "pending")
-		| shepherd_inbox_entry(input_filename)' | jq -s --arg at "$(shepherd_now %Y-%m-%dT%H:%M:%SZ)" \
+	local entries line file preview rev out=""
+	entries=$(shepherd_scan 'include "shepherd"; select(type == "object" and .state == "pending")
+		| shepherd_inbox_entry(input_filename)') || return 1
+	while IFS= read -r line; do
+		[[ -n "$line" ]] || continue
+		file=$(jq -r .json_path <<<"$line")
+		if preview=$(shepherd_preview "$file" 2>/dev/null) && rev=$(shepherd_revision "$file" "$preview"); then
+			line=$(jq -c --argjson p "$preview" --arg r "$rev" '. + {preview: $p, revision: $r}' <<<"$line")
+		else
+			line=$(jq -c '. + {preview: null, revision: null}' <<<"$line")
+		fi
+		out+="$line"$'\n'
+	done <<<"$entries"
+	printf '%s' "$out" | jq -s --arg at "$(shepherd_now %Y-%m-%dT%H:%M:%SZ)" \
 		'{schema: 1, generated_at: $at, proposals: (sort_by(.created_at, .id) | reverse)}'
 }
 
@@ -768,7 +782,8 @@ cmd_shepherd_run() {
 		-h | --help)
 			echo "$usage"
 			echo "       gh pr-review shepherd inbox [--json]"
-			echo "       gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]"
+			echo "       gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]"
+			echo "approve --revision posts only the draft whose revision (inbox --json) it is; else it exits 7, nothing posted."
 			echo "Drafts the next move for the PRs that need one (Churning, Nit loop, a loop check that stops, Ready and"
 			echo "waiting, Stale with your review requested): one model call per PR, one proposal each, which waits in"
 			echo "the inbox for you to approve, edit or reject. Nothing is posted before you approve it. At most"
@@ -863,11 +878,60 @@ shepherd_log() { # <file>
 		(umask 077 && printf '%s\n' "$line" >>"$log") || echo "Warning: could not write $log" >&2
 }
 
-# Prints the text the proposal in <file> posts: its .md, with the footer and the marker again (shepherd_wrap), so a
-# text changed by hand still carries them.
-shepherd_text() { # <file>
-	shepherd_wrap "$(jq -r .id "$1")" "$(jq -r .model "$1")" "$(cat "$(jq -r .md_path "$1")")"
+# What the comment that links a follow-up issue says in a preview instead of the issue's URL: the issue is opened
+# first, when the proposal is approved.
+SHEPHERD_ISSUE_URL="<issue URL>"
+
+# Prints what approving the proposal in <file> does, step by step, as JSON: the preview inbox --json shows, and what
+# the executor posts (shepherd_execute renders it once, under the PR's lock, and posts its texts). A step:
+# {kind: "issue", target: <host/owner/repo>, title, body}, {kind: "comment", target: <PR key>, body}, or
+# {kind: "review-request", target: <PR key>, reviewers}. Each body exactly as posted: the .md (or the comment that
+# links the issue, SHEPHERD_ISSUE_URL for its URL) with the footer and the marker (shepherd_wrap), so a text changed by
+# hand still carries them. none: []. Fails (1), with a message, when the text can't be read, or for an action the
+# shepherd does not apply.
+shepherd_preview() { # <file>
+	local action="" id="" model="" md="" text="" link=""
+	eval "$(jq -r '@sh "action=\(.proposal.action // "") id=\(.id // "") model=\(.model // "") md=\(.md_path // "")"' \
+		"$1")" || return 1
+	case "$action" in
+	none)
+		echo '[]'
+		return 0
+		;;
+	comment.loop-check | comment.nudge | issue.follow-ups) ;;
+	*)
+		echo "Error: $action is not an action the shepherd applies" >&2
+		return 1
+		;;
+	esac
+	if [[ -z "$md" || ! -f "$md" ]] || ! text=$(cat "$md"); then
+		echo "Error: could not read the text of $id: ${md:-no file}" >&2
+		return 1
+	fi
+	text=$(shepherd_wrap "$id" "$model" "$text") || return 1
+	[[ "$action" != issue.follow-ups ]] ||
+		link=$(shepherd_wrap "$id" "$model" "The findings that can wait are follow-ups: $SHEPHERD_ISSUE_URL") || return 1
+	jq -c --arg text "$text" --arg link "$link" '.pr.key as $pr | ($pr | sub("#[0-9]+$"; "")) as $repo
+		| if .proposal.action == "issue.follow-ups" then
+			[{kind: "issue", target: $repo, title: .proposal.issue.title, body: $text},
+				{kind: "comment", target: $pr, body: $link}]
+		else [{kind: "comment", target: $pr, body: $text}]
+			+ (if (.proposal.reviewers // []) == [] then []
+			else [{kind: "review-request", target: $pr, reviewers: .proposal.reviewers}] end)
+		end' "$1"
 }
+
+# Prints the revision of the proposal in <file> whose preview is <preview> (shepherd_preview's): the SHA-256, in hex,
+# of what approving it posts and where, as whom: the compact JSON, keys sorted, of {account, action, id, posts (the
+# preview), pr (its key)}. An edit changes it; approve --revision posts only while it is the same.
+shepherd_revision() { # <file> <preview-json>
+	# shellcheck disable=SC2016 # $v is a jq variable
+	jq -cS --argjson v "$2" '{account: {host: .account.host, user: .account.user}, action: .proposal.action, id,
+		posts: $v, pr: .pr.key}' "$1" | dash_sha256 /dev/stdin
+}
+
+# The exit code of approve --revision when the draft is not the one shown: nothing posted.
+SHEPHERD_CHANGED=7
 
 # Prints the PR's comments (GitHub's REST issue comments), every page, as one JSON array.
 shepherd_comments() { # <api-host> <owner> <repo> <N>
@@ -910,24 +974,25 @@ shepherd_reviewers_on_pr() { # <file> <facts-json>
 	return 1
 }
 
-# The executors, one per action: shepherd_apply_<action, . and - as _> <file> <comments-json>. Each posts what the
-# proposal says, as the account in use (shepherd_use_account), and prints its result as JSON. The PR's comments come
-# in: a comment that already carries the proposal's marker was posted by an earlier approve (not posted again).
+# The executors, one per action: shepherd_apply_<action, . and - as _> <file> <comments-json> <preview-json>. Each
+# posts the steps of the preview (shepherd_preview's, rendered once by shepherd_execute), as the account in use
+# (shepherd_use_account), and prints its result as JSON. The PR's comments come in: a comment that already carries the
+# proposal's marker was posted by an earlier approve (not posted again).
 
 # comment.loop-check: a comment on the PR.
-shepherd_apply_comment_loop_check() { # <file> <comments-json>
-	shepherd_apply_comment "$1" "$2"
+shepherd_apply_comment_loop_check() { # <file> <comments-json> <preview-json>
+	shepherd_apply_comment "$1" "$2" "$3"
 }
 
 # comment.nudge: a comment on the PR (kept in the proposal at once), then a review re-requested from its reviewers,
 # unless an earlier approve did. The PR is read again just before that request: each reviewer must still be on it
 # (shepherd_reviewers_on_pr), else nothing is requested, and the proposal stays pending.
-shepherd_apply_comment_nudge() { # <file> <comments-json>
+shepherd_apply_comment_nudge() { # <file> <comments-json> <preview-json>
 	local result reviewers view facts
-	result=$(shepherd_apply_comment "$1" "$2") || return 1
+	result=$(shepherd_apply_comment "$1" "$2" "$3") || return 1
 	# shellcheck disable=SC2016 # $u is a jq variable
 	shepherd_update "$1" pending '.result.comment_url = $u' --arg u "$(jq -r .comment_url <<<"$result")" || return 1
-	reviewers=$(jq -c '.proposal.reviewers // []' "$1")
+	reviewers=$(jq -c '[.[] | select(.kind == "review-request") | .reviewers[]]' <<<"$3")
 	if [[ "$reviewers" != "[]" && "$(jq -r '.result.reviewers_requested // false' "$1")" != true ]]; then
 		view=$(shepherd_pr_view "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") &&
 			facts=$(shepherd_facts_json "$view" "$(jq -r .account.user "$1")") || return 1
@@ -943,26 +1008,28 @@ shepherd_apply_comment_nudge() { # <file> <comments-json>
 	printf '%s\n' "$result"
 }
 
-# The comment of <file>, unless the PR has it already, posted by the account (shepherd_posted): {comment_url, posted}.
-shepherd_apply_comment() { # <file> <comments-json>
+# The comment of <file>, the preview's, unless the PR has it already, posted by the account (shepherd_posted):
+# {comment_url, posted}.
+shepherd_apply_comment() { # <file> <comments-json> <preview-json>
 	local url
 	url=$(shepherd_posted "$2" "$(jq -r .id "$1")" "$(jq -r .account.user "$1")")
 	if [[ -n "$url" ]]; then
 		jq -nc --arg u "$url" '{comment_url: $u, posted: false}'
 		return 0
 	fi
-	url=$(shepherd_comment "$(shepherd_text "$1")") || return 1
+	url=$(shepherd_comment "$(jq -r '[.[] | select(.kind == "comment")][0].body' <<<"$3")") || return 1
 	jq -nc --arg u "$url" '{comment_url: $u, posted: true}'
 }
 
 # issue.follow-ups: the issue in the PR's repo, then a comment on the PR that links it. The issue is found again, not
 # opened twice: the one an earlier approve saved in the proposal, else one by this account with the same title and the
-# marker in its body.
-shepherd_apply_issue_follow_ups() { # <file> <comments-json>
+# marker in its body. The issue's title and body, and the comment, are the preview's: the comment's placeholder
+# (SHEPHERD_ISSUE_URL) becomes the issue's URL.
+shepherd_apply_issue_follow_ups() { # <file> <comments-json> <preview-json>
 	local file=$1 id marker title url me issues answer text comment
 	id=$(jq -r .id "$file")
 	marker="$SHEPHERD_MARKER$id -->"
-	title=$(jq -r .proposal.issue.title "$file")
+	title=$(jq -r '[.[] | select(.kind == "issue")][0].title' <<<"$3")
 	me=$(jq -r .account.user "$file")
 	url=$(jq -r '.result.issue_url // empty' "$file")
 	if [[ -z "$url" ]]; then
@@ -976,7 +1043,7 @@ shepherd_apply_issue_follow_ups() { # <file> <comments-json>
 	fi
 	if [[ -z "$url" ]]; then
 		answer=$(shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/issues" \
-			"$(jq -nc --arg t "$title" --arg b "$(shepherd_text "$file")" '{title: $t, body: $b}')") || return 1
+			"$(jq -c --arg t "$title" '{title: $t, body: [.[] | select(.kind == "issue")][0].body}' <<<"$3")") || return 1
 		url=$(jq -r '.html_url // empty' <<<"$answer")
 		[[ -n "$url" ]] || {
 			echo "Error: GitHub gave no URL for the new issue" >&2
@@ -988,7 +1055,9 @@ shepherd_apply_issue_follow_ups() { # <file> <comments-json>
 	shepherd_update "$file" pending '.result.issue_url = $u' --arg u "$url" || return 1
 	comment=$(shepherd_posted "$2" "$id" "$me")
 	if [[ -z "$comment" ]]; then
-		text=$(shepherd_wrap "$id" "$(jq -r .model "$file")" "The findings that can wait are follow-ups: $url")
+		# shellcheck disable=SC2016 # $p and $u are jq variables
+		text=$(jq -r --arg p "$SHEPHERD_ISSUE_URL" --arg u "$url" \
+			'[.[] | select(.kind == "comment")][0].body | split($p) | join($u)' <<<"$3") || return 1
 		comment=$(shepherd_comment "$text") || return 1
 	fi
 	jq -nc --arg i "$url" --arg c "$comment" '{issue_url: $i, comment_url: $c}'
@@ -1036,13 +1105,27 @@ shepherd_execute_exit() {
 	SHEPHERD_PR_LOCK=""
 }
 
-# Applies the pending proposal in <file>, the one executor (approve's, and the policy's): under the PR's lock, as the
-# account that listed the PR (host-aware), after checking that the PR is open and its change key (head, rounds,
-# latest human review) still the proposal's (else stale, nothing posted), and the hard limits (shepherd_limits). A text
-# whose marker is already on the PR is not posted again. Marks it applied with its result, and logs it
-# (shepherd_log). none posts nothing. Runs in a subshell: the account's token stays in it.
-shepherd_execute() { # <file>
-	local file=$1 action dir view facts ckey comments result
+# Fails with SHEPHERD_CHANGED, saying so, when <revision> is given and is not the revision of the proposal in <file>
+# whose preview is <preview>.
+shepherd_same_revision() { # <file> <preview-json> <revision>
+	local now
+	[[ -n "$3" ]] || return 0
+	now=$(shepherd_revision "$1" "$2") || return 1
+	[[ "$now" == "$3" ]] && return 0
+	echo "Not posted: the draft changed since it was shown (its revision is $now now, not $3): read it again" \
+		"(gh pr-review shepherd inbox) before you approve it." >&2
+	return "$SHEPHERD_CHANGED"
+}
+
+# Applies the pending proposal in <file>, the one executor (approve's, and the policy's): under the PR's lock, renders
+# what it posts once (shepherd_preview) and, given a <revision>, posts nothing unless it is that preview's
+# (SHEPHERD_CHANGED, before any write or GitHub call); then, as the account that listed the PR (host-aware), checks that
+# the PR is open and its change key (head, rounds, latest human review) still the proposal's (else stale, nothing
+# posted), and the hard limits (shepherd_limits). A text whose marker is already on the PR is not posted again. Marks it
+# applied with its result, and logs it (shepherd_log). none posts nothing. Runs in a subshell: the account's token
+# stays in it.
+shepherd_execute() { # <file> [<revision>]
+	local file=$1 want=${2:-} action dir view facts ckey comments result preview
 	action=$(jq -r .proposal.action "$file")
 	if [[ "$action" != none ]]; then
 		resolve_target "$(jq -r .pr.url "$file")"
@@ -1057,6 +1140,8 @@ shepherd_execute() { # <file>
 			echo "Not posted: the proposal is $(jq -r .state "$file") now." >&2
 			return 1
 		fi
+		preview=$(shepherd_preview "$file") || return 1
+		shepherd_same_revision "$file" "$preview" "$want" || return $?
 		shepherd_use_account "$GH_API_HOST" "$(jq -r .account.user "$file")" || return 1
 		view=$(shepherd_pr_view "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
 		facts=$(shepherd_facts_json "$view" "$(jq -r .account.user "$file")") || return 1
@@ -1080,8 +1165,9 @@ shepherd_execute() { # <file>
 		# checked; every other limit is.
 		shepherd_limits "$file" "$facts" "$comments" \
 			"$(shepherd_posted "$comments" "$(jq -r .id "$file")" "$(jq -r .account.user "$file")")" || return 1
-		result=$("shepherd_apply_$(tr '.-' '__' <<<"$action")" "$file" "$comments") || return 1
+		result=$("shepherd_apply_$(tr '.-' '__' <<<"$action")" "$file" "$comments" "$preview") || return 1
 	else
+		shepherd_same_revision "$file" "[]" "$want" || return $?
 		result='{"posted": false}'
 	fi
 	# shellcheck disable=SC2016 # $at and $r are jq variables
@@ -1093,9 +1179,9 @@ shepherd_execute() { # <file>
 	printf '%s\n' "$result"
 }
 
-# Prints what approving the proposal in <file> does, and the exact text.
+# Prints what approving the proposal in <file> does, and the exact texts: its preview's (shepherd_preview).
 shepherd_show() { # <file>
-	local action
+	local action preview
 	action=$(jq -r .proposal.action "$1")
 	jq -r '"Proposal \(.id): \(.proposal.action) on \(.pr.key) (\(.pr.url))",
 		"  as      \(.account.user) on \(.account.host)",
@@ -1112,16 +1198,26 @@ shepherd_show() { # <file>
 	none) echo "  posts   nothing" ;;
 	esac
 	[[ "$action" == none ]] && return 0
-	echo "──────── text ────────"
-	shepherd_text "$1"
+	preview=$(shepherd_preview "$1") || return 1
+	jq -r '.[] | select(.kind != "review-request")
+		| "──────── \(if .kind == "issue" then "the issue in \(.target): \(.title)" else "a comment on \(.target)" end) ────────",
+		.body' <<<"$preview"
 	echo "──────────────────────"
 }
 
 cmd_shepherd_approve() {
-	local id="" yes=false file state answer result rc=0
+	local id="" yes=false revision="" file state answer result rc=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		-y | --yes) yes=true ;;
+		--revision)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "Error: --revision requires a revision (inbox --json gives each draft's)" >&2
+				return 1
+			}
+			revision=$2
+			shift
+			;;
 		-*)
 			echo "Unknown option for shepherd approve: $1" >&2
 			return 1
@@ -1137,7 +1233,7 @@ cmd_shepherd_approve() {
 		shift
 	done
 	[[ -n "$id" ]] || {
-		echo "Usage: gh pr-review shepherd approve <id> [-y]" >&2
+		echo "Usage: gh pr-review shepherd approve <id> [--revision <revision>] [-y]" >&2
 		return 1
 	}
 	file=$(shepherd_find "$id") || return 1
@@ -1150,7 +1246,7 @@ cmd_shepherd_approve() {
 		echo "Error: the proposal is $state, not pending: $id" >&2
 		return 1
 	fi
-	shepherd_show "$file"
+	shepherd_show "$file" || return 1
 	if [[ "$yes" != true ]]; then
 		if [[ ! -t 0 ]]; then
 			echo "Error: approve asks before it posts; without a terminal, pass -y" >&2
@@ -1162,7 +1258,8 @@ cmd_shepherd_approve() {
 			return 0
 		fi
 	fi
-	result=$(shepherd_execute "$file") || rc=$?
+	result=$(shepherd_execute "$file" "$revision") || rc=$?
+	[[ $rc != "$SHEPHERD_CHANGED" ]] || return "$SHEPHERD_CHANGED"
 	[[ $rc == 0 ]] || return 1
 	echo "Applied $id: $(jq -r '. as $r | ([$r.issue_url, $r.comment_url] | map(strings) | join(" "))
 		+ (if $r.posted == false and $r.comment_url != null then " (already on the PR: not posted again)" else "" end)' \
