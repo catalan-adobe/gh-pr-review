@@ -335,10 +335,11 @@ S
 cat >>"$stub/bin/pi" <<'S'
 echo called >>"$stub/pi.calls"
 pwd -P >"$stub/pi.pwd"
-n=$#
-args=("$@")
-printf '%s\n' "${args[@]:0:n-1}" >"$stub/pi.flags"
-printf '%s' "${!n}" >"$stub/pi.prompt"
+# Its arguments are its flags; it reads its stdin to EOF, as pi does in print mode: that is the prompt.
+printf '%s\n' "$@" >"$stub/pi.flags"
+cat >"$stub/pi.prompt"
+mkdir -p "$stub/prompts"
+cp "$stub/pi.prompt" "$stub/prompts/$(wc -l <"$stub/pi.calls" | tr -d ' ')"
 {
 	echo "git=$(command -v git)"
 	echo "count=${GIT_CONFIG_COUNT:-} prompt=${GIT_TERMINAL_PROMPT:-} ssh=${GIT_SSH_COMMAND:-} askpass=${GIT_ASKPASS:-}"
@@ -359,7 +360,9 @@ chmod +x "$stub/bin/pi"
 reply() { # <JSON>: the reply, after some prose, in a json block
 	printf 'I read the rounds.\n\n```json\n%s\n```\n' "$1" >"$stub/reply"
 }
-pi_reset() { reset && rm -f "$stub/pi.script" "$stub/pi.fail" "$stub/pi.pwd" "$stub/pi.flags" "$stub/pi.prompt"; }
+pi_reset() {
+	reset && rm -rf "$stub/pi.script" "$stub/pi.fail" "$stub/pi.pwd" "$stub/pi.flags" "$stub/pi.prompt" "$stub/prompts"
+}
 proposals() { find "$stub/state" -path '*/shepherd/*.json' ! -path '*/run-*' 2>/dev/null | sort; }
 pi_reset
 reply '{"action": "comment.loop-check", "reason": "Blocking went 5, 6, 7.", "body": "Blocking findings went **5, 6, 7**. Which of F1 and F2 should we settle first?"}'
@@ -395,6 +398,42 @@ expect "prompt (control): no later action in the catalog" '[[ $prompt != *"revie
 expect "pi: the run folder keeps the prompt, the reply and the context" \
 	'run=$(field "$p1" .run_dir) && [[ -f $run/prompt.md && -f $run/reply.md && -f $run/context/rounds.json && -f $run/context/pr-discussion.md && -f $run/context/catalog.json ]]'
 expect "pi: nothing posted" '[[ ! -s "$stub/posts.log" ]] && ! grep -q -- "-X POST" "$stub/shep.log"'
+# The prompt's size: a long discussion is cut, and the prompt stays within the cap.
+pi_reset
+jq -n '{body: ("A long description.\n" * 20000)}' >"$stub/view.1.json"
+reply '{"action": "none", "reason": "r"}'
+shep --pr https://github.com/o/r/pull/1
+expect "prompt: a 380 KB description: drafted, the prompt within 200000 bytes, the discussion cut with a note" \
+	'[[ $rc == 0 && $(wc -c <"$stub/pi.prompt") -le 200000 && $(wc -c <"$stub/pi.prompt") -gt 150000 ]] &&
+		grep -q "^(cut here, after [0-9]* of its [0-9]* bytes: the prompt is at most 200000 bytes)$" "$stub/pi.prompt" &&
+		grep -q "^## Discussion$" "$stub/pi.prompt" && grep -q "\"round\": 3" "$stub/pi.prompt"'
+expect "prompt: the whole discussion stays in the run's context folder" \
+	'[[ $(wc -c <"$(find "$stub/state" -path "*/context/pr-discussion.md")") -gt 380000 ]]'
+lib 'printf "%0100d" 0 >"$1/a"; printf "%0900d" 0 >"$1/b"; printf "%0900d" 0 >"$1/c"; shepherd_shares 1000 "$1/a" "$1/b" "$1/c" | tr "\n" " "' "$stub"
+expect "shares: an equal part each, what a short input leaves goes to the next ones" '[[ $out == "333 450 450 " ]]'
+lib 'shepherd_shares -5 "$1/a" "$1/b" | tr "\n" " "' "$stub"
+expect "shares: nothing left, nothing quoted" '[[ $out == "0 0 " ]]'
+rm -f "$stub/a" "$stub/b" "$stub/c"
+
+# Several PRs in one run: each pi call reads its own prompt, to EOF, and never the loop's list of PRs.
+own_prompts() { # each prompt names one PR
+	local f
+	for f in "$stub"/prompts/*; do
+		[[ $(grep -o "github.com/o/r#[0-9]*" "$f" | sort -u | wc -l) -eq 1 ]] || return 1
+	done
+}
+pi_reset
+reply '{"action": "comment.loop-check", "reason": "r", "body": "b"}'
+shep --model test/model
+expect "several PRs: one call each, one proposal each" \
+	'[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 3 && $(proposals | wc -l) -eq 3 && $out == *"3 looked at (0 failed)"* ]]'
+expect "several PRs: each prompt is its PR's alone" \
+	'own_prompts &&
+		[[ $(cat "$stub"/prompts/* | grep -o "^You are the shepherd of a GitHub pull request.s review loop: github.com/o/r#[0-9]*" | sed "s/.*#//" | sort | tr "\n" " ") == "1 2 4 " ]]'
+
+pi_reset
+reply '{"action": "comment.loop-check", "reason": "Blocking went 5, 6, 7.", "body": "Blocking findings went **5, 6, 7**. Which of F1 and F2 should we settle first?"}'
+shep --pr https://github.com/o/r/pull/1 --model test/model
 shep --pr https://github.com/o/r/pull/1 --model test/model
 expect "pi: a second run, nothing changed: no call" '[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 && $out == *"skip github.com/o/r#1"* ]]'
 

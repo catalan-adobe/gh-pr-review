@@ -440,9 +440,12 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 
 # ── the pi call ──────────────────────────────────────────────────────────────
 
-# The most bytes of each long input the prompt quotes (the whole file is in the run's context folder): the prompt goes
-# to pi as one argument, which Linux caps at 128 KiB.
-SHEPHERD_CAP=24000
+# The most bytes of the prompt: 200 KB. pi reads it on its stdin, so no argument limit applies; this keeps it well
+# within a model's context. The fixed part (the instructions, the catalog, the status entry, the rejected proposals)
+# comes whole. The long inputs (the loop diagnosis, the round records, the latest review, the discussion) share what
+# is left, in that order: each gets at most an equal part of what the ones before it left, and is cut there with a
+# note. The whole files stay in the run's context folder.
+SHEPHERD_PROMPT_CAP=200000
 
 # Prints the rejected proposals of the PR whose folder is <pr-dir> under the change key <key>, [{action, reason}]: the
 # actions not to propose again until the PR changes.
@@ -471,15 +474,39 @@ shepherd_discussion() { # <view-json> <threads-json>
 			| "## \(.path)\(if .line then ":\(.line)" else "" end) · \(.state) · \(.author // "ghost") (\(.comments) comments)\n\n\(.body // "")\n" end)'
 }
 
-# Prints <file>, cut at SHEPHERD_CAP bytes with a note that names it.
-shepherd_quote() { # <file>
-	head -c "$SHEPHERD_CAP" "$1"
-	[[ $(wc -c <"$1") -le $SHEPHERD_CAP ]] || printf '\n\n(cut here: the whole file is %s)\n' "$1"
+# Prints <file>, cut at <bytes> with a note when it is longer.
+shepherd_quote() { # <file> <bytes>
+	local size
+	size=$(($(wc -c <"$1")))
+	if [[ $size -le $2 ]]; then
+		cat "$1"
+		return 0
+	fi
+	head -c "$2" "$1"
+	printf '\n\n(cut here, after %s of its %s bytes: the prompt is at most %s bytes)\n' "$2" "$size" "$SHEPHERD_PROMPT_CAP"
 }
 
-# Writes the prompt to <run>/prompt.md from the context files in <run>/context. <account>: who runs the shepherd.
+# Prints the bytes each of <file>... may take in the prompt, one per line (SHEPHERD_PROMPT_CAP): an equal part of
+# <budget> for the first, then of what it left for the next, and so on.
+shepherd_shares() { # <budget> <file>...
+	local left=$1 n size share
+	shift
+	n=$#
+	for f in "$@"; do
+		share=0
+		[[ $left -le 0 ]] || share=$((left / n))
+		size=$(($(wc -c <"$f")))
+		[[ $size -le $share ]] || size=$share
+		printf '%s\n' "$share"
+		left=$((left - size))
+		n=$((n - 1))
+	done
+}
+
+# Writes the prompt to <run>/prompt.md from the context files in <run>/context, at most SHEPHERD_PROMPT_CAP bytes.
+# <account>: who runs the shepherd.
 shepherd_prompt() { # <run> <account> <key>
-	local ctx=$1/context
+	local ctx=$1/context shares
 	{
 		cat <<EOF
 You are the shepherd of a GitHub pull request's review loop: $3. You read what happened on the PR and draft the
@@ -517,15 +544,20 @@ EOF
 			"$(jq -r '.involved | if . == [] then "nobody" else join(", ") end' "$ctx/facts.json")"
 		printf '## Proposals rejected in this state of the PR (do not propose these actions again)\n\n%s\n\n' \
 			"$(jq -r 'if . == [] then "(none)" else .[] | "- \(.action): \(.reason // "no reason given")" end' "$ctx/rejected.json")"
+	} >"$1/prompt.md" || return 1
+	# What the fixed part left, less 2000 bytes for the headings and the cut notes below.
+	shares=$(shepherd_shares $((SHEPHERD_PROMPT_CAP - $(wc -c <"$1/prompt.md") - 2000)) "$ctx/loop-check.md" \
+		"$ctx/rounds.json" "$ctx/latest-review.md" "$ctx/pr-discussion.md") || return 1
+	{
 		printf '## Loop diagnosis\n\n'
-		shepherd_quote "$ctx/loop-check.md"
+		shepherd_quote "$ctx/loop-check.md" "$(sed -n 1p <<<"$shares")"
 		printf '\n## Round records, oldest first\n\n```json\n'
-		shepherd_quote "$ctx/rounds.json"
+		shepherd_quote "$ctx/rounds.json" "$(sed -n 2p <<<"$shares")"
 		printf '\n```\n\n## Latest review\n\n'
-		shepherd_quote "$ctx/latest-review.md"
+		shepherd_quote "$ctx/latest-review.md" "$(sed -n 3p <<<"$shares")"
 		printf '\n## Discussion\n\n'
-		shepherd_quote "$ctx/pr-discussion.md"
-	} >"$1/prompt.md"
+		shepherd_quote "$ctx/pr-discussion.md" "$(sed -n 4p <<<"$shares")"
+	} >>"$1/prompt.md"
 }
 
 # Prints the last ```json fenced block of the reply in <file>, else the whole reply when it is one JSON object.
@@ -614,8 +646,9 @@ shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-
 	pi_bin "$run/bin"
 	pi_args "$model" "pr-shepherd #${PR_NUM} ${OWNER}/${REPO}" --no-tools
 	echo "  $key: asking ${model}…"
-	(cd "$SHEPHERD_TMP/work" && shepherd_pi_env "$run/bin" "$SHEPHERD_TMP/gh" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} \
-		"$(cat "$run/prompt.md")") >"$run/reply.md" 2>"$run/pi.err" || code=$?
+	# The prompt on its stdin, from its file: never the stdin of the loop over the PRs (the next PRs' lines).
+	(cd "$SHEPHERD_TMP/work" && shepherd_pi_env "$run/bin" "$SHEPHERD_TMP/gh" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"}) \
+		<"$run/prompt.md" >"$run/reply.md" 2>"$run/pi.err" || code=$?
 	shepherd_release
 	trap - EXIT
 	if [[ $code != 0 ]]; then
