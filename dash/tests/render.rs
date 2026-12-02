@@ -311,6 +311,23 @@ fn revalidating_keeps_the_review_and_its_scroll_160x45() {
     insta::assert_snapshot!(after);
 }
 
+/// The header leaves the model out below 100 columns, however short the line is: with one healthy account and a
+/// model of three letters too. From 100 columns it shows (control).
+#[test]
+fn narrow_header_has_no_model() {
+    let mut app = app(&DARK);
+    app.config.model = Some("a/b".into());
+    let status = app.status.as_mut().unwrap();
+    status.accounts.truncate(1);
+    status.accounts[0].ok = true;
+    for (w, shown) in [(80, false), (99, false), (100, true), (120, true)] {
+        let screen = text(&render(&mut app, w, 24));
+        let header = screen.lines().next().unwrap();
+        assert!(header.contains("1 account"), "{w}: {header}");
+        assert_eq!(header.contains("model a/b"), shown, "{w}: {header}");
+    }
+}
+
 // ── themes ─────────────────────────────────────────────────────────────────
 
 #[test]

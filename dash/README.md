@@ -122,9 +122,9 @@ more wait in a queue, first in first out. A PR has one job at a time: `r` or `p`
 **The model.** A round runs with `dash.model` when it is set, the dashboard's default, passed as `--model`; else with
 the CLI's, without `--model`: `GH_PR_REVIEW_MODEL`, else its built-in one, which `gh pr-review --default-model` prints
 (run once at start, 15 s at most; with `--fixtures`, `default-model.txt`). The header shows it as `model <id>`, the
-first thing it leaves out when the line is short (not at 80 columns). The dialog shows it with where it comes from:
-`Model <id> (dashboard default)` or `Model <id> (gh pr-review default)`. When `--default-model` fails, the model
-shows as `gh pr-review default`, with the error on the message line.
+first thing it leaves out when the line is short, and not at all below 100 columns. The dialog shows it with where it
+comes from: `Model <id> (dashboard default)` or `Model <id> (gh pr-review default)`. When `--default-model` fails, the
+model shows as `gh pr-review default`, with the error on the message line.
 
 `m` (`:model` in the palette) changes it: a one-line input with `dash.model` in it (empty when it is unset), checked as
 it is typed: `<provider>/<model>`, a provider without `/`, spaces or a leading `-`, then a model without spaces (it may

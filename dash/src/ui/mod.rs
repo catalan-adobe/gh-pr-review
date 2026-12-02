@@ -340,8 +340,10 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
         }
         right.push(Span::styled(note.clone(), t.warn()));
     }
-    // The rounds' model, first: the first thing left out when the rest needs the room.
+    // The rounds' model, first: the first thing left out when the rest needs the room, and never in a narrow header
+    // (below 100 columns, where the jobs come first), however short the rest is.
     let model = match app.effective_model() {
+        _ if jobs_first => None,
         (Some(m), source) => Some((m, if source == ModelSource::Dashboard { t.accent() } else { Style::new() })),
         (None, source) if matches!(app.cli_model, Some(Err(_))) => Some((source.title().to_string(), t.muted())),
         (None, _) => None,
