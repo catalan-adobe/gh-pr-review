@@ -330,9 +330,56 @@ fn approve_dialog_long_80x24() {
     assert!(!app.dialog_view.seen_all);
     press(&mut app, "\n");
     assert!(app.dialog.is_some(), "not read to the end: not approved");
-    press(&mut app, "G");
+    for _ in 0..20 {
+        press(&mut app, "j");
+        render(&mut app, 80, 24);
+    }
     insta::assert_snapshot!("approve_dialog_long_80x24_end", text(&render(&mut app, 80, 24)));
     assert!(app.dialog_view.seen_all);
+}
+
+/// A 90-line draft at 80×24: `G` (or `End`) shows its end at once, but the rows between were never drawn: Approve is
+/// not taken, whether a frame is drawn before `enter` or not. Paging through it, each page drawn: it is.
+#[test]
+fn approve_needs_every_row_drawn_80x24() {
+    use gh_pr_review_dash::app::Effect;
+    let body: Vec<String> = (1..=90).map(|i| format!("line {i} of the draft")).collect();
+    let preview =
+        serde_json::json!([{"kind": "comment", "target": "github.com/acme/widgets#813", "body": body.join("\n")}]);
+    let inbox = format!(
+        r#"{{"schema":1,"proposals":[{{"id":"w-1","key":"github.com/acme/widgets#813","action":"comment.loop-check",
+        "state":"pending","account":{{"host":"github.com","user":"me"}},"reason":"why","risk":"low","revision":"r90",
+        "preview":{preview}}}]}}"#
+    );
+    let approved = |app: &App| app.effects.iter().any(|e| matches!(e, Effect::Shepherd(_)));
+    for frame_between in [false, true] {
+        let mut app = app(&DARK);
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.size = (80, 24);
+        app.set_inbox(Ok(gh_pr_review_dash::model::parse_inbox(&inbox).unwrap()));
+        press(&mut app, "IA");
+        render(&mut app, 80, 24);
+        press(&mut app, "G");
+        if frame_between {
+            let out = text(&render(&mut app, 80, 24));
+            assert!(out.contains("line 90 of the draft") && !out.contains("line 40 of"), "{out}");
+        }
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some() && !approved(&app), "frame between: {frame_between}");
+        assert_eq!(app.message.as_ref().unwrap().text, "Read the whole dialog first: j or ↓ scrolls it");
+        // From the top, page by page.
+        app.dialog_view.scroll = 0;
+        render(&mut app, 80, 24);
+        let mut pages = 0;
+        while !app.dialog_view.seen_all && pages < 40 {
+            press(&mut app, " ");
+            render(&mut app, 80, 24);
+            pages += 1;
+        }
+        assert!(pages > 2, "{pages}");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none() && approved(&app), "frame between: {frame_between}");
+    }
 }
 
 /// From the Shepherd tab: the PR's draft.
@@ -875,6 +922,51 @@ mod jobs {
         let mut app = round_dialog("long-undrawn", ON_813, 0, &decision);
         press(&mut app, "\n");
         assert!(app.dialog.is_some());
+    }
+
+    /// The round dialog counts the rows drawn, as the approval's: `G` (or `End`) jumps to the end, drawn, but the rows
+    /// between were never on screen: no Start. Every row drawn, page by page: Start. A new size starts the count again.
+    #[test]
+    fn round_dialog_end_key_is_not_reading_80x24() {
+        let reason = "Churning in rounds 12 and 14: blocking findings do not go down. ".repeat(16);
+        let suggestion = "Settle the approach before the next round: answer the approach questions. ".repeat(16);
+        let decision = format!(
+            r#"{{"next_round":15,"label":"churning","series":[9,12,8,11],"decision":"warn","reason":"{}","suggestion":"{}"}}"#,
+            reason.trim(),
+            suggestion.trim()
+        );
+        let mut app = round_dialog("end-key", ON_813, 0, &decision);
+        render(&mut app, 80, 24);
+        for jump in [KeyCode::Char('G'), KeyCode::End] {
+            app.dialog_view.scroll = 0;
+            render(&mut app, 80, 24);
+            app.handle_key(KeyEvent::new(jump, KeyModifiers::NONE));
+            let out = text(&render(&mut app, 80, 24));
+            assert!(out.contains("$ gh pr-review") && !out.contains("more below"), "{jump:?}: the end, drawn: {out}");
+            press(&mut app, "\n");
+            assert!(app.dialog.is_some(), "{jump:?}: started with the middle never on screen");
+            assert!(!app.dialog_view.seen_all);
+        }
+        // Back to the top, then page by page, each page drawn.
+        app.dialog_view.scroll = 0;
+        render(&mut app, 80, 24);
+        for _ in 0..20 {
+            press(&mut app, " ");
+            render(&mut app, 80, 24);
+        }
+        assert!(app.dialog_view.seen_all, "every row drawn");
+        assert!(app.dialog_view.rows > 2 * app.dialog_view.height, "{:?}", app.dialog_view);
+        // Another size: counted again.
+        render(&mut app, 80, 20);
+        assert!(!app.dialog_view.seen_all, "a new size: the rows are counted again");
+        app.dialog_view.scroll = 0;
+        for _ in 0..30 {
+            render(&mut app, 80, 20);
+            press(&mut app, "j");
+        }
+        render(&mut app, 80, 20);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none(), "every row drawn: it starts");
     }
 
     /// Every jobs screen at every size, without a panic.

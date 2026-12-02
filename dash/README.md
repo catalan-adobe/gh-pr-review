@@ -120,7 +120,8 @@ PR, the account the job runs as (on the PR's host), the model (see below) and th
 
 `enter` takes the selected button, `tab` moves, `y` takes the first, `esc` or `n` cancels. The buttons always show;
 a dialog taller than the screen scrolls its text above them (`j`/`k`, the arrows, `space`, `G`), and Start (or Run
-anyway) is taken only once all of the text, the command included, has been on screen.
+anyway) is taken only once every row of the text, the command included, has been drawn on screen: `G` shows the end at
+once, but the rows it jumps over count only once they are drawn. A new text or terminal size counts again.
 
 **What the confirm shows.** The design's "confirm dialog that shows the exact text" is for what the dashboard posts
 itself (shepherd drafts: see [The shepherd's drafts](#the-shepherds-drafts)). A round's review does not exist before the round writes it: the dialog shows the
@@ -329,9 +330,8 @@ PR's newest draft the same way (and how many older ones wait), with the same key
 **`A`** approves the draft on screen, after a confirm: the PR, the account, the action and its risk, why, what it posts
 (where, in order), then each exact text as it is posted (raw: the marker and the footer show), and the command,
 `gh pr-review shepherd approve <id> --revision <revision> -y`, with the revision of the preview on screen: the CLI
-posts only that draft. The buttons always show; the text scrolls above them, and Approve is taken only once all of it
-has been on screen. Approve is the default
-button when the CLI rates the risk none, low or medium (every v1 action), Cancel for a high risk or none given. A draft
+posts only that draft. The buttons always show; the text scrolls above them, and Approve is taken only once every row
+of it has been drawn on screen, as for a round (`G` does not skip the rows between). Approve is the default button when the CLI rates the risk none, low or medium (every v1 action), Cancel for a high risk or none given. A draft
 whose preview the CLI could not render (its text can't be read) can't be approved here (Close only). The command runs
 in a worker, not as a job (a few GitHub calls, 180 s at most), one at a time: its last line goes on the message line
 (`Applied <id>: <URLs>`), or why it posted nothing, in red (`Not approved <id>: Not posted: the PR changed since the

@@ -159,21 +159,46 @@ impl Launch {
 }
 
 /// How much of a dialog's text shows: it scrolls (`j`/`k`) above the buttons, which always show. Written by the
-/// renderer; `seen_all` once every line of the text has been on screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// renderer; `seen_all` once every row of the text has been drawn on screen (`drew`), not when the scroll reaches the
+/// end: `G` jumps there over rows never drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DialogView {
     pub scroll: usize,
     /// The text's rows at the dialog's width, and how many show.
     pub rows: usize,
     pub height: usize,
     pub seen_all: bool,
-    /// The renderer has laid the dialog out.
-    pub drawn: bool,
+    /// The rows drawn so far, `[start, end)`, merged and sorted: of the text and the screen size `layout` names.
+    drawn: Vec<(usize, usize)>,
+    layout: Option<u64>,
 }
 
 impl DialogView {
     pub fn max_scroll(&self) -> usize {
         self.rows.saturating_sub(self.height)
+    }
+
+    /// The renderer drew the rows `start..end` of the text, laid out as `layout` says (a digest of the text and the
+    /// screen's size): `seen_all` once those drawn cover every row. Another text or size counts again from none.
+    pub fn drew(&mut self, layout: u64, start: usize, end: usize) {
+        if self.layout != Some(layout) {
+            self.layout = Some(layout);
+            self.drawn.clear();
+            self.seen_all = false;
+        }
+        if start < end {
+            self.drawn.push((start, end));
+            self.drawn.sort_unstable();
+            let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.drawn.len());
+            for &(s, e) in &self.drawn {
+                match merged.last_mut() {
+                    Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                    _ => merged.push((s, e)),
+                }
+            }
+            self.drawn = merged;
+        }
+        self.seen_all = self.rows == 0 || matches!(self.drawn[..], [(0, e)] if e >= self.rows);
     }
 }
 
@@ -679,11 +704,9 @@ impl App {
         let buttons = dialog.buttons();
         let n = buttons.len();
         let view = &mut self.dialog_view;
+        // Only the renderer marks rows seen (`DialogView::drew`): a key moves the scroll, nothing else.
         let scroll = |view: &mut DialogView, delta: isize| {
             view.scroll = (view.scroll as isize + delta).clamp(0, view.max_scroll() as isize) as usize;
-            if view.drawn && view.scroll >= view.max_scroll() {
-                view.seen_all = true;
-            }
         };
         let page = (view.height / 2).max(1) as isize;
         let chosen = match code {
