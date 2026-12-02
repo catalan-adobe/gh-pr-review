@@ -457,17 +457,32 @@ echo 'echo changed >>a.sh' >"$stub/pi.script"
 shep --pr https://github.com/o/r/pull/1
 expect "worktree: the tripwire: a change in the review worktree, no proposal" \
 	'[[ $rc == 1 && -z $(proposals) ]] && grep -q "the model changed the review checkout" "$stub/err" && [[ ! -e $stub/state/github.com/o/r/1/lock ]]'
+# A review of the PR running (its lock held): skipped before anything, whether or not its pr.json names a worktree.
+for with in "a review worktree" "no pr.json"; do
+	pi_reset
+	if [[ $with == "a review worktree" ]]; then mkrepo; else mkdir -p "$stub/state/github.com/o/r/1"; fi
+	mkdir "$stub/state/github.com/o/r/1/lock"
+	sleep 600 &
+	held=$!
+	echo "$held" >"$stub/state/github.com/o/r/1/lock/pid"
+	shep --pr https://github.com/o/r/pull/1
+	expect "running review ($with): skipped, before any read of the PR; no pi call, no proposal, the lock left" \
+		'[[ $rc == 0 && ! -s "$stub/pi.calls" && -z $(proposals) &&
+			$(grep -c "^pr view" "$stub/shep.log") == 0 &&
+			$out == *"skip github.com/o/r#1: a review of it is running"* && $out == *"1 with a review running"* &&
+			$(cat "$stub/state/github.com/o/r/1/lock/pid") == "$held" ]]'
+	shep --dry-run --pr https://github.com/o/r/pull/1
+	expect "running review ($with): dry run, skipped too" \
+		'[[ $rc == 0 && $out == *"skip github.com/o/r#1: a review of it is running"* && $out == *"0 to look at"* ]]'
+	kill "$held" 2>/dev/null || true
+	wait "$held" 2>/dev/null || true
+done
 pi_reset
-mkrepo
-mkdir "$stub/state/github.com/o/r/1/lock"
-sleep 600 &
-held=$!
-echo "$held" >"$stub/state/github.com/o/r/1/lock/pid"
+mkdir -p "$stub/state/github.com/o/r/1/lock"
+echo 999999 >"$stub/state/github.com/o/r/1/lock/pid"
+reply '{"action": "none", "reason": "Nothing to do."}'
 shep --pr https://github.com/o/r/pull/1
-expect "worktree: a review of the PR running: no pi call, no proposal" \
-	'[[ $rc == 1 && ! -s "$stub/pi.calls" && -z $(proposals) ]] && grep -q "a review of it is running" "$stub/err" && [[ $(cat "$stub/state/github.com/o/r/1/lock/pid") == "$held" ]]'
-kill "$held" 2>/dev/null || true
-wait "$held" 2>/dev/null || true
+expect "running review (control): a lock whose run is gone: drafted" '[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 ]]'
 
 # ── approve: the executor, with a stub gh ──
 seq=10

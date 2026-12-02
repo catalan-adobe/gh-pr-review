@@ -383,9 +383,19 @@ shepherd_key_dir() { # <key>
 	pr_state_dir "${k%%/*}" "$(cut -d/ -f2 <<<"$k")" "$(cut -d/ -f3 <<<"$k")" "$n"
 }
 
+# 0 when a review of the PR whose folder is <pr-dir> is running: its lock, <pr-dir>/lock, is held by a live process (or
+# being taken over, or its pid file not written yet).
+shepherd_busy() { # <pr-dir>
+	[[ -e "$1/lock" || -L "$1/lock" ]] || return 1
+	case "$(lock_probe "$1/lock")" in
+	"live "* | "taking "* | nopid) return 0 ;;
+	esac
+	return 1
+}
+
 # Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
-# reads the PR with the account that listed it, and its change key. 10 when the key is its last proposal's (nothing
-# changed since: printed). With <dry-run> true, prints what it would look at, and why. Else drafts the proposal
+# skips it when a review of it is running (11, printed), before any call; reads the PR with the account that listed
+# it, and its change key. 10 when the key is its last proposal's (nothing changed since: printed). With <dry-run> true, prints what it would look at, and why. Else drafts the proposal
 # (shepherd_propose). Fails (1) with a message.
 shepherd_pr() { # <candidate-json> <dry-run> <model>
 	local c=$1 url key api owner repo n account view facts ckey dir last
@@ -398,6 +408,13 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 	fi
 	api=$(gh_api_host "${BASH_REMATCH[1]}")
 	owner=${BASH_REMATCH[2]} repo=${BASH_REMATCH[3]} n=${BASH_REMATCH[4]}
+	dir=$(shepherd_key_dir "$key") || return 1
+	# Before anything else: a review of the PR running (its lock held), whether or not the PR has a review worktree
+	# here. Its round will move the PR: the next run looks at it.
+	if shepherd_busy "$dir"; then
+		printf '  skip %s: a review of it is running (the next run looks at it)\n' "$key"
+		return 11
+	fi
 	shepherd_use_account "$api" "$account" || return 1
 	view=$(shepherd_pr_view "$api" "$owner" "$repo" "$n") || return 1
 	# shellcheck disable=SC2016 # $me and $c are jq variables
@@ -406,7 +423,6 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 		echo "Error: could not read $key" >&2
 		return 1
 	fi
-	dir=$(shepherd_key_dir "$key") || return 1
 	last=$(shepherd_last "$dir")
 	# shellcheck disable=SC2016 # $k is a jq variable
 	if [[ -n "$last" ]] && jq -e -L "$LIB_DIR" --argjson k "$ckey" 'include "shepherd"; shepherd_same_key(.change_key; $k)' \
@@ -685,7 +701,7 @@ cmd_shepherd_run() {
 	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
 	# shellcheck disable=SC2153
 	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max status rc=0 cands c
-	local looked=0 skipped=0 failed=0 left=0 code
+	local looked=0 skipped=0 running=0 failed=0 left=0 code busy=""
 	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -772,6 +788,7 @@ cmd_shepherd_run() {
 		case "$code" in
 		0) looked=$((looked + 1)) ;;
 		10) skipped=$((skipped + 1)) ;;
+		11) running=$((running + 1)) ;;
 		*)
 			looked=$((looked + 1))
 			failed=$((failed + 1))
@@ -779,10 +796,11 @@ cmd_shepherd_run() {
 		esac
 	done <<<"$cands"
 	[[ $left == 0 ]] || echo "  … and $left more, after shepherd.max_prs_per_run ($max): the next run looks at them"
+	[[ $running == 0 ]] || busy=", $running with a review running"
 	if [[ "$dry" == true ]]; then
-		echo "$looked to look at, $skipped unchanged since their last proposal."
+		echo "$looked to look at, $skipped unchanged since their last proposal$busy."
 	else
-		echo "$looked looked at ($failed failed), $skipped unchanged since their last proposal." \
+		echo "$looked looked at ($failed failed), $skipped unchanged since their last proposal$busy." \
 			"gh pr-review shepherd inbox lists the proposals."
 	fi
 	[[ $failed == 0 ]]
