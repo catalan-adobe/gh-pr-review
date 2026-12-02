@@ -75,6 +75,8 @@ pub fn read(path: &Path, target: &Path) -> Result<Option<(String, Object)>, Stri
 /// Writes `text` to the file `target` (`path`'s, through a symlink: `target`), as a whole: a temporary file next to it,
 /// with its mode (0600 for a new file), renamed over it.
 pub fn write(path: &Path, target: &Path, text: &str) -> Result<(), String> {
+    #[cfg(test)]
+    WRITES.with(|w| w.set(w.get() + 1));
     let fail = |e: std::io::Error| format!("could not write {}: {e}", path.display());
     let mode = std::fs::metadata(target).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
@@ -91,6 +93,18 @@ pub fn write(path: &Path, target: &Path, text: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(fail)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The writes this thread made (tests: an edit is one write).
+    static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The writes this thread made so far (tests).
+#[cfg(test)]
+pub fn writes() -> usize {
+    WRITES.with(std::cell::Cell::get)
 }
 
 /// A JSON string, as the file gets it: `"github.com/acme/widgets#813"`.
