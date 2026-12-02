@@ -11,6 +11,9 @@
 #   gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #                       [--refresh | --cached]
 #   gh pr-review status --short
+#   gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
+#                       (drafts the next move for stuck PRs; nothing is posted before you approve it)
+#   gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review dash --install [--from-source]   (installs or updates it: the release's binary, else cargo)
@@ -49,6 +52,7 @@
 #   GH_PR_REVIEW_MODEL          Default model override (same as --model)
 #   GH_PR_REVIEW_PI_EXTENSION   Path to a pi extension to load during the review
 #   GH_PR_REVIEW_USER           Default gh account (same as --user)
+#   GH_PR_REVIEW_SHEPHERD       off: every shepherd command is off
 #   GH_PR_REVIEW_STATE          State folder (default: ${XDG_STATE_HOME:-~/.local/state}/gh-pr-review)
 #   GH_PR_REVIEW_DASH           The dashboard binary dash runs, as is (default: the one dash --install puts in
 #                               ${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin, else gh-pr-review-dash on PATH)
@@ -97,6 +101,9 @@ if [[ $# -gt 1 ]]; then
 	done
 fi
 
+# The model a run uses without --model: the shepherd's too, set before the subcommands.
+MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
+
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
@@ -113,7 +120,6 @@ rounds | status | show | delta | session | shepherd | dash | gc)
 esac
 
 # ── defaults ────────────────────────────────────────────────────────────────
-MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
 # --default-model prints the model a run uses without --model, for the dashboard, which shows it: no gh, git or pi
 # call, no check of the prerequisites, nothing written.
 if [[ $# -eq 1 && "$1" == --default-model ]]; then
@@ -1414,21 +1420,9 @@ echo ""
 
 cd "$REVIEW_DIR"
 
-PI_ARGS=(
-	--print
-	--model "$MODEL"
-	--no-context-files
-	--no-skills
-	--no-extensions
-	--approve
-	--thinking high
-	--name "pr-review #${PR_NUM} ${OWNER}/${REPO}"
-)
-
-# Optional: load one pi extension during the review (e.g. session archival).
-if [[ -n "${GH_PR_REVIEW_PI_EXTENSION:-}" && -f "$GH_PR_REVIEW_PI_EXTENSION" ]]; then
-	PI_ARGS+=(--extension "$GH_PR_REVIEW_PI_EXTENSION")
-fi
+# The flags of every pi call (lib/guard.sh), the shepherd's too; GH_PR_REVIEW_PI_EXTENSION loads one pi extension
+# during the review (e.g. session archival).
+pi_args "$MODEL" "pr-review #${PR_NUM} ${OWNER}/${REPO}"
 
 APPROACH=""
 APPROACH_VERDICT=""

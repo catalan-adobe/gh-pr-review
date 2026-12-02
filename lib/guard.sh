@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The reviewer's git sandbox: a read-only git on pi's PATH, no git credential helper or prompt, no hooks, and a
-# tripwire on the review worktree around each pi call. A guard rail, not credential isolation: pi keeps its gh access.
+# tripwire on the review worktree around each pi call. A guard rail, not credential isolation: the reviewer keeps its gh
+# access (the shepherd's drafting call has none: shepherd_pi_env in lib/shepherd.sh).
 # Functions only.
 # Uses rgit (lib/clones.sh).
 
@@ -9,6 +10,24 @@ pi_bin() { # <dir>
 	mkdir -p "$1"
 	cp "$(dirname "${BASH_SOURCE[0]}")/git-ro" "$1/git"
 	chmod +x "$1/git"
+}
+
+# Sets PI_ARGS, the flags of every pi call the tool makes (the reviewer's passes and the shepherd's): print the reply,
+# <model>, no context files, skills or extensions, high thinking, and <name> for its session. The reviewer's: its
+# tools approved (it runs in the sandbox, pi_env), and GH_PR_REVIEW_PI_EXTENSION's extension when it is a file. With
+# --no-tools (the shepherd's drafting, which reads only its prompt): no tool at all, built-in, extension or MCP
+# (--no-tools --no-mcp), no project-local file (--no-approve) and no extension.
+# shellcheck disable=SC2034 # the global is the result, read by the caller
+pi_args() { # <model> <name> [--no-tools]
+	if [[ "${3:-}" == --no-tools ]]; then
+		PI_ARGS=(--print --model "$1" --no-context-files --no-skills --no-extensions --no-tools --no-mcp --no-approve
+			--thinking high --name "$2")
+		return 0
+	fi
+	PI_ARGS=(--print --model "$1" --no-context-files --no-skills --no-extensions --approve --thinking high --name "$2")
+	if [[ -n "${GH_PR_REVIEW_PI_EXTENSION:-}" && -f "$GH_PR_REVIEW_PI_EXTENSION" ]]; then
+		PI_ARGS+=(--extension "$GH_PR_REVIEW_PI_EXTENSION")
+	fi
 }
 
 # 0 when git reads config from the environment (GIT_CONFIG_COUNT: git 2.31 and later). pi_env turns credentials and

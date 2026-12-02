@@ -67,6 +67,25 @@ def status_turn:
   else {who: "others", reason: "waiting on others"}
   end;
 
+# Why a PR is hidden: "bots" (its author, {login, type}, is a bot), "stale" (no update for $stale seconds: $idle), or
+# null.
+def status_hide($author; $idle; $stale):
+  if $author | status_bot then "bots" elif $idle > $stale then "stale" else null end;
+
+# A PR's label but Stale, from its round records, their loop check ($loop), its reviews (REST shape, not pending) and
+# its author's login: its loop label when it has rounds (In review when none of them reviewed code), else In review once
+# a person other than its author reviewed it, else New.
+def status_round_label($records; $loop; $reviews; $login):
+  if $records != [] then $loop.label // "in-review"
+  elif any($reviews[]; .user | status_other($login)) then "in-review"
+  else "new" end;
+
+# A PR's label, as status shows it: stale when status_hide says so, else status_round_label. The shepherd's change key
+# reads it so too (shepherd_key_now in lib/shepherd.sh).
+def status_label($records; $loop; $reviews; $author; $idle; $stale):
+  if status_hide($author; $idle; $stale) == "stale" then "stale"
+  else status_round_label($records; $loop; $reviews; $author.login // "ghost") end;
+
 # One PR of status --json, and why it is hidden ("bots", "stale" or null): {hide, pr}. In: {node (the GraphQL PR),
 # roles, reviews (status_review's shape), records (round_records), loop (loop_decide), worktree}. The key is show's:
 # $keyhost (host_key of the host), GitHub's owner/repo, and the number. $time and $stale in seconds.
@@ -79,10 +98,8 @@ def status_pr($keyhost; $me; $time; $stale):
   | status_reviews as $reviews
   | status_comments as $comments
   | ($time - ($n.updatedAt | fromdateiso8601)) as $idle
-  | (if $author | status_bot then "bots" elif $idle > $stale then "stale" else null end) as $hide
-  | (if $records != [] then $loop.label // "in-review"
-    elif any($reviews[]; .user | status_other($login)) then "in-review"
-    else "new" end) as $label
+  | status_hide($author; $idle; $stale) as $hide
+  | status_round_label($records; $loop; $reviews; $login) as $label
   | ($commit.committedDate // "") as $push
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,

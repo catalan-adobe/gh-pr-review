@@ -880,7 +880,11 @@ cmd_status() {
 		--argjson role "$role" --arg at "$at" 'include "status";
 		status_merge($gc; {all: $all, ignore: $ignore, role: $role})
 		| if $at == "" then . else .generated_at = $at end' <<<"$parts") || return 1
-	[[ "$cached" == true ]] ||
+	# Each PR's pending shepherd proposals (lib/shepherd.sh), read from the state folder at each run.
+	status=$(jq --argjson s "$(shepherd_pending_counts)" \
+		'.prs |= map(.shepherd_pending = ($s[.key | ascii_downcase] // 0))' <<<"$status") || return 1
+	# STATUS_SAVE=false: a read for another command (the shepherd's), which never writes the cache.
+	[[ "$cached" == true || "${STATUS_SAVE:-true}" == false ]] ||
 		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days"
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"

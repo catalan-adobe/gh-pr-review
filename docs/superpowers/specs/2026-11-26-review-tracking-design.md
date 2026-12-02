@@ -588,6 +588,68 @@ Not built in. The README shows a launchd job (macOS) that runs `gh pr-review she
 a notification such as "3 PRs need you · 2 proposals waiting". Any agent (Studio, Claude Code, pi) can also run
 `status --json` and `shepherd`.
 
+### v1: what ships first
+
+v1 is the draft-only shepherd with the low-risk actions. The rest of this phase comes later, on the same code.
+
+```
+gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
+gh pr-review shepherd inbox [--json]
+gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+```
+
+- **Actions:** `comment.loop-check`, `comment.nudge`, `issue.follow-ups` and `none`. `review.round`,
+  `review.approve-with-follow-ups`, `pr.close-superseded` and `comment.split-plan` come later: each is one catalog
+  entry (`lib/shepherd.jq`) and one executor function (`lib/shepherd.sh`).
+- **Draft only:** no `--mode`, no `auto` config. One function, the policy, says draft or apply; in v1 it says draft
+  for every action but `none`, which is applied at once (nothing is posted). Apply calls the executor `approve` uses.
+- **On demand:** `gh pr-review shepherd`; the README shows a launchd job. The dashboard's inbox (D3) reads
+  `shepherd inbox --json`.
+- **Model:** the reviews' (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
+- **Which PRs:** from `status --all` (every account, or `-u`'s): Churning, Nit loop, a loop check that stops the next
+  round, Ready and not mine with no update for 3 days (a nudge), and Stale with my review requested (a nudge). Bots
+  and the ignore list are left out. Superseded is left out until `pr.close-superseded`. A PR is skipped when its
+  change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
+  label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the
+  same key. A PR whose review is running (its lock held) is skipped before anything is read. At most
+  `shepherd.max_prs_per_run` (default 5), my turn first. `--dry-run` lists them, and why, with no model call. The
+  shepherd reads the status but never writes its cache.
+- **The pi call: the drafting model has no tools, no shell and no GitHub access.** Everything it uses is prepared
+  context, in its prompt. pi runs with the reviewer's flags and `--no-tools --no-mcp --no-approve` (no built-in,
+  extension or MCP tool, no project-local file; no `GH_PR_REVIEW_PI_EXTENSION`), in a private temporary folder,
+  without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`, with `GH_CONFIG_DIR` an empty
+  private folder. Only the executor writes, and only after approval. The prompt goes to pi on its stdin, at most
+  200 KB: the status entry, every round record, the latest review, the discussion (each text cut at 10,000
+  characters), the loop diagnosis, the rejected proposals and the catalog; the long inputs share what the rest
+  leaves, and a cut one says so. The reply is one JSON object, checked with jq against the catalog: an unknown action,
+  a missing field, an empty body or a reviewer not already on the PR gives no proposal.
+- **Proposals:** `<state>/<host>/<owner>/<repo>/<N>/shepherd/<time>-<action>.json` and `.md` (exactly what is posted,
+  with the marker and the footer), 0600, written atomically. Id: `<repo>-<N>-<yymmdd>T<HHMMSS>`. States: pending,
+  applied, rejected, stale. A new proposal makes the PR's older pending ones stale.
+- **`approve`:** shows the text and the target, asks (unless `-y`), then under the PR's lock: the PR is open and the key
+  still matches in all four fields, read again by the same rules (else stale, nothing posted), the hard limits hold, and
+  the account that listed the PR is the one that posts. A text whose marker (`<!-- gh-pr-review shepherd id=<id> -->`)
+  is already on the PR in a comment by that account, or an issue by it with its title and marker, is not posted again;
+  only that comment and the interval between comments are skipped then, the other limits are checked, and a nudge's
+  reviewers are checked again on the PR just before the review request. Each applied action goes to
+  `<state>/shepherd-log.jsonl`.
+- **Hard limits, in code:** no merge, push, dismiss, approve or close (the executor has no such call); no shepherd
+  comment within `shepherd.min_days_between_comments` (default 3) of the last one on the PR, found by its marker on
+  GitHub; a nudge re-requests only reviewers already on the PR; `GH_PR_REVIEW_SHEPHERD=off` turns every shepherd
+  command off.
+
+`shepherd inbox --json`, for the dashboard:
+
+```json
+{ "schema": 1, "generated_at": "2026-11-26T09:12:00Z",
+  "proposals": [ { "id": "skills-813-261126T091200", "key": "github.com/adobe/skills#813",
+    "url": "https://github.com/adobe/skills/pull/813", "title": "…",
+    "account": { "host": "github.com", "user": "catalan-adobe" },
+    "action": "comment.loop-check", "reason": "…", "created_at": "2026-11-26T09:12:00Z", "state": "pending",
+    "model": "…", "reviewers": [], "issue_title": null,
+    "md_path": "…/shepherd/20261126T091200Z-comment.loop-check.md", "json_path": "…" } ] }
+```
+
 ## Phase 6: `gh pr-review gc`
 
 ```

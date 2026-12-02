@@ -254,6 +254,7 @@ if [[ "\${*: -1}" == *"long-time maintainer"* ]]; then [[ "${4:-}" == owner ]] &
 	[[ -f "$stub/reviews.fail.after" ]] && cp "$stub/reviews.fail.after" "$stub/reviews.fail"
 	# The stub jq breaking from now on (bash keeps the path of a command it ran: the stub is there from the start).
 	[[ -f "$stub/jq.fail.after" ]] && touch "$stub/jq.fail"
+	printf '%s\n' "\${@:1:\$#-1}" >"$stub/code-flags.txt"
 	printf '%s' "\${*: -1}" >"$stub/code-prompt.txt"; cat "$stub/review.out"; fi
 S
 	chmod +x "$stub/bin/"*
@@ -361,6 +362,8 @@ expect "sound: code prompt points to the discussion" 'grep -q "context/pr-discus
 expect "sound: code prompt says not to re-raise settled points" 'grep -q "new evidence" "$stub/code-prompt.txt"'
 expect "sound: posts approach then review" '[[ $body == *"**Approach:** Sound"*"**Ready to merge?** Yes"* ]]'
 expect "sound: approves on bare yes" '[[ $flag == --approve ]]'
+expect "sound: the reviewer's pi flags: its tools approved, not the shepherd's --no-tools" \
+	'[[ $(tr "\n" " " <"$stub/code-flags.txt") == "--print --model "*" --no-context-files --no-skills --no-extensions --approve --thinking high --name pr-review #1 o/r " ]]'
 
 # What the real git and gh give for <url> (default: the URL the last clone was made from, clone.args) through the -c
 # options the run gave that clone (its credential helper, GIT_AUTH): git asks gh auth git-credential, as a fetch does.
