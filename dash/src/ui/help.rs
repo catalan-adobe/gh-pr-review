@@ -57,6 +57,10 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         ":unmute (palette) removes an ignore entry. The shepherd's drafts come later. Keys: dash.keys.",
         t.muted(),
     )));
+    out.push(Line::from(Span::styled(
+        "m sets the rounds' model, dash.model (<provider>/<model>; empty: gh pr-review's), in the r/p dialog too.",
+        t.muted(),
+    )));
     out
 }
 

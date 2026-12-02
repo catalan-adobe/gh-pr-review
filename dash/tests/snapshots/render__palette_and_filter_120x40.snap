@@ -1,8 +1,9 @@
 ---
 source: tests/render.rs
+assertion_line: 256
 expression: "text(&render(&mut app, 120, 40))"
 ---
-╭─ gh pr-review ────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 3   Waiting on author 1   Ready 1   Others 3                                             / api  esc clears │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 3              ╭ Commands ────────────────────────────────────────────────────╮                           │

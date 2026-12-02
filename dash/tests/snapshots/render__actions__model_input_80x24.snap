@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 748
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Y╭ Model of the rounds ─────────────────────────────────────────────────╮   │
+│▌ ◆│ > ▏                                                                  │r… │
+│  ◐│ Empty: rounds use gh pr-review's default (dash.model removed)        │a… │
+│  ◐│                                                                      │b… │
+│  ◇│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │a… │
+│  W│ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │   │
+│  ●╰──────────────────────────────────────────────────────────────────────╯p… │
+│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint    │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deplo… │
+│  READY TO MERGE 1                                                            │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request   │
+│  OTHERS 6                                                                    │
+│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlew… │
+│  ◇ New        cli#91                      draft Bump the minimum Node versi… │
+│  ◇ New        docs#142                    Document the new export API        │
+│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Wi… │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
+│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ type <provider>/<model>  ⏎ save (empty: the CLI's)  esc cancel               │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -11,6 +11,7 @@ pub mod sparkline;
 use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
 use crate::keys::{Action, Focus};
 use crate::model::{Group, age, parse_time};
+use crate::run_model::ModelSource;
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -270,6 +271,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         _ => {}
     }
     jobs::render_dialog(frame, app, area);
+    // Over the `r`/`p` dialog when it was opened there.
+    if app.mode == Mode::Model {
+        palette::render_model(frame, app, area);
+    }
 
     if !theme.color {
         strip_colors(frame.buffer_mut());
@@ -331,9 +336,27 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
     }
     if let Some(note) = &app.source_note {
         if !right.is_empty() {
-            right.push(Span::raw(dot));
+            right.push(Span::raw(dot.clone()));
         }
         right.push(Span::styled(note.clone(), t.warn()));
+    }
+    // The rounds' model, first: the first thing left out when the rest needs the room.
+    let model = match app.effective_model() {
+        (Some(m), source) => Some((m, if source == ModelSource::Dashboard { t.accent() } else { Style::new() })),
+        (None, source) if matches!(app.cli_model, Some(Err(_))) => Some((source.title().to_string(), t.muted())),
+        (None, _) => None,
+    };
+    let min_x = area.x + 2 + 16;
+    let room = area.right().saturating_sub(2).saturating_sub(min_x) as usize;
+    if let Some((m, style)) = model {
+        let rest = Line::from(right.clone()).width() + 2;
+        let mut spans = vec![Span::styled("model ", t.muted()), Span::styled(m, style)];
+        if !right.is_empty() {
+            spans.push(Span::raw(dot.clone()));
+        }
+        if rest + Line::from(spans.clone()).width() <= room {
+            right.splice(0..0, spans);
+        }
     }
     if right.is_empty() {
         return;
@@ -342,7 +365,6 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
     right.push(Span::raw(" "));
     let line = Line::from(right);
     let w = line.width() as u16;
-    let min_x = area.x + 2 + 16;
     let x = (area.right().saturating_sub(2 + w)).max(min_x);
     frame.buffer_mut().set_line(x, area.y, &line, area.right().saturating_sub(x + 2));
 }
@@ -443,6 +465,22 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
     let up_down = if a { "up/down" } else { "↑/↓" };
     let enter = if a { "enter" } else { "⏎" };
     let items: Vec<(Option<String>, &str)> = match app.mode {
+        Mode::Model => vec![
+            (Some("type".into()), "<provider>/<model>"),
+            (Some(enter.into()), "save (empty: the CLI's)"),
+            (Some("esc".into()), "cancel"),
+        ],
+        _ if matches!(&app.dialog, Some(crate::jobs_app::Dialog::Launch(l)) if l.check.is_ok()) => vec![
+            (Some(enter.into()), "choose"),
+            (
+                (app.dialog_view.rows > app.dialog_view.height).then(|| if a { "j/k" } else { "j/k ↓/↑" }.into()),
+                "scroll",
+            ),
+            (Some("tab".into()), "move"),
+            (Some("y".into()), "yes"),
+            (hint(Action::SetModel), "model"),
+            (Some("esc".into()), "cancel"),
+        ],
         _ if app.dialog.is_some() => vec![
             (Some(enter.into()), "choose"),
             (
@@ -528,6 +566,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),
             (hint(Action::Refresh), "refresh"),
+            (hint(Action::SetModel), "model"),
         ],
     };
     let mut spans = vec![Span::raw(" ")];

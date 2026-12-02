@@ -122,6 +122,18 @@ impl Source {
         }
     }
 
+    /// `--default-model`: the model a round runs with without `--model` (`GH_PR_REVIEW_MODEL`, else the CLI's own), 15 s
+    /// at most. With fixtures, `<dir>/default-model.txt`.
+    pub fn default_model(&self) -> Result<String, String> {
+        let text = match self {
+            Source::Fixtures(dir) => read_fixture(&dir.join("default-model.txt"))?,
+            Source::Cli(argv) => {
+                run(argv, &["--default-model"], Duration::from_secs(15)).map_err(|e| format!("--default-model: {e}"))?
+            }
+        };
+        parse_default_model(&text).map_err(|e| format!("--default-model: {e}"))
+    }
+
     /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
     /// 0 (run), 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error.
     ///
@@ -159,6 +171,16 @@ impl Source {
             )),
             Err(e) => Err(format!("loop check: {e}")),
         }
+    }
+}
+
+/// `--default-model`'s output (or the fixture's): one line, the model.
+pub fn parse_default_model(text: &str) -> Result<String, String> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    match (lines.next(), lines.next()) {
+        (Some(m), None) => Ok(m.to_string()),
+        (None, _) => Err("it printed no model".into()),
+        (Some(_), Some(_)) => Err("it printed more than one line".into()),
     }
 }
 
@@ -414,6 +436,14 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         Effect::Ignore(req) => {
             let result = crate::actions_app::ignore_work(&req);
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Ignore { id: req.id, op: req.op, result }));
+        }
+        Effect::DefaultModel => {
+            let result = source.default_model();
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::DefaultModel(result)));
+        }
+        Effect::SaveModel(req) => {
+            let result = crate::run_model::save_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Model { id: req.id, model: req.model, result }));
         }
         Effect::Detached(d) => {
             let result = run_detached(&d.argv, d.stdin.as_deref());

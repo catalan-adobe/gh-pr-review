@@ -41,6 +41,8 @@ fn app(o: &Opts) -> App {
     for (key, show) in shows {
         app.set_show(&key, show);
     }
+    // The CLI's default model, as the worker reads it at start.
+    app.default_model_read(src.default_model());
     app
 }
 
@@ -514,6 +516,31 @@ mod jobs {
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
     }
 
+    /// `m` in the `r` dialog: the input over it, then the dialog with the new model and its command.
+    #[test]
+    fn round_dialog_model_120x40() {
+        let mut app = round_dialog(
+            "model",
+            "j",
+            0,
+            r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#,
+        );
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-render-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.config_path = Some(dir.join("config.json"));
+        press(&mut app, "m");
+        press(&mut app, "github-copilot/claude-sonnet-5");
+        insta::assert_snapshot!("round_dialog_model_input_120x40", text(&render(&mut app, 120, 40)));
+        press(&mut app, "\n");
+        let Some(gh_pr_review_dash::app::Effect::SaveModel(req)) = app.effects.pop() else {
+            panic!("{:?}", app.effects)
+        };
+        let result = gh_pr_review_dash::run_model::save_work(&req);
+        app.on_worker(WorkerMsg::Model { id: req.id, model: req.model.clone(), result });
+        insta::assert_snapshot!("round_dialog_model_saved_120x40", text(&render(&mut app, 120, 40)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn round_dialog_stop_120x40() {
         let mut app = round_dialog(
@@ -710,6 +737,35 @@ mod actions {
         press(&mut app, "j");
         insta::assert_snapshot!("unmute_list_120x40", text(&render(&mut app, 120, 40)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `m`: the input for `dash.model`, empty (the CLI's default), then with a model that is not one.
+    #[test]
+    fn model_input_80x24() {
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, "m");
+        insta::assert_snapshot!("model_input_80x24", text(&render(&mut app, 80, 24)));
+        press(&mut app, "claude sonnet");
+        insta::assert_snapshot!("model_input_invalid_120x40", text(&render(&mut app, 120, 40)));
+        press(&mut app, "\n");
+        assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Model, "not a model: the input stays");
+    }
+
+    /// The dashboard's model (dash.model) in the header; the CLI's when its `--default-model` failed: "gh pr-review
+    /// default", and the error on the message line. At 80 columns, the header has no room for it.
+    #[test]
+    fn model_in_the_header() {
+        let mut app = app(&DARK);
+        app.config.model = Some("github-copilot/claude-sonnet-5".into());
+        let out = text(&render(&mut app, 120, 40));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "{out}");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.lines().next().unwrap().contains("model"), "{out}");
+        let mut app = super::app(&DARK);
+        app.cli_model = None;
+        app.default_model_read(Err("--default-model: Unknown option: --default-model  (try --help)".into()));
+        insta::assert_snapshot!("model_unknown_120x40", text(&render(&mut app, 120, 40)));
     }
 
     /// The Findings tab with the detail focused: the cursor on a finding, and `e` in the footer.

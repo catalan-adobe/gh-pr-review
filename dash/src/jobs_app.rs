@@ -12,7 +12,7 @@ use crate::cli::pr_url;
 use crate::config::Notify;
 use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, Toast};
 use crate::jobs_worker::{Admission, GRACE, JobCmd, JobsHandle, JobsMsg};
-use crate::keys::Action;
+use crate::keys::{Action, KeyChord};
 use crate::model::PrRef;
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
@@ -622,12 +622,24 @@ impl App {
                 scroll(view, isize::MAX / 2);
                 None
             }
+            // `m` (set_model): the rounds' model, from the dialog that shows it; its command follows.
+            _ if matches!(dialog, Dialog::Launch(l) if l.check.is_ok())
+                && self.keymap.keys_for(Action::SetModel).contains(&[KeyChord::from_event(&ev)].as_slice()) =>
+            {
+                self.open_model_input();
+                return;
+            }
             _ => None,
         };
         let Some(choice) = chosen else { return };
         // A job starts only once its whole dialog has been on screen: the command, the check, what it does.
         if matches!(choice, Choice::Start { .. }) && !self.dialog_view.seen_all {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
+            return;
+        }
+        // The command takes the model once it is saved.
+        if matches!(choice, Choice::Start { .. }) && self.model_saving.is_some() {
+            self.warn(format!("Saving the model{}: Start once it is saved", self.theme.ellipsis()));
             return;
         }
         let Some(dialog) = self.dialog.take() else { return };
