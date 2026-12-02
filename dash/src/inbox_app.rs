@@ -131,22 +131,23 @@ impl App {
         self.effects.push(Effect::Inbox(self.inbox.seq));
     }
 
-    /// The inbox read that starts after `ended_at`: the one running when it started after, else the next (now, or
-    /// after the one running).
-    pub(crate) fn inbox_after(&mut self, ended_at: i64) -> u64 {
+    /// The inbox read to wait for, for something that ended at `ended_at`: the one running when it started after, else
+    /// the next (now, or after the one running). `None` when the last read, answered and not failed, started after it:
+    /// its inbox is the one to show, now. Never a read already answered: nothing would answer it again.
+    pub(crate) fn inbox_after(&mut self, ended_at: i64) -> Option<u64> {
         let covers = ended_at < self.inbox.started_at;
         if let Some(current) = self.inbox.reading {
             if covers {
-                return current;
+                return Some(current);
             }
             self.inbox.again = true;
-            return self.inbox.seq + 1;
+            return Some(self.inbox.seq + 1);
         }
-        if covers && self.inbox.done == self.inbox.seq && self.inbox.data.is_some() {
-            return self.inbox.done;
+        if covers && self.inbox.done == self.inbox.seq && self.inbox.data.is_some() && self.inbox.error.is_none() {
+            return None;
         }
         self.read_inbox();
-        self.inbox.seq
+        Some(self.inbox.seq)
     }
 
     /// Takes the inbox (fixtures, tests): as a read's answer.
@@ -851,16 +852,81 @@ mod tests {
         assert_eq!((app.inbox.count(), app.inbox.error.as_deref()), (2, None));
     }
 
-    /// The read for something that ended at a time: the read running when it started after that end, else the next.
+    /// The read for something that ended at a time: the read running when it started after that end, else the next;
+    /// none to wait for when the last read, answered, started after it (its inbox is there already). A read answered
+    /// is never one to wait for: nothing answers it again.
     #[test]
     fn a_read_after_an_end() {
         let mut app = app();
         app.read_inbox();
         app.inbox.started_at = 100;
-        assert_eq!(app.inbox_after(50), 1, "the running read started after the end");
-        assert_eq!(app.inbox_after(150), 2, "it started before: the next one");
+        assert_eq!(app.inbox_after(50), Some(1), "the running read started after the end");
+        assert_eq!(app.inbox_after(150), Some(2), "it started before: the next one");
         assert!(app.inbox.again);
         app.on_worker(WorkerMsg::Inbox { id: 1, result: Ok(inbox(&[])) });
         assert_eq!(app.inbox.reading, Some(2));
+        app.on_worker(WorkerMsg::Inbox { id: 2, result: Ok(inbox(&[])) });
+        app.inbox.started_at = 100;
+        assert_eq!(app.inbox_after(50), None, "answered, and it started after the end: its inbox now");
+        assert_eq!(app.inbox_after(150), Some(3), "answered, but started before the end: a new read");
+        assert_eq!(app.inbox.reading, Some(3));
+        // A read that failed is no inbox to show: a new one.
+        app.on_worker(WorkerMsg::Inbox { id: 3, result: Err("down".into()) });
+        app.inbox.started_at = 100;
+        assert_eq!(app.inbox_after(50), Some(4));
+    }
+
+    /// A restart: the dashboard's first inbox read answers before the jobs worker reports a shepherd job that ended
+    /// while it was closed. The read started after that end: the toast shows at once, with the draft it made. A job
+    /// that ended after the read started waits for a new read (control).
+    #[test]
+    fn a_shepherd_toast_after_a_restart() {
+        use crate::jobs::{Job, JobKind, JobRecord, JobState};
+        use crate::jobs_worker::JobsMsg;
+        let job = |id: &str, started: i64, ended: i64| Job {
+            record: JobRecord {
+                id: id.into(),
+                kind: JobKind::Shepherd,
+                pr: "github.com/o/r#1".into(),
+                url: String::new(),
+                account: None,
+                login: None,
+                argv: vec!["gh".into()],
+                started_at: started,
+                pid: 0,
+                pgid: 0,
+                proc_start: None,
+                stop_requested: false,
+                notified: false,
+            },
+            state: JobState::Done,
+            ended_at: Some(ended),
+            last_line: None,
+        };
+        let mut app = app();
+        app.start();
+        let now = app.inbox.started_at;
+        let drafted = parse_inbox(&format!(
+            r#"{{"schema":1,"proposals":[{{"id":"d1","key":"github.com/o/r#1","action":"comment.loop-check",
+            "state":"pending","created_at":"{}"}}]}}"#,
+            crate::actions::rfc3339(now - 300)
+        ))
+        .unwrap();
+        app.on_worker(WorkerMsg::Inbox { id: 1, result: Ok(drafted) });
+        app.effects.clear();
+        app.jobs_msg(JobsMsg::Jobs(vec![job("s1", now - 400, now - 200)]));
+        app.jobs_msg(JobsMsg::Ended(vec!["s1".into()]));
+        let toasts: Vec<&str> = app.toasts.iter().map(|t| t.toast.text.as_str()).collect();
+        assert_eq!(toasts, ["Shepherd #1: 1 draft · comment.loop-check"]);
+        assert!(app.inbox.awaiting.is_empty() && inbox_reads(&app).is_empty(), "{:?}", app.effects);
+        // Ended after that read started: a new read, then the toast.
+        app.jobs_msg(JobsMsg::Jobs(vec![job("s1", now - 400, now - 200), job("s2", now, now + 5)]));
+        app.jobs_msg(JobsMsg::Ended(vec!["s2".into()]));
+        assert_eq!(app.toasts.len(), 1);
+        let reads = inbox_reads(&app);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(app.inbox.awaiting, [("s2".to_string(), reads[0])]);
+        app.on_worker(WorkerMsg::Inbox { id: reads[0], result: Ok(inbox(&[])) });
+        assert_eq!(app.toasts.len(), 2);
     }
 }

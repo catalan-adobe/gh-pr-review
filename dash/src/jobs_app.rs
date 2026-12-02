@@ -447,10 +447,12 @@ impl App {
         }
         let ended_at = job.ended_at.unwrap_or_else(unix_now);
         let epoch = self.refresh_after(ended_at);
-        // A shepherd's drafts: its toast waits for the inbox read after its end.
+        // A shepherd's drafts: its toast waits for the inbox read after its end, or shows now when the last one read is.
         if job.record.kind == JobKind::Shepherd && job.state == JobState::Done {
-            let read = self.inbox_after(ended_at);
-            self.inbox.awaiting.push((id.to_string(), read));
+            match self.inbox_after(ended_at) {
+                Some(read) => self.inbox.awaiting.push((id.to_string(), read)),
+                None => self.show_shepherd_toast(id, true),
+            }
         } else if jobs::toast_needs_refresh(&job) {
             self.awaiting.push((id.to_string(), epoch));
         } else {
