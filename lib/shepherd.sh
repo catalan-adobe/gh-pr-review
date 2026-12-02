@@ -486,9 +486,8 @@ You are the shepherd of a GitHub pull request's review loop: $3. You read what h
 one next move that helps it most. You only propose: the tool shows your proposal to $2, who runs gh pr-review and
 approves, edits or rejects it before anything is posted.
 
-Stay read-only. Do not change files, do not run git commands that write, and do not run gh commands that write
-(no comment, review, edit, merge, close or issue; no gh api with -X POST, PATCH, PUT or DELETE). The files below are
-yours to read; so is the repository, when this folder is the PR's review checkout.
+You have no tools: no shell, no files, no GitHub access. Everything you know about the PR is in this prompt: answer
+from it.
 
 ## Your reply
 
@@ -526,8 +525,6 @@ EOF
 		shepherd_quote "$ctx/latest-review.md"
 		printf '\n## Discussion\n\n'
 		shepherd_quote "$ctx/pr-discussion.md"
-		printf '\n## Files\n\nThe inputs above, whole: %s (status.json, facts.json, rounds.json, latest-review.md,\n' "$ctx"
-		printf 'pr-discussion.md, loop-check.md, catalog.json, rejected.json).\n'
 	} >"$1/prompt.md"
 }
 
@@ -542,12 +539,19 @@ shepherd_reply_json() { # <file>
 	jq -ce 'select(type == "object")' <<<"$block" 2>/dev/null
 }
 
-# Releases what shepherd_propose holds: the clone's lock, then the PR's, and removes the private folder.
+# Removes shepherd_propose's private folder.
 shepherd_release() {
-	[[ -z "${CLONE_LOCK:-}" ]] || lock_release "$CLONE_LOCK" || true
-	[[ -z "${SHEPHERD_PR_LOCK:-}" ]] || lock_release "$SHEPHERD_PR_LOCK" || true
 	[[ -z "${SHEPHERD_TMP:-}" ]] || rm -rf "$SHEPHERD_TMP"
-	CLONE_LOCK="" SHEPHERD_PR_LOCK="" SHEPHERD_TMP=""
+	SHEPHERD_TMP=""
+}
+
+# Runs <command> (the drafting pi) in pi_env's sandbox, without the GitHub tokens of the environment, and with gh's
+# config in <gh-config-dir>, an empty private folder: no gh login of this machine reaches it either.
+shepherd_pi_env() { # <bin-dir> <gh-config-dir> <command> [args...]
+	local bin=$1 ghc=$2
+	shift 2
+	pi_env "$bin" env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+		GH_CONFIG_DIR="$ghc" "$@"
 }
 
 # Fails, saying why, for the PR <key>: no proposal. Keeps the reason in <run>/error.txt when given.
@@ -557,32 +561,16 @@ shepherd_fail() { # <key> <message> [<run>]
 	return 1
 }
 
-# Takes the PR's lock and the clone's for its review worktree, as a round does, and prints the worktree (its physical
-# path) and the clone, on two lines, when the PR's pr.json names a worktree that is the tool's; prints nothing when it
-# names none (pi then runs in a private folder). Fails (1) when a lock is held: a review of the PR is running.
-# OWNER, REPO, PR_NUM and GH_HOST_NAME: resolve_target's.
-# shellcheck disable=SC2153
-shepherd_worktree() { # <pr-dir>
-	local clone wt real pkey
-	[[ -f "$1/pr.json" ]] || return 0
-	lock_take "$1/lock" "review of this PR" || return 1
-	clone=$(pr_json_get clone) && wt=$(pr_json_get worktree) || return 1
-	if [[ -n "$clone" && -n "$wt" && -d "$clone" ]] &&
-		pkey=$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM") && owned_worktree "$clone" "$wt" &&
-		real=$(cd -P "$wt" && pwd -P) && [[ "$real/" == "$(cd -P "$clone" && pwd -P).reviews/"* ]]; then
-		clone_lock "$clone" "$pkey" || return 1
-		printf '%s\n%s\n' "$real" "$clone"
-	fi
-}
-
 # Drafts the proposal for one PR: gathers its context, runs pi once on the prompt, checks the reply against the
-# catalog, and stores the proposal (shepherd_store). Runs in shepherd_pr's subshell. pi runs as the reviewer's passes
-# do (pi_args, pi_env: the read-only git, the git sandbox): in the PR's review worktree when its pr.json names one that
-# is the tool's, under the PR's lock and the clone's (a review of the PR running meanwhile: refused), between two
-# tripwire snapshots; else in a private temporary folder. Prints the proposal, or fails saying why.
+# catalog, and stores the proposal (shepherd_store). Runs in shepherd_pr's subshell. The model only drafts: pi runs
+# with no tools at all (pi_args --no-tools: no shell, no file, no extension or MCP tool), in a private temporary
+# folder, without the GitHub tokens and with an empty gh config folder (shepherd_pi_env). Everything it reads is in its
+# prompt; only the executor writes, after approval. Prints the proposal, or fails saying why.
+# OWNER, REPO, PR_NUM, GH_API_HOST and GH_HOST_NAME: resolve_target's.
+# shellcheck disable=SC2153
 shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-dir> <model>
-	local c=$1 view=$2 facts=$3 ckey=$4 dir=$5 model=$6 key t run ctx records threads bodies decision where
-	local clone="" wt="" refs="" work code=0 reply check proposal file action at
+	local c=$1 view=$2 facts=$3 ckey=$4 dir=$5 model=$6 key t run ctx records threads bodies decision
+	local code=0 reply check proposal file action at
 	key=$(jq -r .pr.key <<<"$c")
 	resolve_target "$(jq -r .pr.url <<<"$c")"
 	t=$(shepherd_now %Y%m%dT%H%M%SZ)
@@ -615,44 +603,19 @@ shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-
 		shepherd_fail "$key" "could not write its context in $ctx" "$run"
 		return 1
 	fi
-	# Where pi runs: the review worktree, under the PR's lock and the clone's, else a private folder.
-	# The locks are taken in a command substitution, with this run's process ID: released here (lock_release leaves a
-	# lock that holds another one's).
+	# pi: no tools, in a private folder (its work folder and an empty gh config folder), removed after.
 	trap shepherd_release EXIT
-	[[ ! -f "$dir/pr.json" ]] || SHEPHERD_PR_LOCK="$dir/lock"
-	if ! where=$(shepherd_worktree "$dir"); then
-		[[ -z "$SHEPHERD_PR_LOCK" ]] || CLONE_LOCK=$(clone_lock_path "$(pr_json_get clone 2>/dev/null)" \
-			"$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")" 2>/dev/null) || CLONE_LOCK=""
+	if ! SHEPHERD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-shepherd.XXXXXX") ||
+		! (umask 077 && mkdir "$SHEPHERD_TMP/work" "$SHEPHERD_TMP/gh"); then
 		shepherd_release
-		shepherd_fail "$key" "a review of it is running, or its review worktree can't be used (the next run looks at it)" "$run"
+		shepherd_fail "$key" "could not make a private folder for the model call" "$run"
 		return 1
-	fi
-	if [[ -n "$where" ]]; then
-		wt=$(sed -n 1p <<<"$where")
-		clone=$(sed -n 2p <<<"$where")
-		CLONE_LOCK=$(clone_lock_path "$clone" "$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")")
-		refs=$(pr_refs "$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")")
-		work=$wt
-		if ! tripwire_snapshot "$clone" "$wt" "$run/tripwire/before" "$refs"; then
-			shepherd_release
-			shepherd_fail "$key" "could not read the review checkout, so a change by the model could not be seen" "$run"
-			return 1
-		fi
-	else
-		SHEPHERD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-shepherd.XXXXXX") || return 1
-		work=$SHEPHERD_TMP
 	fi
 	pi_bin "$run/bin"
-	pi_args "$model" "pr-shepherd #${PR_NUM} ${OWNER}/${REPO}"
+	pi_args "$model" "pr-shepherd #${PR_NUM} ${OWNER}/${REPO}" --no-tools
 	echo "  $key: asking ${model}…"
-	(cd "$work" && pi_env "$run/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$run/prompt.md")") \
-		>"$run/reply.md" 2>"$run/pi.err" || code=$?
-	if [[ -n "$wt" ]] && { ! tripwire_snapshot "$clone" "$wt" "$run/tripwire/after" "$refs" ||
-		! tripwire_check "$run/tripwire/before" "$run/tripwire/after" "$run/warnings.txt"; }; then
-		shepherd_release
-		shepherd_fail "$key" "the model changed the review checkout, which must stay read-only (left as it is)" "$run"
-		return 1
-	fi
+	(cd "$SHEPHERD_TMP/work" && shepherd_pi_env "$run/bin" "$SHEPHERD_TMP/gh" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} \
+		"$(cat "$run/prompt.md")") >"$run/reply.md" 2>"$run/pi.err" || code=$?
 	shepherd_release
 	trap - EXIT
 	if [[ $code != 0 ]]; then

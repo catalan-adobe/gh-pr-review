@@ -344,6 +344,13 @@ printf '%s' "${!n}" >"$stub/pi.prompt"
 	echo "count=${GIT_CONFIG_COUNT:-} prompt=${GIT_TERMINAL_PROMPT:-} ssh=${GIT_SSH_COMMAND:-} askpass=${GIT_ASKPASS:-}"
 	git commit -m x 2>&1 | head -n 1
 } >"$stub/pi.env"
+# What it could reach GitHub with: the token variables, and gh's config folder (its path, mode and entries).
+{
+	for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do echo "$v=${!v-unset}"; done
+	echo "GH_CONFIG_DIR=$(cd -P "${GH_CONFIG_DIR:-/nonexistent}" 2>/dev/null && pwd -P || echo "${GH_CONFIG_DIR-unset}")"
+	[[ -z "${GH_CONFIG_DIR:-}" ]] || ls -ld "$GH_CONFIG_DIR" | cut -c1-10
+	[[ -z "${GH_CONFIG_DIR:-}" ]] || ls -A "$GH_CONFIG_DIR" | wc -l | tr -d ' '
+} >"$stub/pi.gh"
 [[ ! -f "$stub/pi.script" ]] || bash "$stub/pi.script" >>"$stub/pi.env" 2>&1
 cat "$stub/reply"
 [[ ! -f "$stub/pi.fail" ]] || exit 3
@@ -365,13 +372,19 @@ expect "pi: the proposal says the PR, the account, the model, the key and why" \
 expect "pi: the .md is the body, the footer and the marker" \
 	'[[ $(head -n 1 "$(field "$p1" .md_path)") == "Blocking findings went **5, 6, 7**. Which of F1 and F2 should we settle first?" && $(tail -n 1 "$(field "$p1" .md_path)") == "<!-- gh-pr-review shepherd id=$(field "$p1" .id) -->" ]]'
 expect "pi: printed, with the reason" '[[ $out == *"github.com/o/r#1: comment.loop-check (r-1-"*"): Blocking went 5, 6, 7."* ]]'
-expect "pi: the reviewer's flags: the model, no context files, skills or extensions" \
-	'[[ $(tr "\n" " " <"$stub/pi.flags") == "--print --model test/model --no-context-files --no-skills --no-extensions --approve --thinking high --name pr-shepherd #1 o/r " ]]'
+expect "pi: the reviewer's flags, and no tools at all: no built-in, extension or MCP tool, no project-local file" \
+	'[[ $(tr "\n" " " <"$stub/pi.flags") == "--print --model test/model --no-context-files --no-skills --no-extensions --no-tools --no-mcp --no-approve --thinking high --name pr-shepherd #1 o/r " ]]'
 expect "pi: the read-only git first on its PATH, and the git sandbox" \
 	'[[ $(sed -n 1p "$stub/pi.env") == git=*/shepherd/run-*/bin/git && $(sed -n 2p "$stub/pi.env") == "count=4 prompt=0 ssh=false askpass=false" &&
 		$(sed -n 3p "$stub/pi.env") == "git commit is not allowed in a read-only review" ]]'
 expect "pi: no review worktree: it runs in a private folder, removed after" \
-	'[[ $(cat "$stub/pi.pwd") == */gh-pr-review-shepherd.* && ! -e $(cat "$stub/pi.pwd") ]]'
+	'[[ $(cat "$stub/pi.pwd") == */gh-pr-review-shepherd.*/work && ! -e $(cat "$stub/pi.pwd") ]]'
+expect "pi: no GitHub token in its environment (the account's was in the shepherd's)" \
+	'[[ $(head -n 4 "$stub/pi.gh" | tr "\n" " ") == "GH_TOKEN=unset GITHUB_TOKEN=unset GH_ENTERPRISE_TOKEN=unset GITHUB_ENTERPRISE_TOKEN=unset " ]] &&
+		grep -q "^pr view .* token=tok-me$" "$stub/shep.log"'
+expect "pi: gh's config, an empty 0700 folder in the private folder" \
+	'[[ $(sed -n 5p "$stub/pi.gh") == "GH_CONFIG_DIR=$(dirname "$(cat "$stub/pi.pwd")")/gh" && $(sed -n 6p "$stub/pi.gh") == drwx------ &&
+		$(sed -n 7p "$stub/pi.gh") == 0 ]]'
 prompt=$(cat "$stub/pi.prompt")
 for want in '"key": "github.com/o/r#1"' 'Why the shepherd looks at it: churning' '"round": 3' 'Loop check for round 4: warn' \
 	'## Latest review' '## a.sh:3 · open · bob (1 comments)' '### comment.loop-check' '### issue.follow-ups' \
@@ -429,7 +442,7 @@ expect "rejected: the action and reason, under the same key" '[[ $out == "[{\"ac
 lib 'shepherd_rejected "$1" "$2"' "$(dirname "$(dirname "$(proposals)")")" '{"head": "head2", "rounds": 3, "last_human_review": null, "label": "churning"}'
 expect "rejected (control): not under another key" '[[ $out == "[]" ]]'
 
-# ── The pi call in the PR's review worktree: under its locks, between the tripwire's snapshots ──
+# ── A PR with a review worktree on this machine: pi still runs in its private folder, with no lock of the clone ──
 git_q() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
 mkrepo() { # the PR's clone, with a review worktree, named by its pr.json
 	rm -rf "$stub/clone" "$stub/clone.reviews"
@@ -446,17 +459,28 @@ mkrepo() { # the PR's clone, with a review worktree, named by its pr.json
 pi_reset
 mkrepo
 reply '{"action": "none", "reason": "Nothing to do."}'
-printf 'ls "%s/state/github.com/o/r/1/lock/pid" >/dev/null && echo pr-lock\nls "%s/clone.reviews/.locks/github.com/o/r/1/pid" >/dev/null && echo clone-lock\n' "$stub" "$stub" >"$stub/pi.script"
-shep --pr https://github.com/o/r/pull/1
-expect "worktree: pi runs in the PR's review worktree" '[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$stub/clone.reviews/github.com/o/r/b/1" ]]'
-expect "worktree: under the PR's lock and the clone's, released after" \
-	'grep -q pr-lock "$stub/pi.env" && grep -q clone-lock "$stub/pi.env" && [[ ! -e $stub/state/github.com/o/r/1/lock && ! -e $stub/clone.reviews/.locks/github.com/o/r/1 ]]'
+printf '[[ ! -e "%s/clone.reviews/.locks/github.com/o/r/1" ]] && echo no-clone-lock\n' "$stub" >"$stub/pi.script"
+echo 'echo changed >>a.sh 2>/dev/null; touch ../escaped' >>"$stub/pi.script"
+GH_ENTERPRISE_TOKEN=env-ghe GITHUB_ENTERPRISE_TOKEN=env-ghe2 shep --pr https://github.com/o/r/pull/1
+expect "worktree: pi runs in its private folder, not in the review worktree, with no lock of the clone" \
+	'[[ $rc == 0 && $(cat "$stub/pi.pwd") == */gh-pr-review-shepherd.*/work && ! -e $(cat "$stub/pi.pwd") ]] &&
+		grep -q no-clone-lock "$stub/pi.env" && [[ -z $(git -C "$stub/clone.reviews/github.com/o/r/b/1" status --porcelain) ]]'
+expect "worktree: no token variable reaches pi, the enterprise ones of the environment neither" \
+	'[[ $(head -n 4 "$stub/pi.gh" | tr "\n" " ") == "GH_TOKEN=unset GITHUB_TOKEN=unset GH_ENTERPRISE_TOKEN=unset GITHUB_ENTERPRISE_TOKEN=unset " ]]'
+echo x >"$stub/ext.js"
 pi_reset
-mkrepo
-echo 'echo changed >>a.sh' >"$stub/pi.script"
-shep --pr https://github.com/o/r/pull/1
-expect "worktree: the tripwire: a change in the review worktree, no proposal" \
-	'[[ $rc == 1 && -z $(proposals) ]] && grep -q "the model changed the review checkout" "$stub/err" && [[ ! -e $stub/state/github.com/o/r/1/lock ]]'
+reply '{"action": "none", "reason": "Nothing to do."}'
+GH_PR_REVIEW_PI_EXTENSION="$stub/ext.js" shep --pr https://github.com/o/r/pull/1
+expect "pi: GH_PR_REVIEW_PI_EXTENSION is the reviewer's: not loaded by the shepherd" \
+	'[[ $rc == 0 ]] && ! grep -q -- "--extension" "$stub/pi.flags" && grep -qx -- --no-tools "$stub/pi.flags"'
+lib 'pi_args m "pr-review #1 o/r"; printf "%s " "${PI_ARGS[@]}"'
+expect "pi_args (control): the reviewer's flags are unchanged: its tools, no --no-tools" \
+	'[[ $out == "--print --model m --no-context-files --no-skills --no-extensions --approve --thinking high --name pr-review #1 o/r " ]]'
+GH_PR_REVIEW_PI_EXTENSION="$stub/ext.js" lib 'pi_args m n; printf "%s " "${PI_ARGS[@]}"'
+expect "pi_args (control): the reviewer's extension, when it is a file" '[[ $out == *" --name n --extension $stub/ext.js " ]]'
+GH_PR_REVIEW_PI_EXTENSION="$stub/ext.js" lib 'pi_args m n --no-tools; printf "%s " "${PI_ARGS[@]}"'
+expect "pi_args --no-tools: no tools, no MCP, no project-local file, no extension" \
+	'[[ $out == "--print --model m --no-context-files --no-skills --no-extensions --no-tools --no-mcp --no-approve --thinking high --name n " ]]'
 # A review of the PR running (its lock held): skipped before anything, whether or not its pr.json names a worktree.
 for with in "a review worktree" "no pr.json"; do
 	pi_reset
