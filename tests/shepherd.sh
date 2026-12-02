@@ -1019,6 +1019,16 @@ expect "housekeeping: 10 of each, the most recent first, then how many more" \
 		$out == *"o/r#39  139 days  reviewer"$'"'"'\n'"'"'"    … and 2 more"$'"'"'\n'"'"'"  Yours (11):"* &&
 		$out == *"o/r#59  359 days  author"$'"'"'\n'"'"'"    … and 1 more"$'"'"'\n'"'"'"  Mute them"* ]]'
 expect "housekeeping (control): a dry run writes nothing" '[[ ! -e "$stub/state" && ! -s "$stub/pi.calls" ]]'
+# The inbox counts them in one line, from status's cache: no gh call. Not in --json; not without a cache.
+shep inbox
+expect "inbox (control): no status cache, no housekeeping line" '[[ $rc == 0 && $out == "No pending proposals." ]]'
+PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json >/dev/null 2>&1 || true
+: >"$stub/shep.log"
+shep inbox
+expect "inbox: the Stale PRs counted in one line, from the status cache, no gh call" \
+	'[[ $rc == 0 && $out == "No pending proposals."$'"'"'\n\n'"'"'"Housekeeping: 23 stale PRs — gh pr-review shepherd --dry-run lists them" && ! -s "$stub/shep.log" ]]'
+shep inbox --json
+expect "inbox --json (control): no housekeeping" '[[ $rc == 0 && $(jq -c keys <<<"$out") == "[\"generated_at\",\"proposals\",\"schema\"]" ]]'
 # An ignored Stale PR is not listed.
 config '{"ignore": ["o/r#30", "o/r#50"]}'
 shep --dry-run

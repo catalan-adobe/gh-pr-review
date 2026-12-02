@@ -224,7 +224,7 @@ shepherd_pending_counts() {
 }
 
 cmd_shepherd_inbox() {
-	local as_json=false json
+	local as_json=false json status n=0
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		--json) as_json=true ;;
@@ -248,6 +248,13 @@ cmd_shepherd_inbox() {
 	jq -r '.proposals | if length == 0 then "No pending proposals." else
 		(.[] | "\(.id)  \(.key | sub("^github.com/"; ""))  \(.action)\n    \(.reason | gsub("\\s+"; " "))"),
 		"", "gh pr-review shepherd approve <id> | edit <id> | reject <id> [--reason <text>]" end' <<<"$json"
+	# The Stale PRs the shepherd drafts nothing for (shepherd_housekeeping), counted from the last status result: its
+	# cache, no gh call. None without a cache by this code.
+	if status=$(cmd_status --cached --json --all 2>/dev/null) &&
+		n=$(jq -L "$LIB_DIR" 'include "shepherd"; shepherd_housekeeping(now) | .requested + .mine | length' \
+			<<<"$status" 2>/dev/null) && [[ "$n" =~ ^[1-9][0-9]*$ ]]; then
+		printf '\nHousekeeping: %s stale PRs — gh pr-review shepherd --dry-run lists them\n' "$n"
+	fi
 }
 
 cmd_shepherd_reject() {
