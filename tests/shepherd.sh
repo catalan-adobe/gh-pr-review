@@ -624,6 +624,8 @@ expect "approve: shows the target and the exact text" \
 expect "approve: one comment on the PR, the .md's text exactly" \
 	'[[ $rc == 0 && $(posts) == 1 && $(jq -r .path "$stub/posts.log") == repos/o/r/issues/1/comments && "$(jq -r .body.body "$stub/posts.log")" == "$(cat "$(field "$pf" .md_path)")" ]]'
 expect "approve: posted as the account that listed the PR" '[[ $(grep -c -- "-X POST .* token=tok-me$" "$stub/shep.log") == 1 ]]'
+expect "approve: confirms with the comment's URL, nothing on stderr" \
+	'[[ $(tail -n 1 <<<"$out") == "Applied $pid: https://github.com/o/r/pull/1#issuecomment-1" && ! -s "$stub/err" ]]'
 expect "approve: applied, with the comment's URL" \
 	'[[ $(field "$pf" "[.state, .result.comment_url] | join(\" \")") == "applied https://github.com/o/r/pull/1#issuecomment-1" ]]'
 expect "approve: logged in shepherd-log.jsonl, 0600" \
@@ -638,6 +640,8 @@ pi_reset
 mkp comment.loop-check
 comment_at "$pid" 0
 shep approve "$pid" -y
+expect "idempotent: says so, nothing on stderr" \
+	'[[ $(tail -n 1 <<<"$out") == "Applied $pid: https://github.com/o/r/pull/1#issuecomment-900 (already on the PR: not posted again)" && ! -s "$stub/err" ]]'
 expect "idempotent: the marker on the PR: not posted again, applied" \
 	'[[ $rc == 0 && $(posts) == 0 && $(field "$pf" "[.state, .result.posted, .result.comment_url] | join(\" \")") == "applied false https://github.com/o/r/pull/1#issuecomment-900" ]]'
 
@@ -816,6 +820,8 @@ expect "follow-ups: an issue in the PR's repo, with the marker, then a comment t
 		$(jq -sr ".[0].body.title" "$stub/posts.log") == "Follow-ups for #1" &&
 		$(jq -sr ".[0].body.body" "$stub/posts.log") == *"<!-- gh-pr-review shepherd id=$pid -->" &&
 		$(jq -sr ".[1].body.body" "$stub/posts.log") == "The findings that can wait are follow-ups: https://github.com/o/r/issues/77"*"<!-- gh-pr-review shepherd id=$pid -->" ]]'
+expect "follow-ups: confirms with both URLs, nothing on stderr" \
+	'[[ $(tail -n 1 <<<"$out") == "Applied $pid: https://github.com/o/r/issues/77 https://github.com/o/r/pull/1#issuecomment-2" && ! -s "$stub/err" ]]'
 expect "follow-ups: applied, with both URLs" \
 	'[[ $(field "$pf" "[.state, .result.issue_url, .result.comment_url] | join(\" \")") == "applied https://github.com/o/r/issues/77 https://github.com/o/r/pull/1#issuecomment-2" ]]'
 pi_reset

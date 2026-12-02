@@ -1165,8 +1165,8 @@ cmd_shepherd_approve() {
 	fi
 	result=$(shepherd_execute "$file") || rc=$?
 	[[ $rc == 0 ]] || return 1
-	echo "Applied $id: $(jq -r '[.issue_url, .comment_url] | map(strings) | join(" ")
-		+ (if .posted == false and .comment_url != null then " (already on the PR: not posted again)" else "" end)' \
+	echo "Applied $id: $(jq -r '. as $r | ([$r.issue_url, $r.comment_url] | map(strings) | join(" "))
+		+ (if $r.posted == false and $r.comment_url != null then " (already on the PR: not posted again)" else "" end)' \
 		<<<"$result")"
 }
 
