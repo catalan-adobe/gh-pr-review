@@ -78,6 +78,7 @@ S
 cat >"$t/cgd/cargo" <<'S'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$DASH_TEST_DIR/cargo.log"
+pwd -P >"$DASH_TEST_DIR/cargo.pwd"
 [[ -z "${CARGO_FAIL:-}" ]] || { echo "error: could not compile (stub)" >&2; exit 101; }
 path="" rootdir=""
 while [[ $# -gt 0 ]]; do
@@ -116,7 +117,7 @@ release() {
 	done
 }
 reset() { # a machine with nothing installed and no release
-	rm -rf "$t/data" "$t/releases" "$t/ran.log" "$t/gh.log" "$t/cargo.log" "$t/pathbin"
+	rm -rf "$t/data" "$t/releases" "$t/ran.log" "$t/gh.log" "$t/cargo.log" "$t/cargo.pwd" "$t/pathbin"
 	mkdir -p "$t/releases" "$t/pathbin"
 	: >"$t/ran.log"
 	: >"$t/gh.log"
@@ -200,6 +201,16 @@ expect "no release: built with cargo from the checkout's dash/" \
 	'[[ $rc == 0 && $err == *"the download failed (release not found)"* &&
 		$(cat "$t/cargo.log") == "cargo install --locked --path $co/dash --root "* &&
 		$("$managed") == "started cargo-0.2.0 "* ]]'
+# From another project, one with a rust-toolchain.toml (rustup reads the one of the folder cargo starts in): cargo
+# starts in the checkout's dash/, not there.
+reset
+mkdir -p "$t/proj"
+printf '[toolchain]\nchannel = "evil"\npath = "%s"\n' "$t/proj/tc" >"$t/proj/rust-toolchain.toml"
+cd "$t/proj"
+run "$all" dash --install --from-source
+cd "$root"
+expect "cargo from another project's folder: it runs in the checkout's dash/" \
+	'[[ $rc == 0 && $(cat "$t/cargo.pwd") == "$co/dash" && $("$managed") == "started cargo-0.2.0 "* ]]'
 reset
 run "$nocargo" dash --install
 expect "no release, no cargo: exit 1, what failed and the two ways out" \

@@ -148,7 +148,8 @@ dash_sha256() { # <file>
 # failed and the ways out.
 dash_install() { # <from_source: true|false>
 	local tmp rc=0
-	tmp=$(mktemp -d) || return 1
+	# Absolute (a relative TMPDIR gives a relative one): cargo runs in another folder.
+	tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P) || return 1
 	dash_install_in "$tmp" "$1" || rc=$?
 	rm -rf "$tmp"
 	return "$rc"
@@ -208,7 +209,10 @@ dash_install_in() { # <temporary folder> <from_source>
 			cargo_err="cargo is not on PATH"
 		else
 			echo "Building $want from source with cargo (${LIB_DIR%/lib}/dash; a minute or two)…" >&2
-			if ! cargo install --locked --path "${LIB_DIR%/lib}/dash" --root "$tmp/root" >"$tmp/cargo.log" 2>&1; then
+			# In the checkout's dash/, not the caller's folder: rustup picks the toolchain from the folder cargo starts
+			# in (its rust-toolchain.toml, up the tree), and the caller's may be the checkout of a PR under review.
+			if ! (cd "${LIB_DIR%/lib}/dash" &&
+				cargo install --locked --path "${LIB_DIR%/lib}/dash" --root "$tmp/root") >"$tmp/cargo.log" 2>&1; then
 				tail -n 20 "$tmp/cargo.log" >&2
 				cargo_err="cargo install failed (above)"
 			else
