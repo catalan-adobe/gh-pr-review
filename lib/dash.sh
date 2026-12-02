@@ -148,8 +148,7 @@ dash_sha256() { # <file>
 # or check) a build of this checkout's dash/ with cargo. <from_source> true skips the release. Nothing it downloads
 # runs before its checksum matches the release's SHA256SUMS, and what it installs must print the version for
 # --version, run as a temporary file beside the managed binary (dash_stage); it replaces the managed binary in one
-# rename. It prints each step on stderr, and fails (1) saying what
-# failed and the ways out.
+# rename. It prints each step on stderr, and fails (1) saying what failed and the ways out.
 dash_install() { # <from_source: true|false>
 	local tmp rc=0
 	# Absolute (a relative TMPDIR gives a relative one): cargo runs in another folder.
