@@ -1,0 +1,126 @@
+# The shepherd's rules: its action catalog, the check of a model's proposal, the PRs it looks at, and the change key
+# that tells whether a PR moved since its last proposal. Load with: jq -L "$LIB_DIR" 'include "shepherd"; …'
+
+# The actions the shepherd may propose: what each is for, what it must not do, and the fields its proposal needs. One
+# entry here and one executor function (shepherd_apply_<action> in lib/shepherd.sh, dots and dashes as _) add an
+# action. needs: "body" (the Markdown posted on the PR), "issue" ({title, body}: the issue opened in the PR's repo);
+# optional: "reviewers" (logins re-requested, only those already on the PR). none is never posted.
+def shepherd_catalog: {
+  "comment.loop-check": {
+    risk: "low", needs: ["body"], optional: [],
+    purpose: "Comment on the PR with the round trend (the blocking counts per round), what is settled, and the one question to answer before another round.",
+    constraints: ["Only when the loop does not converge (Churning, Nit loop, or a loop check that stops the next round).",
+      "Quote the numbers from the round records; never invent findings.",
+      "One question, addressed to whoever can answer it."]},
+  "comment.nudge": {
+    risk: "low", needs: ["body"], optional: ["reviewers"],
+    purpose: "Remind whoever's turn it is, in one short comment; may re-request a review from reviewers already on the PR.",
+    constraints: ["Short and polite: say what is waiting and on whom.",
+      "reviewers: only logins listed as involved in the input (they reviewed the PR or are requested on it); never the PR's author.",
+      "Not when the turn is the person running the shepherd: then propose none."]},
+  "issue.follow-ups": {
+    risk: "low", needs: ["issue"], optional: [],
+    purpose: "Open one checklist issue in the PR's repo with the Later items and the open non-blocking findings; the tool then links it from a PR comment it writes itself.",
+    constraints: ["issue.title: short, and names the PR (#N).",
+      "issue.body: a Markdown checklist, one `- [ ]` item per finding, with its file:line and title, from the round records only.",
+      "Only when the remaining findings can wait: a Nit loop, or a Ready PR with Later items."]},
+  "none": {
+    risk: "none", needs: [], optional: [],
+    purpose: "Nothing to do now. Say why in reason.",
+    constraints: ["Use it whenever no other action clearly helps."]}
+};
+
+# The longest text the shepherd posts: GitHub takes 65,536 characters, the marker and the footer need some.
+def shepherd_max_body: 60000;
+
+# A string without leading or trailing whitespace (jq 1.6 has no trim).
+def shepherd_trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+
+# A bot's login.
+def shepherd_bot: test("\\[bot\\]$");
+
+# A gh-pr-review round's body (its generated header).
+def shepherd_round_body: (. // "") | test("<!-- gh-pr-review generated -->");
+
+# What a PR is now, from `gh pr view --json state,headRefOid,author,reviews,reviewRequests` (the input): {state, head,
+# rounds (gh-pr-review reviews, by anyone), last_human_review (the time of the latest review by a person that is not a
+# round, or null), involved (the logins a nudge may re-request: those who reviewed or are requested, but the author,
+# bots and $me)}.
+def shepherd_facts($me):
+  (.author.login // "") as $author
+  | {state: .state, head: .headRefOid,
+    rounds: ([.reviews[]? | select(.body | shepherd_round_body)] | length),
+    last_human_review: ([.reviews[]? | select((.body | shepherd_round_body | not)
+        and ((.author.login // "") | . != "" and (shepherd_bot | not)))
+      | .submittedAt // empty] | sort | last),
+    involved: ([(.reviews[]?.author.login // empty), (.reviewRequests[]? | .login // empty)]
+      | map(select(. != $author and . != $me and (shepherd_bot | not))) | unique)};
+
+# The change key of shepherd_facts' output (the input): what must move for the shepherd to look at a PR again. $label:
+# the status label (null at approve, where it is not compared: it follows from the rounds and the head).
+def shepherd_key($label): {head, rounds, last_human_review, label: $label};
+
+# True when two keys match: the label only when both have one.
+def shepherd_same_key($a; $b):
+  $a.head == $b.head and $a.rounds == $b.rounds and $a.last_human_review == $b.last_human_review
+  and ($a.label == null or $b.label == null or $a.label == $b.label);
+
+# Why the shepherd looks at a status --json PR (the input): a list of reasons, empty when it does not. $now in seconds.
+# Bots and ignored PRs never; a superseded one not in v1 (its action, pr.close-superseded, comes later).
+def shepherd_why($now):
+  . as $p
+  | if (.author | shepherd_bot) or any(.flags[]?; . == "ignored") or .superseded_by != null then []
+    else [
+      (select(.label == "churning") | "churning"),
+      (select(.label == "nit-loop") | "nit loop"),
+      (select(.loop_check.decision? == "stop") | "the loop check stops the next round"),
+      (select(.label == "ready" and (any($p.roles[]; . == "author") | not) and .turn.who != "me"
+        and ($now - (.updated_at | fromdateiso8601)) >= 3 * 86400) | "ready, waiting on \(.turn.who)"),
+      (select(.label == "stale" and any($p.roles[]; . == "reviewer")) | "stale, with your review requested")]
+    end;
+
+# The PRs to look at, from status --json (the input): [{pr (the status entry), why}], my turn first, then in status's
+# order. $only: a PR's URL or key to keep alone ("" for all), compared without case.
+def shepherd_candidates($now; $only):
+  [.prs[] | {pr: ., why: shepherd_why($now)} | select(.why != [])
+    | select($only == "" or (.pr.url | ascii_downcase) == ($only | ascii_downcase)
+      or (.pr.key | ascii_downcase) == ($only | ascii_downcase))]
+  | to_entries | sort_by([(if .value.pr.turn.who == "me" then 0 else 1 end), .key]) | map(.value);
+
+# The model's reply (the input, parsed) checked against the catalog: {ok: true, proposal} or {ok: false, error}.
+# $involved: the logins a nudge may re-request. Fields an action does not take are dropped.
+def shepherd_check($involved):
+  shepherd_catalog as $c
+  | def err($m): {ok: false, error: $m};
+    def text: type == "string" and (shepherd_trim | length) > 0;
+    def fits: length <= shepherd_max_body;
+  if type != "object" then err("the reply is not a JSON object")
+  elif (.action | type) != "string" then err("no action")
+  elif $c[.action] == null then err("unknown action: \(.action)")
+  elif (.reason | text | not) then err("no reason")
+  else $c[.action] as $a
+    | if ($a.needs | index("body")) and (.body | text | not) then err("\(.action) needs a body")
+    elif ($a.needs | index("body")) and (.body | fits | not) then err("the body is longer than \(shepherd_max_body)")
+    elif ($a.needs | index("issue")) and ((.issue | type) != "object" or (.issue.title | text | not)
+      or (.issue.body | text | not)) then err("\(.action) needs an issue with a title and a body")
+    elif ($a.needs | index("issue")) and ((.issue.body | fits | not) or (.issue.title | length) > 256)
+      then err("the issue is too long")
+    elif .reviewers != null and ((.reviewers | type) != "array" or any(.reviewers[]; type != "string"))
+      then err("reviewers must be a list of logins")
+    elif (.reviewers // []) != [] and ($a.optional | index("reviewers") | not)
+      then err("\(.action) takes no reviewers")
+    elif any(.reviewers[]?; . as $r | $involved | index($r) | not)
+      then err("reviewers not already on the PR: \([.reviewers[] | . as $r | select($involved | index($r) | not)] | join(", "))")
+    else {ok: true, proposal: ({action, reason: (.reason | shepherd_trim)}
+      + (if $a.needs | index("body") then {body: (.body | shepherd_trim)} else {} end)
+      + (if $a.optional | index("reviewers") then {reviewers: ((.reviewers // []) | unique)} else {} end)
+      + (if $a.needs | index("issue")
+        then {issue: {title: (.issue.title | shepherd_trim), body: (.issue.body | shepherd_trim)}} else {} end))}
+    end
+  end;
+
+# One proposal of inbox --json, from a proposal file (the input) and its path.
+def shepherd_inbox_entry($path):
+  {id, key: .pr.key, url: .pr.url, title: .pr.title, account, action: .proposal.action, reason: .proposal.reason,
+    created_at, state, model,
+    reviewers: (.proposal.reviewers // []), issue_title: .proposal.issue.title, md_path, json_path: $path};

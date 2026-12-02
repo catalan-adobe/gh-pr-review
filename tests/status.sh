@@ -195,6 +195,18 @@ and all(.prs[];
 expect "--json: every field has the contract's type" '[[ $(jq "$contract" <<<"$out") == true ]]'
 expect "--json: stdout is the JSON alone" '[[ $(jq -s length <<<"$out") == 1 && ! -s "$stub/err" ]]'
 
+# ── shepherd_pending: the PR's pending shepherd proposals (lib/shepherd.sh) ──
+mkdir -p "$stub/state/github.com/o/r/1/shepherd"
+for s in pending:a pending:b rejected:c; do
+	echo "{\"id\": \"${s#*:}\", \"state\": \"${s%:*}\", \"pr\": {\"key\": \"github.com/O/r#1\"}}" \
+		>"$stub/state/github.com/o/r/1/shepherd/${s#*:}.json"
+done
+status --json
+expect "shepherd_pending: the pending proposals of the PR, by its key in any case" \
+	'[[ $rc == 0 && $(field 1 .shepherd_pending) == 2 && $(field 12 .shepherd_pending) == 0 ]]'
+rm -rf "$stub/state/github.com/o/r/1/shepherd"
+status --json
+
 # ── The table ──
 json=$out
 status
