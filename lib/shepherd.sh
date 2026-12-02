@@ -331,6 +331,205 @@ cmd_shepherd_edit() {
 	echo "Edited $id: $md"
 }
 
+# ── which PRs ────────────────────────────────────────────────────────────────
+
+# Uses <login>'s token on <api-host> for the rest of this (sub)shell, as -u does (use_gh_user), and checks that gh
+# runs as <login> there: the account that listed the PR reads it, and posts on it. Without a stored token for <login>,
+# the token gh has now must be <login>'s (one from the environment). Fails (1), with a message, when it is another
+# account's, or none.
+shepherd_use_account() { # <api-host> <login>
+	local token login
+	if token=$(gh auth token --hostname "$1" --user "$2" 2>/dev/null) && [[ -n "$token" ]]; then
+		case "$1" in
+		github.com) export GH_TOKEN="$token" GITHUB_TOKEN="$token" ;;
+		*.ghe.com) export GH_TOKEN="$token" GITHUB_TOKEN="$token" GH_ENTERPRISE_TOKEN="$token" \
+			GITHUB_ENTERPRISE_TOKEN="$token" ;;
+		*) export GH_ENTERPRISE_TOKEN="$token" GITHUB_ENTERPRISE_TOKEN="$token" ;;
+		esac
+	fi
+	if ! login=$(gh api --hostname "$1" user --jq .login 2>/dev/null) || [[ -z "$login" ]]; then
+		echo "Error: could not read the gh account on $1 (check gh auth and network)" >&2
+		return 1
+	fi
+	if [[ "$(tr '[:upper:]' '[:lower:]' <<<"$login")" != "$(tr '[:upper:]' '[:lower:]' <<<"$2")" ]]; then
+		echo "Error: gh runs as $login on $1, not as $2, the account that listed the PR: refused" \
+			"(gh auth login --hostname $1 as $2)" >&2
+		return 1
+	fi
+}
+
+# Prints the PR as `gh pr view --json` gives it: what shepherd_facts reads, and the discussion for the prompt.
+shepherd_pr_view() { # <api-host> <owner> <repo> <N>
+	gh pr view "$4" --repo "$1/$2/$3" \
+		--json state,headRefOid,author,title,body,url,reviews,reviewRequests,comments 2>/dev/null || {
+		echo "Error: could not read $2/$3#$4 (check gh auth and network)" >&2
+		return 1
+	}
+}
+
+# Prints the latest proposal of the PR whose folder is <pr-dir> (by creation), or nothing.
+shepherd_last() { # <pr-dir>
+	local f
+	for f in "$1"/shepherd/*.json; do
+		[[ -f "$f" ]] && jq -c 'select(type == "object" and .id != null)' "$f" 2>/dev/null
+	done | jq -cs 'sort_by(.created_at, .id) | last // empty'
+}
+
+# Prints the PR's folder for a status entry (<key>: host/owner/repo#N).
+shepherd_key_dir() { # <key>
+	local k=$1 n
+	n=${k##*#}
+	k=${k%#*}
+	pr_state_dir "${k%%/*}" "$(cut -d/ -f2 <<<"$k")" "$(cut -d/ -f3 <<<"$k")" "$n"
+}
+
+# Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
+# reads the PR with the account that listed it, and its change key. 10 when the key is its last proposal's (nothing
+# changed since: printed). With <dry-run> true, prints what it would look at, and why. Else drafts the proposal
+# (shepherd_propose). Fails (1) with a message.
+shepherd_pr() { # <candidate-json> <dry-run> <model>
+	local c=$1 url key api owner repo n account view facts ckey dir last
+	url=$(jq -r .pr.url <<<"$c")
+	key=$(jq -r .pr.key <<<"$c")
+	account=$(jq -r .pr.account <<<"$c")
+	if [[ ! "$url" =~ ^https?://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)$ ]]; then
+		echo "Error: not a PR URL: $url" >&2
+		return 1
+	fi
+	api=$(gh_api_host "${BASH_REMATCH[1]}")
+	owner=${BASH_REMATCH[2]} repo=${BASH_REMATCH[3]} n=${BASH_REMATCH[4]}
+	shepherd_use_account "$api" "$account" || return 1
+	view=$(shepherd_pr_view "$api" "$owner" "$repo" "$n") || return 1
+	# shellcheck disable=SC2016 # $me and $c are jq variables
+	if ! facts=$(jq -c -L "${LIB_DIR:?}" --arg me "$account" 'include "shepherd"; shepherd_facts($me)' <<<"$view") ||
+		! ckey=$(jq -c -L "$LIB_DIR" --argjson c "$c" 'include "shepherd"; shepherd_key($c.pr.label)' <<<"$facts"); then
+		echo "Error: could not read $key" >&2
+		return 1
+	fi
+	dir=$(shepherd_key_dir "$key") || return 1
+	last=$(shepherd_last "$dir")
+	# shellcheck disable=SC2016 # $k is a jq variable
+	if [[ -n "$last" ]] && jq -e -L "$LIB_DIR" --argjson k "$ckey" 'include "shepherd"; shepherd_same_key(.change_key; $k)' \
+		<<<"$last" >/dev/null 2>&1; then
+		printf '  skip %s: unchanged since its last proposal, %s (%s)\n' "$key" "$(jq -r .id <<<"$last")" \
+			"$(jq -r .state <<<"$last")"
+		return 10
+	fi
+	if [[ "$2" == true ]]; then
+		printf '  %s  %s  (turn: %s)\n' "$key" "$(jq -r '.why | join(" · ")' <<<"$c")" "$(jq -r .pr.turn.who <<<"$c")"
+		return 0
+	fi
+	shepherd_propose "$c" "$view" "$facts" "$ckey" "$dir" "$3"
+}
+
+# Not before step 4.
+shepherd_propose() {
+	echo "Error: not yet available" >&2
+	return 1
+}
+
+cmd_shepherd_run() {
+	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
+	# shellcheck disable=SC2153
+	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max status rc=0 cands c
+	local looked=0 skipped=0 failed=0 left=0 code
+	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		--pr)
+			[[ $# -ge 2 && "$2" =~ ^https?://[^/]+/[^/]+/[^/]+/pull/[0-9]+$ ]] || {
+				echo "Error: --pr requires a PR URL" >&2
+				return 1
+			}
+			only=$2
+			shift
+			;;
+		--dry-run) dry=true ;;
+		-u | --user)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "Error: --user requires a gh login" >&2
+				return 1
+			}
+			user=$2
+			shift
+			;;
+		-m | --model)
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "Error: --model requires a model id" >&2
+				return 1
+			}
+			model=$2
+			shift
+			;;
+		-h | --help)
+			echo "$usage"
+			echo "       gh pr-review shepherd inbox [--json]"
+			echo "       gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]"
+			echo "Drafts the next move for the PRs that need one (Churning, Nit loop, a loop check that stops, Ready and"
+			echo "waiting, Stale with your review requested): one model call per PR, one proposal each, which waits in"
+			echo "the inbox for you to approve, edit or reject. Nothing is posted before you approve it. At most"
+			echo "shepherd.max_prs_per_run PRs (default 5), your turn first; a PR unchanged since its last proposal is"
+			echo "skipped. --dry-run lists the PRs it would look at, and why, with no model call. -u: one account's PRs."
+			echo "GH_PR_REVIEW_SHEPHERD=off turns every shepherd command off."
+			return 0
+			;;
+		*)
+			echo "Unknown option for shepherd: $1" >&2
+			echo "$usage" >&2
+			return 1
+			;;
+		esac
+		shift
+	done
+	max=$(shepherd_config_int max_prs_per_run 5) || return 1
+	shepherd_config_int min_days_between_comments 3 >/dev/null || return 1
+	# The status of every account (or -u's), hidden PRs included: a stale one with my review requested is a candidate.
+	status=$(cmd_status --json --all ${user:+-u "$user"}) || rc=$?
+	if ! jq -e '.prs | type == "array"' <<<"$status" >/dev/null 2>&1; then
+		echo "Error: could not read the status of your PRs (gh pr-review status says why)" >&2
+		return 1
+	fi
+	[[ $rc == 0 ]] || echo "Warning: some accounts could not be read; the shepherd looks at the others' PRs" >&2
+	# shellcheck disable=SC2016 # $only is a jq variable
+	cands=$(jq -c -L "${LIB_DIR:?}" --arg only "$only" 'include "shepherd"; shepherd_candidates(now; $only)[]' \
+		<<<"$status") || return 1
+	if [[ -z "$cands" ]]; then
+		if [[ -n "$only" ]]; then
+			echo "Nothing for the shepherd on $only: it is not Churning, a Nit loop, stopped by the loop check, Ready" \
+				"and waiting, or Stale with your review requested (or not among your PRs)."
+		else
+			echo "Nothing for the shepherd: no PR is Churning, a Nit loop, stopped by the loop check, Ready and" \
+				"waiting, or Stale with your review requested."
+		fi
+		return 0
+	fi
+	[[ "$dry" == true ]] && echo "Dry run: no model call, nothing written. The PRs it would look at (at most $max):"
+	while IFS= read -r c; do
+		if [[ $looked -ge $max ]]; then
+			left=$((left + 1))
+			continue
+		fi
+		code=0
+		(shepherd_pr "$c" "$dry" "$model") || code=$?
+		case "$code" in
+		0) looked=$((looked + 1)) ;;
+		10) skipped=$((skipped + 1)) ;;
+		*)
+			looked=$((looked + 1))
+			failed=$((failed + 1))
+			;;
+		esac
+	done <<<"$cands"
+	[[ $left == 0 ]] || echo "  … and $left more, after shepherd.max_prs_per_run ($max): the next run looks at them"
+	if [[ "$dry" == true ]]; then
+		echo "$looked to look at, $skipped unchanged since their last proposal."
+	else
+		echo "$looked looked at ($failed failed), $skipped unchanged since their last proposal." \
+			"gh pr-review shepherd inbox lists the proposals."
+	fi
+	[[ $failed == 0 ]]
+}
+
 # The shepherd subcommand: the usage says its forms.
 cmd_shepherd() {
 	shepherd_on || return 1
@@ -348,8 +547,7 @@ cmd_shepherd() {
 		cmd_shepherd_edit "$@"
 		;;
 	*)
-		echo "gh pr-review shepherd: not yet available" >&2
-		return 1
+		cmd_shepherd_run "$@"
 		;;
 	esac
 }

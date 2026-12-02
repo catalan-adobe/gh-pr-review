@@ -143,6 +143,42 @@ expect "edit: none has no text to edit" '[[ $rc == 1 ]] && grep -q "posts nothin
 EDITOR="$stub/edit.sh" shep edit r-44-261126T091400
 expect "edit: a rejected one is refused" '[[ $rc == 1 ]] && grep -q "rejected, not pending" "$stub/err"'
 
+# ── Which PRs: the rules (lib/shepherd.jq), on status --json entries ──
+cand() { # <label> <who> <roles> [<jq: more fields>]
+	jq -nc --arg l "$1" --arg w "$2" --argjson r "$3" "{label: \$l, turn: {who: \$w}, roles: \$r, author: \"bob\",
+		flags: [], superseded_by: null, loop_check: null, updated_at: (now - 5 * 86400 | todate)} + (${4:-{\}})"
+}
+entries=$(
+	i=0
+	for e in "churning others reviewed" "nit-loop me reviewer" "converging others author" \
+		"ready author reviewed" "ready merge author" "stale others reviewer" \
+		"stale others author" "churning others author" "churning others author" \
+		"churning others author" "early me author" "ready author reviewed"; do
+		i=$((i + 1))
+		# shellcheck disable=SC2086 # the entry's words: label, turn, role
+		set -- $e
+		case $i in
+		3) more='{loop_check: {decision: "stop"}}' ;;
+		8) more='{author: "dependabot[bot]"}' ;;
+		9) more='{flags: ["ignored"]}' ;;
+		10) more='{superseded_by: "github.com/o/r#99"}' ;;
+		12) more='{updated_at: (now - 86400 | todate)}' ;;
+		*) more='{}' ;;
+		esac
+		cand "$1" "$2" "[\"$3\"]" "$more + {key: \"github.com/o/r#$i\", url: \"https://github.com/o/r/pull/$i\"}"
+	done | jq -sc '{prs: .}'
+)
+pick() { jq -r -L "$root/lib" --arg only "${1:-}" 'include "shepherd"; shepherd_candidates(now; $only)
+	| map("\(.pr.key | sub(".*#"; "")):\(.why | join("+"))") | join(" ")' <<<"$entries"; }
+out=$(pick)
+expect "candidates: Churning, Nit loop, a stop, Ready and waiting (not mine), Stale and requested; my turn first" \
+	'[[ $out == "2:nit loop 1:churning 3:the loop check stops the next round 4:ready, waiting on author 6:stale, with your review requested" ]]'
+expect "candidates (control): no bots, ignored, superseded, Converging, Early; no Ready of mine or updated lately" \
+	'[[ " $out " != *" 5:"* && " $out " != *" 7:"* && " $out " != *" 8:"* && " $out " != *" 9:"* && " $out " != *" 10:"* &&
+		" $out " != *" 11:"* && " $out " != *" 12:"* ]]'
+out=$(pick https://github.com/O/r/pull/1)
+expect "candidates: --pr keeps that PR alone, its URL in any case" '[[ $out == "1:churning" ]]'
+
 # ── The off switch ──
 for cmd in "inbox" "reject r-42-261126T091500" "edit r-42-261126T091500"; do
 	# shellcheck disable=SC2086 # the command's words
@@ -150,6 +186,144 @@ for cmd in "inbox" "reject r-42-261126T091500" "edit r-42-261126T091500"; do
 	expect "off: shepherd $cmd refused" '[[ $rc == 1 ]] && grep -q "The shepherd is off" "$stub/err"'
 done
 expect "off: the proposal unchanged" '[[ $(field "$f42b" .state) == pending ]]'
+
+# ── The stubs: status's gh (tests/lib/status-stub.sh) in $stub/gh, and in $stub/bin a gh in front of it ──
+# The front gh answers what the shepherd reads and posts, from status's test data (prs.json): pr view, the REST
+# reviews, the review threads; the PR's comments (comments.json) and the repo's issues (issues.json); and the posts,
+# logged in posts.log (method, path and the JSON sent) and added to comments.json or issues.json. view.<N>.json is
+# merged over PR N's pr view (a state CLOSED); fail.post fails every post. Every call is logged in shep.log.
+# shellcheck source=/dev/null # tests/lib/status-stub.sh, linted on its own
+source "$root/tests/lib/status-stub.sh"
+status_stub_init
+cat >"$stub/bin/gh" <<S
+#!/usr/bin/env bash
+stub=$stub
+S
+cat >>"$stub/bin/gh" <<'S'
+echo "$* token=${GH_TOKEN:-none}" >>"$stub/shep.log"
+path=""
+input=""
+prev=""
+for a in "$@"; do
+	case "$prev" in --input) input=$a ;; esac
+	case "$a" in repos/* | graphql) [[ -n "$path" ]] || path=$a ;; esac
+	prev=$a
+done
+case "$*" in
+"auth token"* | "auth status"* | *" user --jq"*) exec "$stub/gh" "$@" ;;
+"pr view "*)
+	[[ ! -e "$stub/fail.view" ]] || exit 1
+	over=$stub/view.$3.json
+	[[ -e "$over" ]] || over=$stub/empty.json
+	jq --arg id "P$3" --slurpfile o "$over" '.[$id] | {state, headRefOid, title, body: (.body // ""), url,
+		additions, deletions, changedFiles, author: {login: .author.login},
+		reviews: [.reviews.nodes[] | {author: {login: .author.login}, body, submittedAt, state}],
+		reviewRequests: [.reviewRequests.nodes[]?.requestedReviewer | if .login then {login} else {name: .slug} end],
+		comments: [.comments.nodes[]? | {author: {login: .author.login}, body, createdAt}]} * $o[0]' "$stub/prs.json"
+	;;
+*"-X POST"*)
+	[[ ! -e "$stub/fail.post" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
+	body=$(if [[ "$input" == - ]]; then cat; else cat "$input"; fi)
+	jq -nc --arg p "$path" --argjson b "$body" '{path: $p, body: $b}' >>"$stub/posts.log"
+	case "$path" in
+	*/issues/*/comments)
+		n=$(jq -s 'length' "$stub/posts.log")
+		r=$(jq -nc --argjson b "$body" --arg n "$n" --arg p "$path" '{id: ($n | tonumber), body: $b.body,
+			created_at: (now | todate), user: {login: "me"},
+			html_url: "https://github.com/\($p | split("/")[1:3] | join("/"))/pull/\($p | split("/")[4])#issuecomment-\($n)"}')
+		jq -c --argjson r "$r" '. + [$r]' "$stub/comments.json" >"$stub/c.tmp" && mv "$stub/c.tmp" "$stub/comments.json"
+		printf '%s\n' "$r" ;;
+	*/issues)
+		r=$(jq -nc --argjson b "$body" --arg p "$path" '{number: 77, title: $b.title, body: $b.body, user: {login: "me"},
+			html_url: "https://github.com/\($p | split("/")[1:3] | join("/"))/issues/77"}')
+		jq -c --argjson r "$r" '[$r] + .' "$stub/issues.json" >"$stub/i.tmp" && mv "$stub/i.tmp" "$stub/issues.json"
+		printf '%s\n' "$r" ;;
+	*) echo '{}' ;;
+	esac
+	;;
+*"graphql"*"reviewThreads"*)
+	echo '{"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{"body":"The PR.","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"path":"a.sh","line":3,"originalLine":3,"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[{"author":{"login":"bob"},"body":"Why twice?"}]}}]}}}}}' ;;
+*/pulls/*/reviews*)
+	n=$(cut -d/ -f5 <<<"$path")
+	jq -c --arg id "P$n" '[.[$id].reviews.nodes[] | {id: (.fullDatabaseId | tonumber), body, state,
+		commit_id: .commit.oid, submitted_at: .submittedAt, author_association: .authorAssociation,
+		user: {login: .author.login, type: "User"}}]' "$stub/prs.json" ;;
+*/issues/*/comments*) cat "$stub/comments.json" ;;
+*/pulls/*/comments*) echo '[]' ;;
+*"/issues?"*) cat "$stub/issues.json" ;;
+*/compare/*) echo 1 ;;
+*) exec "$stub/gh" "$@" ;;
+esac
+S
+chmod +x "$stub/bin/gh"
+# A stub pi that must not run before step 4's tests: it logs its call.
+printf '#!/usr/bin/env bash\necho called >>"%s/pi.calls"\n' "$stub" >"$stub/bin/pi"
+chmod +x "$stub/bin/pi"
+reset() { # the shepherd's state: no proposal, no comment or issue, no post
+	rm -rf "$stub/state" "$stub"/view.*.json "$stub/fail.post" "$stub/fail.view"
+	echo '[]' >"$stub/comments.json"
+	echo '[]' >"$stub/issues.json"
+	: >"$stub/posts.log"
+	: >"$stub/shep.log"
+	: >"$stub/pi.calls"
+}
+# PRs: 1 Churning (blocking 5 6 7), 2 a Nit loop (2 3 3), 3 Converging (6 4 2), 4 stopped by the loop check
+# (5 6 7 8), by bob: my review requested. All mine but 4.
+setup '[pr(1; {reviews: {nodes: [round(30; 5; "no"), round(20; 6; "no"), round(10; 7; "no")]}}),
+	pr(2; {reviews: {nodes: [round(30; 2; "no"), round(20; 3; "no"), round(10; 3; "no")]}}),
+	pr(3; {reviews: {nodes: [round(30; 6; "no"), round(20; 4; "no"), round(10; 2; "no")]}}),
+	pr(4; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [round(40; 5; "no"), round(30; 6; "no"),
+		round(20; 7; "no"), round(10; 8; "no")]}})]'
+reset
+shep --dry-run
+expect "dry run: the PRs it would look at, and why; my turn first" \
+	'[[ $rc == 0 && $(grep -c "^  github.com/o/r#" <<<"$out") == 3 &&
+		$(grep "^  github.com/o/r#" <<<"$out" | sed "s/  (turn.*//") == "  github.com/o/r#1  churning"$'"'"'\n'"'"'"  github.com/o/r#2  nit loop"$'"'"'\n'"'"'"  github.com/o/r#4  churning · the loop check stops the next round" ]]'
+expect "dry run: no model call, no proposal, no post" \
+	'[[ ! -s "$stub/pi.calls" && ! -s "$stub/posts.log" && -z $(find "$stub/state" -path "*/shepherd/*" 2>/dev/null) ]]'
+expect "dry run (control): Converging is not looked at" '[[ $out != *"o/r#3 "* ]]'
+expect "dry run: each PR read with the account that listed it" \
+	'[[ $(grep -c "^pr view .* token=tok-me$" "$stub/shep.log") == 3 ]]'
+config '{"shepherd": {"max_prs_per_run": 1}}'
+shep --dry-run
+expect "dry run: shepherd.max_prs_per_run" \
+	'[[ $rc == 0 && $(grep -c "^  github.com/o/r#" <<<"$out") == 1 && $out == *"… and 2 more"* ]]'
+config '{"shepherd": {"max_prs_per_run": "x"}}'
+shep --dry-run
+expect "config: max_prs_per_run must be a number" '[[ $rc == 1 ]] && grep -q "max_prs_per_run must be a whole number" "$stub/err"'
+rm -f "$stub/config/gh-pr-review/config.json"
+shep --dry-run --pr https://github.com/o/r/pull/3
+expect "--pr: a PR it does not look at, said so" '[[ $rc == 0 && $out == "Nothing for the shepherd on https://github.com/o/r/pull/3:"* ]]'
+shep --dry-run --pr https://github.com/o/r/pull/2
+expect "--pr: that PR alone" '[[ $rc == 0 && $(grep -c "^  github.com/o/r#" <<<"$out") == 1 && $out == *"o/r#2  nit loop"* ]]'
+
+# ── Change keys: a PR unchanged since its last proposal is skipped ──
+key1='{"head": "head1", "rounds": 3, "last_human_review": null, "label": "churning"}'
+lib 'shepherd_store "$1" 20261126T091200Z 261126T091200' "$(prop 1 comment.loop-check | jq --argjson k "$key1" '.change_key = $k')"
+shep --dry-run
+expect "key: PR 1, unchanged since its pending proposal, is skipped" \
+	'[[ $out == *"skip github.com/o/r#1: unchanged since its last proposal, r-1-261126T091200 (pending)"* && $out != *"  github.com/o/r#1  "* ]]'
+shep reject r-1-261126T091200 --reason no
+shep --dry-run
+expect "key: and once rejected, still skipped" '[[ $out == *"skip github.com/o/r#1: unchanged since its last proposal, r-1-261126T091200 (rejected)"* ]]'
+for change in '.head = "other"' '.rounds = 2' '.last_human_review = "2026-11-26T09:00:00Z"' '.label = "nit-loop"'; do
+	reset
+	lib 'shepherd_store "$1" 20261126T091200Z 261126T091200' \
+		"$(prop 1 comment.loop-check | jq --argjson k "$key1" ".change_key = (\$k | $change)")"
+	shep --dry-run
+	expect "key: a proposal whose key differs ($change) does not skip the PR" '[[ $out == *"  github.com/o/r#1  churning"* ]]'
+done
+lib 'jq -c -L "$LIB_DIR" "include \"shepherd\"; shepherd_facts(\"me\")" <<<"$1"' '{"state": "OPEN", "headRefOid": "h",
+	"author": {"login": "bob"}, "reviews": [{"author": {"login": "me"}, "body": "<!-- gh-pr-review generated -->\nx",
+	"submittedAt": "2026-11-20T00:00:00Z"}, {"author": {"login": "ann"}, "body": "ok", "submittedAt": "2026-11-21T00:00:00Z"},
+	{"author": {"login": "ci[bot]"}, "body": "", "submittedAt": "2026-11-22T00:00:00Z"},
+	{"author": {"login": "bob"}, "body": "thanks", "submittedAt": "2026-11-19T00:00:00Z"}],
+	"reviewRequests": [{"login": "cy"}, {"name": "team"}]}'
+expect "facts: rounds by marker, the latest human review, who a nudge may re-request" \
+	'[[ $out == "{\"state\":\"OPEN\",\"head\":\"h\",\"rounds\":1,\"last_human_review\":\"2026-11-21T00:00:00Z\",\"involved\":[\"ann\",\"cy\"]}" ]]'
+reset
+GH_PR_REVIEW_SHEPHERD=off shep --dry-run
+expect "off: shepherd --dry-run refused, before any call" '[[ $rc == 1 && ! -s "$stub/shep.log" ]] && grep -q "The shepherd is off" "$stub/err"'
 
 finished=true
 exit "$fail"

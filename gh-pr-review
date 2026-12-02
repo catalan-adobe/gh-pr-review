@@ -94,6 +94,9 @@ if [[ $# -gt 1 ]]; then
 	done
 fi
 
+# The model a run uses without --model: the shepherd's too, set before the subcommands.
+MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
+
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
@@ -110,7 +113,6 @@ rounds | status | show | delta | session | shepherd | dash | gc)
 esac
 
 # ── defaults ────────────────────────────────────────────────────────────────
-MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
 # --default-model prints the model a run uses without --model, for the dashboard, which shows it: no gh, git or pi
 # call, no check of the prerequisites, nothing written.
 if [[ $# -eq 1 && "$1" == --default-model ]]; then
