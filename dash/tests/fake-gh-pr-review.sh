@@ -1,7 +1,8 @@
 #!/bin/sh
 # A fake gh with a fake pr-review extension for the dashboard's job tests (tests/jobs.rs). Each test copies it into a
 # folder of its own, as `gh` (run as `<folder>/gh pr-review …`), which holds what it answers:
-#   status.json         what `status --json [--cached]` prints
+#   status.json         what `status --json [--cached] [--all]` prints
+#   no-cache            when present, `status --cached` fails as it does without a status cache
 #   status-after.json   becomes status.json when a job exits 0 (a round posted), @NOW@ in it the time then
 #   check.json          what `<PR> --check --json` prints; check.code its exit code (default 0)
 #   job.sleep           how long a job runs (default 0); job.code its exit code (default 0)
@@ -20,6 +21,14 @@ d=$(dirname "$0")
 echo "$*" >>"$d/calls"
 case "$1" in
 status)
+	case " $* " in
+	*" --cached "*)
+		if [ -f "$d/no-cache" ]; then
+			echo "Error: no status result yet: $d/status-cache.json (run gh pr-review status)" >&2
+			exit 1
+		fi
+		;;
+	esac
 	cat "$d/status.json"
 	exit 0
 	;;

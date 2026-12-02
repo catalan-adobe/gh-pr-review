@@ -12,6 +12,8 @@
 #                       the same, one field of five PRs null (an error on its path): size counts, a title, a date, draft
 #   status-all.json     --all: the stale and ignored PRs listed
 #   status-cached.json  --cached: the last result, without a gh call
+#   status-cached-all.json
+#                       --cached --all: the last result with the stale and ignored PRs (the dashboard's :mute-stale)
 #   show.json           a PR with 3 rounds (the tool's, a backfill, a Rethink), an ignored review and 4 threads
 #   show-empty.json     a PR without rounds, threads or description
 #   inbox.json          shepherd inbox --json: proposals stored as the shepherd stores them (lib/shepherd.sh's
@@ -93,6 +95,9 @@ warm=1 status --json --cached
 sample status-cached.json "status --json --cached"
 status --json --all
 sample status-all.json "status --json --all"
+# :mute-stale's read: the cache, with the stale and ignored PRs listed.
+warm=1 status --json --cached --all
+sample status-cached-all.json "status --json --cached --all"
 touch "$stub/fail.gc"
 status --json
 sample status-gc-null.json "status --json (gc query failing)"

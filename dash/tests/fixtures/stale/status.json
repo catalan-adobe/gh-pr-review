@@ -1,0 +1,830 @@
+{
+  "schema": 1,
+  "generated_at": "2026-11-26T09:12:00Z",
+  "accounts": [
+    {
+      "host": "github.com",
+      "user": "mira-dev",
+      "ok": true,
+      "error": null
+    },
+    {
+      "host": "github.com",
+      "user": "mira-work",
+      "ok": true,
+      "error": null
+    },
+    {
+      "host": "git.example.com",
+      "user": "mira",
+      "ok": false,
+      "error": "token expired; run gh auth login --hostname git.example.com"
+    }
+  ],
+  "hidden": {
+    "bots": 0,
+    "stale": 0,
+    "ignored": 0
+  },
+  "gc_candidates": 0,
+  "prs": [
+    {
+      "key": "github.com/mira-dev/demo-carousel#3",
+      "url": "https://github.com/mira-dev/demo-carousel/pull/3",
+      "title": "Demo: a carousel for the landing page",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2023-04-21T09:12:00Z",
+      "updated_at": "2023-04-24T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 1312 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/scratch#41",
+      "url": "https://github.com/mira-dev/scratch/pull/41",
+      "title": "Test PR, please ignore",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2024-07-29T09:12:00Z",
+      "updated_at": "2024-08-01T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 847 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/scratch#42",
+      "url": "https://github.com/mira-dev/scratch/pull/42",
+      "title": "Test PR 2: does the bot comment on drafts?",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2024-07-31T09:12:00Z",
+      "updated_at": "2024-08-03T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 845 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#512",
+      "url": "https://github.com/acme/widgets/pull/512",
+      "title": "WIP: try the new date picker",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2025-10-16T09:12:00Z",
+      "updated_at": "2025-10-19T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 403 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/legacy#12",
+      "url": "https://github.com/acme/legacy/pull/12",
+      "title": "Port the importer to the new SDK",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-10-13T09:12:00Z",
+      "updated_at": "2026-10-16T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 41 days"
+      },
+      "label": "stale",
+      "flags": [
+        "ignored"
+      ],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/dotfiles#7",
+      "url": "https://github.com/mira-dev/dotfiles/pull/7",
+      "title": "Try zsh-autosuggestions",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-03-08T09:12:00Z",
+      "updated_at": "2026-03-11T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 260 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "git.example.com/platform/infra#88",
+      "url": "https://git.example.com/platform/infra/pull/88",
+      "title": "Spike: Terraform 1.9 upgrade",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author",
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-05-17T09:12:00Z",
+      "updated_at": "2026-05-20T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 190 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/demo-forms#2",
+      "url": "https://github.com/mira-dev/demo-forms/pull/2",
+      "title": "Demo: forms with validation, server-side and client-side, with a long title that wraps",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-08-17T09:12:00Z",
+      "updated_at": "2026-08-20T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 98 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#300",
+      "url": "https://github.com/acme/api/pull/300",
+      "title": "Experiment: gzip the responses",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-20T09:12:00Z",
+      "updated_at": "2026-09-23T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 64 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/scratch#43",
+      "url": "https://github.com/mira-dev/scratch/pull/43",
+      "title": "Test: a PR from a branch with a very long name",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-24T09:12:00Z",
+      "updated_at": "2026-09-27T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 60 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/scratch#44",
+      "url": "https://github.com/mira-dev/scratch/pull/44",
+      "title": "Test: wide characters in the title 🎉 日本語",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-26T09:12:00Z",
+      "updated_at": "2026-09-29T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 58 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/demo-tabs#1",
+      "url": "https://github.com/mira-dev/demo-tabs/pull/1",
+      "title": "Demo: tabs",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-29T09:12:00Z",
+      "updated_at": "2026-10-02T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 55 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/demo-tabs#2",
+      "url": "https://github.com/mira-dev/demo-tabs/pull/2",
+      "title": "Demo: tabs, keyboard navigation",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-30T09:12:00Z",
+      "updated_at": "2026-10-03T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 54 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#540",
+      "url": "https://github.com/acme/widgets/pull/540",
+      "title": "WIP: dark mode tokens",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-10-07T09:12:00Z",
+      "updated_at": "2026-10-10T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 47 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/mira-dev/sandbox#9",
+      "url": "https://github.com/mira-dev/sandbox/pull/9",
+      "title": "Try the merge queue",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-10-15T09:12:00Z",
+      "updated_at": "2026-10-18T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 39 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#410",
+      "url": "https://github.com/acme/api/pull/410",
+      "title": "Add the export endpoint",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-07-26T09:12:00Z",
+      "updated_at": "2026-07-29T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 120 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/docs#77",
+      "url": "https://github.com/acme/docs/pull/77",
+      "title": "Rewrite the onboarding guide",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-09-09T09:12:00Z",
+      "updated_at": "2026-09-12T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 75 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "git.example.com/platform/infra#61",
+      "url": "https://git.example.com/platform/infra/pull/61",
+      "title": "Rotate the staging certificates",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer",
+        "reviewed"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-10-21T09:12:00Z",
+      "updated_at": "2026-10-24T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 33 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#600",
+      "url": "https://github.com/acme/widgets/pull/600",
+      "title": "Bump the icons",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewed"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-05-07T09:12:00Z",
+      "updated_at": "2026-05-10T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 200 days"
+      },
+      "label": "stale",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/skip/x#13",
+      "url": "https://github.com/skip/x/pull/13",
+      "title": "Ignored review request",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2025-07-11T09:12:00Z",
+      "updated_at": "2025-07-14T09:12:00Z",
+      "turn": {
+        "who": "others",
+        "reason": "no activity for 500 days"
+      },
+      "label": "stale",
+      "flags": [
+        "ignored"
+      ],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/widgets#823",
+      "url": "https://github.com/acme/widgets/pull/823",
+      "title": "Restart: the export, in two parts",
+      "author": "mira-dev",
+      "account": "mira-dev",
+      "roles": [
+        "author"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-11-22T09:12:00Z",
+      "updated_at": "2026-11-25T09:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "review requested"
+      },
+      "label": "new",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    },
+    {
+      "key": "github.com/acme/api#331",
+      "url": "https://github.com/acme/api/pull/331",
+      "title": "Rate limits per token",
+      "author": "sam-k",
+      "account": "mira-dev",
+      "roles": [
+        "reviewer"
+      ],
+      "draft": false,
+      "checks": null,
+      "size": {
+        "additions": 2210,
+        "deletions": 1904,
+        "files": 44
+      },
+      "created_at": "2026-11-21T09:12:00Z",
+      "updated_at": "2026-11-24T09:12:00Z",
+      "turn": {
+        "who": "me",
+        "reason": "review requested"
+      },
+      "label": "new",
+      "flags": [],
+      "rounds": [],
+      "threads": {
+        "open": 0,
+        "outdated_unresolved": 0,
+        "resolved": 0
+      },
+      "restart_of": null,
+      "superseded_by": null,
+      "worktree": null,
+      "shepherd_pending": 0,
+      "loop_check": null
+    }
+  ]
+}

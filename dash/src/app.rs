@@ -83,6 +83,8 @@ pub enum Mode {
     Help,
     /// `:unmute`: the ignore list, to pick the entry to remove.
     Unmute,
+    /// `:mute-stale`: the stale PRs, to check the ones to mute.
+    MuteStale,
     /// `m`: the one-line input for `dash.model`.
     Model,
     /// `X`: the one-line reason for rejecting a shepherd draft.
@@ -166,8 +168,10 @@ pub enum Effect {
     Delta(DeltaRequest),
     /// `o`, `y`: a program detached from the terminal.
     Detached(Detached),
-    /// `x`, `:unmute`: the config's ignore list, read or edited.
+    /// `x`, `:unmute`, `:mute-stale`: the config's ignore list, read or edited.
     Ignore(IgnoreRequest),
+    /// `:mute-stale`: `status --json --cached --all`, or `status --json --all` without a cache; the read `id`.
+    Stale(u64),
     /// `gh pr-review --default-model`, at start: the model a round runs with when `dash.model` is not set.
     DefaultModel,
     /// `m`: `dash.model` saved in the config file.
@@ -239,6 +243,11 @@ pub enum WorkerMsg {
         id: u64,
         op: IgnoreOp,
         result: Result<IgnoreAnswer, String>,
+    },
+    /// The answer to the stale PRs' read `id` (`:mute-stale`).
+    Stale {
+        id: u64,
+        answer: crate::mute_stale::StaleAnswer,
     },
     /// What `gh pr-review --default-model` printed.
     DefaultModel(Result<String, String>),
@@ -373,6 +382,11 @@ pub struct App {
     /// `:unmute`: the ignore list's entries, and the selected one.
     pub unmute_entries: Vec<String>,
     pub unmute_selected: usize,
+    /// `:mute-stale`: the stale PRs, checked or not.
+    pub mute_stale: Option<crate::mute_stale::StaleList>,
+    /// The confirmed `:mute-stale` edit under way, from the confirm to the worker's answer: (its request's id, the
+    /// number of keys).
+    pub muting: Option<(u64, usize)>,
     /// The CLI's default model (`--default-model`): `None` while it is read.
     pub cli_model: Option<Result<String, String>>,
     /// `m`'s input, and the save under way (its request's id).
@@ -445,6 +459,8 @@ impl App {
             config_path: None,
             unmute_entries: Vec::new(),
             unmute_selected: 0,
+            mute_stale: None,
+            muting: None,
             cli_model: None,
             model_input: String::new(),
             model_saving: None,
@@ -551,6 +567,7 @@ impl App {
             WorkerMsg::Model { id, model, result } => self.model_saved(id, model, result),
             WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
             WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
+            WorkerMsg::Stale { id, answer } => self.stale_answered(id, answer),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -829,6 +846,7 @@ impl App {
             Mode::Palette => self.palette_key(ev),
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
+            Mode::MuteStale => self.mute_stale_key(ev),
             Mode::Model | Mode::Reject => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
@@ -926,6 +944,7 @@ impl App {
             CopyUrl => self.copy_url(),
             Mute => self.ask_mute(),
             Unmute => self.open_unmute(),
+            MuteStale => self.open_mute_stale(),
         }
     }
 
@@ -1098,7 +1117,8 @@ impl App {
             .into_iter()
             .enumerate()
             .filter_map(|(i, a)| {
-                let hay = format!("{} {}", a.title(), a.name());
+                // `mute_stale` matches `:mute-stale` too.
+                let hay = format!("{} {} {}", a.title(), a.name(), a.name().replace('_', "-"));
                 pattern.score(Utf32Str::new(&hay, &mut buf), &mut self.matcher).map(|s| (s, i, a))
             })
             .collect();
@@ -1363,6 +1383,11 @@ mod tests {
         assert_eq!(app.palette_items()[0], Action::RejectDraft);
         app.palette_query = "unmute".into();
         assert_eq!(app.palette_items()[0], Action::Unmute);
+        // :mute-stale by its name, with a dash or an underscore, or by its title.
+        for q in ["mute-stale", "mute_stale", "stale"] {
+            app.palette_query = q.into();
+            assert_eq!(app.palette_items()[0], Action::MuteStale, "{q}");
+        }
     }
 
     #[test]

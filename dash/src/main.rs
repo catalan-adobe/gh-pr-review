@@ -268,8 +268,9 @@ fn run(
                 Event::Worker(msg) => app.on_worker(msg),
             }
         }
-        // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs: the loop goes
-        // on (its effect dispatched) until the worker answers.
+        // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs, nor while
+        // :mute-stale's PRs are being added to the ignore list: the loop goes on (its effect dispatched) until the worker
+        // answers.
         if app.quitting() {
             break;
         }
