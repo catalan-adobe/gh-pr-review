@@ -578,9 +578,10 @@ fn mute_stale_prs() {
         format!("{{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\", {list}]\n}}\n")
     );
     // The refresh, then. The CLI's calls are reads: the stale PRs', then the refresh's (status and the inbox, as every
-    // refresh reads them, in two workers); none posts.
-    assert!(app.refreshing);
-    pump(&mut app, &src, |a| !a.refreshing);
+    // refresh reads them, in two workers); none posts. Both workers answered: the status (`refreshing` ends) and the
+    // inbox (unread until then), so both calls are logged.
+    assert!(app.refreshing && app.inbox.data.is_none());
+    pump(&mut app, &src, |a| !a.refreshing && a.inbox.data.is_some());
     let calls = dir.read("calls");
     let mut calls: Vec<&str> = calls.lines().collect();
     assert_eq!(calls[0], "status --json --cached --all");
