@@ -15,6 +15,7 @@ pub mod config;
 pub mod config_edit;
 pub mod handover;
 pub mod ignore;
+pub mod inbox_app;
 pub mod jobs;
 pub mod jobs_app;
 pub mod jobs_worker;

@@ -9,6 +9,9 @@
 #   ignore-term         when present, a job and its child ignore SIGTERM: only SIGKILL stops them
 #   active.<host>       the login gh uses on <host> without -u: a job without -u posts as it
 #   nologin.<login>     gh stores no login <login>: `-u <login>` fails as use_gh_user does
+#   inbox.json          what `shepherd inbox --json` prints (default: no proposals)
+#   inbox-after.json    becomes inbox.json when a shepherd job (`shepherd --pr <URL> …`) exits 0, @NOW@ in it the time
+#   shepherd.out        what `shepherd approve|reject …` prints; shepherd.err its stderr, shepherd.code its exit code
 # `--default-model` prints a model, as the dashboard reads it at start.
 # Every pr-review call is logged in calls, one per line; a job writes its PID in job.pid, and the account it runs as
 # (its -u, else active.<host>) in posted-as.
@@ -28,6 +31,22 @@ show)
 --default-model)
 	echo github-copilot/gpt-5.6-sol
 	exit 0
+	;;
+shepherd)
+	case "$2" in
+	inbox)
+		cat "$d/inbox.json" 2>/dev/null || echo '{"schema":1,"generated_at":null,"proposals":[]}'
+		exit 0
+		;;
+	approve | reject | edit)
+		cat "$d/shepherd.out" 2>/dev/null
+		cat "$d/shepherd.err" >&2 2>/dev/null
+		exit "$(cat "$d/shepherd.code" 2>/dev/null || echo 0)"
+		;;
+	esac
+	# A shepherd job: shepherd --pr <URL> -u <login> [--model <id>]. Its PR's host, as a round's.
+	shift
+	shift
 	;;
 esac
 host=$(echo "$1" | sed 's#^https://##; s#/.*##')
@@ -62,6 +81,9 @@ sleep "$(cat "$d/job.sleep" 2>/dev/null || echo 0)"
 code=$(cat "$d/job.code" 2>/dev/null || echo 0)
 if [ "$code" = 0 ] && [ -f "$d/status-after.json" ]; then
 	sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/status-after.json" >"$d/status.json"
+fi
+if [ "$code" = 0 ] && [ -f "$d/inbox-after.json" ]; then
+	sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/inbox-after.json" >"$d/inbox.json"
 fi
 echo "done: exit $code"
 exit "$code"

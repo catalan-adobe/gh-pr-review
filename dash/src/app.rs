@@ -9,6 +9,7 @@ use crate::actions_app::{
     BriefRequest, DeltaRequest, Detached, Handover, IgnoreAnswer, IgnoreOp, IgnoreRequest, Tools,
 };
 use crate::config::Config;
+use crate::inbox_app::{InboxState, ShepherdOp, ShepherdRequest};
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
 use crate::jobs_app::{Dialog, DialogView, JobsCtx, LogView, ToastMsg};
@@ -168,6 +169,10 @@ pub enum Effect {
     DefaultModel,
     /// `m`: `dash.model` saved in the config file.
     SaveModel(ModelRequest),
+    /// `shepherd inbox --json`, and each draft's text: the read `id`.
+    Inbox(u64),
+    /// `A`, `X`: `shepherd approve` or `reject`.
+    Shepherd(ShepherdRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -239,6 +244,17 @@ pub enum WorkerMsg {
         id: u64,
         model: Option<String>,
         result: Result<crate::config::ModelEdit, String>,
+    },
+    /// The answer to the inbox read `id`.
+    Inbox {
+        id: u64,
+        result: Result<crate::model::Inbox, String>,
+    },
+    /// The answer to the shepherd command `id`: the line it ended with, or why it failed.
+    Shepherd {
+        id: u64,
+        op: ShepherdOp,
+        result: Result<String, String>,
     },
 }
 
@@ -357,6 +373,8 @@ pub struct App {
     /// `m`'s input, and the save under way (its request's id).
     pub model_input: String,
     pub model_saving: Option<u64>,
+    /// The shepherd's drafts and the Inbox view.
+    pub inbox: InboxState,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -424,6 +442,7 @@ impl App {
             cli_model: None,
             model_input: String::new(),
             model_saving: None,
+            inbox: InboxState::default(),
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -435,6 +454,7 @@ impl App {
         self.refreshing = true;
         self.refresh_epoch += 1;
         self.refresh_started_at = crate::jobs_app::unix_now();
+        self.read_inbox();
         self.effects.push(Effect::LoadInitial);
         self.effects.push(Effect::DefaultModel);
         // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
@@ -523,6 +543,8 @@ impl App {
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
             WorkerMsg::DefaultModel(result) => self.default_model_read(result),
             WorkerMsg::Model { id, model, result } => self.model_saved(id, model, result),
+            WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
+            WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -552,7 +574,9 @@ impl App {
         self.start_refresh();
     }
 
+    /// A status read, and an inbox read with it.
     pub(crate) fn start_refresh(&mut self) {
+        self.read_inbox();
         self.refreshing = true;
         self.refresh_epoch += 1;
         self.refresh_started_at = crate::jobs_app::unix_now();
@@ -1324,9 +1348,9 @@ mod tests {
         let mut app = app();
         app.handle_key(key('R'));
         assert!(app.refreshing);
-        assert_eq!(app.effects, vec![Effect::Refresh]);
+        assert_eq!(app.effects, vec![Effect::Inbox(1), Effect::Refresh]);
         app.handle_key(key('R'));
-        assert_eq!(app.effects.len(), 1);
+        assert_eq!(app.effects.len(), 2);
         app.on_worker(WorkerMsg::Status { cached: false, result: Err("boom".into()) });
         assert!(!app.refreshing);
         assert_eq!(app.status_error.as_deref(), Some("boom"));

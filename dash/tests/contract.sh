@@ -14,6 +14,11 @@
 #   status-cached.json  --cached: the last result, without a gh call
 #   show.json           a PR with 3 rounds (the tool's, a backfill, a Rethink), an ignored review and 4 threads
 #   show-empty.json     a PR without rounds, threads or description
+#   inbox.json          shepherd inbox --json: proposals stored as the shepherd stores them (lib/shepherd.sh's
+#                       shepherd_store): a loop check, a nudge with a reviewer, follow-ups, none; a rejected one and a
+#                       stale one (replaced) left out
+#   inbox-empty.json    shepherd inbox --json with no proposal
+#   shepherd-state/     the state folder of those proposals: their .md files
 # Needs bash and jq. Usage: bash dash/tests/contract.sh <out-dir>
 # shellcheck disable=SC2016,SC2034,SC2154 # jq in single quotes; the sourced parts use and set variables
 set -euo pipefail
@@ -112,4 +117,47 @@ echo '{"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{"body":"","rev
 	>"$stub/graphql.json"
 run show https://h/o/r/pull/2 --json
 sample show-empty.json "show --json (no rounds)"
+
+# ── shepherd inbox --json: proposals stored by the shepherd's own code, then the inbox command ──
+# The state folder is in <out-dir>: the drafts' texts (md_path) stay for tests/contract.rs to read.
+shep=$work/shepherd
+stub=$shep
+rm -rf "$out_dir/shepherd-state"
+mkdir -p "$shep/home" "$shep/config"
+shepherd() { # <arg>...: gh-pr-review shepherd <args>, on the shepherd's state folder; out, rc
+	out=$(HOME=$shep/home XDG_CONFIG_HOME=$shep/config GH_PR_REVIEW_STATE=$out_dir/shepherd-state \
+		bash "$root/gh-pr-review" shepherd "$@" 2>"$shep/err") && rc=0 || rc=$?
+}
+proposal() { # <N> <action> <hhmmss> [<jq on the proposal>]: stored as shepherd_store stores it
+	local p
+	p=$(jq -n --argjson n "$1" --arg a "$2" --arg at "2026-11-26T${3:0:2}:${3:2:2}:${3:4:2}Z" '
+		{pr: {key: "github.com/o/r#\($n)", url: "https://github.com/o/r/pull/\($n)", title: "PR \($n)",
+			host: "github.com", owner: "o", repo: "r", number: $n},
+		account: {host: "github.com", user: "me"}, model: "test/model",
+		change_key: {head: "head\($n)", rounds: 2, last_human_review: null, label: "churning"},
+		why: ["churning"], created_at: $at,
+		proposal: ({action: $a, reason: "because \($n)"}
+			+ if $a == "issue.follow-ups" then {issue: {title: "Follow-ups for #\($n)", body: "- [ ] F1 a.sh:1 x"}}
+			elif $a == "none" then {} else {body: "Hello **\($n)**", reviewers: []} end)}' | jq "${4:-.}")
+	HOME=$shep/home XDG_CONFIG_HOME=$shep/config GH_PR_REVIEW_STATE=$out_dir/shepherd-state LIB_DIR="$root/lib" bash -c '
+		set -euo pipefail
+		for f in "$LIB_DIR"/*.sh; do source "$f"; done
+		shepherd_store "$1" "$2" "$3" >/dev/null' _ "$p" "20261126T${3}Z" "261126T$3"
+}
+shepherd inbox --json
+sample inbox-empty.json "shepherd inbox --json (no proposal)"
+proposal 1 comment.loop-check 080000
+proposal 1 comment.loop-check 091200
+proposal 2 comment.nudge 091300 '.proposal.reviewers = ["ann"]'
+proposal 3 issue.follow-ups 091400
+proposal 4 none 091500
+proposal 5 comment.loop-check 091600
+shepherd reject r-5-261126T091600 --reason "not now"
+[[ $rc == 0 ]] || {
+	echo "contract.sh: shepherd reject failed:" >&2
+	cat "$shep/err" >&2
+	exit 1
+}
+shepherd inbox --json
+sample inbox.json "shepherd inbox --json"
 echo "$out_dir"

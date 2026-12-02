@@ -1,4 +1,4 @@
-//! Types for the JSON that `gh pr-review status --json` and `show <PR> --json` print.
+//! Types for the JSON that `gh pr-review status --json`, `show <PR> --json` and `shepherd inbox --json` print.
 //!
 //! The dashboard computes nothing about reviews: labels, flags and turns come from the CLI.
 //! Unknown fields are ignored and unknown enum values map to an `Other` variant, so a newer
@@ -67,6 +67,12 @@ pub fn parse_status(text: &str) -> Result<Status, DataError> {
 
 /// Parses `show <PR> --json`.
 pub fn parse_show(text: &str) -> Result<Show, DataError> {
+    check_schema(text)?;
+    serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
+}
+
+/// Parses `shepherd inbox --json`.
+pub fn parse_inbox(text: &str) -> Result<Inbox, DataError> {
     check_schema(text)?;
     serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
 }
@@ -778,6 +784,136 @@ pub enum ThreadState {
     Other,
 }
 
+/// `shepherd inbox --json`: the pending proposals (drafts) of every PR, newest first.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Inbox {
+    pub schema: serde_json::Value,
+    #[serde(default)]
+    pub generated_at: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub proposals: Vec<Proposal>,
+}
+
+impl Inbox {
+    /// The pending drafts, newest first (the CLI's order, made sure of).
+    pub fn pending(&self) -> Vec<&Proposal> {
+        let mut v: Vec<&Proposal> = self.proposals.iter().filter(|p| p.is_pending()).collect();
+        v.sort_by(|a, b| {
+            let at = |p: &Proposal| p.created_at.as_deref().and_then(parse_time).unwrap_or(0);
+            at(b).cmp(&at(a)).then_with(|| b.id.cmp(&a.id))
+        });
+        v
+    }
+
+    /// The PR's pending drafts, newest first.
+    pub fn for_pr(&self, key: &str) -> Vec<&Proposal> {
+        self.pending().into_iter().filter(|p| p.key.eq_ignore_ascii_case(key)).collect()
+    }
+
+    pub fn find(&self, id: &str) -> Option<&Proposal> {
+        self.proposals.iter().find(|p| p.id == id)
+    }
+}
+
+/// One proposal of the shepherd: an action from its catalog, the reason, and the text it posts (`md_path`).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Proposal {
+    pub id: String,
+    /// The PR's key, `host/owner/repo#N`.
+    #[serde(default, deserialize_with = "nullable")]
+    pub key: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub url: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub title: String,
+    /// The account that listed the PR, which posts it.
+    #[serde(default)]
+    pub account: Option<ProposalAccount>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub action: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub reason: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// `pending` in the inbox (`applied`, `rejected`, `stale` otherwise).
+    #[serde(default, deserialize_with = "nullable")]
+    pub state: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// A nudge's reviewers, whose review it re-requests.
+    #[serde(default, deserialize_with = "nullable")]
+    pub reviewers: Vec<String>,
+    /// `issue.follow-ups`: the issue's title (its body is the text).
+    #[serde(default)]
+    pub issue_title: Option<String>,
+    /// The text it posts, exactly; `null` for `none`, which posts nothing.
+    #[serde(default)]
+    pub md_path: Option<String>,
+    #[serde(default)]
+    pub json_path: Option<String>,
+    /// The text of `md_path`, read by the worker that read the inbox: not in the JSON.
+    #[serde(skip)]
+    pub text: Option<Result<String, String>>,
+}
+
+impl Proposal {
+    pub fn is_pending(&self) -> bool {
+        self.state.is_empty() || self.state == "pending"
+    }
+
+    pub fn pr_ref(&self) -> PrRef {
+        PrRef::parse(&self.key)
+    }
+
+    pub fn risk(&self) -> Risk {
+        Risk::of(&self.action)
+    }
+
+    /// The account that posts it, `login on host`.
+    pub fn account_text(&self) -> String {
+        match &self.account {
+            Some(a) if !a.user.is_empty() => format!("{} on {}", a.user, a.host),
+            _ => "the account that listed the PR".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ProposalAccount {
+    #[serde(default, deserialize_with = "nullable")]
+    pub host: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub user: String,
+}
+
+/// An action's risk, as the shepherd's catalog rates it (the tracking design's phase 5). Approving a high-risk one is
+/// not the default button of its dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+impl Risk {
+    /// The catalog's risk; an action this dashboard does not know is high, so it is never approved by default.
+    pub fn of(action: &str) -> Risk {
+        match action {
+            "comment.loop-check" | "comment.split-plan" | "comment.nudge" | "none" => Risk::Low,
+            "review.round" | "issue.follow-ups" => Risk::Medium,
+            _ => Risk::High,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Risk::Low => "low risk",
+            Risk::Medium => "medium risk",
+            Risk::High => "high risk",
+        }
+    }
+}
+
 /// `null` reads as the default: the CLI prints `null` for an empty or unknown value.
 fn nullable<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -1004,6 +1140,42 @@ mod tests {
         assert_eq!((size.additions, size.deletions, size.files), (None, Some(4), None));
         assert!(pr.title.is_empty() && pr.url.is_empty() && pr.author.is_empty() && pr.created_at.is_none());
         assert_eq!(s.prs.len(), 2);
+    }
+
+    /// `shepherd inbox --json`, as the CLI prints it: newest first, the PR's drafts by key (any case), another schema
+    /// refused, unknown fields and actions read.
+    #[test]
+    fn reads_the_inbox() {
+        let inbox = parse_inbox(
+            r#"{"schema":1,"generated_at":"2026-11-26T09:12:00Z","future":1,"proposals":[
+              {"id":"r-1-261126T091200","key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1","title":"T",
+               "account":{"host":"github.com","user":"me"},"action":"comment.loop-check","reason":"why",
+               "created_at":"2026-11-26T09:12:00Z","state":"pending","model":"m/x","reviewers":[],"issue_title":null,
+               "md_path":"/s/a.md","json_path":"/s/a.json"},
+              {"id":"r-2-261126T101200","key":"GitHub.com/o/r#2","action":"issue.follow-ups","reason":null,
+               "created_at":"2026-11-26T10:12:00Z","state":"pending","reviewers":null,"issue_title":"Follow-ups"},
+              {"id":"r-1-261126T081200","key":"github.com/o/r#1","action":"pr.merge-it","state":"pending",
+               "created_at":"2026-11-26T08:12:00Z","md_path":null}]}"#,
+        )
+        .unwrap();
+        let ids: Vec<&str> = inbox.pending().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["r-2-261126T101200", "r-1-261126T091200", "r-1-261126T081200"]);
+        assert_eq!(inbox.for_pr("github.com/o/r#2").len(), 1);
+        let p = inbox.find("r-1-261126T091200").unwrap();
+        assert_eq!(p.account_text(), "me on github.com");
+        assert_eq!(p.md_path.as_deref(), Some("/s/a.md"));
+        assert!(p.text.is_none(), "the worker reads it");
+        assert_eq!(p.risk(), Risk::Low);
+        let p2 = inbox.find("r-2-261126T101200").unwrap();
+        assert_eq!((p2.reason.as_str(), p2.risk()), ("", Risk::Medium));
+        assert_eq!(p2.issue_title.as_deref(), Some("Follow-ups"));
+        // An action this dashboard does not know is high risk: never approved by default.
+        assert_eq!(inbox.find("r-1-261126T081200").unwrap().risk(), Risk::High);
+        assert_eq!(Risk::of("comment.nudge"), Risk::Low);
+        assert_eq!(Risk::of("pr.close-superseded"), Risk::High);
+        assert!(matches!(parse_inbox(r#"{"schema":2,"proposals":[]}"#), Err(DataError::Schema { found: 2 })));
+        assert_eq!(parse_inbox(r#"{"proposals":[]}"#).unwrap_err(), DataError::NoSchema);
+        assert!(parse_inbox(r#"{"schema":1,"proposals":null}"#).unwrap().pending().is_empty());
     }
 
     #[test]

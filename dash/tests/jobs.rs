@@ -99,12 +99,16 @@ impl Fake {
         app
     }
 
-    /// The job calls the fake saw (not status, show or the loop check).
+    /// The job calls the fake saw (not status, show, the inbox or the loop check).
     fn job_calls(&self) -> Vec<String> {
         self.read("calls")
             .lines()
             .filter(|l| {
-                !l.starts_with("status") && !l.starts_with("show") && !l.contains("--check") && *l != "--default-model"
+                !l.starts_with("status")
+                    && !l.starts_with("show")
+                    && !l.contains("--check")
+                    && *l != "--default-model"
+                    && *l != "shepherd inbox --json"
             })
             .map(str::to_string)
             .collect()

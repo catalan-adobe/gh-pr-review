@@ -325,6 +325,54 @@ fn fixtures_have_the_shapes_the_cli_prints() {
         &[".rounds.[].findings_dropped", ".rounds.[].findings.[].unverified"],
         &[".rounds.[].findings", ".rounds.[].later", ".rounds.[].findings.[].title"],
     );
+    assert_same_keys(&json_files(dir, "inbox"), &[fixtures.join("inbox.json")], &[], &[]);
+}
+
+/// `shepherd inbox --json`, from proposals the shepherd's own code stored: the pending ones, newest first, each with
+/// what the Inbox view shows (PR, action, reason, age, account) and its text, which `md_path` names and is exactly what
+/// it posts (the marker with its id last). A rejected or replaced proposal is not in it; `none` posts nothing.
+#[test]
+fn the_inbox_reads_as_the_dashboard_expects() {
+    use gh_pr_review_dash::model::{Risk, parse_inbox};
+    let Some(dir) = samples() else { return };
+    let empty = parse_inbox(&read(dir, "inbox-empty.json")).unwrap();
+    assert!(empty.pending().is_empty() && empty.generated_at.is_some());
+    let inbox = parse_inbox(&read(dir, "inbox.json")).unwrap();
+    let ids: Vec<&str> = inbox.pending().iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["r-4-261126T091500", "r-3-261126T091400", "r-2-261126T091300", "r-1-261126T091200"]);
+    assert_eq!(inbox.proposals.len(), 4, "only the pending ones");
+    for p in inbox.pending() {
+        let n = p.pr_ref().number;
+        assert_eq!(
+            (p.key.as_str(), p.url.as_str()),
+            (&*format!("github.com/o/r#{n}"), &*format!("https://github.com/o/r/pull/{n}"))
+        );
+        assert_eq!((p.title.as_str(), p.reason.as_str()), (&*format!("PR {n}"), &*format!("because {n}")));
+        let a = p.account.as_ref().unwrap();
+        assert_eq!((a.host.as_str(), a.user.as_str()), ("github.com", "me"));
+        assert!(p.created_at.as_deref().and_then(gh_pr_review_dash::model::parse_time).is_some());
+        assert!(p.is_pending() && p.json_path.as_deref().is_some_and(|j| j.ends_with(".json")));
+        assert_eq!(p.model.as_deref(), Some("test/model"));
+        match p.md_path.as_deref() {
+            None => assert_eq!(p.action, "none"),
+            Some(md) => {
+                let text = std::fs::read_to_string(md).unwrap();
+                assert!(text.ends_with(&format!("<!-- gh-pr-review shepherd id={} -->\n", p.id)), "{text}");
+                assert!(text.contains("*Drafted by gh pr-review shepherd"));
+            }
+        }
+    }
+    let by = |action: &str| inbox.pending().into_iter().find(|p| p.action == action).unwrap();
+    assert_eq!(by("comment.nudge").reviewers, ["ann"]);
+    assert_eq!(by("issue.follow-ups").issue_title.as_deref(), Some("Follow-ups for #3"));
+    assert!(
+        std::fs::read_to_string(by("issue.follow-ups").md_path.as_deref().unwrap()).unwrap().starts_with("- [ ] F1")
+    );
+    assert!(by("comment.loop-check").issue_title.is_none());
+    // Every action v1 drafts is one the dashboard rates: none is high risk (approved by default).
+    for p in inbox.pending() {
+        assert!(p.risk() < Risk::High, "{}", p.action);
+    }
 }
 
 /// The dashboard finds the CLI's state folder (for `<state>/jobs/`) by the CLI's own rule: `state_root` and
