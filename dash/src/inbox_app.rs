@@ -170,6 +170,7 @@ impl App {
                 self.inbox.data = Some(inbox);
                 self.inbox.error = None;
                 self.inbox.keep_selection();
+                self.check_approve_dialog();
             }
             Err(e) => self.inbox.error = Some(e),
         }
@@ -182,6 +183,29 @@ impl App {
             self.inbox.again = false;
             self.read_inbox();
         }
+    }
+}
+
+impl App {
+    /// The inbox read again while `A`'s dialog is open: a draft whose text (its revision, its preview) is no longer
+    /// the one the dialog shows closes it, said, so that what is approved is always what was on screen; so does a
+    /// draft no longer pending. The same draft leaves it as it is.
+    fn check_approve_dialog(&mut self) {
+        let Some(crate::jobs_app::Dialog::Approve { draft: shown, .. }) = &self.dialog else { return };
+        let now = self.inbox.data.as_ref().and_then(|i| i.find(&shown.id)).filter(|p| p.is_pending());
+        let text = match now {
+            Some(p) if p.revision == shown.revision && p.preview == shown.preview => return,
+            Some(_) => {
+                let key = self
+                    .keymap
+                    .hint(Action::ApproveDraft, self.theme.ascii)
+                    .unwrap_or_else(|| format!(":{}", Action::ApproveDraft.name()));
+                format!("{} changed while its dialog was open: nothing approved; {key} shows the new text", shown.id)
+            }
+            None => format!("{} is no longer pending: nothing approved", shown.id),
+        };
+        self.set_dialog(None);
+        self.warn(text);
     }
 }
 
@@ -639,6 +663,62 @@ mod tests {
         app.handle_key(key('A'));
         let Some(crate::jobs_app::Dialog::Approve { draft, .. }) = &app.dialog else { panic!("{:?}", app.dialog) };
         assert_eq!(draft.revision.as_deref(), Some("rev-New"));
+    }
+
+    /// `E`, then `A` before the inbox is read again: the dialog shows the old text. The new text arrives: the dialog
+    /// closes, saying so, and no key approves the old revision; `A` shows the new one. A read that brings the same
+    /// revision leaves the dialog as it is (control); a draft gone from the inbox closes it too.
+    #[test]
+    fn a_dialog_closes_when_its_draft_changes() {
+        use crossterm::event::KeyCode;
+        let approves = |app: &App| -> Vec<ShepherdOp> {
+            app.effects
+                .iter()
+                .filter_map(|e| match e {
+                    Effect::Shepherd(r) => Some(r.op.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "Old")));
+        app.handle_key(key('I'));
+        app.handle_key(key('E'));
+        let h = app.handover.take().unwrap();
+        app.handover_done(&h, &crate::handover::Outcome::Exited(0));
+        let read = *inbox_reads(&app).last().unwrap();
+        // A before the read answers: the old text.
+        app.handle_key(key('A'));
+        let Some(crate::jobs_app::Dialog::Approve { draft: shown, .. }) = &app.dialog else {
+            panic!("{:?}", app.dialog)
+        };
+        assert_eq!(shown.revision.as_deref(), Some("rev-Old"));
+        app.dialog_view.seen_all = true;
+        app.on_worker(WorkerMsg::Inbox { id: read, result: Ok(draft("d1", "comment.nudge", "New")) });
+        assert!(app.dialog.is_none(), "the dialog showed a text that is no longer the draft's");
+        let m = app.message.as_ref().unwrap();
+        assert!(m.error, "{}", m.text);
+        assert_eq!(m.text, "d1 changed while its dialog was open: nothing approved; A shows the new text");
+        for k in [code(KeyCode::Enter), key('y')] {
+            app.handle_key(k);
+        }
+        assert!(approves(&app).is_empty(), "{:?}", app.effects);
+        // A again: the new text, and only it is approved.
+        app.handle_key(key('A'));
+        app.dialog_view.seen_all = true;
+        // The same revision read again: the dialog stays.
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "New")));
+        assert!(app.dialog.is_some() && app.dialog_view.seen_all, "control: the same draft");
+        app.handle_key(key('y'));
+        assert_eq!(approves(&app), [ShepherdOp::Approve { id: "d1".into(), revision: "rev-New".into() }]);
+        // Gone from the inbox (applied or rejected elsewhere): closed.
+        app.inbox.busy = None;
+        app.set_inbox(Ok(draft("d2", "comment.nudge", "x")));
+        app.handle_key(key('A'));
+        app.set_inbox(Ok(draft("d3", "comment.nudge", "x")));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.message.as_ref().unwrap().text, "d2 is no longer pending: nothing approved");
     }
 
     /// `E` on a draft that posts nothing: nothing to edit; else the terminal goes to `shepherd edit <id>`.

@@ -336,7 +336,8 @@ whose preview the CLI could not render (its text can't be read) can't be approve
 in a worker, not as a job (a few GitHub calls, 180 s at most), one at a time: its last line goes on the message line
 (`Applied <id>: <URLs>`), or why it posted nothing, in red (`Not approved <id>: Not posted: the PR changed since the
 proposal … The proposal is stale: …`). Edited since the dialog showed it (approve exits 7), nothing is posted: `Not
-approved <id>: the draft changed since it was shown`, and `A` shows the new text. The inbox and the status are read
+approved <id>: the draft changed since it was shown`, and `A` shows the new text. The inbox read again while the
+dialog is open (after `E`, say) with another text for the draft, or without the draft, closes the dialog and says so. The inbox and the status are read
 again either way.
 
 **`E`** hands the terminal to `gh pr-review shepherd edit <id>`, which opens `$VISUAL` or `$EDITOR` on a copy of the
