@@ -48,6 +48,8 @@ pub struct Handover {
     pub error_file: Option<PathBuf>,
     /// Said after the program's end, on the message line.
     pub note: Option<String>,
+    /// The shepherd's inbox is read again after it (`E`: the draft's text changed).
+    pub reads_inbox: bool,
 }
 
 /// What the message line says after the editor: the review worktree is the tool's.
@@ -223,7 +225,7 @@ impl App {
         }
         full.push("--".into());
         full.extend(argv);
-        Handover { program: Program { argv: full, ..Program::default() }, what, error_file, note: None }
+        Handover { program: Program { argv: full, ..Program::default() }, what, error_file, ..Handover::default() }
     }
 
     /// The agent's brief: `show --json`, then the file, behind a dialog. None for a command that can't run.
@@ -535,6 +537,9 @@ impl App {
     /// The program the terminal was handed to has ended: say how. A session that did not start says why (its error
     /// file), and its error file is removed.
     pub fn handover_done(&mut self, h: &Handover, outcome: &Outcome) {
+        if h.reads_inbox {
+            self.read_inbox();
+        }
         // The delta's file, read.
         if let Some(path) = &h.program.stdin_file {
             let _ = std::fs::remove_file(path);

@@ -640,3 +640,34 @@ fn the_finding_cursor_after_a_shorter_detail() {
     press(&mut app, "e");
     assert!(app.handover.is_some(), "{}", message(&app));
 }
+
+/// `E` (inbox, Shepherd tab): `gh pr-review shepherd edit <id>` takes the terminal (it opens `$EDITOR` on the draft's
+/// text); then the inbox is read again, for the text. A draft of `none` has no text; with `--fixtures`, no CLI.
+#[test]
+fn edit_a_draft_hands_the_terminal_to_shepherd_edit() {
+    let dir = Dir::new("edit-draft");
+    let mut app = app(&dir);
+    app.set_inbox(fixtures().inbox());
+    let cli = dir.fake("gh-pr-review", 0, false);
+    // The fixtures have no CLI: said, nothing runs.
+    press(&mut app, "IE");
+    assert!(app.handover.is_none() && message(&app).contains("--fixtures"), "{}", message(&app));
+    app.cli = Some(vec![cli.display().to_string()]);
+    app.effects.clear();
+    press(&mut app, "E");
+    let mut screen = TestScreen::new();
+    let (outcome, frame) = hand_over(&mut app, &mut screen);
+    assert_eq!(outcome, Outcome::Exited(0));
+    assert_eq!(dir.read("gh-pr-review.out.args"), "shepherd\nedit\nwidgets-813-261126T084000\n");
+    assert_eq!(
+        message(&app),
+        "Back from the editor (shepherd edit widgets-813-261126T084000) · the draft's text is read again"
+    );
+    assert!(frame.contains("SHEPHERD DRAFTS"), "the inbox drawn again");
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Inbox(_))), "{:?}", app.effects);
+    // From the Shepherd tab: the PR's draft.
+    press(&mut app, "\x1b");
+    press(&mut app, &format!("{ON_813}5E"));
+    hand_over(&mut app, &mut screen);
+    assert_eq!(dir.read("gh-pr-review.out.args"), "shepherd\nedit\nwidgets-813-261126T084000\n");
+}

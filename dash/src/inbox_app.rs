@@ -230,6 +230,25 @@ impl App {
         self.set_dialog(Some(crate::jobs_app::Dialog::Approve { draft: Box::new(draft), selected }));
     }
 
+    /// `E`: `gh pr-review shepherd edit <id>` takes the terminal: it opens `$VISUAL` or `$EDITOR` on a copy of the
+    /// draft's text and keeps the edit, its marker and footer put back; then the inbox (the text) is read again.
+    pub(crate) fn edit_draft(&mut self) {
+        let Some(draft) = self.draft_for(Action::EditDraft) else { return };
+        if draft.action == "none" {
+            self.info(format!("{} posts nothing: there is no text to edit", draft.id));
+            return;
+        }
+        let mut argv = self.cli.clone().unwrap_or_default();
+        argv.extend(["shepherd".into(), "edit".into(), draft.id.clone()]);
+        self.handover = Some(crate::actions_app::Handover {
+            program: crate::handover::Program { argv, ..Default::default() },
+            what: format!("the editor (shepherd edit {})", draft.id),
+            note: Some("the draft's text is read again".into()),
+            reads_inbox: true,
+            ..Default::default()
+        });
+    }
+
     /// `I`: the inbox, the dashboard's selection kept.
     pub(crate) fn open_inbox(&mut self) {
         if self.view == View::Log {
@@ -291,6 +310,7 @@ impl App {
             }
             Jobs => self.open_jobs_view(),
             ApproveDraft => self.approve_draft(),
+            EditDraft => self.edit_draft(),
             _ => {}
         }
         true
@@ -516,6 +536,23 @@ mod tests {
         app.cli = None;
         app.handle_key(key('A'));
         assert!(app.dialog.is_none() && app.message.as_ref().unwrap().text.contains("--fixtures"));
+    }
+
+    /// `E` on a draft that posts nothing: nothing to edit; else the terminal goes to `shepherd edit <id>`.
+    #[test]
+    fn edit_hands_over() {
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("n1", "none", None)));
+        app.handle_key(key('I'));
+        app.handle_key(key('E'));
+        assert!(app.handover.is_none());
+        assert_eq!(app.message.as_ref().unwrap().text, "n1 posts nothing: there is no text to edit");
+        app.set_inbox(Ok(draft("d1", "comment.nudge", Some(Ok("x".into())))));
+        app.handle_key(key('E'));
+        let h = app.handover.take().unwrap();
+        assert_eq!(h.program.argv, ["gh", "pr-review", "shepherd", "edit", "d1"]);
+        assert!(h.reads_inbox);
     }
 
     /// The inbox is read on start and with every status refresh, one read at a time: one asked for while one runs

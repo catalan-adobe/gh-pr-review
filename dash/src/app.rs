@@ -898,6 +898,7 @@ impl App {
             Inbox => self.open_inbox(),
             Shepherd => self.run_shepherd(),
             ApproveDraft => self.approve_draft(),
+            EditDraft => self.edit_draft(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {
