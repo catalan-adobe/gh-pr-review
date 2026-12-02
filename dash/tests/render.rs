@@ -1151,6 +1151,38 @@ mod actions {
         assert!(!out.contains("Incomplete") && out.contains("No stale PRs to mute."), "{out}");
     }
 
+    /// Your stale PRs only, more than fit at 80×24: at the last row (`G`), the empty group of review requests below it
+    /// is shown, and no "↓ more" is left with nothing more to reach. The same at the top with review requests only
+    /// (`G`, then `g`): the empty group above, no "↑ more".
+    #[test]
+    fn mute_stale_one_group_80x24() {
+        let all_ok = |s: &mut Status| s.accounts.iter_mut().for_each(|a| a.ok = true);
+        let mut app = mute_stale_app_with(STALE, true, |s| {
+            all_ok(s);
+            s.prs.retain(|p| p.roles.iter().any(|r| r == "author"));
+        });
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("↓ more"), "control: the list is longer than the screen\n{out}");
+        press(&mut app, "G");
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!("mute_stale_yours_only_80x24_end", out);
+        assert!(!out.contains("↓ more") && out.contains("↑ more"), "{out}");
+        assert!(out.contains("Stale review requests · 0 of 0 checked") && out.contains("None."), "{out}");
+        let mut app = mute_stale_app_with(STALE, true, |s| {
+            all_ok(s);
+            for p in &mut s.prs {
+                p.roles.retain(|r| r != "author");
+                p.roles.push("reviewer".into());
+            }
+        });
+        press(&mut app, "G");
+        render(&mut app, 80, 24);
+        press(&mut app, "g");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("↑ more") && out.contains("↓ more"), "{out}");
+        assert!(out.contains("Your stale PRs · 0 of 0 checked") && out.contains("None."), "{out}");
+    }
+
     /// The checklist, empty or not, and its confirm, at any size.
     #[test]
     fn mute_stale_never_panics_at_any_size() {

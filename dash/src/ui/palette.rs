@@ -245,11 +245,20 @@ pub fn render_mute_stale(frame: &mut Frame, app: &mut App, area: Rect) {
     let h = (head.len() + body.len() + 4).min(max_h as usize) as u16;
     let visible = (h as usize).saturating_sub(head.len() + 4).max(1);
     let max_offset = body.len().saturating_sub(visible);
-    if cursor_top < list.offset {
-        list.offset = cursor_top;
+    // At the first row, the lines above it come into view too, and at the last row the lines below it (a group without
+    // PRs: its header and "None."), as many as fit with the cursor's row: no "more" is left that the cursor can't reach.
+    let (mut top, mut bottom) = (cursor_top, cursor_row);
+    if list.cursor == 0 {
+        top = cursor_row.saturating_sub(visible - 1);
     }
-    if cursor_row >= list.offset + visible {
-        list.offset = cursor_row + 1 - visible;
+    if list.cursor + 1 == list.rows.len() {
+        bottom = (body.len() - 1).min(cursor_row + visible - 1);
+    }
+    if top < list.offset {
+        list.offset = top;
+    }
+    if bottom >= list.offset + visible {
+        list.offset = bottom + 1 - visible;
     }
     list.offset = list.offset.min(max_offset);
     let offset = list.offset;

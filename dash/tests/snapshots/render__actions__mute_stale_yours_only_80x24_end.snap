@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 1168
+expression: out
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├─╭ Mute stale PRs ──────────────────────────────────────────────────────────╮─┤
+│ │ Checked PRs join the ignore list. Nothing is posted on GitHub.           │ │
+│▌│ From the status cache (2m ago).                                          │ │
+│ │                                                                          │ │
+│ │   [x] dotfiles#7        260 d  Try zsh-autosuggestions                   │ │
+│ │   [x] infra#88          190 d  Spike: Terraform 1.9 upgrade              │ │
+│ │   [x] demo-forms#2       98 d  Demo: forms with validation, server-side… │ │
+│ │   [x] api#300            64 d  Experiment: gzip the responses            │ │
+│ │   [x] scratch#43         60 d  Test: a PR from a branch with a very lon… │ │
+│ │   [x] scratch#44         58 d  Test: wide characters in the title 🎉 日… │ │
+│ │   [x] demo-tabs#1        55 d  Demo: tabs                                │ │
+│ │   [x] demo-tabs#2        54 d  Demo: tabs, keyboard navigation           │ │
+│ │   [x] widgets#540        47 d  WIP: dark mode tokens                     │ │
+│ │ ▌ [x] sandbox#9          39 d  Try the merge queue                       │ │
+│ │                                                                          │ │
+│ │ Stale review requests · 0 of 0 checked                                   │ │
+│ │   None.                                                                  │ │
+│ │                                                                          │ │
+│ │ 14 of 14 checked · enter mutes them · ↑ more                             │ │
+├─╰──────────────────────────────────────────────────────────────────────────╯─┤
+│ j/k move  space check  a check the group  ⏎ mute the checked  esc cancel     │
+╰──────────────────────────────────────────────────────────────────────────────╯
