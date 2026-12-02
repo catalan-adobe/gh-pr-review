@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs `gh pr-review dash`: it starts gh-pr-review-dash from PATH with its arguments, and the dashboard runs this
-# script for its data; without it on PATH, it says how to install it.
+# Runs `gh pr-review dash`: it starts gh-pr-review-dash from PATH (of this checkout's version) with its arguments, and
+# the dashboard runs this script for its data. tests/dash-install.sh has the managed binary, installs and updates.
 # Conditions are single-quoted on purpose: expect() evals them after each run sets out, err and rc.
 # shellcheck disable=SC2016,SC2034
 set -euo pipefail
@@ -11,10 +11,18 @@ finished=false
 trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
 fail=0
 
-# A gh-pr-review-dash that prints its arguments and GH_PR_REVIEW_BIN, and exits with $DASH_EXIT.
+# No managed binary: an empty data folder.
+export XDG_DATA_HOME="$stub/data"
+unset GH_PR_REVIEW_DASH
+# A gh-pr-review-dash of this checkout's version (--version) that prints its arguments and GH_PR_REVIEW_BIN, and exits
+# with $DASH_EXIT.
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/dash/Cargo.toml" | head -n 1)
 mkdir -p "$stub/bin"
-cat >"$stub/bin/gh-pr-review-dash" <<'S'
+cat >"$stub/bin/gh-pr-review-dash" <<S
 #!/usr/bin/env bash
+[[ "\${1:-}" != --version ]] || { echo "gh-pr-review-dash $version"; exit 0; }
+S
+cat >>"$stub/bin/gh-pr-review-dash" <<'S'
 printf 'args:'
 printf ' [%s]' "$@"
 printf '\nbin: %s\n' "${GH_PR_REVIEW_BIN-unset}"
@@ -57,9 +65,5 @@ expect "dash: a GH_PR_REVIEW_BIN of the caller's stays" '[[ $rc == 0 && $(sed -n
 DASH_EXIT=7 run "$stub/bin:$path" dash
 expect "dash: its exit status is the dashboard's" '[[ $rc == 7 ]]'
 
-run "$path" dash
-expect "dash: not installed: exit 1, nothing on stdout, how to install it" \
-	'[[ $rc == 1 && -z $out && $err == *"gh-pr-review-dash is not installed"* &&
-		$err == *"cargo install --locked --git https://github.com/catalan-adobe/gh-pr-review gh-pr-review-dash"* ]]'
 finished=true
 exit "$fail"
