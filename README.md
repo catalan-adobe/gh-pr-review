@@ -935,7 +935,8 @@ Without `--pr`, a run and a dry run end with **Housekeeping**: the Stale PRs wit
 each with its days since the last update (10 a list, then how many more), to mute from the dashboard or add to the
 `ignore` list; the shepherd drafts nothing for them. They are in the same groups as the dashboard's `:mute-stale`: a
 PR of yours that also asks your review is with yours. `shepherd inbox` counts them in one line, from the status cache
-(none without a cache from this version: run `gh pr-review status`).
+(none without a cache from this version: run `gh pr-review status`; a cache with an account not read is counted and
+says so, "partial: <account> not read").
 
 **One model call per PR**, with the model of your reviews (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
 **The drafting model has no tools, no shell and no GitHub access**: everything it uses is in its prompt. pi runs with

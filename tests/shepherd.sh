@@ -1072,6 +1072,20 @@ expect "inbox: the Stale PRs counted in one line, from the status cache, no gh c
 	'[[ $rc == 0 && $out == "No pending proposals."$'"'"'\n\n'"'"'"Housekeeping: 23 stale PRs — gh pr-review shepherd --dry-run lists them" && ! -s "$stub/shep.log" ]]'
 shep inbox --json
 expect "inbox --json (control): no housekeeping" '[[ $rc == 0 && $(jq -c keys <<<"$out") == "[\"generated_at\",\"proposals\",\"schema\"]" ]]'
+# A partial cache (bob's searches failed: status --cached prints the rows it has, and exits 1): counted, said so.
+config '{"accounts": [{"user": "me"}, {"user": "bob"}]}'
+touch "$stub/fail.author.bob"
+PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json >/dev/null 2>&1 || true
+rm -f "$stub/fail.author.bob" "$stub/config/gh-pr-review/config.json"
+: >"$stub/shep.log"
+shep inbox
+expect "inbox: a partial status cache: its Stale PRs counted, the account not read named, no gh call" \
+	'[[ $rc == 0 && $out == "No pending proposals."$'"'"'\n\n'"'"'"Housekeeping: 23 stale PRs (partial: bob not read) — gh pr-review shepherd --dry-run lists them" &&
+		! -s "$stub/shep.log" ]]'
+PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json >/dev/null 2>&1 || true
+shep inbox
+expect "inbox (control): a full cache again: no partial note" \
+	'[[ $rc == 0 && $out == *"Housekeeping: 23 stale PRs — gh pr-review shepherd --dry-run lists them" ]]'
 # An ignored Stale PR is not listed.
 config '{"ignore": ["o/r#30", "o/r#50"]}'
 shep --dry-run

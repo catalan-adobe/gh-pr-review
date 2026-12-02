@@ -616,7 +616,8 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
   **Housekeeping**, the Stale PRs with my review requested and my own Stale PRs (key, days since the last update,
   role; 10 a list, then "… and N more"), and how to mute them (`:mute-stale`, or the ignore list), in the same groups
   as the dashboard's `:mute-stale` (a PR of mine that also asks my review is mine). `shepherd inbox`
-  (text only) counts them in one line, from the status cache, with no gh call. A PR is skipped when its
+  (text only) counts them in one line, from the status cache, with no gh call (a partial cache, an account not read,
+  is counted, and the line names that account). A PR is skipped when its
   change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
   label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the
   same key. A PR whose review is running (its lock held) is skipped before anything is read. The fresh read of each
