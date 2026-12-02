@@ -106,9 +106,19 @@ def shepherd_why($now): shepherd_why($now; {});
 
 # The PRs to look at, from status --json (the input): [{pr (the status entry), why, nudge_mine (shepherd_nudge_mine)}],
 # my turn first, then in status's order. $only: a PR's URL or key to keep alone ("" for all), compared without case.
-# $opts: shepherd_why's.
+# $opts: shepherd_why's. My PR's nudge is read and drafted as the account that wrote it: status keeps one account's row
+# of a PR (of two whose turn ties, the first, which may be a reviewer's) with the roles of all, so pr.account becomes
+# the status account whose login is the PR's author; with none, the nudge (the last reason) is dropped. The other rules
+# keep the account that listed the PR.
 def shepherd_candidates($now; $only; $opts):
-  [.prs[] | {pr: ., why: shepherd_why($now; $opts), nudge_mine: shepherd_nudge_mine($now; $opts)} | select(.why != [])
+  [.accounts[]?.user // empty] as $accounts
+  | [.prs[] | {pr: ., why: shepherd_why($now; $opts), nudge_mine: shepherd_nudge_mine($now; $opts)}
+    | if .nudge_mine and (.pr.account // "") != "" and (.pr.account | ascii_downcase) != (.pr.author | ascii_downcase)
+      then
+        (.pr.author | ascii_downcase) as $a | ([$accounts[] | select(ascii_downcase == $a)] | first) as $u
+        | if $u != null then .pr.account = $u else .why |= .[:-1] | .nudge_mine = false end
+      else . end
+    | select(.why != [])
     | select($only == "" or (.pr.url | ascii_downcase) == ($only | ascii_downcase)
       or (.pr.key | ascii_downcase) == ($only | ascii_downcase))]
   | to_entries | sort_by([(if .value.pr.turn.who == "me" then 0 else 1 end), .key]) | map(.value);

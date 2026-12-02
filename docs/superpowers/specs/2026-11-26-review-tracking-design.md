@@ -609,7 +609,8 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
 - **Model:** the reviews' (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
 - **Which PRs:** from `status --all` (every account, or `-u`'s): Churning, Nit loop, a loop check that stops the next
   round, Ready and not mine with no update for 3 days (a nudge), and mine, not a draft, waiting on others with no
-  update for `shepherd.nudge_after_days` (default 7) and not Stale (a nudge to the reviewers already on it). My turn
+  update for `shepherd.nudge_after_days` (default 7) and not Stale (a nudge to the reviewers already on it, read and
+  drafted as the author's account: status keeps one account's row of a PR, which may be a reviewer's). My turn
   stays out unless a loop rule holds. Bots and the ignore list are left out. Superseded is left out until
   `pr.close-superseded`. Stale PRs are never drafted for: without `--pr`, a run and a dry run end with
   **Housekeeping**, the Stale PRs with my review requested and my own Stale PRs (key, days since the last update,

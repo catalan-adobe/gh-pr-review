@@ -231,6 +231,22 @@ expect "housekeeping: a Stale PR that is mine and asks my review is under Yours,
 	'[[ $out == "{\"requested\":[\"k#2:reviewer\"],\"mine\":[\"k#1:author\",\"k#3:author\"]}" ]]'
 expect "housekeeping (control): my review requested alone under Your review requested, mine alone under Yours" \
 	'jq -e "(.requested | index(\"k#2:reviewer\")) and (.mine | index(\"k#3:author\"))" <<<"$out" >/dev/null'
+# My PR's nudge goes out as the account that wrote it, whichever account's row status kept (of two whose turn ties,
+# the first: here bob, a reviewer). Ready and the loop rules keep the account that listed the PR.
+out=$(jq -c -n --argjson p1 "$(cand new others '["author", "reviewed"]' '{author: "me", account: "bob", key: "o/r#1",
+		turn: {who: "others", reason: "waiting on a review from alice"}, updated_at: (now - 15 * 86400 | todate)}')" \
+	--argjson p2 "$(cand churning others '["reviewed"]' '{account: "bob", key: "o/r#2"}')" \
+	--argjson p3 "$(cand ready author '["reviewed"]' '{author: "carol", account: "bob", key: "o/r#3"}')" \
+	--argjson p4 "$(cand new others '["author"]' '{author: "me", account: "me", key: "o/r#4", updated_at: (now - 15 * 86400 | todate)}')" \
+	--argjson p5 "$(cand new others '["author", "reviewed"]' '{author: "zed", account: "bob", key: "o/r#5",
+		updated_at: (now - 15 * 86400 | todate)}')" \
+	'{accounts: [{host: "github.com", user: "bob"}, {host: "github.com", user: "me"}], prs: [$p1, $p2, $p3, $p4, $p5]}' |
+	jq -r -L "$root/lib" 'include "shepherd"; shepherd_candidates(now; "") | map("\(.pr.key | sub(".*#"; "")):\(.pr.account)")
+		| join(" ")')
+expect "author account: my PR's nudge, its row bob's (a reviewer), is drafted as me, its author; none with no author account" \
+	'[[ $out == "1:me 2:bob 3:bob 4:me" ]]'
+expect "author account (control): Churning and Ready keep the account that listed them, as before" \
+	'[[ " $out " == *" 2:bob "* && " $out " == *" 3:bob "* && " $out " == *" 4:me"* ]]'
 
 # ── The off switch ──
 for cmd in "inbox" "reject r-42-261126T091500" "edit r-42-261126T091500"; do
@@ -1061,6 +1077,21 @@ config '{"ignore": ["o/r#30", "o/r#50"]}'
 shep --dry-run
 expect "housekeeping: not the ignored ones" \
 	'[[ $out == *"Housekeeping: 21 Stale PRs"* && $out != *"o/r#30  "* && $out != *"o/r#50  "* ]]'
+rm -f "$stub/config/gh-pr-review/config.json"
+
+# The same, end to end: PR 20 is mine, reviewed by bob before the last push, waiting on alice for 15 days; bob is the
+# first account, so status keeps his row. The nudge is read and drafted as me (the stub's gh runs as me only).
+setup '{updatedAt: ago(15 * 24), reviewRequests: {nodes: [{requestedReviewer: {login: "alice"}}]},
+	reviews: {nodes: [rv("bob"; "COMMENTED"; 60)]}} as $o | [pr(20; $o), pr(20; $o + {roles: ["reviewed"], login: "bob"})]'
+config '{"accounts": [{"user": "bob"}, {"user": "me"}]}'
+pi_reset
+row=$(PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json --all 2>/dev/null | jq -r '.prs[] | "\(.account) \(.roles | join(","))"' || true)
+expect "author account (control): status keeps bob's row of PR 20, with both roles" '[[ $row == "bob author,reviewed" ]]'
+reply '{"action": "comment.nudge", "reason": "Waiting on alice.", "body": "Hi @alice, could you have a look?"}'
+shep
+expect "author account: the nudge of my PR listed by bob is read and drafted as me" \
+	'[[ $rc == 0 && $(field "$(proposals)" .account.user) == me && $(field "$(proposals)" .proposal.action) == comment.nudge ]] &&
+		grep -q "^pr view 20 .* token=tok-me$" "$stub/shep.log"'
 rm -f "$stub/config/gh-pr-review/config.json"
 
 # ── Help ──
