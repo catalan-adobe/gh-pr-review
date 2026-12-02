@@ -13,21 +13,16 @@ use crate::model::{Inbox, Proposal};
 /// What `shepherd approve` or `reject` does to a draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShepherdOp {
-    /// `shepherd approve <id> -y`: it posts.
-    Approve(String),
+    /// `shepherd approve <id> --revision <revision> -y`: it posts the draft whose revision the dialog showed.
+    Approve { id: String, revision: String },
     /// `shepherd reject <id> [--reason <text>]`.
     Reject { id: String, reason: String },
-}
-
-/// Whether the draft's text is on screen to approve: read, or none to post (`none`).
-pub fn readable(p: &Proposal) -> bool {
-    matches!(p.text, Some(Ok(_))) || (p.action == "none" && p.text.is_none())
 }
 
 impl ShepherdOp {
     pub fn id(&self) -> &str {
         match self {
-            ShepherdOp::Approve(id) | ShepherdOp::Reject { id, .. } => id,
+            ShepherdOp::Approve { id, .. } | ShepherdOp::Reject { id, .. } => id,
         }
     }
 }
@@ -224,11 +219,12 @@ impl App {
         Some(draft)
     }
 
-    /// `A`: the confirm with the draft's target, account, action and exact text. Approve is the default button, but for
-    /// a high-risk action (none in v1), whose default is Cancel. The draft is approved once all of it has been on screen.
+    /// `A`: the confirm with the draft's target, account, action and exact texts (the CLI's preview). Approve is the
+    /// default button for the risks the CLI rates none, low or medium; Cancel for a high one, or one it does not give.
+    /// The draft is approved once all of it has been on screen.
     pub(crate) fn approve_draft(&mut self) {
         let Some(draft) = self.draft_for(Action::ApproveDraft) else { return };
-        let selected = usize::from(draft.risk() == crate::model::Risk::High);
+        let selected = usize::from(!draft.risk().approve_by_default());
         self.set_dialog(Some(crate::jobs_app::Dialog::Approve { draft: Box::new(draft), selected }));
     }
 
@@ -359,32 +355,45 @@ impl App {
     /// Runs `shepherd approve` or `reject` in a worker; one at a time.
     pub(crate) fn request_shepherd(&mut self, op: ShepherdOp) {
         if let Some((_, running)) = &self.inbox.busy {
-            let what = if matches!(running, ShepherdOp::Approve(_)) { "Approving" } else { "Rejecting" };
+            let what = if matches!(running, ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };
             self.warn(format!("{what} {}{}: one shepherd command at a time", running.id(), self.theme.ellipsis()));
             return;
         }
         let id = self.next_check_id;
         self.next_check_id += 1;
-        let what = if matches!(op, ShepherdOp::Approve(_)) { "Approving" } else { "Rejecting" };
+        let what = if matches!(op, ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };
         self.info(format!("{what} {}{}", op.id(), self.theme.ellipsis()));
         self.inbox.busy = Some((id, op.clone()));
         self.effects.push(Effect::Shepherd(ShepherdRequest { id, op }));
     }
 
     /// Approve or reject answered: its line on the message line (the URLs it posted; why not, a stale draft's
-    /// reason), then the inbox and the status are read again, whichever way it went (a stale draft left the inbox).
-    pub(crate) fn shepherd_answered(&mut self, id: u64, op: ShepherdOp, result: Result<String, String>) {
+    /// reason), then the inbox and the status are read again, whichever way it went (a stale draft left the inbox). A
+    /// draft that changed since its dialog showed it was not posted: said, and `A` shows the new text.
+    pub(crate) fn shepherd_answered(
+        &mut self,
+        id: u64,
+        op: ShepherdOp,
+        result: Result<String, crate::cli::ShepherdFailure>,
+    ) {
         if self.inbox.busy.as_ref().is_some_and(|(b, _)| *b == id) {
             self.inbox.busy = None;
         }
         let (done, failed) = match op {
-            ShepherdOp::Approve(_) => ("Approved", "Not approved"),
+            ShepherdOp::Approve { .. } => ("Approved", "Not approved"),
             ShepherdOp::Reject { .. } => ("Rejected", "Not rejected"),
         };
         match result {
             Ok(line) if line.is_empty() => self.info(format!("{done} {}", op.id())),
             Ok(line) => self.info(line),
-            Err(e) => self.warn(format!("{failed} {}: {e}", op.id())),
+            Err(e) if e.changed => self.warn(format!(
+                "Not approved {}: the draft changed since it was shown, nothing posted; {} shows the new text",
+                op.id(),
+                self.keymap
+                    .hint(Action::ApproveDraft, self.theme.ascii)
+                    .unwrap_or_else(|| format!(":{}", Action::ApproveDraft.name()))
+            )),
+            Err(e) => self.warn(format!("{failed} {}: {}", op.id(), e.text)),
         }
         self.read_inbox();
         if self.refreshing {
@@ -498,26 +507,35 @@ mod tests {
         assert!(!app.inbox.fullscreen);
     }
 
-    fn draft(id: &str, action: &str, text: Option<Result<String, String>>) -> Inbox {
-        let mut inbox = parse_inbox(&format!(
+    /// A pending draft for PR 1: `risk` and `rest` (the preview and the revision) as the CLI's JSON gives them.
+    pub(crate) fn draft_with(id: &str, action: &str, risk: &str, rest: &str) -> Inbox {
+        parse_inbox(&format!(
             r#"{{"schema":1,"proposals":[{{"id":"{id}","key":"github.com/o/r#1","action":"{action}","state":"pending",
-            "account":{{"host":"github.com","user":"me"}},"reason":"why","md_path":"/x.md"}}]}}"#
+            "account":{{"host":"github.com","user":"me"}},"reason":"why","md_path":"/x.md","risk":{risk},{rest}}}]}}"#
         ))
-        .unwrap();
-        inbox.proposals[0].text = text;
-        inbox
+        .unwrap()
     }
 
-    /// `A`: a confirm, Approve selected for the catalog's low and medium actions and Cancel for a high-risk one (or one
-    /// this dashboard does not know); Approve only once the whole text has been on screen; a text that can't be read
-    /// can't be approved. It runs `shepherd approve <id> -y` in a worker.
+    /// A low-risk draft whose preview is one comment, `body`, at the revision `rev-<body>`.
+    fn draft(id: &str, action: &str, body: &str) -> Inbox {
+        let body = serde_json::to_string(body).unwrap();
+        let rest = format!(
+            r#""revision":"rev-{}","preview":[{{"kind":"comment","target":"github.com/o/r#1","body":{body}}}]"#,
+            body.trim_matches('"')
+        );
+        draft_with(id, action, r#""low""#, &rest)
+    }
+
+    /// `A`: a confirm, Approve selected for the risks the CLI rates none, low or medium, and Cancel for a high one or
+    /// one it does not give; Approve only once the whole text has been on screen; a draft whose preview the CLI could
+    /// not render can't be approved. It runs `shepherd approve <id> --revision <revision> -y` in a worker.
     #[test]
     fn approve_asks_first() {
         use crate::jobs_app::{Choice, Dialog};
         use crossterm::event::KeyCode;
         let mut app = app();
         app.cli = Some(vec!["gh".into(), "pr-review".into()]);
-        app.set_inbox(Ok(draft("d1", "issue.follow-ups", Some(Ok("Body\n".into())))));
+        app.set_inbox(Ok(draft("d1", "issue.follow-ups", "Body")));
         // Not on screen: said.
         app.handle_key(key('A'));
         assert!(app.dialog.is_none());
@@ -525,7 +543,7 @@ mod tests {
         app.handle_key(key('I'));
         app.handle_key(key('A'));
         let Some(dialog @ Dialog::Approve { .. }) = &app.dialog else { panic!("{:?}", app.dialog) };
-        assert_eq!(dialog.buttons()[dialog.selected()].1, Choice::Approve, "medium risk: Approve");
+        assert_eq!(dialog.buttons()[dialog.selected()].1, Choice::Approve, "low risk: Approve");
         // Not drawn yet: not all of it seen.
         app.handle_key(code(KeyCode::Enter));
         assert!(app.dialog.is_some() && app.message.as_ref().unwrap().text.starts_with("Read the whole dialog"));
@@ -533,7 +551,7 @@ mod tests {
         app.handle_key(code(KeyCode::Enter));
         assert!(app.dialog.is_none());
         let Some(Effect::Shepherd(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
-        assert_eq!(req.op, ShepherdOp::Approve("d1".into()));
+        assert_eq!(req.op, ShepherdOp::Approve { id: "d1".into(), revision: "rev-Body".into() });
         // One at a time.
         app.handle_key(key('A'));
         app.dialog_view.seen_all = true;
@@ -552,23 +570,35 @@ mod tests {
         // A stale draft: why, in red.
         app.on_worker(WorkerMsg::Shepherd {
             id: 99,
-            op: ShepherdOp::Approve("d1".into()),
+            op: ShepherdOp::Approve { id: "d1".into(), revision: "r".into() },
             result: Err("Not posted: the PR changed since the proposal (head). The proposal is stale: run …".into()),
         });
         let m = app.message.as_ref().unwrap();
         assert!(m.error && m.text.starts_with("Not approved d1: Not posted: the PR changed"), "{}", m.text);
 
-        // A high-risk action (a later catalog's), or an unknown one: Cancel is the default.
-        for action in ["pr.close-superseded", "pr.merge"] {
+        // The CLI's risk: Approve by default for none, low and medium; Cancel for high, or none given, or one this
+        // dashboard does not know.
+        let preview = r#""revision":"r","preview":[]"#;
+        for (risk, default) in [
+            (r#""none""#, Choice::Approve),
+            (r#""medium""#, Choice::Approve),
+            (r#""high""#, Choice::Cancel),
+            ("null", Choice::Cancel),
+            (r#""extreme""#, Choice::Cancel),
+        ] {
             app.set_dialog(None);
-            app.set_inbox(Ok(draft("d2", action, Some(Ok("x".into())))));
+            app.set_inbox(Ok(draft_with("d2", "comment.nudge", risk, preview)));
             app.handle_key(key('A'));
             let Some(dialog) = &app.dialog else { panic!() };
-            assert_eq!(dialog.buttons()[dialog.selected()].1, Choice::Cancel, "{action}");
+            assert_eq!(dialog.buttons()[dialog.selected()].1, default, "{risk}");
         }
-        // A text that can't be read: Close only.
+        // No preview (the CLI could not render it), or no revision: Close only.
         app.set_dialog(None);
-        app.set_inbox(Ok(draft("d3", "comment.nudge", Some(Err("gone".into())))));
+        app.set_inbox(Ok(draft_with("d3", "comment.nudge", r#""low""#, r#""revision":null,"preview":null"#)));
+        app.handle_key(key('A'));
+        assert_eq!(app.dialog.as_ref().unwrap().buttons(), vec![("Close", Choice::Cancel)]);
+        app.set_dialog(None);
+        app.set_inbox(Ok(draft_with("d3", "comment.nudge", r#""low""#, r#""revision":null,"preview":[]"#)));
         app.handle_key(key('A'));
         assert_eq!(app.dialog.as_ref().unwrap().buttons(), vec![("Close", Choice::Cancel)]);
         // No CLI (fixtures): said.
@@ -578,17 +608,50 @@ mod tests {
         assert!(app.dialog.is_none() && app.message.as_ref().unwrap().text.contains("--fixtures"));
     }
 
+    /// Approve's exit 7 (the draft changed since the dialog showed it): nothing posted, said, and the inbox read again;
+    /// `A` opens the dialog again, on the new text.
+    #[test]
+    fn a_changed_draft_is_shown_again() {
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "Old")));
+        app.handle_key(key('I'));
+        app.handle_key(key('A'));
+        app.dialog_view.seen_all = true;
+        app.handle_key(key('y'));
+        let Some(Effect::Shepherd(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
+        assert_eq!(req.op, ShepherdOp::Approve { id: "d1".into(), revision: "rev-Old".into() });
+        app.effects.clear();
+        let changed = crate::cli::ShepherdFailure {
+            text: "Not posted: the draft changed since it was shown".into(),
+            changed: true,
+        };
+        app.on_worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result: Err(changed) });
+        let m = app.message.as_ref().unwrap();
+        assert!(m.error, "{}", m.text);
+        assert_eq!(
+            m.text,
+            "Not approved d1: the draft changed since it was shown, nothing posted; A shows the new text"
+        );
+        let Some(read) = inbox_reads(&app).first().copied() else { panic!("{:?}", app.effects) };
+        assert!(app.dialog.is_none() && app.inbox.busy.is_none());
+        app.on_worker(WorkerMsg::Inbox { id: read, result: Ok(draft("d1", "comment.nudge", "New")) });
+        app.handle_key(key('A'));
+        let Some(crate::jobs_app::Dialog::Approve { draft, .. }) = &app.dialog else { panic!("{:?}", app.dialog) };
+        assert_eq!(draft.revision.as_deref(), Some("rev-New"));
+    }
+
     /// `E` on a draft that posts nothing: nothing to edit; else the terminal goes to `shepherd edit <id>`.
     #[test]
     fn edit_hands_over() {
         let mut app = app();
         app.cli = Some(vec!["gh".into(), "pr-review".into()]);
-        app.set_inbox(Ok(draft("n1", "none", None)));
+        app.set_inbox(Ok(draft_with("n1", "none", r#""none""#, r#""revision":"r","preview":[]"#)));
         app.handle_key(key('I'));
         app.handle_key(key('E'));
         assert!(app.handover.is_none());
         assert_eq!(app.message.as_ref().unwrap().text, "n1 posts nothing: there is no text to edit");
-        app.set_inbox(Ok(draft("d1", "comment.nudge", Some(Ok("x".into())))));
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "x")));
         app.handle_key(key('E'));
         let h = app.handover.take().unwrap();
         assert_eq!(h.program.argv, ["gh", "pr-review", "shepherd", "edit", "d1"]);
@@ -602,7 +665,7 @@ mod tests {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = app();
         app.cli = Some(vec!["gh".into(), "pr-review".into()]);
-        app.set_inbox(Ok(draft("d1", "comment.nudge", Some(Ok("x".into())))));
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "x")));
         app.handle_key(key('I'));
         app.handle_key(key('X'));
         assert_eq!(app.mode, AppMode::Reject);

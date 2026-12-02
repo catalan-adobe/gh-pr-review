@@ -200,7 +200,7 @@ impl Dialog {
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
             Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
             // A text that could not be read can't be approved here: what it posts would not be on screen.
-            Dialog::Approve { draft, .. } if !crate::inbox_app::readable(draft) => vec![("Close", Choice::Cancel)],
+            Dialog::Approve { draft, .. } if !draft.approvable() => vec![("Close", Choice::Cancel)],
             Dialog::Approve { .. } => vec![("Approve", Choice::Approve), ("Cancel", Choice::Cancel)],
         }
     }
@@ -745,8 +745,10 @@ impl App {
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
+            // Bound to what the dialog showed: the CLI posts only while the draft's revision is this one.
             (Choice::Approve, Dialog::Approve { draft, .. }) => {
-                self.request_shepherd(crate::inbox_app::ShepherdOp::Approve(draft.id.clone()))
+                let revision = draft.revision.clone().unwrap_or_default();
+                self.request_shepherd(crate::inbox_app::ShepherdOp::Approve { id: draft.id.clone(), revision })
             }
             _ => {}
         }

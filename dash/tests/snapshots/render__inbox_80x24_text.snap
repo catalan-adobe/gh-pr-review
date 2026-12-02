@@ -12,9 +12,9 @@ expression: "text(&render(&mut app, 80, 24))"
 │ As        mira-dev on github.com                                             │
 │ Why       Churning for 14 rounds with the blocking count flat; the restart   │
 │           in #823 may make this one moot.                                    │
-│ Posts     a comment on the PR                                                │
+│ Posts     a comment on acme/widgets#813                                      │
 │                                                                              │
-│ ── the text it posts ────────────────────────────────────────                │
+│ ── the comment on acme/widgets#813 ────────────────────────                  │
 │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7,  │
 │ 7, 8, 8, 6, 7, 7, 8, 7.                                                      │
 │                                                                              │

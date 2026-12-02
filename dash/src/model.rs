@@ -815,7 +815,8 @@ impl Inbox {
     }
 }
 
-/// One proposal of the shepherd: an action from its catalog, the reason, and the text it posts (`md_path`).
+/// One proposal of the shepherd: an action from its catalog, the reason, its risk, and what approving it posts
+/// (`preview`), whose `revision` approve checks.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Proposal {
     pub id: String,
@@ -843,18 +844,48 @@ pub struct Proposal {
     /// A nudge's reviewers, whose review it re-requests.
     #[serde(default, deserialize_with = "nullable")]
     pub reviewers: Vec<String>,
-    /// `issue.follow-ups`: the issue's title (its body is the text).
+    /// `issue.follow-ups`: the issue's title.
     #[serde(default)]
     pub issue_title: Option<String>,
-    /// The text it posts, exactly; `null` for `none`, which posts nothing.
+    /// The action's risk in the CLI's catalog (`low`, `none`…); `None` for an action not in it.
+    #[serde(default)]
+    pub risk: Option<String>,
+    /// What approving it does, in order, each text exactly as the CLI posts it; `[]` for `none`. `None` when the CLI
+    /// could not render it (its text can't be read): it can't be approved here.
+    #[serde(default)]
+    pub preview: Option<Vec<PreviewStep>>,
+    /// The digest of what approving it posts, where and as whom: `shepherd approve --revision` posts only while it is
+    /// this one.
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// The text it posts (the `.md`); `null` for `none`, which posts nothing.
     #[serde(default)]
     pub md_path: Option<String>,
     #[serde(default)]
     pub json_path: Option<String>,
-    /// The text of `md_path`, read by the worker that read the inbox: not in the JSON.
-    #[serde(skip)]
-    pub text: Option<Result<String, String>>,
 }
+
+/// One step of what approving a draft does (`preview` in `shepherd inbox --json`): a `comment` on the PR, an `issue` in
+/// its repo, a `review-request`. `target`: the PR's key, or the repo (`host/owner/repo`) for an issue.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+pub struct PreviewStep {
+    #[serde(default, deserialize_with = "nullable")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub target: String,
+    /// An issue's title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The text posted, exactly (marker and footer included). In the comment that links a follow-up issue,
+    /// [`ISSUE_URL`] stands for its URL.
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub reviewers: Vec<String>,
+}
+
+/// What the preview of the comment that links a follow-up issue says instead of its URL, not known before it opens.
+pub const ISSUE_URL: &str = "<issue URL>";
 
 impl Proposal {
     pub fn is_pending(&self) -> bool {
@@ -866,7 +897,12 @@ impl Proposal {
     }
 
     pub fn risk(&self) -> Risk {
-        Risk::of(&self.action)
+        Risk::of(self.risk.as_deref())
+    }
+
+    /// Whether what approving it posts is known, and its revision, which the approval is bound to.
+    pub fn approvable(&self) -> bool {
+        self.preview.is_some() && self.revision.as_deref().is_some_and(|r| !r.is_empty())
     }
 
     /// The account that posts it, `login on host`.
@@ -886,30 +922,41 @@ pub struct ProposalAccount {
     pub user: String,
 }
 
-/// An action's risk, as the shepherd's catalog rates it (the tracking design's phase 5). Approving a high-risk one is
-/// not the default button of its dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// An action's risk, as the CLI's catalog rates it (`risk` in `shepherd inbox --json`; the tracking design's phase
+/// 5). Approve is the default button of its dialog for `none`, `low` and `medium` only: a high risk, or one the CLI
+/// does not give or this dashboard does not know, leaves Cancel the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Risk {
+    None,
     Low,
     Medium,
     High,
+    Unknown,
 }
 
 impl Risk {
-    /// The catalog's risk; an action this dashboard does not know is high, so it is never approved by default.
-    pub fn of(action: &str) -> Risk {
-        match action {
-            "comment.loop-check" | "comment.split-plan" | "comment.nudge" | "none" => Risk::Low,
-            "review.round" | "issue.follow-ups" => Risk::Medium,
-            _ => Risk::High,
+    pub fn of(risk: Option<&str>) -> Risk {
+        match risk {
+            Some("none") => Risk::None,
+            Some("low") => Risk::Low,
+            Some("medium") => Risk::Medium,
+            Some("high") => Risk::High,
+            _ => Risk::Unknown,
         }
+    }
+
+    /// Whether Approve is its dialog's default button.
+    pub fn approve_by_default(self) -> bool {
+        matches!(self, Risk::None | Risk::Low | Risk::Medium)
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            Risk::None => "no risk",
             Risk::Low => "low risk",
             Risk::Medium => "medium risk",
             Risk::High => "high risk",
+            Risk::Unknown => "risk unknown",
         }
     }
 }
@@ -1151,11 +1198,15 @@ mod tests {
               {"id":"r-1-261126T091200","key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1","title":"T",
                "account":{"host":"github.com","user":"me"},"action":"comment.loop-check","reason":"why",
                "created_at":"2026-11-26T09:12:00Z","state":"pending","model":"m/x","reviewers":[],"issue_title":null,
+               "risk":"low","revision":"abc","preview":[{"kind":"comment","target":"github.com/o/r#1","body":"Hi"}],
                "md_path":"/s/a.md","json_path":"/s/a.json"},
               {"id":"r-2-261126T101200","key":"GitHub.com/o/r#2","action":"issue.follow-ups","reason":null,
-               "created_at":"2026-11-26T10:12:00Z","state":"pending","reviewers":null,"issue_title":"Follow-ups"},
+               "created_at":"2026-11-26T10:12:00Z","state":"pending","reviewers":null,"issue_title":"Follow-ups",
+               "risk":"medium","revision":"def","preview":[{"kind":"issue","target":"github.com/o/r","title":"F",
+               "body":"- [ ] x","future":1},{"kind":"comment","target":"github.com/o/r#2","body":"<issue URL>"},
+               {"kind":"review-request","target":"github.com/o/r#2","reviewers":["ann"]}]},
               {"id":"r-1-261126T081200","key":"github.com/o/r#1","action":"pr.merge-it","state":"pending",
-               "created_at":"2026-11-26T08:12:00Z","md_path":null}]}"#,
+               "created_at":"2026-11-26T08:12:00Z","md_path":null,"risk":null,"preview":null,"revision":null}]}"#,
         )
         .unwrap();
         let ids: Vec<&str> = inbox.pending().iter().map(|p| p.id.as_str()).collect();
@@ -1164,15 +1215,32 @@ mod tests {
         let p = inbox.find("r-1-261126T091200").unwrap();
         assert_eq!(p.account_text(), "me on github.com");
         assert_eq!(p.md_path.as_deref(), Some("/s/a.md"));
-        assert!(p.text.is_none(), "the worker reads it");
         assert_eq!(p.risk(), Risk::Low);
+        assert!(p.approvable());
+        assert_eq!(p.revision.as_deref(), Some("abc"));
+        let step = PreviewStep {
+            kind: "comment".into(),
+            target: "github.com/o/r#1".into(),
+            body: Some("Hi".into()),
+            ..PreviewStep::default()
+        };
+        assert_eq!(p.preview.as_deref(), Some(&[step][..]));
         let p2 = inbox.find("r-2-261126T101200").unwrap();
         assert_eq!((p2.reason.as_str(), p2.risk()), ("", Risk::Medium));
         assert_eq!(p2.issue_title.as_deref(), Some("Follow-ups"));
-        // An action this dashboard does not know is high risk: never approved by default.
-        assert_eq!(inbox.find("r-1-261126T081200").unwrap().risk(), Risk::High);
-        assert_eq!(Risk::of("comment.nudge"), Risk::Low);
-        assert_eq!(Risk::of("pr.close-superseded"), Risk::High);
+        let kinds: Vec<&str> = p2.preview.as_ref().unwrap().iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds, ["issue", "comment", "review-request"]);
+        assert_eq!(p2.preview.as_ref().unwrap()[0].title.as_deref(), Some("F"));
+        assert_eq!(p2.preview.as_ref().unwrap()[2].reviewers, ["ann"]);
+        // No risk, no preview: the CLI's risk is unknown (Cancel the default), and it can't be approved here.
+        let p3 = inbox.find("r-1-261126T081200").unwrap();
+        assert_eq!(p3.risk(), Risk::Unknown);
+        assert!(!p3.approvable());
+        // The CLI's words, each: Approve by default for none, low and medium only.
+        let defaults: Vec<bool> = [Some("none"), Some("low"), Some("medium"), Some("high"), Some("extreme"), None]
+            .map(|r| Risk::of(r).approve_by_default())
+            .to_vec();
+        assert_eq!(defaults, [true, true, true, false, false, false]);
         assert!(matches!(parse_inbox(r#"{"schema":2,"proposals":[]}"#), Err(DataError::Schema { found: 2 })));
         assert_eq!(parse_inbox(r#"{"proposals":[]}"#).unwrap_err(), DataError::NoSchema);
         assert!(parse_inbox(r#"{"schema":1,"proposals":null}"#).unwrap().pending().is_empty());

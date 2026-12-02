@@ -25,14 +25,14 @@ expression: "text(&render(&mut app, 120, 40))"
 │ acme/api#504  Validate webhook payload signatures                                                                    │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
-│ issue.follow-ups · medium risk · 17h ago · api-504-261125T160500                                                     │
+│ issue.follow-ups · low risk · 17h ago · api-504-261125T160500                                                        │
 │                                                                                                                      │
 │ As        mira-work on github.com                                                                                    │
 │ Why       A nit loop: the last three rounds found only minor items, which can wait in an issue.                      │
-│ Posts     an issue in acme/api, then a comment on #504 that links it                                                 │
+│ Posts     an issue in acme/api, then a comment on acme/api#504                                                       │
 │                                                                                                                      │
-│ ── the text it posts ────────────────────────────────────────                                                        │
-│ Issue     Follow-ups from the review of #504                                                                         │
+│ ── the issue in acme/api ────────────────────────                                                                    │
+│ Title     Follow-ups from the review of #504                                                                         │
 │                                                                                                                      │
 │ Findings from the review of #504 that can wait until after it merges:                                                │
 │                                                                                                                      │

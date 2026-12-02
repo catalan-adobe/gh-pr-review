@@ -12,14 +12,14 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ acme/api#504  Validate webhook payload signatures                                                                    │
-│ issue.follow-ups · medium risk · 17h ago · api-504-261125T160500                                                     │
+│ issue.follow-ups · low risk · 17h ago · api-504-261125T160500                                                        │
 │                                                                                                                      │
 │ As        mira-work on github.com                                                                                    │
 │ Why       A nit loop: the last three rounds found only minor items, which can wait in an issue.                      │
-│ Posts     an issue in acme/api, then a comment on #504 that links it                                                 │
+│ Posts     an issue in acme/api, then a comment on acme/api#504                                                       │
 │                                                                                                                      │
-│ ── the text it posts ────────────────────────────────────────                                                        │
-│ Issue     Follow-ups from the review of #504                                                                         │
+│ ── the issue in acme/api ────────────────────────                                                                    │
+│ Title     Follow-ups from the review of #504                                                                         │
 │                                                                                                                      │
 │ Findings from the review of #504 that can wait until after it merges:                                                │
 │                                                                                                                      │
@@ -33,12 +33,12 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                                                              │
 │                                                                                                                      │
-│ Then on #504, a comment that links it: "The findings that can wait are follow-ups: <the issue's URL>"                │
+│ ── the comment on acme/api#504 ────────────────────────                                                              │
+│ The findings that can wait are follow-ups: <issue URL>                                                               │
 │                                                                                                                      │
+│ ---                                                                                                                  │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
+│ Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting       │
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  ⏎ text  A approve  E edit  X reject  esc back  ? help  q quit  J jobs  R refresh           gc: 3 worktrees │

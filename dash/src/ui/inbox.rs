@@ -7,26 +7,65 @@ use super::detail::kv;
 use super::markdown;
 use super::{pad, truncate, width};
 use crate::app::App;
-use crate::model::{Proposal, age, parse_time};
+use crate::model::{ISSUE_URL, PrRef, PreviewStep, Proposal, age, parse_time};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-/// What approving the draft does, in a few words: "a comment on the PR, then re-requests a review from ann".
-pub fn posts_text(p: &Proposal) -> String {
-    let r = p.pr_ref();
-    match p.action.as_str() {
-        "comment.loop-check" => "a comment on the PR".into(),
-        "comment.nudge" if p.reviewers.is_empty() => "a comment on the PR".into(),
-        "comment.nudge" => format!("a comment on the PR, then re-requests a review from {}", p.reviewers.join(", ")),
-        "issue.follow-ups" => {
-            format!("an issue in {}/{}, then a comment on #{} that links it", r.owner, r.repo, r.number)
-        }
-        "none" => "nothing: the reason only".into(),
-        other => format!("what {other} does (an action this dashboard does not know)"),
+/// A preview step's target, short: `o/r#1` for a PR, `o/r` for a repo.
+fn target(step: &PreviewStep) -> String {
+    if step.target.contains('#') {
+        PrRef::parse(&step.target).full()
+    } else {
+        step.target.split_once('/').map_or(step.target.clone(), |(_, repo)| repo.to_string())
     }
+}
+
+/// A preview step, in a few words: "a comment on o/r#1", "an issue in o/r", "a review request to ann".
+fn step_text(step: &PreviewStep) -> String {
+    match step.kind.as_str() {
+        "comment" => format!("a comment on {}", target(step)),
+        "issue" => format!("an issue in {}", target(step)),
+        "review-request" => format!("a review request to {}", step.reviewers.join(", ")),
+        other => format!("{other} on {}", target(step)),
+    }
+}
+
+/// What approving the draft does, from the CLI's preview, in a few words: "a comment on o/r#1, then a review request
+/// to ann".
+pub fn posts_text(p: &Proposal) -> String {
+    match &p.preview {
+        None => "unknown: the CLI could not render it".into(),
+        Some(steps) if steps.is_empty() => "nothing: the reason only".into(),
+        Some(steps) => steps.iter().map(step_text).collect::<Vec<_>>().join(", then "),
+    }
+}
+
+/// The CLI could not render what approving the draft posts: say so, and where to see why.
+fn no_preview(app: &App, p: &Proposal) -> Line<'static> {
+    let t = &app.theme;
+    Line::from(Span::styled(
+        format!(
+            "{} The CLI could not render what approving it posts (its text can't be read): gh pr-review shepherd \
+             approve {} says why.",
+            t.cross(),
+            p.id
+        ),
+        t.bad(),
+    ))
+}
+
+/// A step's heading in the text: "── the comment on o/r#1 ────".
+fn step_rule(app: &App, step: &PreviewStep, suffix: &str) -> Line<'static> {
+    let t = &app.theme;
+    let what = match step.kind.as_str() {
+        "comment" => format!("the comment on {}", target(step)),
+        "issue" => format!("the issue in {}", target(step)),
+        _ => step_text(step),
+    };
+    Line::from(Span::styled(format!("{} {what}{suffix} {}", t.sym("──", "--"), t.sym("─", "-").repeat(24)), t.muted()))
 }
 
 /// The draft's age at `now`: `32m`; `?` without a time.
@@ -35,8 +74,8 @@ pub fn draft_age(p: &Proposal, now: i64) -> String {
 }
 
 /// A draft, as the inbox's right side and the Shepherd tab show it: the PR (`with_pr`), the action and its risk, who
-/// posts it, why, what it posts, then the text it posts, rendered as Markdown (an issue's title, then its body, and the
-/// comment that links it).
+/// posts it, why, what it posts, then each text it posts, the CLI's preview, rendered as Markdown (an issue's title and
+/// body, then the comment that links it).
 pub fn draft_text(app: &App, p: &Proposal, width: usize, with_pr: bool) -> Text<'static> {
     let t = &app.theme;
     let dot = format!(" {} ", t.dot());
@@ -67,35 +106,19 @@ pub fn draft_text(app: &App, p: &Proposal, width: usize, with_pr: bool) -> Text<
     };
     lines.extend(kv(t, "Why", vec![Span::raw(why)], width));
     lines.extend(kv(t, "Posts", vec![Span::raw(posts_text(p))], width));
-    if p.action == "none" {
+    let Some(steps) = &p.preview else {
+        lines.push(Line::raw(""));
+        lines.push(no_preview(app, p));
         return Text::from(lines);
-    }
-    lines.push(Line::raw(""));
-    let rule =
-        format!("{} the text it posts {}", t.sym("──", "--"), t.sym("─", "-").repeat(width.saturating_sub(22).min(40)));
-    lines.push(Line::from(Span::styled(rule, t.muted())));
-    let issue = p.action == "issue.follow-ups";
-    if issue {
-        let title = p.issue_title.clone().unwrap_or_default();
-        lines.extend(kv(t, "Issue", vec![Span::styled(title, t.bold())], width));
+    };
+    for step in steps.iter().filter(|s| s.body.is_some()) {
         lines.push(Line::raw(""));
-    }
-    match &p.text {
-        Some(Ok(text)) => lines.extend(markdown::render(text, t).lines),
-        Some(Err(e)) => {
-            lines.push(Line::from(Span::styled(format!("{} could not read the text: {e}", t.cross()), t.bad())))
+        lines.push(step_rule(app, step, ""));
+        if let Some(title) = &step.title {
+            lines.extend(kv(t, "Title", vec![Span::styled(title.clone(), t.bold())], width));
+            lines.push(Line::raw(""));
         }
-        None => lines.push(Line::from(Span::styled("No text: this draft names no file.", t.bad()))),
-    }
-    if issue {
-        lines.push(Line::raw(""));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "Then on #{}, a comment that links it: \"The findings that can wait are follow-ups: <the issue's URL>\"",
-                r.number
-            ),
-            t.muted(),
-        )));
+        lines.extend(markdown::render(step.body.as_deref().unwrap_or_default(), t).lines);
     }
     Text::from(lines)
 }
@@ -216,8 +239,9 @@ pub fn render_text(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(para.scroll((app.inbox.scroll, 0)), area);
 }
 
-/// `A`'s confirm: where it posts (the PR, or the repo for an issue), as whom, the action and its risk, why, then the
-/// exact text, as it is posted (not rendered: the marker and the footer show), and the command that posts it.
+/// `A`'s confirm: the PR, as whom, the action and its risk, why, what it posts (the CLI's preview: where, in order),
+/// then each exact text, as it is posted (not rendered: the marker and the footer show), and the command that posts it,
+/// bound to the preview's revision.
 pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line<'static>>) {
     let t = &app.theme;
     let r = p.pr_ref();
@@ -225,12 +249,6 @@ pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line
     let kv = |k: &str, v: Vec<Span<'static>>| kv(t, k, v, width);
     let mut lines = Vec::new();
     lines.extend(kv("PR", vec![Span::styled(r.full(), t.bold()), Span::raw(format!("  {}", p.title))]));
-    if p.action == "issue.follow-ups" {
-        lines.extend(kv(
-            "Target",
-            vec![Span::raw(format!("a new issue in {}/{}, then a comment on the PR", r.owner, r.repo))],
-        ));
-    }
     let who = match &p.account {
         Some(a) if !a.user.is_empty() => {
             vec![Span::styled(a.user.clone(), t.bold()), Span::raw(format!(" on {}", a.host))]
@@ -239,7 +257,7 @@ pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line
     };
     lines.extend(kv("As", who));
     let risk = p.risk();
-    let risk_style = if risk == crate::model::Risk::High { t.bad().add_modifier(Modifier::BOLD) } else { t.muted() };
+    let risk_style = if risk.approve_by_default() { t.muted() } else { t.bad().add_modifier(Modifier::BOLD) };
     lines.extend(kv(
         "Action",
         vec![
@@ -252,50 +270,44 @@ pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line
     lines.extend(kv("Why", vec![Span::raw(why)]));
     lines.extend(kv("Posts", vec![Span::raw(posts_text(p))]));
     let title = format!(" Approve the shepherd's draft for {} ", r.short());
-    if p.action == "none" {
+    let Some(steps) = p.preview.as_ref().filter(|_| p.approvable()) else {
+        lines.push(Line::raw(""));
+        lines.push(no_preview(app, p));
+        lines.push(Line::from(Span::styled("It can't be approved here.", t.muted())));
+        return (title, lines);
+    };
+    if steps.is_empty() {
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled("Nothing is posted: approving records it as applied.", t.muted())));
-        return (title, lines);
     }
-    lines.push(Line::raw(""));
-    let rule = |label: &str| {
-        Line::from(Span::styled(format!("{} {label} {}", t.sym("──", "--"), t.sym("─", "-").repeat(24)), t.muted()))
-    };
-    if p.action == "issue.follow-ups" {
-        lines.extend(kv("Issue", vec![Span::styled(p.issue_title.clone().unwrap_or_default(), t.bold())]));
-        lines.push(rule("the issue's body, exactly"));
-    } else {
-        lines.push(rule("the exact text"));
-    }
-    match &p.text {
-        Some(Ok(text)) => lines.extend(text.replace("\r\n", "\n").lines().map(|l| Line::raw(l.to_string()))),
-        Some(Err(e)) => {
-            lines.push(Line::from(Span::styled(format!("{} could not read the text: {e}", t.cross()), t.bad())));
-            lines.push(Line::from(Span::styled(
-                "It can't be approved here: gh pr-review shepherd approve shows it.",
-                t.muted(),
-            )));
-            return (title, lines);
+    let mut placeholder = false;
+    for step in steps.iter().filter(|s| s.body.is_some()) {
+        lines.push(Line::raw(""));
+        lines.push(step_rule(app, step, ", exactly"));
+        if let Some(title) = &step.title {
+            lines.extend(kv("Title", vec![Span::styled(title.clone(), t.bold())]));
         }
-        None => {
-            lines.push(Line::from(Span::styled("No text: this draft names no file.", t.bad())));
-            return (title, lines);
-        }
+        let body = step.body.as_deref().unwrap_or_default();
+        placeholder |= body.contains(ISSUE_URL);
+        lines.extend(body.replace("\r\n", "\n").lines().map(|l| Line::raw(l.to_string())));
     }
-    lines.push(Line::from(Span::styled(t.sym("─", "-").repeat(40), t.muted())));
-    if p.action == "issue.follow-ups" {
+    if !steps.is_empty() {
+        lines.push(Line::from(Span::styled(t.sym("─", "-").repeat(40), t.muted())));
+    }
+    if placeholder {
         lines.push(Line::from(Span::styled(
-            format!("Then on #{}: \"The findings that can wait are follow-ups: <the issue's URL>\"", r.number),
+            format!("{ISSUE_URL} is the new issue's URL, put in once it is opened."),
             t.muted(),
         )));
     }
     lines.push(Line::from(Span::styled(
-        "Under the PR's lock, the CLI reads the PR again: if it changed since the draft, the draft is stale and \
-         nothing is posted.",
+        "Under the PR's lock, the CLI posts only the draft shown here (edited since: nothing posted), and reads the \
+         PR again: if it changed since the draft, the draft is stale and nothing is posted.",
         t.muted(),
     )));
     let mut argv = app.cli.clone().unwrap_or_else(|| vec!["gh".into(), "pr-review".into()]);
-    argv.extend(["shepherd".into(), "approve".into(), p.id.clone(), "-y".into()]);
+    let revision = p.revision.clone().unwrap_or_default();
+    argv.extend(["shepherd".into(), "approve".into(), p.id.clone(), "--revision".into(), revision, "-y".into()]);
     lines.push(Line::from(vec![
         Span::styled("$ ", t.muted()),
         Span::styled(crate::jobs_app::shell_line(&argv), t.accent()),

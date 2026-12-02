@@ -359,23 +359,23 @@ fn the_shepherd_runs_as_a_job() {
     assert_eq!(toasts(&app)[2], "Shepherd #1 failed · see the log");
 }
 
-/// A pending draft for PR 1 whose text is `<dir>/draft.md`.
-fn draft_inbox(fake: &Fake) -> String {
-    fake.set("draft.md", "Hello **1**\n\n<!-- gh-pr-review shepherd id=r-1-261126T091200 -->\n");
+/// A pending draft for PR 1: one comment, at the revision `rv1`.
+fn draft_inbox() -> String {
     format!(
         r#"{{"schema":1,"proposals":[{{"id":"r-1-261126T091200","key":"github.com/o/r#1","url":"{URL1}",
         "account":{{"host":"github.com","user":"me"}},"action":"comment.loop-check","reason":"churning",
-        "created_at":"2026-11-26T09:12:00Z","state":"pending","md_path":"{}"}}]}}"#,
-        fake.0.join("draft.md").display()
+        "created_at":"2026-11-26T09:12:00Z","state":"pending","md_path":"/x.md","risk":"low","revision":"rv1",
+        "preview":[{{"kind":"comment","target":"github.com/o/r#1",
+        "body":"Hello **1**\n\n<!-- gh-pr-review shepherd id=r-1-261126T091200 -->"}}]}}]}}"#
     )
 }
 
-/// `A` in the inbox: the confirm, then `shepherd approve <id> -y` (not a job); its line on the message line, the inbox
-/// read again. A stale draft: the CLI's reason, in red, and the inbox read again too.
+/// `A` in the inbox: the confirm, then `shepherd approve <id> --revision <revision> -y` (not a job); its line on the
+/// message line, the inbox read again. A stale draft: the CLI's reason, in red, and the inbox read again too.
 #[test]
 fn approve_runs_the_cli_and_reads_the_inbox_again() {
     let fake = Fake::new("approve");
-    fake.set("inbox.json", &draft_inbox(&fake));
+    fake.set("inbox.json", &draft_inbox());
     fake.set("shepherd.out", "Proposal r-1-261126T091200: comment.loop-check\nApplied r-1-261126T091200: https://github.com/o/r/pull/1#issuecomment-9\n");
     let l = Loop::new(&fake);
     let mut app = fake.app(Config::default(), &l);
@@ -394,11 +394,11 @@ fn approve_runs_the_cli_and_reads_the_inbox_again() {
         app.message.as_ref().map(|m| m.text.as_str()),
         Some("Applied r-1-261126T091200: https://github.com/o/r/pull/1#issuecomment-9")
     );
-    assert!(fake.read("calls").lines().any(|l| l == "shepherd approve r-1-261126T091200 -y"));
+    assert!(fake.read("calls").lines().any(|l| l == "shepherd approve r-1-261126T091200 --revision rv1 -y"));
     assert!(app.jobs.jobs.is_empty(), "not a job");
 
     // Stale.
-    fake.set("inbox.json", &draft_inbox(&fake));
+    fake.set("inbox.json", &draft_inbox());
     fake.set("shepherd.code", "1");
     fake.set("shepherd.out", "");
     fake.set(

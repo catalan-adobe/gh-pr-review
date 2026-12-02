@@ -103,42 +103,31 @@ impl Source {
         parse_show(&text).map_err(|e| format!("show --json: {e}"))
     }
 
-    /// `shepherd inbox --json`, then the text of each pending draft (its `md_path`, read here, in the worker: what it
-    /// posts, exactly). With fixtures, `<dir>/inbox.json`, whose relative `md_path`s are in `<dir>`.
+    /// `shepherd inbox --json`: each pending draft with what approving it posts, exactly (`preview`, the CLI's), and
+    /// its revision. With fixtures, `<dir>/inbox.json`.
     pub fn inbox(&self) -> Result<Inbox, String> {
         let what = "shepherd inbox --json";
-        let (text, base) = match self {
-            Source::Fixtures(dir) => (read_fixture(&dir.join("inbox.json"))?, Some(dir.clone())),
-            Source::Cli(argv) => (
-                run(argv, &["shepherd", "inbox", "--json"], Duration::from_secs(30))
-                    .map_err(|e| format!("{what}: {e}"))?,
-                None,
-            ),
+        let text = match self {
+            Source::Fixtures(dir) => read_fixture(&dir.join("inbox.json"))?,
+            Source::Cli(argv) => run(argv, &["shepherd", "inbox", "--json"], Duration::from_secs(30))
+                .map_err(|e| format!("{what}: {e}"))?,
         };
-        let mut inbox = parse_inbox(&text).map_err(|e| format!("{what}: {e}"))?;
-        for p in inbox.proposals.iter_mut().filter(|p| p.is_pending()) {
-            p.text = p.md_path.as_deref().filter(|m| !m.is_empty()).map(|m| {
-                let path = match &base {
-                    Some(dir) if Path::new(m).is_relative() => dir.join(m),
-                    _ => PathBuf::from(m),
-                };
-                read_draft(&path)
-            });
-        }
-        Ok(inbox)
+        parse_inbox(&text).map_err(|e| format!("{what}: {e}"))
     }
 
-    /// `shepherd approve <id> -y` (it posts, as the proposal's account) or `shepherd reject <id> [--reason <text>]`: a
-    /// short command, not a job. Its answer is the line it ends with (`Applied <id>: <URLs>`, `Rejected <id>: …`); a
-    /// failure is its last line on stderr (`Not posted: … The proposal is stale: …`).
-    pub fn shepherd(&self, op: &crate::inbox_app::ShepherdOp) -> Result<String, String> {
+    /// `shepherd approve <id> --revision <revision> -y` (it posts, as the proposal's account, only the draft whose
+    /// revision was shown) or `shepherd reject <id> [--reason <text>]`: a short command, not a job. Its answer is the
+    /// line it ends with (`Applied <id>: <URLs>`, `Rejected <id>: …`); a failure is its last line on stderr (`Not
+    /// posted: … The proposal is stale: …`), `changed` when approve exits `APPROVE_CHANGED` (the draft is not the one
+    /// shown: nothing posted).
+    pub fn shepherd(&self, op: &crate::inbox_app::ShepherdOp) -> Result<String, ShepherdFailure> {
         use crate::inbox_app::ShepherdOp;
         let argv = match self {
             Source::Fixtures(_) => return Err("the shepherd needs the CLI, not --fixtures".into()),
             Source::Cli(argv) => argv,
         };
         let args: Vec<&str> = match op {
-            ShepherdOp::Approve(id) => vec!["shepherd", "approve", id, "-y"],
+            ShepherdOp::Approve { id, revision } => vec!["shepherd", "approve", id, "--revision", revision, "-y"],
             ShepherdOp::Reject { id, reason } if reason.trim().is_empty() => vec!["shepherd", "reject", id],
             ShepherdOp::Reject { id, reason } => vec!["shepherd", "reject", id, "--reason", reason],
         };
@@ -146,10 +135,12 @@ impl Source {
         let out = run_output(argv, &args, Duration::from_secs(180))?;
         if let Some(failure) = out.failure {
             // "exited with code 1: Not posted: …": the CLI's words say it.
-            return Err(match failure.split_once(": ") {
+            let text = match failure.split_once(": ") {
                 Some((code, why)) if code.starts_with("exited with") => why.to_string(),
                 _ => failure,
-            });
+            };
+            let changed = matches!(op, ShepherdOp::Approve { .. }) && out.code == Some(APPROVE_CHANGED);
+            return Err(ShepherdFailure { text, changed });
         }
         let lines: Vec<&str> = out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let done = lines.iter().rev().find(|l| l.starts_with("Applied ") || l.starts_with("Already applied"));
@@ -250,19 +241,27 @@ pub fn fixture_name(key: &str) -> String {
     format!("{safe}.json")
 }
 
-/// The most of a draft's text read: the CLI keeps a text under 60,000 characters.
-const DRAFT_MAX: u64 = 1 << 20;
+/// `shepherd approve --revision`'s exit code when the draft changed since it was shown: nothing posted.
+pub const APPROVE_CHANGED: i32 = 7;
 
-/// A draft's text (`md_path`): what it posts.
-fn read_draft(path: &Path) -> Result<String, String> {
-    use std::io::Read as _;
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(DRAFT_MAX + 1).read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() as u64 > DRAFT_MAX {
-        return Err(format!("{}: longer than 1 MB", path.display()));
+/// Why `shepherd approve` or `reject` did not do it: the CLI's words, and whether approve found the draft changed since
+/// it was shown (`APPROVE_CHANGED`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShepherdFailure {
+    pub text: String,
+    pub changed: bool,
+}
+
+impl From<String> for ShepherdFailure {
+    fn from(text: String) -> Self {
+        ShepherdFailure { text, changed: false }
     }
-    String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path.display()))
+}
+
+impl From<&str> for ShepherdFailure {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
 }
 
 fn read_fixture(path: &Path) -> Result<String, String> {
@@ -663,8 +662,8 @@ mod tests {
         }
     }
 
-    /// The inbox fixture: each draft's text read from its `md_path` (relative to the fixtures), its marker its id; it
-    /// agrees with the status fixture's `shepherd_pending`.
+    /// The inbox fixture: each draft's preview, each text's marker its id; it agrees with the status fixture's
+    /// `shepherd_pending`.
     #[test]
     fn the_inbox_fixture_reads_with_its_texts() {
         let src = fixtures();
@@ -672,8 +671,11 @@ mod tests {
         let status = src.status(true).unwrap();
         assert!(!inbox.pending().is_empty());
         for p in inbox.pending() {
-            let text = p.text.as_ref().unwrap().as_ref().unwrap();
-            assert!(text.ends_with(&format!("<!-- gh-pr-review shepherd id={} -->\n", p.id)), "{}", p.id);
+            assert!(p.approvable(), "{}", p.id);
+            for step in p.preview.as_ref().unwrap() {
+                let body = step.body.as_deref().unwrap();
+                assert!(body.ends_with(&format!("<!-- gh-pr-review shepherd id={} -->", p.id)), "{}", p.id);
+            }
             assert!(status.find(&p.key).is_some(), "{}", p.key);
         }
         for pr in &status.prs {
@@ -684,27 +686,23 @@ mod tests {
         assert!(bad.inbox().unwrap_err().contains("inbox.json"));
     }
 
-    /// The inbox from the CLI: another schema is refused, with both versions; a text that can't be read is that
-    /// draft's error, not the inbox's.
+    /// The inbox from the CLI: what each draft posts is the CLI's preview (a draft whose text it could not render has
+    /// none, and can't be approved); another schema is refused, with both versions.
     #[cfg(unix)]
     #[test]
     fn the_inbox_from_the_cli() {
         let dir = TempDir::new("inbox");
-        let md = dir.0.join("a.md");
-        std::fs::write(&md, "Hello\n").unwrap();
-        let json = format!(
-            r#"{{"schema":1,"proposals":[{{"id":"a","key":"h/o/r#1","state":"pending","md_path":"{}"}},
-            {{"id":"b","key":"h/o/r#2","state":"pending","md_path":"{}/gone.md"}},{{"id":"c","key":"h/o/r#3","md_path":null}}]}}"#,
-            md.display(),
-            dir.0.display()
-        );
+        let json = r#"{"schema":1,"proposals":[{"id":"a","key":"h/o/r#1","state":"pending","md_path":"/x/a.md",
+            "risk":"low","revision":"r1","preview":[{"kind":"comment","target":"h/o/r#1","body":"Hello"}]},
+            {"id":"b","key":"h/o/r#2","state":"pending","md_path":"/x/gone.md","risk":"low","revision":null,"preview":null}]}"#;
         std::fs::write(dir.0.join("inbox.json"), json).unwrap();
         let script = format!(r#"[ "$*" = "shepherd inbox --json" ] || exit 9; cat '{}/inbox.json'"#, dir.0.display());
         let src = Source::Cli(vec!["sh".into(), "-c".into(), script, "gh-pr-review".into()]);
         let inbox = src.inbox().unwrap();
-        assert_eq!(inbox.find("a").unwrap().text, Some(Ok("Hello\n".into())));
-        assert!(inbox.find("b").unwrap().text.as_ref().unwrap().as_ref().unwrap_err().contains("gone.md"));
-        assert_eq!(inbox.find("c").unwrap().text, None);
+        let a = inbox.find("a").unwrap();
+        assert_eq!(a.preview.as_ref().unwrap()[0].body.as_deref(), Some("Hello"));
+        assert!(a.approvable());
+        assert!(!inbox.find("b").unwrap().approvable());
         std::fs::write(dir.0.join("inbox.json"), r#"{"schema":2,"proposals":[]}"#).unwrap();
         let err = src.inbox().unwrap_err();
         assert!(err.starts_with("shepherd inbox --json: schema 2") && err.contains("schema 1"), "{err}");
@@ -720,6 +718,7 @@ mod tests {
             r#"echo "$*" >>'{d}/calls'
             case "$3" in
             stale) echo "Not posted: the PR changed since the proposal (head). The proposal is stale: run it again." >&2; exit 1 ;;
+            edited) echo "Not posted: the draft changed since it was shown (its revision is b now, not a): read it again." >&2; exit 7 ;;
             esac
             [ "$1 $2" = "shepherd approve" ] && {{ echo "Proposal $3: comment.nudge"; echo "──"; echo "Applied $3: https://h/o/r/pull/1#c1"; exit 0; }}
             echo "Rejected $3: not again""#,
@@ -727,17 +726,24 @@ mod tests {
         );
         let src = Source::Cli(vec!["sh".into(), "-c".into(), script, "gh-pr-review".into()]);
         let calls = || std::fs::read_to_string(dir.0.join("calls")).unwrap_or_default();
-        assert_eq!(src.shepherd(&ShepherdOp::Approve("r-1".into())).unwrap(), "Applied r-1: https://h/o/r/pull/1#c1");
+        let approve = |id: &str| ShepherdOp::Approve { id: id.into(), revision: "a".into() };
+        assert_eq!(src.shepherd(&approve("r-1")).unwrap(), "Applied r-1: https://h/o/r/pull/1#c1");
         let reject = |reason: &str| ShepherdOp::Reject { id: "r-2".into(), reason: reason.into() };
         assert_eq!(src.shepherd(&reject("not now, it's 'early'")).unwrap(), "Rejected r-2: not again");
         assert_eq!(src.shepherd(&reject(" ")).unwrap(), "Rejected r-2: not again");
         assert_eq!(
             calls(),
-            "shepherd approve r-1 -y\nshepherd reject r-2 --reason not now, it's 'early'\nshepherd reject r-2\n"
+            "shepherd approve r-1 --revision a -y\nshepherd reject r-2 --reason not now, it's 'early'\nshepherd reject r-2\n"
         );
-        let err = src.shepherd(&ShepherdOp::Approve("stale".into())).unwrap_err();
-        assert!(err.starts_with("Not posted: the PR changed") && err.contains("stale"), "{err}");
-        assert!(fixtures().shepherd(&ShepherdOp::Approve("x".into())).unwrap_err().contains("--fixtures"));
+        let err = src.shepherd(&approve("stale")).unwrap_err();
+        assert!(
+            err.text.starts_with("Not posted: the PR changed") && err.text.contains("stale") && !err.changed,
+            "{err:?}"
+        );
+        // Exit 7: the draft changed since it was shown.
+        let err = src.shepherd(&approve("edited")).unwrap_err();
+        assert!(err.changed && err.text.starts_with("Not posted: the draft changed since it was shown"), "{err:?}");
+        assert!(fixtures().shepherd(&approve("x")).unwrap_err().text.contains("--fixtures"));
     }
 
     #[test]

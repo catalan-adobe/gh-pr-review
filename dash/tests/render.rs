@@ -343,7 +343,7 @@ fn approve_from_the_shepherd_tab() {
     press(&mut app, &format!("{ON_813}5A"));
     let screen = text(&render(&mut app, 120, 40));
     assert!(screen.contains("Approve the shepherd's draft for widgets#813"), "{screen}");
-    assert!(screen.contains("gh pr-review shepherd approve widgets-813-261126T084000 -y"), "{screen}");
+    assert!(screen.contains("gh pr-review shepherd approve widgets-813-261126T084000 --revision"), "{screen}");
 }
 
 /// `X`: the reason's input over the inbox, and what rejecting does.

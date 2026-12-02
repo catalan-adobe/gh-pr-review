@@ -65,7 +65,7 @@ cargo run -- --fixtures tests/fixtures/bad        # a schema 2 file: the error l
 
 The fixtures are made up and anonymised, in the shapes the CLI prints: `status.json` is a `status --json --all`
 view (so it lists a stale and an ignored PR), each `show/<key>.json` a `show <PR> --json`, `inbox.json` a
-`shepherd inbox --json` (two drafts, their texts in `shepherd/`: a relative `md_path` is read in `<dir>`), and
+`shepherd inbox --json` (two drafts, with what approving each posts: its `preview`), and
 `default-model.txt` what `gh pr-review --default-model` prints.
 
 `--fixtures <dir>` reads `<dir>/status.json` and `<dir>/show/<key>.json`, where `<key>` is the PR key with every
@@ -317,22 +317,27 @@ unchanged since its last proposal, or its draft was `none`, applied at once), or
 
 **The inbox** (`I`, `:inbox`) lists every pending draft, newest first: `repo#N`, action, age, account and reason. The
 right side (below at 100 to 139 columns; full screen on `enter` below 100) shows the selected draft: the PR, its action
-and risk, the account that posts it, why, what approving does (a comment; a comment then a review re-requested from
-the nudge's reviewers; an issue in the repo, then a comment on the PR that links it), then the exact text it posts
-(its `.md`), rendered as Markdown: for `issue.follow-ups`, the issue's title and body, and the linking comment. `j`/`k`
+and risk (the CLI's: `risk` in `shepherd inbox --json`), the account that posts it, why, what approving does, then
+each text it posts, rendered as Markdown. Both are the CLI's `preview`, the texts approve posts, exactly, rendered by
+the code that posts them: a comment on the PR; for a nudge, then a review re-requested from its reviewers; for
+`issue.follow-ups`, the issue's title and body, then the PR comment that links it (`<issue URL>` stands for the URL
+the issue gets). The dashboard has no wording of its own for them. `j`/`k`
 move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. An empty inbox says how
 to get drafts. The header counts the drafts, and a PR's row is marked `✎`. **The Shepherd tab** (`5`) shows the selected
 PR's newest draft the same way (and how many older ones wait), with the same keys.
 
-**`A`** approves the draft on screen, after a confirm: the PR (and, for an issue, the repo it opens in), the account,
-the action and its risk, why, what it posts, then the exact text as it is posted (raw: the marker and the footer show)
-and the command, `gh pr-review shepherd approve <id> -y`. The buttons always show; the text scrolls above them, and
-Approve is taken only once all of it has been on screen. Approve is the default button for the catalog's low and
-medium actions (every v1 action), Cancel for a high-risk one or one this dashboard does not know. A draft whose text
-can't be read can't be approved here (Close only). The command runs in a worker, not as a job (a few GitHub calls,
-180 s at most), one at a time: its last line goes on the message line (`Applied <id>: <URLs>`), or why it posted
-nothing, in red (`Not approved <id>: Not posted: the PR changed since the proposal … The proposal is stale: …`). The
-inbox and the status are read again either way.
+**`A`** approves the draft on screen, after a confirm: the PR, the account, the action and its risk, why, what it posts
+(where, in order), then each exact text as it is posted (raw: the marker and the footer show), and the command,
+`gh pr-review shepherd approve <id> --revision <revision> -y`, with the revision of the preview on screen: the CLI
+posts only that draft. The buttons always show; the text scrolls above them, and Approve is taken only once all of it
+has been on screen. Approve is the default
+button when the CLI rates the risk none, low or medium (every v1 action), Cancel for a high risk or none given. A draft
+whose preview the CLI could not render (its text can't be read) can't be approved here (Close only). The command runs
+in a worker, not as a job (a few GitHub calls, 180 s at most), one at a time: its last line goes on the message line
+(`Applied <id>: <URLs>`), or why it posted nothing, in red (`Not approved <id>: Not posted: the PR changed since the
+proposal … The proposal is stale: …`). Edited since the dialog showed it (approve exits 7), nothing is posted: `Not
+approved <id>: the draft changed since it was shown`, and `A` shows the new text. The inbox and the status are read
+again either way.
 
 **`E`** hands the terminal to `gh pr-review shepherd edit <id>`, which opens `$VISUAL` or `$EDITOR` on a copy of the
 text and keeps the edit, its marker and footer put back; then the inbox is read again (the new text).

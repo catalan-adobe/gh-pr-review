@@ -1,20 +1,19 @@
 ---
 source: tests/render.rs
-assertion_line: 327
+assertion_line: 329
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ ╭ Approve the shepherd's draft for api#504 ────────────────────────────────╮ │
 ├─│ PR        acme/api#504  Validate webhook payload signatures              │─┤
-│ │ Target    a new issue in acme/api, then a comment on the PR              │ │
 │ │ As        mira-work on github.com                                        │ │
-│▌│ Action    issue.follow-ups · medium risk                                 │ │
-│ │ Why       A nit loop: the last three rounds found only minor items,      │ │
+│ │ Action    issue.follow-ups · low risk                                    │ │
+│▌│ Why       A nit loop: the last three rounds found only minor items,      │ │
 │ │           which can wait in an issue.                                    │ │
-│ │ Posts     an issue in acme/api, then a comment on #504 that links it     │ │
+│ │ Posts     an issue in acme/api, then a comment on acme/api#504           │ │
 │ │                                                                          │ │
-│ │ Issue     Follow-ups from the review of #504                             │ │
-│ │ ── the issue's body, exactly ────────────────────────                    │ │
+│ │ ── the issue in acme/api, exactly ────────────────────────               │ │
+│ │ Title     Follow-ups from the review of #504                             │ │
 │ │ Findings from the review of #504 that can wait until after it merges:    │ │
 │ │                                                                          │ │
 │ │ - [ ] **L1** `src/webhooks/verify.ts:88` Log the rejected signature's    │ │
@@ -23,6 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ constant: make it a setting.                                             │ │
 │ │ - [ ] **F9** `test/webhooks.test.ts:40` The replay test sleeps for a     │ │
 │ │ second; use a fake clock.                                                │ │
+│ │                                                                          │ │
 │ │ ↓ more below: j or ↓ scrolls                                             │ │
 ├─│  Approve    Cancel                                                       │─┤
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │

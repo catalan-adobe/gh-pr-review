@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 354
+assertion_line: 356
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -18,8 +18,8 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Why       A nit lo│ changes.                                                                     │                   │
 │ Posts     an issue╰──────────────────────────────────────────────────────────────────────────────╯                   │
 │                                                                                                                      │
-│ ── the text it posts ────────────────────────────────────────                                                        │
-│ Issue     Follow-ups from the review of #504                                                                         │
+│ ── the issue in acme/api ────────────────────────                                                                    │
+│ Title     Follow-ups from the review of #504                                                                         │
 │                                                                                                                      │
 │ Findings from the review of #504 that can wait until after it merges:                                                │
 │                                                                                                                      │
@@ -33,12 +33,12 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                                                              │
 │                                                                                                                      │
-│ Then on #504, a comment that links it: "The findings that can wait are follow-ups: <the issue's URL>"                │
+│ ── the comment on acme/api#504 ────────────────────────                                                              │
+│ The findings that can wait are follow-ups: <issue URL>                                                               │
 │                                                                                                                      │
+│ ---                                                                                                                  │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
+│ Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting       │
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ type the reason  ⏎ reject (empty: no reason)  esc cancel                                             gc: 3 worktrees │

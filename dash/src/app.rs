@@ -257,7 +257,7 @@ pub enum WorkerMsg {
     Shepherd {
         id: u64,
         op: ShepherdOp,
-        result: Result<String, String>,
+        result: Result<String, crate::cli::ShepherdFailure>,
     },
 }
 

@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 316
+assertion_line: 318
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -8,41 +8,41 @@ expression: "text(&render(&mut app, 160, 45))"
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  SHEPHERD DRAFTS 2                                                            │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
 │▌ widgets#813  comment.loop-check  34m  mira-dev   Churning for 14 rounds wit… │ comment.loop-check · low risk · 34m ago · widgets-813-261126T084000          │
-│  api#504      issue.follow-ups    17h  mira-work  A nit loop: the last three… │                                                                              │
-│                               ╭ Approve the shepherd's draft for widgets#813 ────────────────────────────────────────────────╮                               │
-│                               │ PR        acme/widgets#813  Rework the widget export pipeline around streaming writers       │king count flat; the restart   │
-│                               │ As        mira-dev on github.com                                                             │                               │
+│  api#504      issue.follow-ups╭ Approve the shepherd's draft for widgets#813 ────────────────────────────────────────────────╮                               │
+│                               │ PR        acme/widgets#813  Rework the widget export pipeline around streaming writers       │                               │
+│                               │ As        mira-dev on github.com                                                             │king count flat; the restart   │
 │                               │ Action    comment.loop-check · low risk                                                      │                               │
 │                               │ Why       Churning for 14 rounds with the blocking count flat; the restart in #823 may make  │                               │
-│                               │           this one moot.                                                                     │───────────────                │
-│                               │ Posts     a comment on the PR                                                                │going down: 9, 7, 8, 7, 6, 7,  │
-│                               │                                                                                              │                               │
-│                               │ ── the exact text ────────────────────────                                                   │                               │
-│                               │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7, 7, 8, 8, 6, 7,   │s fine; the open findings are  │
-│                               │ 7, 8, 7.                                                                                     │ paths, and each round moves   │
-│                               │                                                                                              │                               │
+│                               │           this one moot.                                                                     │                               │
+│                               │ Posts     a comment on acme/widgets#813                                                      │─────────────                  │
+│                               │                                                                                              │going down: 9, 7, 8, 7, 6, 7,  │
+│                               │ ── the comment on acme/widgets#813, exactly ────────────────────────                         │                               │
+│                               │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7, 7, 8, 8, 6, 7,   │                               │
+│                               │ 7, 8, 7.                                                                                     │s fine; the open findings are  │
+│                               │                                                                                              │ paths, and each round moves   │
 │                               │ **What is settled.** The streaming writer itself is fine; the open findings are all in the   │                               │
-│                               │ export pipeline's retry                                                                      │d: should a failed chunk retry │
-│                               │ and cleanup paths, and each round moves them rather than closing them.                       │art the whole export? #823     │
-│                               │                                                                                              │at is the plan, this one can   │
-│                               │ **The one question to answer before another round:** should a failed chunk retry inside the  │                               │
+│                               │ export pipeline's retry                                                                      │                               │
+│                               │ and cleanup paths, and each round moves them rather than closing them.                       │d: should a failed chunk retry │
+│                               │                                                                                              │art the whole export? #823     │
+│                               │ **The one question to answer before another round:** should a failed chunk retry inside the  │at is the plan, this one can   │
 │                               │ writer, or should the                                                                        │                               │
 │                               │ pipeline restart the whole export? #823 restarts this PR with the second answer; if that is  │                               │
 │                               │ the plan, this one can                                                                       │                               │
-│                               │ close in its favour.                                                                         │ub-copilot/claude-sonnet-5 ·   │
-│                               │                                                                                              │                               │
+│                               │ close in its favour.                                                                         │                               │
+│                               │                                                                                              │ub-copilot/claude-sonnet-5 ·   │
 │                               │ ---                                                                                          │                               │
-│                               │ *Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a    │26T084000 -->                  │
-│                               │ person before posting*                                                                       │                               │
+│                               │ *Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a    │                               │
+│                               │ person before posting*                                                                       │26T084000 -->                  │
 │                               │ <!-- gh-pr-review shepherd id=widgets-813-261126T084000 -->                                  │                               │
 │                               │ ────────────────────────────────────────                                                     │                               │
-│                               │ Under the PR's lock, the CLI reads the PR again: if it changed since the draft, the draft is │                               │
-│                               │ stale and nothing is posted.                                                                 │                               │
-│                               │ $ gh pr-review shepherd approve widgets-813-261126T084000 -y                                 │                               │
+│                               │ Under the PR's lock, the CLI posts only the draft shown here (edited since: nothing posted), │                               │
+│                               │ and reads the PR again: if it changed since the draft, the draft is stale and nothing is     │                               │
+│                               │ posted.                                                                                      │                               │
+│                               │ $ gh pr-review shepherd approve widgets-813-261126T084000 --revision                         │                               │
+│                               │ 1f2112c43bf0d6fa10fb08396cc5ebb48a3e6b958d7b104e00091cc6496acc0b -y                          │                               │
 │                               │                                                                                              │                               │
 │                               │  Approve    Cancel                                                                           │                               │
 │                               ╰──────────────────────────────────────────────────────────────────────────────────────────────╯                               │
-│                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤

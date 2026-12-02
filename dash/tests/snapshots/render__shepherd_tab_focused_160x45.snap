@@ -14,9 +14,9 @@ expression: "text(&render(&mut app, 160, 45))"
 │  WAITING ON AUTHOR 3                                                          │ As        mira-dev on github.com                                             │
 │  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Why       Churning for 14 rounds with the blocking count flat; the restart in│
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │           #823 may make this one moot.                                       │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ Posts     a comment on the PR                                                │
+│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ Posts     a comment on acme/widgets#813                                      │
 │  READY TO MERGE 1                                                             │                                                                              │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ ── the text it posts ────────────────────────────────────────                │
+│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ ── the comment on acme/widgets#813 ────────────────────────                  │
 │  OTHERS 6                                                                     │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7,  │
 │  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ 7, 8, 8, 6, 7, 7, 8, 7.                                                      │
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
