@@ -29,12 +29,14 @@ git init -q "$co"
 git -C "$co" remote add origin https://github.com/o/r.git
 
 # mkdash <file> <id> <version>: a dashboard that logs "<id> <args>" to ran.log, prints gh-pr-review-dash <version>
-# for --version, else "started <id> bin=<GH_PR_REVIEW_BIN> args=[…]".
+# for --version, else "started <id> bin=<GH_PR_REVIEW_BIN> args=[…]". Under NOEXEC_DIR it does not run (exit 126), as
+# on a noexec file system.
 cat >"$t/mkdash" <<'S'
 #!/usr/bin/env bash
 mkdir -p "$(dirname "$1")"
 cat >"$1" <<D
 #!/usr/bin/env bash
+[[ -z "\${NOEXEC_DIR:-}" || "\$0" != "\$NOEXEC_DIR"/* ]] || { echo "\$0: Permission denied" >&2; exit 126; }
 echo "$2 \$*" >>"\$DASH_TEST_DIR/ran.log"
 [[ "\${1:-}" != --version ]] || { echo "gh-pr-review-dash $3"; exit 0; }
 printf 'started %s bin=%s args=' "$2" "\${GH_PR_REVIEW_BIN-unset}"
@@ -91,10 +93,17 @@ echo "   Compiling gh-pr-review-dash v$v" >&2
 S
 chmod 755 "$t/ub/uname" "$t/ghd/gh" "$t/cgd/cargo"
 ln -s "$BASH" "$t/sys/bash"
-for tool in env git tar gzip awk mktemp dirname head tail tr cp chmod mv rm mkdir cat sed shasum sha256sum perl \
+for tool in env git tar gzip awk dirname head tail tr cp chmod mv rm mkdir cat sed shasum sha256sum perl \
 	readlink ln ls grep cmp; do
 	p=$(command -v "$tool") && ln -s "$p" "$t/sys/$tool" || true
 done
+# mktemp: in $TMPDIR without a template, as on Linux (macOS's takes its own folder).
+cat >"$t/sys/mktemp" <<S
+#!/usr/bin/env bash
+[[ "\$*" != -d || -z "\${TMPDIR:-}" ]] || exec "$(command -v mktemp)" -d "\${TMPDIR%/}/tmp.XXXXXX"
+exec "$(command -v mktemp)" "\$@"
+S
+chmod 755 "$t/sys/mktemp"
 all="$t/ub:$t/pathbin:$t/ghd:$t/cgd:$t/sys"
 nocargo="$t/ub:$t/pathbin:$t/ghd:$t/sys"
 managed="$t/data/gh-pr-review/bin/gh-pr-review-dash"
@@ -233,8 +242,29 @@ expect "no asset for this machine: cargo" \
 reset
 release 0.2.0 aarch64-apple-darwin 0.1.9
 run "$all" dash --install
-expect "the release's binary is another version: cargo" \
-	'[[ $rc == 0 && $err == *"the prebuilt binary is 0.1.9, not 0.2.0"* && $("$managed") == "started cargo-0.2.0 "* ]]'
+expect "the release's binary is another version: cargo; nothing left beside it" \
+	'[[ $rc == 0 && $err == *"the prebuilt binary is 0.1.9, not 0.2.0"* && $("$managed") == "started cargo-0.2.0 "* &&
+		$(ls -A "$(dirname "$managed")") == gh-pr-review-dash ]]'
+reset
+release 0.2.0 aarch64-apple-darwin 0.1.9
+CARGO_BUILDS=0.1.8 run "$all" dash --install
+expect "the release's binary and the build of other versions: nothing installed, nothing left in the folder" \
+	'[[ $rc == 1 && $err == *"the build is 0.1.8, not 0.2.0"* && -z $(ls -A "$(dirname "$managed")" 2>/dev/null) ]]'
+
+# A temporary folder where nothing runs (noexec): each candidate runs for its version in the managed folder.
+reset
+release 0.2.0 aarch64-apple-darwin
+mkdir -p "$t/noexec"
+TMPDIR="$t/noexec" NOEXEC_DIR="$t/noexec" run "$all" dash --install
+expect "noexec temporary folder: the release's binary is checked and installed" \
+	'[[ $rc == 0 && $err == *"Installed the prebuilt gh-pr-review-dash 0.2.0: $managed"* && $err != *"Permission"* &&
+		$("$managed") == "started release-aarch64-apple-darwin "* && -z $(cat "$t/cargo.log") &&
+		$(ls -A "$(dirname "$managed")") == gh-pr-review-dash && -z $(ls -A "$t/noexec") ]]'
+reset
+TMPDIR="$t/noexec" NOEXEC_DIR="$t/noexec" run "$all" dash --install --from-source
+expect "noexec temporary folder: the build is checked and installed" \
+	'[[ $rc == 0 && $err == *"built from source: $managed"* && $("$managed") == "started cargo-0.2.0 "* &&
+		$(ls -A "$(dirname "$managed")") == gh-pr-review-dash ]]'
 reset
 UNAME_S=FreeBSD UNAME_M=amd64 run "$all" dash --install
 expect "unsupported platform: no download, cargo" \

@@ -147,7 +147,8 @@ dash_sha256() { # <file>
 # prebuilt binary for this machine, else (no release of that version yet, no binary for this machine, a failed download
 # or check) a build of this checkout's dash/ with cargo. <from_source> true skips the release. Nothing it downloads
 # runs before its checksum matches the release's SHA256SUMS, and what it installs must print the version for
-# --version; it replaces the managed binary in one rename. It prints each step on stderr, and fails (1) saying what
+# --version, run as a temporary file beside the managed binary (dash_stage); it replaces the managed binary in one
+# rename. It prints each step on stderr, and fails (1) saying what
 # failed and the ways out.
 dash_install() { # <from_source: true|false>
 	local tmp rc=0
@@ -159,7 +160,7 @@ dash_install() { # <from_source: true|false>
 }
 
 dash_install_in() { # <temporary folder> <from_source>
-	local tmp=$1 from_source=$2 want target repo asset expected actual got prebuilt="" cargo_err="" built=""
+	local tmp=$1 from_source=$2 want target repo asset expected actual got prebuilt="" cargo_err="" built="" rc
 	if ! want=$(dash_required_version); then
 		echo "Error: this gh-pr-review has no dash/Cargo.toml (${LIB_DIR%/lib}): no version of the dashboard to install." >&2
 		return 1
@@ -195,13 +196,10 @@ dash_install_in() { # <temporary folder> <from_source>
 					[[ -L "$tmp/x/gh-pr-review-dash" || ! -f "$tmp/x/gh-pr-review-dash" ]]; then
 					prebuilt="$asset has no gh-pr-review-dash file"
 				else
-					chmod 755 "$tmp/x/gh-pr-review-dash"
-					got=$(dash_bin_version "$tmp/x/gh-pr-review-dash") || got=""
-					if [[ "$got" == "$want" ]]; then
-						built="$tmp/x/gh-pr-review-dash"
-					else
-						prebuilt="the prebuilt binary is ${got:-of an unknown version}, not $want"
-					fi
+					rc=0
+					dash_stage "$tmp/x/gh-pr-review-dash" "$want" || rc=$?
+					[[ $rc != 2 ]] || return 1
+					[[ $rc == 0 ]] || prebuilt="the prebuilt binary is ${got:-of an unknown version}, not $want"
 				fi
 			fi
 		fi
@@ -219,12 +217,10 @@ dash_install_in() { # <temporary folder> <from_source>
 				tail -n 20 "$tmp/cargo.log" >&2
 				cargo_err="cargo install failed (above)"
 			else
-				got=$(dash_bin_version "$tmp/root/bin/gh-pr-review-dash") || got=""
-				if [[ "$got" == "$want" ]]; then
-					built="$tmp/root/bin/gh-pr-review-dash"
-				else
-					cargo_err="the build is ${got:-of an unknown version}, not $want"
-				fi
+				rc=0
+				dash_stage "$tmp/root/bin/gh-pr-review-dash" "$want" || rc=$?
+				[[ $rc != 2 ]] || return 1
+				[[ $rc == 0 ]] || cargo_err="the build is ${got:-of an unknown version}, not $want"
 			fi
 		fi
 	fi
@@ -240,24 +236,44 @@ dash_install_in() { # <temporary folder> <from_source>
 		return 1
 	fi
 	dash_install_bin "$built" || return 1
-	if [[ "$built" == "$tmp/x/"* ]]; then
+	if [[ "$prebuilt" == "" ]]; then
 		echo "Installed the prebuilt gh-pr-review-dash $want: $(dash_managed_bin)" >&2
 	else
 		echo "Installed gh-pr-review-dash $want, built from source: $(dash_managed_bin)" >&2
 	fi
 }
 
-# Puts <file> in place of the managed binary in one rename: a copy in its folder first, mode 755.
-dash_install_bin() { # <file>
-	local dest dir part
-	dest=$(dash_managed_bin)
-	dir=$(dirname "$dest")
+# Copies <file> into the managed binary's folder as a temporary file, mode 755, and runs it there for its version:
+# not where it was made, since a temporary folder may be mounted noexec. When it prints <version>, it sets built (the
+# caller's) to that file; else it removes it, sets got (the caller's) to the version it printed (empty: none) and fails
+# (1). It fails (2), saying so, when it cannot write in that folder.
+dash_stage() { # <file> <version>
+	local dir part
+	dir=$(dirname "$(dash_managed_bin)")
 	if ! mkdir -p "$dir" || ! part=$(mktemp "$dir/.gh-pr-review-dash.XXXXXX"); then
 		echo "Error: cannot write in $dir" >&2
-		return 1
+		return 2
 	fi
-	if ! cp "$1" "$part" || ! chmod 755 "$part" || ! mv -f "$part" "$dest"; then
+	if ! cp "$1" "$part" || ! chmod 755 "$part"; then
 		rm -f "$part"
+		echo "Error: cannot write in $dir" >&2
+		return 2
+	fi
+	got=$(dash_bin_version "$part") || got=""
+	if [[ "$got" == "$2" ]]; then
+		built=$part
+		return 0
+	fi
+	rm -f "$part"
+	return 1
+}
+
+# Puts <file> (dash_stage's, in the same folder) in place of the managed binary in one rename.
+dash_install_bin() { # <file>
+	local dest
+	dest=$(dash_managed_bin)
+	if ! mv -f "$1" "$dest"; then
+		rm -f "$1"
 		echo "Error: cannot install $dest" >&2
 		return 1
 	fi
