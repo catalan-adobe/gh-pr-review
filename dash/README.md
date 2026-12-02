@@ -8,11 +8,11 @@ It is a thin client: it reads `gh pr-review status --json` and `gh pr-review sho
 about reviews itself. The design is in
 [docs/superpowers/specs/2026-11-26-review-dashboard-design.md](../docs/superpowers/specs/2026-11-26-review-dashboard-design.md).
 
-This is phase D2: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background
-jobs, with a Jobs view, each job's log and a toast when one ends; `a` asks an agent about a PR, `w` opens a shell in its
+This is phase D2: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background jobs,
+with a Jobs view, each job's log and a toast when one ends; `a` asks an agent about a PR, `w` opens a shell in its
 review worktree, `d` pages the delta since the last round, `e` opens a finding in `$EDITOR`, `o` and `y` open and copy
-its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)). The shepherd inbox comes in D3. It runs on Unix
-(macOS, Linux).
+its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)); `m` sets the rounds' model. The shepherd inbox
+comes in D3. It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -45,7 +45,8 @@ cargo run -- --fixtures tests/fixtures/bad        # a schema 2 file: the error l
 ```
 
 The fixtures are made up and anonymised, in the shapes the CLI prints: `status.json` is a `status --json --all`
-view (so it lists a stale and an ignored PR), and each `show/<key>.json` a `show <PR> --json`.
+view (so it lists a stale and an ignored PR), each `show/<key>.json` a `show <PR> --json`, and `default-model.txt`
+what `gh pr-review --default-model` prints.
 
 `--fixtures <dir>` reads `<dir>/status.json` and `<dir>/show/<key>.json`, where `<key>` is the PR key with every
 character other than letters, digits, `.` and `-` replaced by `_` (`github.com/acme/widgets#813` →
@@ -88,7 +89,7 @@ versions.
 
 `r` runs a round on the selected PR, `p` a preview (`--no-post`). Each first runs the loop check,
 `gh pr-review <PR> --check --json` (as the PR's account, 90 s at most), and shows what it says in a dialog with the
-PR, the account the job runs as (on the PR's host) and the exact command:
+PR, the account the job runs as (on the PR's host), the model (see below) and the exact command:
 
 - **run** (or **warn**, with its reason): Start or Cancel.
 - **stop** (exit 3): the diagnosis (label, blocking series, reason, suggested move) and Run anyway
@@ -117,6 +118,26 @@ makes a loop-check stop exit 3 instead of asking. It runs as the account the dia
 `dash.model` sets one. At most `dash.max_jobs` run at once, counted over every dashboard that shares the jobs folder;
 more wait in a queue, first in first out. A PR has one job at a time: `r` or `p` on a PR whose job is queued or running
 (in this dashboard or another) says so.
+
+**The model.** A round runs with `dash.model` when it is set, the dashboard's default, passed as `--model`; else with
+the CLI's, without `--model`: `GH_PR_REVIEW_MODEL`, else its built-in one, which `gh pr-review --default-model` prints
+(run once at start, 15 s at most; with `--fixtures`, `default-model.txt`). The header shows it as `model <id>`, the
+first thing it leaves out when the line is short, and not at all below 100 columns. The dialog shows it with where it
+comes from: `Model <id> (dashboard default)` or `Model <id> (gh pr-review default)`. When `--default-model` fails, the
+model shows as `gh pr-review default`, with the error on the message line.
+
+`m` (`:model` in the palette) changes it: a one-line input with `dash.model` in it (empty when it is unset), checked as
+it is typed: `<provider>/<model>`, a provider without `/`, spaces or a leading `-`, then a model without spaces (it may
+hold `/`: `openrouter/anthropic/claude`). `enter` saves it in the config file, `esc` cancels, and an empty input removes
+`dash.model`: the rounds use the CLI's default again, which the message line names. A worker writes the file, as for
+`x` (only `dash.model` changes, `dash` is made when missing: see [The ignore list](#actions-on-a-pr)), and the
+dashboard takes the new model once it is saved. `m` works in the `r`/`p` dialog too: the dialog then shows the new
+model and its command, to be read again before Start (which waits for the save). There, the key is the first of
+`set_model`'s that is one key and not one of the dialog's own (`y`, `n`, `a`, `j`, `k`, `h`, `l`, `G`, `space`, `esc`,
+`enter`, the arrows…, which keep their meaning; `ctrl+y` is not `y`): the dialog shows that one, and a sequence
+(`g m`) is neither shown nor taken there. `q` while the model is being saved quits once it is saved; when the save
+fails, the dashboard stays, with the error on the message line. A job already queued or running keeps the command it
+was started with, its model included.
 
 **The jobs worker.** A thread of the dashboard owns the jobs folder and the jobs' processes: it starts the jobs, reads
 their files every 200 ms, reads the open log, saves the records, verifies the processes and signals its own, and tells
@@ -260,11 +281,13 @@ the one a symlink points at: the link stays), with the file's mode, then is rena
 A symlink whose target can't be resolved (a dotfiles volume not mounted) is refused, and stays as it is. An edit (read,
 check, change, rename) holds an flock(2) on `.config.json.lock` next to that file (0600; it stays there), so two
 dashboards that mute at once both keep their entry; the kernel drops the lock with its process, so none is ever stale.
+`m` edits `dash.model` the same way, under the same lock (see [Jobs](#jobs)).
 
 ## Screen
 
-- **Header:** accounts (a red `✗` on one that failed), when the data was generated, the running and queued jobs, a
-  refresh in progress, the count per group, and the filter.
+- **Header:** the rounds' model (see [Jobs](#jobs); left out first when the line is short), accounts (a red `✗` on
+  one that failed), when the data was generated, the running and queued jobs, a refresh in progress, the count per
+  group, and the filter.
 - **List:** groups Your turn, Waiting on author, Ready to merge, Others, by the PR's turn; a superseded PR is in
   Others whatever its turn, as `status` lists it. Inside a group: Churning, Nit loop, Converging, Early, Unknown,
   Ready, New, In review, then superseded PRs (whatever their own label), stale ones and the rest, most recently
@@ -324,6 +347,7 @@ dashboards that mute at once both keep their entry; the kernel drops the lock wi
 | `y` | Copy the PR's URL |
 | `x` | Mute the PR (the config's `ignore` list; `:unmute` in the palette undoes) |
 | `J` | The Jobs view (again, or `esc`: back) |
+| `m` | The rounds' model, `dash.model`: a one-line input, `<provider>/<model>`; empty: the CLI's default (see [Jobs](#jobs)). In the `r`/`p` dialog too |
 | `q` | Quit (asks when jobs run: they keep running) |
 
 In the Jobs view and a job's log:
@@ -335,6 +359,7 @@ In the Jobs view and a job's log:
 | `F` | Follow the log on or off |
 | `K` | Stop the running job, or take a queued one off the queue (after a confirm) |
 | `c` | Clear the finished jobs and their files |
+| `m` | The rounds' model, as in the dashboard (`:model` too) |
 | `esc` | Back |
 
 `ctrl+b`, `ctrl+a` and `ctrl+space` are never bound: they are the usual multiplexer prefixes.
@@ -363,7 +388,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `refresh_minutes` | `5` | Minutes between background refreshes |
 | `max_jobs` | `3` | Jobs running at once; more wait in a queue |
 | `notify` | `toast` | A job's end: `toast` only, `bell` (the terminal bell too) or `desktop` (an OSC 9 desktop notification too, for terminals that support it) |
-| `model` | — | `--model` for jobs. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own) |
+| `model` | — | `--model` for jobs: `<provider>/<model>` (no spaces; the model may hold `/`), which `m` asks for. A model ID saved before (a bare `gpt-5`) still loads and is passed as it is, with a warning at start on the message line (`dash.model gpt-5 is not <provider>/<model>; m changes it`), and `m` shows it as not a model until it is edited; empty or starting with `-` is a config error. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own, as `gh pr-review --default-model` prints it). `m` sets it from the dashboard (see [Jobs](#jobs)) |
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
@@ -372,12 +397,12 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `up`, `pageup`, `f5`; a sequence is
 `gg` or `g g`.
 
-Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`,
-`next_group`, `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`,
-`tab_shepherd`, `prev_tab`, `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `run_round`,
-`preview`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` (no key by
-default: the palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions
-(`shepherd`, `inbox`, `approve_draft`, `edit_draft`, `reject_draft`) are accepted and ignored until their phase ships.
+Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`, `next_group`,
+`focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
+`next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
+`ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` (no key by default: the
+palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions (`shepherd`, `inbox`,
+`approve_draft`, `edit_draft`, `reject_draft`) are accepted and ignored until their phase ships.
 
 ## The JSON it reads
 

@@ -1,6 +1,7 @@
 //! The dashboard in a pseudo-terminal, end to end: `w` hands the terminal to a fake `$SHELL` (in the review worktree,
 //! in cooked mode: it reads a line typed there), the dashboard comes back and draws again, saying how the shell ended;
-//! ctrl+c while the shell runs ends the shell and not the dashboard; `q` quits with status 0.
+//! ctrl+c while the shell runs ends the shell and not the dashboard; `q` quits with status 0. `m`, a model, enter and
+//! `q` typed at once: the model is saved before the dashboard quits.
 #![cfg(unix)]
 
 use std::ffi::{CStr, c_char, c_ulong};
@@ -47,7 +48,10 @@ struct Winsize {
 
 /// A pseudo-terminal: its master, and its slave's path.
 fn open_pty() -> (File, PathBuf) {
-    // SAFETY: integer calls; ptsname's static buffer is copied at once (one test in this binary opens a pty).
+    // ptsname's static buffer: one test at a time reads it.
+    static PTSNAME: Mutex<()> = Mutex::new(());
+    let _guard = PTSNAME.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: integer calls; ptsname's static buffer is copied at once, under the lock.
     unsafe {
         let fd: RawFd = posix_openpt(O_RDWR | O_NOCTTY);
         assert!(fd >= 0, "posix_openpt");
@@ -290,4 +294,69 @@ exit 4
     };
     assert!(status.success(), "{status:?}");
     assert_eq!(wait_file(&d.join("rc")).trim(), "0", "the dashboard's exit status");
+}
+
+/// `m`, a model, enter and `q` in one write (one batch of events): the dashboard saves `dash.model`, then quits.
+#[test]
+fn q_right_after_enter_saves_the_model_first() {
+    let dir = Dir(std::env::temp_dir().join(format!("gh-pr-review-dash-pty-model-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let d = dir.0.canonicalize().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let (master, slave_path) = open_pty();
+    let slave = std::fs::OpenOptions::new().read(true).write(true).open(&slave_path).unwrap();
+    let ws = Winsize { rows: 40, cols: 120, x: 0, y: 0 };
+    // SAFETY: TIOCSWINSZ reads a winsize from a pointer that lives for the call.
+    assert_eq!(unsafe { ioctl(std::os::fd::AsRawFd::as_raw_fd(&slave), TIOCSWINSZ, &ws as *const Winsize) }, 0);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gh-pr-review-dash"));
+    cmd.args(["--fixtures", &fixtures.display().to_string()])
+        .env("HOME", &d)
+        .env("XDG_CONFIG_HOME", d.join("config"))
+        .env("GH_PR_REVIEW_STATE", d.join("state"))
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::from(slave.try_clone().unwrap()))
+        .stderr(Stdio::from(slave));
+    // SAFETY: setsid(2) and ioctl(2) are async-signal-safe; the new session takes the pty as its terminal.
+    unsafe {
+        cmd.pre_exec(|| {
+            if setsid() == -1 || ioctl(0, TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().unwrap();
+    drop(cmd);
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let mut reader = master.try_clone().unwrap();
+    let sink = out.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 65536];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            sink.lock().unwrap().extend_from_slice(&buf[..n]);
+        }
+    });
+    let mut master = master;
+    wait_for(&out, "Your turn");
+    master.write_all(b"m").unwrap();
+    wait_for(&out, "Model of the rounds");
+    master.write_all(b"a/b\rq").unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < until, "the dashboard did not quit");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status:?}");
+    let config = d.join("config/gh-pr-review/config.json");
+    let text = std::fs::read_to_string(&config).unwrap_or_else(|e| panic!("{}: {e}", config.display()));
+    let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(saved["dash"]["model"], "a/b", "{text}");
 }

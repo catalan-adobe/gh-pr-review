@@ -1,19 +1,13 @@
 //! The config's `ignore` list (`status` hides the PRs it names), edited in place: `x` adds a PR's key, `:unmute`
 //! removes an entry.
 //!
-//! The file is the CLI's too, and may be the user's handwriting: only the `ignore` value changes, the rest of the text
-//! stays as it is, byte for byte (the list itself is written on one line). A file that is not one JSON object, or whose
-//! `ignore` is not a list of strings (`null` neither: only a missing key is an empty list), is refused and left as it
-//! is. The new text goes to a temporary file next to the file (the one a symlink points at), with the file's mode,
-//! then is renamed over it; a file made new is 0600. A symlink whose target can't be resolved (a volume not mounted) is
-//! refused, and stays. Each edit (read, check, change, rename) holds an flock(2) on `.<name>.lock` next to that file
-//! (made 0600, and left there: removing it would let two writers lock two files): two dashboards never lose each
-//! other's edit. flock, not a lock file made with O_EXCL: the kernel drops it with its process, so no lock is ever
-//! stale.
+//! Only the `ignore` value changes, the rest of the text stays as it is, byte for byte (the list itself is written on
+//! one line), as `config_edit.rs` edits the file: under its lock, through a symlink, renamed over it. A file that is not
+//! one JSON object, or whose `ignore` is not a list of strings (`null` neither: only a missing key is an empty list),
+//! is refused and left as it is.
 
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use crate::config_edit::{self, lock, target, write};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edit {
@@ -59,59 +53,9 @@ pub fn remove(path: &Path, entry: &str) -> Result<Edit, String> {
     Ok(Edit::Removed)
 }
 
-/// The file `path` names: its real path, symlinks resolved, when it is there; `path` when it is not (no entry at all:
-/// the file is made there). A symlink whose target can't be resolved is refused: writing there would replace the link.
-fn target(path: &Path) -> Result<PathBuf, String> {
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-        Ok(m) => std::fs::canonicalize(path).map_err(|e| {
-            if m.file_type().is_symlink() {
-                format!("{} is a symlink whose target can't be resolved ({e}): it was left as it is", path.display())
-            } else {
-                format!("{}: {e}", path.display())
-            }
-        }),
-    }
-}
-
-/// The edit's lock: an exclusive flock(2) on `.<name>.lock` next to `target` (the file a symlink points at), made 0600
-/// when missing, with the folder. Held until the returned file is dropped. Waits for another edit, 10 s at most.
-fn lock(path: &Path, target: &Path) -> Result<std::fs::File, String> {
-    let fail = |e: std::io::Error| format!("could not lock {}: {e}", path.display());
-    let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(fail)?;
-    let name = target.file_name().map_or("config.json".into(), |n| n.to_string_lossy().into_owned());
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(dir.join(format!(".{name}.lock")))
-        .map_err(fail)?;
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !crate::sys::try_lock_exclusive(&file).map_err(fail)? {
-        if std::time::Instant::now() >= until {
-            return Err(format!("{} is being edited by another process: try again", path.display()));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    Ok(file)
-}
-
 /// The file's text and its list; `None` when there is no file.
 fn read(path: &Path, target: &Path) -> Result<Option<(String, Vec<String>)>, String> {
-    let text = match std::fs::read_to_string(target) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    let root: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| format!("{} is not valid JSON ({e}): it was left as it is", path.display()))?;
-    let Some(obj) = root.as_object() else {
-        return Err(format!("{} is not one JSON object: it was left as it is", path.display()));
-    };
+    let Some((text, obj)) = config_edit::read(path, target)? else { return Ok(None) };
     let list = match obj.get("ignore") {
         None => Vec::new(),
         Some(serde_json::Value::Array(items)) if items.iter().all(serde_json::Value::is_string) => {
@@ -126,132 +70,21 @@ fn read(path: &Path, target: &Path) -> Result<Option<(String, Vec<String>)>, Str
 
 /// `["a", "b"]`.
 fn array(list: &[String]) -> String {
-    let items: Vec<String> = list.iter().map(|e| serde_json::Value::from(e.as_str()).to_string()).collect();
+    let items: Vec<String> = list.iter().map(|e| config_edit::string(e)).collect();
     format!("[{}]", items.join(", "))
-}
-
-/// The end of the JSON value that starts at `i` in `b` (valid JSON).
-fn value_end(b: &[u8], mut i: usize) -> usize {
-    match b[i] {
-        b'"' => string_end(b, i),
-        b'{' | b'[' => {
-            let mut depth = 0;
-            while i < b.len() {
-                match b[i] {
-                    b'"' => {
-                        i = string_end(b, i);
-                        continue;
-                    }
-                    b'{' | b'[' => depth += 1,
-                    b'}' | b']' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return i + 1;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            i
-        }
-        _ => {
-            while i < b.len() && !matches!(b[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
-                i += 1;
-            }
-            i
-        }
-    }
-}
-
-/// The end of the string whose opening quote is at `i`.
-fn string_end(b: &[u8], mut i: usize) -> usize {
-    i += 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 2,
-            b'"' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    i
-}
-
-fn skip_ws(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
-        i += 1;
-    }
-    i
 }
 
 /// `text` (one valid JSON object) with its top-level `ignore` value replaced by `list` (the last one, as a JSON reader
 /// takes it), or the key added after the last member, indented as the first one is.
 fn splice(text: &str, list: &[String]) -> Result<String, String> {
-    let b = text.as_bytes();
-    let open = skip_ws(b, 0);
-    if b.get(open) != Some(&b'{') {
-        return Err("not a JSON object".into());
-    }
-    let mut i = skip_ws(b, open + 1);
-    let first_key = i;
-    let mut ignore = None;
-    let mut last_end = None;
-    while b.get(i) == Some(&b'"') {
-        let key_end = string_end(b, i);
-        let key: String = serde_json::from_str(&text[i..key_end]).map_err(|e| e.to_string())?;
-        let colon = skip_ws(b, key_end);
-        let start = skip_ws(b, colon + 1);
-        let end = value_end(b, start);
-        if key == "ignore" {
-            ignore = Some((start, end));
-        }
-        last_end = Some(end);
-        i = skip_ws(b, end);
-        if b.get(i) == Some(&b',') {
-            i = skip_ws(b, i + 1);
-        }
-    }
-    let value = array(list);
-    Ok(match (ignore, last_end) {
-        (Some((start, end)), _) => format!("{}{value}{}", &text[..start], &text[end..]),
-        (None, Some(end)) => {
-            // The whitespace before the first key: a newline and an indent in a file laid out one member per line.
-            let sep = &text[open + 1..first_key];
-            let sep = if sep.is_empty() { " " } else { sep };
-            format!("{},{sep}\"ignore\": {value}{}", &text[..end], &text[end..])
-        }
-        (None, None) => {
-            // An empty object: its whitespace stays; laid out on lines, the member gets a line of its own.
-            let lead = if text[open + 1..i].contains('\n') { "\n  " } else { "" };
-            format!("{}{lead}\"ignore\": {value}{}", &text[..open + 1], &text[open + 1..])
-        }
-    })
-}
-
-/// Writes `text` to the file `target` (`path`'s, through a symlink: `target`), as a whole: a temporary file next to it,
-/// with its mode (0600 for a new file), renamed over it.
-fn write(path: &Path, target: &Path, text: &str) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("could not write {}: {e}", path.display());
-    let mode = std::fs::metadata(target).map_or(0o600, |m| m.permissions().mode() & 0o7777);
-    let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(fail)?;
-    let tmp = dir.join(format!(".config.json.tmp.{}", std::process::id()));
-    let result = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, target)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result.map_err(fail)
+    config_edit::set_member(text, config_edit::root(text), "ignore", &array(list))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
 
     struct Dir(PathBuf);
 

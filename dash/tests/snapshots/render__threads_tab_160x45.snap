@@ -1,8 +1,9 @@
 ---
 source: tests/render.rs
+assertion_line: 226
 expression: "text(&render(&mut app, 160, 45))"
 ---
-╭─ gh pr-review ────────────────────────────────────────────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ─────────────────────────────────────────────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                  │ acme/api#331  Add rate-limit headers to the public API                       │

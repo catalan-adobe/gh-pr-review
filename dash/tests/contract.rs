@@ -407,3 +407,35 @@ fn the_prs_folder_is_the_clis() {
         assert_eq!(ours.unwrap(), PathBuf::from(cli), "{host}/{owner}/{repo}#{n}");
     }
 }
+
+/// The dashboard shows the model a round runs with when `dash.model` is not set: what the CLI's `--default-model`
+/// prints, read as `cli::parse_default_model` reads it. Without `GH_PR_REVIEW_MODEL`, the CLI's own (a
+/// `<provider>/<model>`, as the fixture's); with it, that one. No gh call: a `PATH` without gh.
+#[test]
+fn the_default_model_is_the_clis() {
+    let root = dash_dir().join("..");
+    if !root.join("gh-pr-review").is_file() {
+        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
+        assert!(!required, "the contract test can't run: the gh-pr-review repo is not around dash/");
+        eprintln!("skipping: the gh-pr-review repo is not around dash/");
+        return;
+    }
+    let run = |model: Option<&str>| {
+        let mut cmd = Command::new("bash");
+        cmd.arg(root.join("gh-pr-review")).arg("--default-model").env("PATH", "/usr/bin:/bin");
+        match model {
+            Some(m) => cmd.env("GH_PR_REVIEW_MODEL", m),
+            None => cmd.env_remove("GH_PR_REVIEW_MODEL"),
+        };
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        gh_pr_review_dash::cli::parse_default_model(&String::from_utf8(out.stdout).unwrap()).unwrap()
+    };
+    let builtin = run(None);
+    assert!(gh_pr_review_dash::config::valid_model(&builtin), "{builtin}");
+    let fixture =
+        gh_pr_review_dash::cli::parse_default_model(&read(&dash_dir().join("tests/fixtures"), "default-model.txt"))
+            .unwrap();
+    assert!(gh_pr_review_dash::config::valid_model(&fixture), "{fixture}");
+    assert_eq!(run(Some("openrouter/anthropic/claude")), "openrouter/anthropic/claude");
+}

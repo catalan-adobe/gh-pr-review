@@ -34,6 +34,8 @@ pub enum Action {
     Help,
     Refresh,
     Quit,
+    /// `dash.model`: the model the rounds run with.
+    SetModel,
     // Phase D2: actions and jobs.
     RunRound,
     Preview,
@@ -80,7 +82,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -105,6 +107,7 @@ impl Action {
         Action::Help,
         Action::Refresh,
         Action::Quit,
+        Action::SetModel,
         Action::RunRound,
         Action::Preview,
         Action::AskAgent,
@@ -154,6 +157,7 @@ impl Action {
             Help => "help",
             Refresh => "refresh",
             Quit => "quit",
+            SetModel => "set_model",
             RunRound => "run_round",
             Preview => "preview",
             AskAgent => "ask_agent",
@@ -208,6 +212,7 @@ impl Action {
             Help => "Help: every key",
             Refresh => "Refresh now",
             Quit => "Quit",
+            SetModel => "Set the rounds' model (dash.model)",
             RunRound => "Run a review round",
             Preview => "Preview a round",
             AskAgent => "Ask an agent",
@@ -237,7 +242,7 @@ impl Action {
             | FocusPrev | TabOverview | TabRounds | TabFindings | TabThreads | TabShepherd | PrevTab | NextTab => {
                 Area::Move
             }
-            Back | Filter | Palette | Help | Refresh | Quit | Inbox | Jobs => Area::Views,
+            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
             | CopyUrl | Mute | Unmute => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
@@ -515,6 +520,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("?", Help, Global),
         ("R", Refresh, Global),
         ("q", Quit, Global),
+        ("m", SetModel, Global),
         ("r", RunRound, Dashboard),
         ("p", Preview, Dashboard),
         ("a", AskAgent, Dashboard),
@@ -715,6 +721,17 @@ mod tests {
         }
         assert!(Action::Unmute.available());
         assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
+    }
+
+    /// `m` sets the rounds' model anywhere (it is not a PR's): in the list, the detail and the Jobs view.
+    #[test]
+    fn the_model_key() {
+        let map = Keymap::default();
+        for focus in [Focus::List, Focus::Detail, Focus::Jobs] {
+            assert_eq!(map.lookup(&seq("m"), focus), Lookup::Action(Action::SetModel));
+        }
+        assert_eq!(Action::from_name("set_model"), Some(Action::SetModel));
+        assert!(Action::SetModel.available());
     }
 
     #[test]

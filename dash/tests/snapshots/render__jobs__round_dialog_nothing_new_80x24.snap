@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 565
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -9,6 +10,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ ╭ Run round 3 on api#331 ──────────────────────────────────────────────────╮ │
 │ │ PR       acme/api#331  Add rate-limit headers to the public…             │ │
 │▌│ As       ana on github.com                                               │ │
+│ │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it │ │
 │ │ Loop     Early · blocking 5 3                                            │ │
 │ │ Check    nothing new: no new commits since round 2                       │ │
 │ │ Why      no new commits since round 2                                    │ │
@@ -21,8 +23,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Run anyway    Cancel                                                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
+│ ⏎ choose  tab move  y yes  m model  esc cancel               gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

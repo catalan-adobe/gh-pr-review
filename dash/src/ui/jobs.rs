@@ -419,6 +419,12 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
             // Who the job runs as, on the PR's host: the account that posts the round.
             let who = vec![Span::styled(a.login.clone(), t.bold()), Span::raw(format!(" on {}", a.host))];
             lines.push(kv("As", who));
+            // The model the job runs with: the command has --model only for the dashboard's.
+            let mut model = vec![Span::raw(app.model_text())];
+            if let Some(k) = app.dialog_model_key().map(|k| k.display(t.ascii)) {
+                model.push(Span::styled(format!("  {k} changes it"), t.muted()));
+            }
+            lines.push(kv("Model", model));
             let d = &a.decision;
             let label = d.label.map(|l| l.name().to_string()).unwrap_or_else(|| "no rounds yet".into());
             let series: Vec<String> = d.series.iter().map(|b| b.map_or("-".into(), |n| n.to_string())).collect();

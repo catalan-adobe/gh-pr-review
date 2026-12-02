@@ -2531,6 +2531,67 @@ run --help
 expect "--help: exit 4 names both causes, a changed checkout and one that could not be read or saved" \
 	'[[ $rc == 0 && "$(tr -s " \n" " " <"$stub/out.log")" == *"4 the reviewer changed the review checkout, or it could not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept)"* ]]'
 
+# --default-model: the model a run uses without --model, for the dashboard. One line on stdout, and nothing else: no
+# gh, git or pi call, no state folder, no check of the prerequisites (a gh that fails changes nothing).
+default_model() { # <GH_PR_REVIEW_MODEL, or - for unset> [extra args...]
+	local model=$1
+	shift
+	fresh
+	(
+		cd "$stub/work" || exit 1
+		if [[ $model == - ]]; then unset GH_PR_REVIEW_MODEL; else export GH_PR_REVIEW_MODEL=$model; fi
+		HOME="$stub/home" PATH="$stub/bin:$PATH" "$ext_bash" "$root/gh-pr-review" --default-model "$@" \
+			>"$stub/out.log" 2>"$stub/err.log"
+	) && rc=0 || rc=$?
+	collect
+}
+no_calls() { [[ $calls == 0 && ! -e "$stub/gh.calls" && ! -e "$stub/git.calls" && ! -e "$stub/home/.local/state" ]]; }
+default=$(sed -n 's/^MODEL="\${GH_PR_REVIEW_MODEL:-\(.*\)}"$/\1/p' "$root/gh-pr-review")
+cp "$stub/bin/gh" "$stub/gh.real"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.calls"\nexit 1\n' "$stub" >"$stub/bin/gh"
+run --doctor
+expect "default model: a gh that fails stops --doctor (control)" '[[ $rc == 1 && -s "$stub/gh.calls" ]]'
+default_model -
+expect "default model: without GH_PR_REVIEW_MODEL, the built-in one, alone on one line, exit 0, with no gh, git or pi call and no state folder" \
+	'[[ $rc == 0 && -n $default && "$(cat "$stub/out.log")" == "$default" && $(wc -l <"$stub/out.log") -eq 1 && ! -s "$stub/err.log" ]] && no_calls'
+default_model github-copilot/claude-sonnet-5
+expect "default model: GH_PR_REVIEW_MODEL's, as a run takes it" \
+	'[[ $rc == 0 && "$(cat "$stub/out.log")" == github-copilot/claude-sonnet-5 && ! -s "$stub/err.log" ]] && no_calls'
+default_model ""
+expect "default model: an empty GH_PR_REVIEW_MODEL is the built-in one, as a run takes it" \
+	'[[ $rc == 0 && "$(cat "$stub/out.log")" == "$default" ]]'
+default_model - https://github.com/o/r/pull/1
+expect "default model: with anything else it is refused, before any call" \
+	'[[ $rc == 1 && ! -s "$stub/out.log" && "$(cat "$stub/err.log")" == "Error: --default-model goes alone: gh pr-review --default-model" ]] && no_calls'
+# Anywhere among the CLI's own arguments, before --help, a subcommand or an option that takes a value can have it; not
+# after `--`, where the arguments are the program's.
+cli() { # args...: gh pr-review with these arguments only, GH_PR_REVIEW_MODEL unset
+	fresh
+	(
+		cd "$stub/work" || exit 1
+		unset GH_PR_REVIEW_MODEL
+		HOME="$stub/home" PATH="$stub/bin:$PATH" "$ext_bash" "$root/gh-pr-review" "$@" >"$stub/out.log" 2>"$stub/err.log"
+	) && rc=0 || rc=$?
+	collect
+}
+refused='Error: --default-model goes alone: gh pr-review --default-model'
+for args in "--help --default-model" "--doctor --model --default-model" "status --default-model" \
+	"https://github.com/o/r/pull/1 -m --default-model"; do
+	# shellcheck disable=SC2086 # the words of $args
+	cli $args
+	expect "default model: $args is refused, before any call" \
+		'[[ $rc == 1 && ! -s "$stub/out.log" && "$(cat "$stub/err.log")" == "$refused" ]] && no_calls'
+done
+cli --default-model
+expect "default model: --default-model alone prints the model (control)" \
+	'[[ $rc == 0 && "$(cat "$stub/out.log")" == "$default" && ! -s "$stub/err.log" ]] && no_calls'
+cli session https://github.com/o/r/pull/1 -- prog --default-model
+expect "default model: after session's --, --default-model is the program's, not refused (control)" \
+	'! grep -qF -- "$refused" "$stub/out.log" "$stub/err.log"'
+mv "$stub/gh.real" "$stub/bin/gh"
+run --help
+expect "--help: lists --default-model" 'grep -q "^  --default-model " "$stub/out.log"'
+
 # The reviewer's sandbox, on real git: the clone comes from a local bare repo (url.<path>.insteadOf through
 # GIT_CONFIG_COUNT), never the network. The stub git can't see a change, so this case runs without it.
 setup $'**Approach:** Sound' "$clean"

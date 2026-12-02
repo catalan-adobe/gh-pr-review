@@ -103,7 +103,9 @@ impl Fake {
     fn job_calls(&self) -> Vec<String> {
         self.read("calls")
             .lines()
-            .filter(|l| !l.starts_with("status") && !l.starts_with("show") && !l.contains("--check"))
+            .filter(|l| {
+                !l.starts_with("status") && !l.starts_with("show") && !l.contains("--check") && *l != "--default-model"
+            })
             .map(str::to_string)
             .collect()
     }

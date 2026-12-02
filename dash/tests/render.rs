@@ -41,6 +41,8 @@ fn app(o: &Opts) -> App {
     for (key, show) in shows {
         app.set_show(&key, show);
     }
+    // The CLI's default model, as the worker reads it at start.
+    app.default_model_read(src.default_model());
     app
 }
 
@@ -309,6 +311,23 @@ fn revalidating_keeps_the_review_and_its_scroll_160x45() {
     insta::assert_snapshot!(after);
 }
 
+/// The header leaves the model out below 100 columns, however short the line is: with one healthy account and a
+/// model of three letters too. From 100 columns it shows (control).
+#[test]
+fn narrow_header_has_no_model() {
+    let mut app = app(&DARK);
+    app.config.model = Some("a/b".into());
+    let status = app.status.as_mut().unwrap();
+    status.accounts.truncate(1);
+    status.accounts[0].ok = true;
+    for (w, shown) in [(80, false), (99, false), (100, true), (120, true)] {
+        let screen = text(&render(&mut app, w, 24));
+        let header = screen.lines().next().unwrap();
+        assert!(header.contains("1 account"), "{w}: {header}");
+        assert_eq!(header.contains("model a/b"), shown, "{w}: {header}");
+    }
+}
+
 // ── themes ─────────────────────────────────────────────────────────────────
 
 #[test]
@@ -514,6 +533,92 @@ mod jobs {
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
     }
 
+    /// The dialog advertises the `set_model` key it takes, and only that one: the first single key of the binding
+    /// that is not one of the dialog's own (a sequence, `gm`, can't be pressed in it). The dialog's own letters compare
+    /// the modifiers: `ctrl+y` bound to `set_model` opens the input, and `y` still starts.
+    #[test]
+    fn round_dialog_model_key_follows_the_binding() {
+        let decision =
+            r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#;
+        let ctrl_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+        // set_model's keys, the key the dialog shows and takes (none: no hint), and a key it shows that it takes.
+        let cases: [(&[&str], Option<&str>, Option<KeyEvent>); 5] = [
+            (&["m"], Some("m"), Some(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE))),
+            (&["ctrl+y"], Some("ctrl+y"), Some(ctrl_y)),
+            (&["gm"], None, None),
+            (&["gm", "M"], Some("M"), Some(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT))),
+            (&["y"], None, None),
+        ];
+        for (keys, shown, press_it) in cases {
+            let mut app = round_dialog("model-key", "j", 0, decision);
+            // Never written: no enter in the input.
+            app.config_path = Some(std::env::temp_dir().join("gh-pr-review-dash-render-model-key/config.json"));
+            let spec = gh_pr_review_dash::config::KeySpec::Many(keys.iter().map(|k| k.to_string()).collect());
+            let overrides = [("set_model".to_string(), spec)].into_iter().collect();
+            let (keymap, warnings) = Keymap::with_overrides(&overrides);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            app.keymap = keymap;
+            let screen = text(&render(&mut app, 160, 45));
+            match shown {
+                Some(k) => {
+                    assert!(screen.contains(&format!("  {k} changes it")), "{keys:?}: {screen}");
+                    assert!(screen.contains(&format!("  {k} model  ")), "{keys:?}: the footer: {screen}");
+                }
+                None => {
+                    assert!(!screen.contains("changes it"), "{keys:?}: {screen}");
+                    assert!(!screen.contains(" model  esc"), "{keys:?}: the footer: {screen}");
+                }
+            }
+            app.dialog_view.seen_all = true;
+            if let Some(ev) = press_it {
+                app.handle_key(ev);
+                assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Model, "{keys:?}");
+                assert!(app.dialog.is_some(), "{keys:?}: the dialog stays under the input");
+                press(&mut app, "\x1b");
+            }
+            // `ctrl+y`, unbound or set_model's: never the dialog's `y`.
+            app.handle_key(ctrl_y);
+            assert!(app.dialog.is_some(), "{keys:?}: ctrl+y started the round");
+            if app.mode == gh_pr_review_dash::app::Mode::Model {
+                press(&mut app, "\x1b");
+            }
+            // `gm`: no model input in the dialog.
+            if keys == ["gm"] {
+                press(&mut app, "gm");
+                assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Normal);
+                assert!(app.dialog.is_some());
+            }
+            // `y` starts, whichever key set_model has.
+            press(&mut app, "y");
+            assert!(app.dialog.is_none(), "{keys:?}: y did not start");
+        }
+    }
+
+    /// `m` in the `r` dialog: the input over it, then the dialog with the new model and its command.
+    #[test]
+    fn round_dialog_model_120x40() {
+        let mut app = round_dialog(
+            "model",
+            "j",
+            0,
+            r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#,
+        );
+        let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-render-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.config_path = Some(dir.join("config.json"));
+        press(&mut app, "m");
+        press(&mut app, "github-copilot/claude-sonnet-5");
+        insta::assert_snapshot!("round_dialog_model_input_120x40", text(&render(&mut app, 120, 40)));
+        press(&mut app, "\n");
+        let Some(gh_pr_review_dash::app::Effect::SaveModel(req)) = app.effects.pop() else {
+            panic!("{:?}", app.effects)
+        };
+        let result = gh_pr_review_dash::run_model::save_work(&req);
+        app.on_worker(WorkerMsg::Model { id: req.id, model: req.model.clone(), result });
+        insta::assert_snapshot!("round_dialog_model_saved_120x40", text(&render(&mut app, 120, 40)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn round_dialog_stop_120x40() {
         let mut app = round_dialog(
@@ -710,6 +815,35 @@ mod actions {
         press(&mut app, "j");
         insta::assert_snapshot!("unmute_list_120x40", text(&render(&mut app, 120, 40)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `m`: the input for `dash.model`, empty (the CLI's default), then with a model that is not one.
+    #[test]
+    fn model_input_80x24() {
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, "m");
+        insta::assert_snapshot!("model_input_80x24", text(&render(&mut app, 80, 24)));
+        press(&mut app, "claude sonnet");
+        insta::assert_snapshot!("model_input_invalid_120x40", text(&render(&mut app, 120, 40)));
+        press(&mut app, "\n");
+        assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Model, "not a model: the input stays");
+    }
+
+    /// The dashboard's model (dash.model) in the header; the CLI's when its `--default-model` failed: "gh pr-review
+    /// default", and the error on the message line. At 80 columns, the header has no room for it.
+    #[test]
+    fn model_in_the_header() {
+        let mut app = app(&DARK);
+        app.config.model = Some("github-copilot/claude-sonnet-5".into());
+        let out = text(&render(&mut app, 120, 40));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "{out}");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.lines().next().unwrap().contains("model"), "{out}");
+        let mut app = super::app(&DARK);
+        app.cli_model = None;
+        app.default_model_read(Err("--default-model: Unknown option: --default-model  (try --help)".into()));
+        insta::assert_snapshot!("model_unknown_120x40", text(&render(&mut app, 120, 40)));
     }
 
     /// The Findings tab with the detail focused: the cursor on a finding, and `e` in the footer.

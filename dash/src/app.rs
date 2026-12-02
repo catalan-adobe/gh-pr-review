@@ -14,6 +14,7 @@ use crate::jobs::{CheckAnswer, JobList};
 use crate::jobs_app::{Dialog, DialogView, JobsCtx, LogView, ToastMsg};
 use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
 use crate::model::{Group, Pr, Show, Status, parse_time};
+use crate::run_model::ModelRequest;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -81,6 +82,8 @@ pub enum Mode {
     Help,
     /// `:unmute`: the ignore list, to pick the entry to remove.
     Unmute,
+    /// `m`: the one-line input for `dash.model`.
+    Model,
 }
 
 /// What fills the body: the list and the detail, the Jobs view, or a job's log.
@@ -161,6 +164,10 @@ pub enum Effect {
     Detached(Detached),
     /// `x`, `:unmute`: the config's ignore list, read or edited.
     Ignore(IgnoreRequest),
+    /// `gh pr-review --default-model`, at start: the model a round runs with when `dash.model` is not set.
+    DefaultModel,
+    /// `m`: `dash.model` saved in the config file.
+    SaveModel(ModelRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -224,6 +231,14 @@ pub enum WorkerMsg {
         id: u64,
         op: IgnoreOp,
         result: Result<IgnoreAnswer, String>,
+    },
+    /// What `gh pr-review --default-model` printed.
+    DefaultModel(Result<String, String>),
+    /// The answer to the save `id` of `dash.model` (`None`: removed).
+    Model {
+        id: u64,
+        model: Option<String>,
+        result: Result<crate::config::ModelEdit, String>,
     },
 }
 
@@ -337,6 +352,11 @@ pub struct App {
     /// `:unmute`: the ignore list's entries, and the selected one.
     pub unmute_entries: Vec<String>,
     pub unmute_selected: usize,
+    /// The CLI's default model (`--default-model`): `None` while it is read.
+    pub cli_model: Option<Result<String, String>>,
+    /// `m`'s input, and the save under way (its request's id).
+    pub model_input: String,
+    pub model_saving: Option<u64>,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -401,6 +421,9 @@ impl App {
             config_path: None,
             unmute_entries: Vec::new(),
             unmute_selected: 0,
+            cli_model: None,
+            model_input: String::new(),
+            model_saving: None,
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -413,6 +436,11 @@ impl App {
         self.refresh_epoch += 1;
         self.refresh_started_at = crate::jobs_app::unix_now();
         self.effects.push(Effect::LoadInitial);
+        self.effects.push(Effect::DefaultModel);
+        // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
+        if let Some(m) = self.config.model.as_deref().filter(|m| !crate::config::valid_model(m)) {
+            self.warn(format!("dash.model {m} is not <provider>/<model>; m changes it"));
+        }
     }
 
     pub fn layout(&self) -> LayoutMode {
@@ -493,6 +521,8 @@ impl App {
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
+            WorkerMsg::DefaultModel(result) => self.default_model_read(result),
+            WorkerMsg::Model { id, model, result } => self.model_saved(id, model, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -747,6 +777,11 @@ impl App {
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
+        // Over a dialog too: `m` in the `r`/`p` dialog.
+        if self.mode == Mode::Model {
+            self.model_key(ev);
+            return;
+        }
         if self.dialog.is_some() {
             self.dialog_key(ev);
             return;
@@ -756,6 +791,7 @@ impl App {
             Mode::Palette => self.palette_key(ev),
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
+            Mode::Model => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
@@ -821,6 +857,7 @@ impl App {
             }
             Refresh => self.refresh(),
             Quit => self.quit(),
+            SetModel => self.open_model_input(),
             RunRound => self.start_job_dialog(crate::jobs::JobKind::Round),
             Preview => self.start_job_dialog(crate::jobs::JobKind::Preview),
             Jobs => self.open_jobs_view(),

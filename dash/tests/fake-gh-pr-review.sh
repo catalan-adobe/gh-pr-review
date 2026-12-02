@@ -9,6 +9,7 @@
 #   ignore-term         when present, a job and its child ignore SIGTERM: only SIGKILL stops them
 #   active.<host>       the login gh uses on <host> without -u: a job without -u posts as it
 #   nologin.<login>     gh stores no login <login>: `-u <login>` fails as use_gh_user does
+# `--default-model` prints a model, as the dashboard reads it at start.
 # Every pr-review call is logged in calls, one per line; a job writes its PID in job.pid, and the account it runs as
 # (its -u, else active.<host>) in posted-as.
 d=$(dirname "$0")
@@ -22,6 +23,10 @@ status)
 show)
 	key=$(echo "$2" | sed 's#^https://##; s#/pull/#\##')
 	printf '{"schema":1,"key":"%s","rounds":[]}\n' "$key"
+	exit 0
+	;;
+--default-model)
+	echo github-copilot/gpt-5.6-sol
 	exit 0
 	;;
 esac

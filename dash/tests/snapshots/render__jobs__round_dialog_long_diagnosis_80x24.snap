@@ -1,11 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 627
 expression: out
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ ╭ Run round 15 on widgets#813 ─────────────────────────────────────────────╮ │
 ├─│ PR       acme/widgets#813  Rework the widget export pipelin…             │─┤
 │ │ As       ana on github.com                                               │ │
+│ │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it │ │
 │ │ Loop     Churning · blocking 9 12 8 11                                   │ │
 │ │ Check    warn: the round runs, with a warning                            │ │
 │ │ Why      Churning in rounds 12 and 14: blocking findings do not go down. │ │
@@ -20,8 +22,7 @@ expression: out
 │ │ the approach questions. Settle the approach before the next round:       │ │
 │ │ answer the approach questions. Settle the approach before the next       │ │
 │ │ round: answer the approach questions. Settle the approach before the     │ │
-│ │ next round: answer the approach questions.                               │ │
-│▌│                                                                          │ │
+│▌│ next round: answer the approach questions.                               │ │
 │ │ ↓ more below: j or ↓ scrolls                                             │ │
 ├─│  Start    Cancel                                                         │─┤
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │

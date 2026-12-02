@@ -1,8 +1,9 @@
 ---
 source: tests/render.rs
+assertion_line: 554
 expression: "text(&render(&mut app, 120, 40))"
 ---
-╭─ gh pr-review ────────────────────────────────────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
@@ -17,19 +18,19 @@ expression: "text(&render(&mut app, 120, 40))"
 │  OTHERS 6 ╭ Run round 15 on widgets#813 ─────────────────────────────────────────────────────────────────╮           │
 │  ○ Converg│ PR       acme/widgets#813  Rework the widget export pipeline around streaming w…             │           │
 │  ◇ New    │ As       ana on github.com                                                                   │           │
-│  ◇ New    │ Loop     Churning · blocking 9 12 8 11 9 10 10 11 12 8 10 10 9 12                            │           │
-│  ◌ In revi│ Check    stop: the loop check stops this round                                               │           │
-│▌ ● Churnin│ Why      Churning in rounds 12 and 14: blocking findings do not go down                      │ming writ… │
-├───────────│ Next     Settle the approach before the next round: answer the approach questions            │───────────┤
-│ acme/widge│          a asks an agent instead, in the review worktree, with a brief of the PR's history   │           │
-│ 1 Overview│                                                                                              │           │
-│           │ Run anyway: --force-round runs it past the check, and posts its review on the PR.            │           │
-│ Loop      │ Posts the review it writes; p previews it without posting.                                   │           │
-│ Flags     │ $ gh pr-review https://github.com/acme/widgets/pull/813 -y -u ana --force-round              │           │
-│ Approach  │                                                                                              │           │
-│ Turn      │  Run anyway    Ask an agent    Cancel                                                        │           │
-│ Next      ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
-│ Check     stop before round 15: churning in rounds 12 and 14                                                         │
+│  ◇ New    │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │           │
+│  ◌ In revi│ Loop     Churning · blocking 9 12 8 11 9 10 10 11 12 8 10 10 9 12                            │           │
+│▌ ● Churnin│ Check    stop: the loop check stops this round                                               │ming writ… │
+├───────────│ Why      Churning in rounds 12 and 14: blocking findings do not go down                      │───────────┤
+│ acme/widge│ Next     Settle the approach before the next round: answer the approach questions            │           │
+│ 1 Overview│          a asks an agent instead, in the review worktree, with a brief of the PR's history   │           │
+│           │                                                                                              │           │
+│ Loop      │ Run anyway: --force-round runs it past the check, and posts its review on the PR.            │           │
+│ Flags     │ Posts the review it writes; p previews it without posting.                                   │           │
+│ Approach  │ $ gh pr-review https://github.com/acme/widgets/pull/813 -y -u ana --force-round              │           │
+│ Turn      │                                                                                              │           │
+│ Next      │  Run anyway    Ask an agent    Cancel                                                        │           │
+│ Check     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
 │ Replaced  by #823 (2 rounds, Early)                                                                                  │
 │                                                                                                                      │
 │ Size      +4,512 -215 · 66 files · checks success                                                                    │
@@ -40,5 +41,5 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Dates     updated 20h ago · opened 9d ago                                                                            │
 │ URL       https://github.com/acme/widgets/pull/813                                                                   │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ ⏎ choose  tab move  y yes  esc cancel                                                                gc: 3 worktrees │
+│ ⏎ choose  tab move  y yes  m model  esc cancel                                                       gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

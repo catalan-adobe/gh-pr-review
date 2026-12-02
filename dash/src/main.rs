@@ -264,7 +264,8 @@ fn run(
                 Event::Worker(msg) => app.on_worker(msg),
             }
         }
-        if app.should_quit {
+        // Not while the model is being saved: the loop goes on until the worker answers.
+        if app.quitting() {
             break;
         }
         // `a`, `w`, `d`, `e`: the program has the terminal until it ends; the workers go on, nothing draws.

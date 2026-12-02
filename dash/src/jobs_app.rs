@@ -12,7 +12,7 @@ use crate::cli::pr_url;
 use crate::config::Notify;
 use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, Toast};
 use crate::jobs_worker::{Admission, GRACE, JobCmd, JobsHandle, JobsMsg};
-use crate::keys::Action;
+use crate::keys::{Action, KeyChord};
 use crate::model::PrRef;
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
@@ -575,7 +575,29 @@ impl App {
 
     // ── dialogs ─────────────────────────────────────────────────────────────
 
+    /// The `set_model` key of the `r`/`p` dialog, which it shows and takes: the first of the binding's keys that is one
+    /// key (the dialog takes one key at a time: a sequence, `g m`, is neither shown nor taken there) and not one of the
+    /// dialog's own (`y`, `j`, `esc`…, which keep their meaning). None: the dialog has no key for the model.
+    pub fn dialog_model_key(&self) -> Option<KeyChord> {
+        self.keymap.keys_for(Action::SetModel).into_iter().find_map(|keys| match keys {
+            [k] if !dialog_own_key(k) => Some(*k),
+            _ => None,
+        })
+    }
+
     pub(crate) fn dialog_key(&mut self, ev: KeyEvent) {
+        let chord = KeyChord::from_event(&ev);
+        // `m` (set_model): the rounds' model, from the dialog that shows it; its command follows.
+        if matches!(&self.dialog, Some(Dialog::Launch(l)) if l.check.is_ok()) && self.dialog_model_key() == Some(chord)
+        {
+            self.open_model_input();
+            return;
+        }
+        // The dialog's letters are plain ones: `ctrl+y` is not `y`.
+        let code = match ev.code {
+            KeyCode::Char(_) if !chord.mods.is_empty() => KeyCode::Null,
+            code => code,
+        };
         let Some(dialog) = self.dialog.as_mut() else { return };
         let buttons = dialog.buttons();
         let n = buttons.len();
@@ -587,7 +609,7 @@ impl App {
             }
         };
         let page = (view.height / 2).max(1) as isize;
-        let chosen = match ev.code {
+        let chosen = match code {
             KeyCode::Esc | KeyCode::Char('n') => Some(Choice::Cancel),
             KeyCode::Enter => Some(buttons[dialog.selected().min(n - 1)].1),
             // `y`: the dialog's action, whichever button is selected.
@@ -630,13 +652,18 @@ impl App {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
             return;
         }
+        // The command takes the model once it is saved.
+        if matches!(choice, Choice::Start { .. }) && self.model_saving.is_some() {
+            self.warn(format!("Saving the model{}: Start once it is saved", self.theme.ellipsis()));
+            return;
+        }
         let Some(dialog) = self.dialog.take() else { return };
         self.dialog_view = DialogView::default();
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
-            (Choice::Quit, Dialog::Quit { .. }) => self.should_quit = true,
+            (Choice::Quit, Dialog::Quit { .. }) => self.quit_now(),
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
@@ -662,7 +689,15 @@ impl App {
         if self.jobs.running() + self.jobs.queued() > 0 {
             self.set_dialog(Some(Dialog::Quit { selected: 0 }));
         } else {
-            self.should_quit = true;
+            self.quit_now();
+        }
+    }
+
+    /// The dashboard quits, once the model is saved when it is being saved (`App::quitting`).
+    fn quit_now(&mut self) {
+        self.should_quit = true;
+        if self.model_saving.is_some() {
+            self.info(format!("Saving the model{}: quits once it is saved", self.theme.ellipsis()));
         }
     }
 
@@ -685,10 +720,10 @@ impl App {
     }
 
     /// The keys of the Jobs view and the log. False for the actions that work everywhere (help, palette, refresh,
-    /// quit); the PR's actions do nothing here.
+    /// quit, the rounds' model); the PR's actions do nothing here.
     pub(crate) fn dispatch_jobs_view(&mut self, action: Action) -> bool {
         use Action::*;
-        if matches!(action, Help | Palette | Refresh | Quit) {
+        if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
             return false;
         }
         if self.view == View::Log {
@@ -793,6 +828,17 @@ impl App {
             return;
         }
         self.send_job(JobCmd::Clear(finished));
+    }
+}
+
+/// Whether `dialog_key` takes this key for the dialog itself: its keys other than letters with any modifier, its
+/// letters (and space) plain. Kept in step with `dialog_key`'s arms.
+fn dialog_own_key(k: &KeyChord) -> bool {
+    use KeyCode::*;
+    match k.code {
+        Esc | Enter | Tab | BackTab | Right | Left | Down | Up | PageDown | PageUp | End => true,
+        Char(c) => k.mods.is_empty() && "nyalhjk G".contains(c),
+        _ => false,
     }
 }
 

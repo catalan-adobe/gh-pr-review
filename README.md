@@ -68,6 +68,7 @@ gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
+gh pr-review --default-model
 ```
 
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
@@ -77,7 +78,8 @@ review worktree under the PR's locks (see [A session in the review worktree](#a-
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
-install it.
+install it. `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
+default), one line and nothing else: the dashboard shows it.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -95,6 +97,7 @@ install it.
 | `--clone <path>` | looked up | Review in a worktree of this local clone (see [Where reviews run](#where-reviews-run)) |
 | `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
 | `--doctor` | — | Check prerequisites, print the state folder, the config file and the clone roots, and exit |
+| `--default-model` | — | Print the model a run uses without `--model` and exit, with no `gh`, `git` or pi call. It goes alone: with any other argument, in any order, it is refused before anything else (after `session … --` it is the program's) |
 
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
 `GH_PR_REVIEW_USER` (default `--user`),
