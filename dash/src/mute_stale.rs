@@ -5,7 +5,8 @@
 //! status cache (`status --json --cached --all`, no GitHub call), or, when there is none, from GitHub (`status --json
 //! --all`, with the status deadline), which the dialog says. Two groups: your stale PRs (role `author`), checked; the
 //! stale PRs your review is requested on (role `reviewer`, not `author`), not checked. A PR already ignored (flag
-//! `ignored`) is not listed. Enter asks first, then a worker adds the checked keys and the status is read again.
+//! `ignored`) is not listed. An account that could not be read (`ok: false`) is named, with its error: its PRs are
+//! not listed. Enter asks first, then a worker adds the checked keys and the status is read again.
 //! Nothing is posted on GitHub: the PRs stay open there, and `:unmute` brings any back.
 
 use crate::actions_app::IgnoreOp;
@@ -53,6 +54,8 @@ pub struct StaleList {
     pub offset: usize,
     /// Where the PRs come from: the cache, or GitHub when there was none.
     pub source: String,
+    /// The accounts the read could not read, each with its error (`not_read`): their PRs are not listed.
+    pub not_read: Vec<String>,
 }
 
 /// The stale PRs of `status` (read with `--all`) that are yours or ask for your review, not ignored yet; `now` in Unix
@@ -86,6 +89,23 @@ pub fn stale_rows(status: &Status, now: i64) -> Vec<StaleRow> {
         a.group.cmp(&b.group).then(b.days.unwrap_or(-1).cmp(&a.days.unwrap_or(-1))).then(a.key.cmp(&b.key))
     });
     rows
+}
+
+/// The accounts of `status` that could not be read (`ok: false`: `status` exits 1 and lists the others' PRs), as
+/// `login@host (error)`; the host alone when the login is unknown, without the parentheses when the error is.
+pub fn not_read(status: &Status) -> Vec<String> {
+    status
+        .accounts
+        .iter()
+        .filter(|a| !a.ok)
+        .map(|a| {
+            let who = a.user.as_deref().map_or(a.host.clone(), |u| format!("{u}@{}", a.host));
+            match a.error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+                Some(e) => format!("{who} ({})", e.lines().next().unwrap_or(e)),
+                None => who,
+            }
+        })
+        .collect()
 }
 
 impl StaleList {
@@ -191,7 +211,9 @@ impl App {
                 } else {
                     "From the status cache.".to_string()
                 };
-                self.mute_stale = Some(StaleList::new(stale_rows(&status, self.now), source));
+                let mut list = StaleList::new(stale_rows(&status, self.now), source);
+                list.not_read = not_read(&status);
+                self.mute_stale = Some(list);
                 self.mode = Mode::MuteStale;
             }
         }
@@ -350,6 +372,24 @@ mod tests {
         let rows = stale_rows(&s, now());
         let last = rows.iter().rfind(|r| r.group == StaleGroup::Yours).unwrap();
         assert_eq!((last.key.as_str(), last.days), ("github.com/mira-dev/demo-carousel#3", None));
+    }
+
+    /// The accounts the read could not read (`ok: false`), each with its error: the list is incomplete without their
+    /// PRs. Control: every account read, none.
+    #[test]
+    fn the_accounts_not_read() {
+        let mut s = status();
+        assert_eq!(
+            not_read(&s),
+            ["mira@git.example.com (token expired; run gh auth login --hostname git.example.com)"]
+        );
+        s.accounts[1].ok = false;
+        s.accounts[1].user = None;
+        assert_eq!(not_read(&s)[0], "github.com", "without its login or its error: the host");
+        for a in &mut s.accounts {
+            a.ok = true;
+        }
+        assert!(not_read(&s).is_empty());
     }
 
     #[test]

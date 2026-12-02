@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 1107
+assertion_line: 1117
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -11,9 +11,9 @@ expression: "text(&render(&mut app, 80, 24))"
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, ta… │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the pub… │
 │  ◇ New        infra#57                    Rotate the staging certificates a… │
-│  WAITING ON AUTHOR 3                                                         │
 │ ╭ Mute stale PRs ──────────────────────────────────────────────────────────╮ │
-│ │ No stale PRs to mute.                                                    │ │
+│ │ No stale PRs found, but the list is incomplete:                          │ │
+│ │ ✗ Incomplete: could not read mira@git.example.com (token expired; run g… │ │
 │ │                                                                          │ │
 │ │ From the status cache (2m ago).                                          │ │
 │ │ PRs already muted are not listed: :unmute lists them.                    │ │

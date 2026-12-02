@@ -278,7 +278,10 @@ there is no cache, or it can't be read, the dialog says so and the worker runs `
 as a refresh); Cancel closes it, and an answer after that opens nothing. A checklist then shows two groups: **Your stale
 PRs** (label `stale`, role `author`), checked, and **Stale review requests** (label `stale`, role `reviewer`, not
 `author`), not checked; each row is `repo#N`, its age since the last update (`847 d`) and its title, the oldest first. A
-PR already ignored (flag `ignored`) is not listed; without any: "No stale PRs to mute.". `j`/`k` (or `↓`/`↑`) move, the
+PR already ignored (flag `ignored`) is not listed; without any: "No stale PRs to mute.". An account the read could
+not read (`ok: false`: `status` exits 1 with the other accounts' PRs) has its PRs missing: a red line under where the
+list came from names it, with its error (`✗ Incomplete: could not read mira@git.example.com (token expired; …)`), and
+an empty list says "No stale PRs found, but the list is incomplete:" instead. `j`/`k` (or `↓`/`↑`) move, the
 list scrolls; `space` checks or unchecks a PR, `a` all of the cursor's group (none when all were); `enter` asks first
 ("Mute 45 PRs? They stay open on GitHub; :unmute brings any back.", with their keys), then the worker adds the checked
 PRs' keys to the `ignore` list in one edit (one read and one write, under the lock: see the ignore list below), and the

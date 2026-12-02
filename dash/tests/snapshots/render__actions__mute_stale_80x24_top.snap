@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 1082
+assertion_line: 1092
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -8,6 +8,7 @@ expression: "text(&render(&mut app, 80, 24))"
 ├─╭ Mute stale PRs ──────────────────────────────────────────────────────────╮─┤
 │ │ Checked PRs join the ignore list. Nothing is posted on GitHub.           │ │
 │▌│ From the status cache (2m ago).                                          │ │
+│ │ ✗ Incomplete: could not read mira@git.example.com (token expired; run g… │ │
 │ │                                                                          │ │
 │ │ Your stale PRs · 14 of 14 checked                                        │ │
 │ │ ▌ [x] demo-carousel#3  1312 d  Demo: a carousel for the landing page     │ │
@@ -21,7 +22,6 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │   [x] scratch#43         60 d  Test: a PR from a branch with a very lon… │ │
 │ │   [x] scratch#44         58 d  Test: wide characters in the title 🎉 日… │ │
 │ │   [x] demo-tabs#1        55 d  Demo: tabs                                │ │
-│ │   [x] demo-tabs#2        54 d  Demo: tabs, keyboard navigation           │ │
 │ │                                                                          │ │
 │ │ 14 of 17 checked · enter mutes them · ↓ more                             │ │
 ├─╰──────────────────────────────────────────────────────────────────────────╯─┤

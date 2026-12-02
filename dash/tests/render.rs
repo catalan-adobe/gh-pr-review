@@ -994,6 +994,7 @@ mod jobs {
 
 mod actions {
     use super::*;
+    use gh_pr_review_dash::model::Status;
 
     /// `x`: the confirm, with the key it adds and the file it edits.
     #[test]
@@ -1060,6 +1061,11 @@ mod actions {
     /// `:mute-stale` in the palette, its worker's answer fed: the status of `fixtures/stale` (from the cache, or read
     /// from GitHub when `cached` is false).
     fn mute_stale_app(status: &str, cached: bool) -> App {
+        mute_stale_app_with(status, cached, |_| {})
+    }
+
+    /// The same, with the status changed by `change` first.
+    fn mute_stale_app_with(status: &str, cached: bool, change: impl FnOnce(&mut Status)) -> App {
         use gh_pr_review_dash::app::{Effect, WorkerMsg};
         use gh_pr_review_dash::mute_stale::StaleAnswer;
         let mut app = app(&DARK);
@@ -1067,7 +1073,11 @@ mod actions {
         press(&mut app, ":mute-stale\n");
         let Some(Effect::Stale(id)) = app.effects.pop() else { panic!("{:?}", app.effects) };
         let text = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(status)).unwrap();
-        let result = gh_pr_review_dash::model::parse_status(&text).map_err(|e| e.to_string());
+        let result = gh_pr_review_dash::model::parse_status(&text).map(|mut s| {
+            change(&mut s);
+            s
+        });
+        let result = result.map_err(|e| e.to_string());
         app.on_worker(WorkerMsg::Stale { id, answer: StaleAnswer::Read { cached, result } });
         app
     }
@@ -1107,6 +1117,38 @@ mod actions {
         insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
         press(&mut app, "\n");
         assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Normal);
+    }
+
+    /// A read with an account that failed (`ok: false`, as `status` exits 1 with the others' PRs): the PRs read are
+    /// listed, and one line names the account not read and its error; empty, the list does not say there are none.
+    #[test]
+    fn mute_stale_incomplete_80x24() {
+        let incomplete = "✗ Incomplete: could not read mira@git.example.com (token expired;";
+        // Partial: the stale fixture's git.example.com account failed; the PRs of the others are listed.
+        let mut app = mute_stale_app(STALE, true);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains(incomplete), "{out}");
+        assert!(out.contains("Your stale PRs · 14 of 14 checked"), "{out}");
+        // Two failed, one without its error: both in the same line.
+        let mut app = mute_stale_app_with(STALE, true, |s| s.accounts[1].ok = false);
+        let out = text(&render(&mut app, 120, 40));
+        assert!(
+            out.contains("✗ Incomplete: could not read mira-work@github.com, mira@git.example.com (token"),
+            "{out}"
+        );
+        // Empty, with an account that failed (the fixtures' mira@git.example.com): not "No stale PRs to mute.".
+        let mut app = mute_stale_app("tests/fixtures/status.json", true);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("No stale PRs found, but the list is incomplete:"), "{out}");
+        assert!(out.contains(incomplete) && !out.contains("No stale PRs to mute."), "{out}");
+        // Control: every account read, the list as it was, empty or not.
+        let all_ok = |s: &mut Status| s.accounts.iter_mut().for_each(|a| a.ok = true);
+        let mut app = mute_stale_app_with(STALE, true, all_ok);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("Incomplete") && out.contains("Your stale PRs · 14 of 14 checked"), "{out}");
+        let mut app = mute_stale_app_with("tests/fixtures/status.json", true, all_ok);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("Incomplete") && out.contains("No stale PRs to mute."), "{out}");
     }
 
     /// The checklist, empty or not, and its confirm, at any size.

@@ -153,7 +153,8 @@ pub fn render_model(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// `:mute-stale`: the stale PRs in two groups, each with a box to check; the cursor's row in view (the list scrolls).
-/// Without any: "No stale PRs to mute."
+/// Without any: "No stale PRs to mute.". An account that could not be read: a line in red names it, with its error,
+/// under where the list came from; empty, the list does not say there are none.
 pub fn render_mute_stale(frame: &mut Frame, app: &mut App, area: Rect) {
     use crate::mute_stale::StaleGroup;
     let t = app.theme.clone();
@@ -168,10 +169,24 @@ pub fn render_mute_stale(frame: &mut Frame, app: &mut App, area: Rect) {
         Line::from(Span::styled(pad(&list.source, inner_w, t.ellipsis()), t.muted())),
         Line::raw(""),
     ];
+    let incomplete = !list.not_read.is_empty();
+    if incomplete {
+        let text = format!("{} Incomplete: could not read {}", t.cross(), list.not_read.join(", "));
+        head.insert(2, Line::from(Span::styled(pad(&text, inner_w, t.ellipsis()), t.bad())));
+    }
     if list.rows.is_empty() {
-        // Nothing to check: what it would do is not said, where the list came from is.
-        head[0] = Line::from(Span::styled("No stale PRs to mute.", t.bold()));
-        head.insert(1, Line::raw(""));
+        // Nothing to check: what it would do is not said, where the list came from is (and what it lacks).
+        head[0] = Line::from(Span::styled(
+            if incomplete { "No stale PRs found, but the list is incomplete:" } else { "No stale PRs to mute." },
+            t.bold(),
+        ));
+        if incomplete {
+            // The account not read right under it, then where the list came from.
+            head.swap(1, 2);
+            head.insert(2, Line::raw(""));
+        } else {
+            head.insert(1, Line::raw(""));
+        }
         head.pop();
         head.push(Line::from(Span::styled(
             pad("PRs already muted are not listed: :unmute lists them.", inner_w, t.ellipsis()),
@@ -242,9 +257,10 @@ pub fn render_mute_stale(frame: &mut Frame, app: &mut App, area: Rect) {
     let total = list.rows.len();
     let below = offset + visible < body.len();
 
+    let head_h = head.len();
     let mut lines = head;
     lines.extend(body.into_iter().skip(offset).take(visible));
-    while lines.len() < 3 + visible {
+    while lines.len() < head_h + visible {
         lines.push(Line::raw(""));
     }
     let mut more = Vec::new();

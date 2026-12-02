@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 1085
+assertion_line: 1095
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -8,8 +8,8 @@ expression: "text(&render(&mut app, 80, 24))"
 ├─╭ Mute stale PRs ──────────────────────────────────────────────────────────╮─┤
 │ │ Checked PRs join the ignore list. Nothing is posted on GitHub.           │ │
 │▌│ From the status cache (2m ago).                                          │ │
+│ │ ✗ Incomplete: could not read mira@git.example.com (token expired; run g… │ │
 │ │                                                                          │ │
-│ │   [x] demo-forms#2       98 d  Demo: forms with validation, server-side… │ │
 │ │   [x] api#300            64 d  Experiment: gzip the responses            │ │
 │ │   [x] scratch#43         60 d  Test: a PR from a branch with a very lon… │ │
 │ │   [x] scratch#44         58 d  Test: wide characters in the title 🎉 日… │ │
