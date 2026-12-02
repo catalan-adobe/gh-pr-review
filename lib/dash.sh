@@ -14,3 +14,18 @@ cmd_dash() { # [gh-pr-review-dash's arguments]
 	fi
 	GH_PR_REVIEW_BIN=${GH_PR_REVIEW_BIN:-${LIB_DIR%/lib}/gh-pr-review} exec "$bin" "$@"
 }
+
+# Prints the [package] version of a Cargo.toml read on stdin (version = "…", the line cargo writes), and fails (1)
+# when there is none. A version in another table ([dependencies], a [[bin]]) is not the package's.
+dash_cargo_version() { # < Cargo.toml
+	local line section=""
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		if [[ "$line" =~ ^[[:space:]]*\[+([^]]*)\]+ ]]; then
+			section="${BASH_REMATCH[1]}"
+		elif [[ "$section" == package && "$line" =~ ^[[:space:]]*version[[:space:]]*=[[:space:]]*\"([^\"]+)\" ]]; then
+			printf '%s\n' "${BASH_REMATCH[1]}"
+			return 0
+		fi
+	done
+	return 1
+}
