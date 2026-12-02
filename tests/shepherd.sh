@@ -415,6 +415,31 @@ lib 'shepherd_shares -5 "$1/a" "$1/b" | tr "\n" " "' "$stub"
 expect "shares: nothing left, nothing quoted" '[[ $out == "0 0 " ]]'
 rm -f "$stub/a" "$stub/b" "$stub/c"
 
+# A long history: three reviews of 50 KiB each. A jq that refuses an argument over 128 KiB, as Linux does
+# (MAX_ARG_STRLEN), stands in front of the real one.
+mkdir -p "$stub/argmax"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ ${#a} -le 131072 ]] || { echo "jq: Argument list too long" >&2; exit 126; }; done\nexec %q "$@"\n' \
+	"$(command -v jq)" >"$stub/argmax/jq"
+chmod +x "$stub/argmax/jq"
+pi_reset
+jq -n '{reviews: [range(3) as $i | {author: {login: "ann"}, state: "COMMENTED",
+	submittedAt: "2026-11-2\($i)T00:00:00Z", body: ("Review \($i): " + ("x" * 51200))}]}' >"$stub/view.1.json"
+reply '{"action": "none", "reason": "r"}'
+PATH="$stub/argmax:$PATH" shep --pr https://github.com/o/r/pull/1
+expect "long history: three 50 KiB reviews, no argument over 128 KiB: drafted" \
+	'[[ $rc == 0 && $(field "$(proposals)" .proposal.action) == none && $(wc -l <"$stub/pi.calls") -eq 1 ]] &&
+		! grep -q "Argument list too long" "$stub/err"'
+expect "long history: each review quoted, cut at 10000 characters with a note" \
+	'[[ $(grep -c "^(cut here, after 10000 of its 51210 characters)$" "$stub/pi.prompt") == 3 &&
+		$(grep -c "^## ann · COMMENTED · 2026-11-2[012]T00:00:00Z$" "$stub/pi.prompt") == 3 ]]'
+pi_reset
+echo '{"reviews": [{"author": {"login": "ann"}, "state": "COMMENTED", "submittedAt": "2026-11-20T00:00:00Z", "body": "Short."}]}' \
+	>"$stub/view.1.json"
+reply '{"action": "none", "reason": "r"}'
+shep --pr https://github.com/o/r/pull/1
+expect "long history (control): a short review, quoted whole" \
+	'[[ $rc == 0 ]] && grep -qx "Short." "$stub/pi.prompt" && ! grep -q "^(cut here" "$stub/pi.prompt"'
+
 # Several PRs in one run: each pi call reads its own prompt, to EOF, and never the loop's list of PRs.
 own_prompts() { # each prompt names one PR
 	local f

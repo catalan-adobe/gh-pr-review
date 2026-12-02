@@ -457,21 +457,28 @@ shepherd_rejected() { # <pr-dir> <key-json>
 		map(select(shepherd_same_key(.change_key; $k)) | {action: .proposal.action, reason: .rejected_reason})'
 }
 
+# The most characters of one comment, review or thread the discussion quotes: a long one is cut there, with a note, so
+# that one long text does not take the discussion's whole part of the prompt (SHEPHERD_PROMPT_CAP).
+SHEPHERD_EXCERPT=10000
+
 # Prints the PR's discussion as Markdown: the description, the comments and reviews (a gh-pr-review round only named:
-# the round records and the latest review have it), then the review threads. In: <view> (shepherd_pr_view's) and
-# <threads> (fetch_pr_threads').
+# the round records and the latest review have it), then the review threads, each text cut at SHEPHERD_EXCERPT
+# characters. In: <view> (shepherd_pr_view's) and <threads> (fetch_pr_threads'), which go to jq on its stdin: a long
+# history is never one argument.
 shepherd_discussion() { # <view-json> <threads-json>
-	jq -r -n -L "${LIB_DIR:?}" --argjson v "$1" --argjson t "$2" 'include "shepherd";
-		"# Description\n\n\(($v.body // "") | if . == "" then "(none)" else . end)\n",
+	printf '%s\n%s\n' "$1" "$2" | jq -r -n -L "${LIB_DIR:?}" --argjson cap "$SHEPHERD_EXCERPT" 'include "records";
+		def cut: if length > $cap then .[:$cap] + "\n\n(cut here, after \($cap) of its \(length) characters)" else . end;
+		input as $v | input as $t
+		| "# Description\n\n\(($v.body // "") | if . == "" then "(none)" else . end)\n",
 		"# Conversation\n",
 		([($v.comments[]? | {who: .author.login, kind: "comment", at: .createdAt, body}),
 			($v.reviews[]? | {who: .author.login, kind: .state, at: .submittedAt,
-				body: (if .body | shepherd_round_body then "(a gh-pr-review round: see the round records)" else .body end)})]
+				body: (if .body | is_generated_review then "(a gh-pr-review round: see the round records)" else .body end)})]
 		| map(select((.body // "") != "")) | sort_by(.at)
-		| if length == 0 then "(no comments or reviews)\n" else .[] | "## \(.who) · \(.kind) · \(.at)\n\n\(.body)\n" end),
+		| if length == 0 then "(no comments or reviews)\n" else .[] | "## \(.who) · \(.kind) · \(.at)\n\n\(.body | cut)\n" end),
 		"# Review threads\n",
 		($t.threads | if length == 0 then "(none)" else .[]
-			| "## \(.path)\(if .line then ":\(.line)" else "" end) · \(.state) · \(.author // "ghost") (\(.comments) comments)\n\n\(.body // "")\n" end)'
+			| "## \(.path)\(if .line then ":\(.line)" else "" end) · \(.state) · \(.author // "ghost") (\(.comments) comments)\n\n\(.body // "" | cut)\n" end)'
 }
 
 # Prints <file>, cut at <bytes> with a note when it is longer.
