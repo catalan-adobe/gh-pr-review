@@ -42,6 +42,10 @@ anything missing. Once it's all ✓:
 gh pr-review https://github.com/owner/repo/pull/42
 ```
 
+`gh pr-review dash` starts the terminal dashboard. The first run installs it, and
+the first run after a `gh extension upgrade` that changed it updates it (see
+[Usage](#usage)).
+
 ## Requirements
 
 | What | Why | Get it |
@@ -68,6 +72,7 @@ gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
+gh pr-review dash --install [--from-source]
 gh pr-review --default-model
 ```
 
@@ -77,8 +82,7 @@ last round (see [The delta since the last round](#the-delta-since-the-last-round
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
-in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
-install it. `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
+in [dash/](dash/README.md) (see [The dashboard's binary](#the-dashboards-binary)). `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
 default), one line and nothing else: the dashboard shows it.
 
 | Option | Default | Purpose |
@@ -102,7 +106,7 @@ default), one line and nothing else: the dashboard shows it.
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
 `GH_PR_REVIEW_USER` (default `--user`),
 `GH_PR_REVIEW_PI_EXTENSION` (path to a pi extension to load during
-review), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
+review), `GH_PR_REVIEW_DASH` (the dashboard's binary, see below), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
 suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
@@ -123,6 +127,29 @@ the PR's host only (its HTTPS URL), with no other credential helper: a mirror th
 a run starts, checkouts included, runs without `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` and without a password prompt
 (`GIT_ASKPASS`, `SSH_ASKPASS`, the terminal): only that helper gets the token.
+
+### The dashboard's binary
+
+`gh pr-review dash` runs the dashboard of the version in its own checkout's `dash/Cargo.toml`, installed in
+`${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/gh-pr-review-dash`. When that binary is missing or of another
+version, as after a `gh extension upgrade` that changed the dashboard, it says so in one line and runs
+`dash --install` first. When that fails, it starts the binary it had, with a warning; with none, it fails (exit 1).
+So the dashboard updates itself on launch, only on the first launch after the checkout's dashboard version changes:
+that launch waits for the download (seconds) or, before the release is published, a cargo build (a minute or two);
+every other launch costs one `--version` run of the binary. To opt out, set `GH_PR_REVIEW_DASH=<path>` (no version
+check, no update); a `gh-pr-review-dash` on `PATH` of the right version is also used as is, when none is installed.
+
+`gh pr-review dash --install` installs that version:
+
+1. The prebuilt binary of the release `dash-v<version>` of the checkout's GitHub repo, for macOS (Apple silicon,
+   Intel) and Linux (x86_64, aarch64), downloaded with `gh release download`. Nothing runs before its checksum
+   matches the release's `SHA256SUMS`, and it must print that version for `--version`.
+2. Else (no release of that version yet, another platform, a failed download or check), a build of the checkout's
+   `dash/` with `cargo install` (Rust 1.88 or newer). `--from-source` builds it without trying the release.
+
+It prints each step and where it installed the binary. A `gh-pr-review-dash` on `PATH` is used when there is no
+installed one and it is of the right version; one of another version stays as it is, and the installed one is used.
+`GH_PR_REVIEW_DASH=<path>` runs that binary as is, with no version check, for working on the dashboard.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.
@@ -666,18 +693,42 @@ is ignored with a warning, and every PR read.
   describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
   no cache. It prints the line of a cache from another version too: that version worked it out whole.
 
-Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
-`gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
+### In a shell prompt or a status bar
+
+Call the script itself, not `gh pr-review` (`gh` adds its own start-up): `status --short` takes about 15 ms, so a
+prompt can run it each time. Keep the cache current with a run now and then, such as `gh pr-review status >/dev/null`
+from cron, or the dashboard's refresh. Each recipe prints nothing when gh-pr-review is not installed or has no cache
+yet.
+
+Bash or zsh, the counts and a space before the prompt:
 
 ```sh
-# ~/.zshrc
-setopt prompt_subst
-RPROMPT='$(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+# ~/.bashrc or ~/.zshrc
+pr_review_short() {
+	local s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review line
+	[[ -x $s ]] && line=$("$s" status --short) && [[ -n $line ]] && printf '%s ' "$line"
+}
+[ -n "${ZSH_VERSION:-}" ] && setopt prompt_subst
+PS1='$(pr_review_short)'$PS1
 ```
+
+[Starship](https://starship.rs), a custom module (add `${custom.pr_review}` to `format` if yours lists the modules):
+
+```toml
+# ~/.config/starship.toml
+[custom.pr_review]
+command = "~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short"
+when = "test -x ~/.local/share/gh/extensions/gh-pr-review/gh-pr-review"
+shell = ["sh"]
+format = "([$output]($style) )"
+```
+
+tmux, on the right of the status line, read again every minute:
 
 ```
 # ~/.tmux.conf
-set -g status-right '#(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+set -g status-interval 60
+set -g status-right '#(s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review; [ -x "$s" ] && "$s" status --short) %H:%M'
 ```
 
 ## Round 2 and later
