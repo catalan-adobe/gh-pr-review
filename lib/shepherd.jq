@@ -39,26 +39,23 @@ def shepherd_trim: sub("^\\s+"; "") | sub("\\s+$"; "");
 # A bot's login.
 def shepherd_bot: test("\\[bot\\]$");
 
-# A gh-pr-review round's body (its generated header).
-def shepherd_round_body: (. // "") | test("<!-- gh-pr-review generated -->");
-
-# What a PR is now, from `gh pr view --json state,headRefOid,author,reviews,reviewRequests` (the input): {state, head,
-# rounds (gh-pr-review reviews, by anyone), last_human_review (the time of the latest review by a person that is not a
-# round, or null), involved (the logins a nudge may re-request: those who reviewed or are requested, but the author,
-# bots and $me)}.
+# What a PR is now, from `gh pr view --json state,headRefOid,author,reviews,reviewRequests` (the input), each review with
+# generated: whether it is a gh-pr-review round's (is_generated_review in lib/records.jq; shepherd_facts_json adds it):
+# {state, head, last_human_review (the time of the latest review by a person that is not generated nor pending, or
+# null), involved (the logins a nudge may re-request: those who reviewed or are requested, but the author, bots and
+# $me)}. The number of rounds is not here: the trusted rounds' (shepherd_key_now in lib/shepherd.sh).
 def shepherd_facts($me):
   (.author.login // "") as $author
   | {state: .state, head: .headRefOid,
-    rounds: ([.reviews[]? | select(.body | shepherd_round_body)] | length),
-    last_human_review: ([.reviews[]? | select((.body | shepherd_round_body | not)
+    last_human_review: ([.reviews[]? | select((.generated | not) and .state != "PENDING"
         and ((.author.login // "") | . != "" and (shepherd_bot | not)))
       | .submittedAt // empty] | sort | last),
     involved: ([(.reviews[]?.author.login // empty), (.reviewRequests[]? | .login // empty)]
       | map(select(. != $author and . != $me and (shepherd_bot | not))) | unique)};
 
-# The change key of shepherd_facts' output (the input): what must move for the shepherd to look at a PR again. $label:
-# the status label (null at approve, where it is not compared: it follows from the rounds and the head).
-def shepherd_key($label): {head, rounds, last_human_review, label: $label};
+# The change key of shepherd_facts' output (the input): what must move for the shepherd to look at a PR again.
+# $rounds: the number of its trusted rounds; $label: the status label (null at approve, where it is not compared).
+def shepherd_key($rounds; $label): {head, rounds: $rounds, last_human_review, label: $label};
 
 # True when two keys match: the label only when both have one.
 def shepherd_same_key($a; $b):

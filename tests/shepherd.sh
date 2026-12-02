@@ -315,14 +315,16 @@ for change in '.head = "other"' '.rounds = 2' '.last_human_review = "2026-11-26T
 	shep --dry-run
 	expect "key: a proposal whose key differs ($change) does not skip the PR" '[[ $out == *"  github.com/o/r#1  churning"* ]]'
 done
-lib 'jq -c -L "$LIB_DIR" "include \"shepherd\"; shepherd_facts(\"me\")" <<<"$1"' '{"state": "OPEN", "headRefOid": "h",
+lib 'shepherd_facts_json "$1" me' '{"state": "OPEN", "headRefOid": "h",
 	"author": {"login": "bob"}, "reviews": [{"author": {"login": "me"}, "body": "<!-- gh-pr-review generated -->\nx",
 	"submittedAt": "2026-11-20T00:00:00Z"}, {"author": {"login": "ann"}, "body": "ok", "submittedAt": "2026-11-21T00:00:00Z"},
 	{"author": {"login": "ci[bot]"}, "body": "", "submittedAt": "2026-11-22T00:00:00Z"},
+	{"author": {"login": "eve"}, "body": "<!-- gh-pr-review generated -->\ny", "submittedAt": "2026-11-23T00:00:00Z"},
+	{"author": {"login": "me"}, "state": "PENDING", "body": "wip", "submittedAt": null},
 	{"author": {"login": "bob"}, "body": "thanks", "submittedAt": "2026-11-19T00:00:00Z"}],
 	"reviewRequests": [{"login": "cy"}, {"name": "team"}]}'
-expect "facts: rounds by marker, the latest human review, who a nudge may re-request" \
-	'[[ $out == "{\"state\":\"OPEN\",\"head\":\"h\",\"rounds\":1,\"last_human_review\":\"2026-11-21T00:00:00Z\",\"involved\":[\"ann\",\"cy\"]}" ]]'
+expect "facts: the latest human review (no round, outsider's or not; no pending one), who a nudge may re-request" \
+	'[[ $out == "{\"state\":\"OPEN\",\"head\":\"h\",\"last_human_review\":\"2026-11-21T00:00:00Z\",\"involved\":[\"ann\",\"cy\",\"eve\"]}" ]]'
 reset
 GH_PR_REVIEW_SHEPHERD=off shep --dry-run
 expect "off: shepherd --dry-run refused, before any call" '[[ $rc == 1 && ! -s "$stub/shep.log" ]] && grep -q "The shepherd is off" "$stub/err"'
@@ -651,6 +653,40 @@ pi_reset
 mkp comment.loop-check '.change_key.last_human_review = "2026-11-20T00:00:00Z"'
 shep approve "$pid" -y
 expect "stale: the latest human review differs: nothing posted" '[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale ]]'
+
+# The number of rounds: the trusted rounds, as rounds and status count them (lib/rounds.sh), when drafted and when
+# approved. PR 1 gets an ordinary review by ann, a generated one by an outsider (eve), and a pending generated one.
+cp "$stub/prs.json" "$stub/prs.orig"
+add_reviews() { # <jq: review nodes to add to PR 1>
+	jq "def node(\$id; \$l; \$a; \$s; \$at; \$b): {fullDatabaseId: \"\(\$id)\", state: \$s, submittedAt: \$at,
+		authorAssociation: \$a, body: \$b, commit: {oid: \"head1\"}, author: {__typename: \"User\", login: \$l}};
+		.P1.reviews.nodes += [$1]" "$stub/prs.json" >"$stub/p.tmp" && mv "$stub/p.tmp" "$stub/prs.json"
+}
+gen='"<!-- gh-pr-review generated -->\nnot a round"'
+add_reviews "node(901; \"ann\"; \"MEMBER\"; \"COMMENTED\"; \"2026-11-20T00:00:00Z\"; \"Looks fine.\"),
+	node(902; \"eve\"; \"NONE\"; \"COMMENTED\"; \"2026-11-21T00:00:00Z\"; $gen), node(903; \"me\"; \"MEMBER\"; \"PENDING\"; null; $gen)"
+pi_reset
+reply '{"action": "comment.loop-check", "reason": "r", "body": "Blocking went 5, 6, 7."}'
+shep --pr https://github.com/o/r/pull/1
+pf=$(proposals)
+status_rounds=$(PATH="$stub/bin:$PATH" bash "$root/gh-pr-review" status --json 2>/dev/null |
+	jq '.prs[] | select(.key == "github.com/o/r#1") | .rounds | length')
+expect "rounds: drafted with the trusted rounds' number, the one status counts (no outsider's, no pending one)" \
+	'[[ $rc == 0 && $(field "$pf" .change_key.rounds) == 3 && $status_rounds == 3 ]]'
+# ann's review edited to quote the marker: no round is added, and the latest human review did not move.
+jq '.P1.reviews.nodes |= map(if .author.login == "ann" then .body = "> <!-- gh-pr-review generated -->\nI disagree." else . end)' \
+	"$stub/prs.json" >"$stub/p.tmp" && mv "$stub/p.tmp" "$stub/prs.json"
+shep approve "$(field "$pf" .id)" -y
+expect "rounds: a review that quotes the marker, an outsider's and a pending one: the same key at approve, posted" \
+	'[[ $rc == 0 && $(posts) == 1 && $(field "$pf" .state) == applied ]]'
+pi_reset
+shep --pr https://github.com/o/r/pull/1
+pf=$(proposals)
+add_reviews "node(904; \"me\"; \"MEMBER\"; \"COMMENTED\"; \"2026-11-22T00:00:00Z\"; \"<!-- gh-pr-review generated -->\nround 4\")"
+shep approve "$(field "$pf" .id)" -y
+expect "rounds (control): a trusted round since: stale, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale ]]'
+cp "$stub/prs.orig" "$stub/prs.json"
 
 # The account, the off switch, a running review.
 pi_reset

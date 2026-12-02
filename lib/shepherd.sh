@@ -367,6 +367,28 @@ shepherd_pr_view() { # <api-host> <owner> <repo> <N>
 	}
 }
 
+# Prints shepherd_facts (lib/shepherd.jq) of <view> (shepherd_pr_view's), for the account <me>: each review marked
+# generated or not by the rule every reader of the history uses (is_generated_review).
+shepherd_facts_json() { # <view-json> <me>
+	# shellcheck disable=SC2016 # $me is a jq variable
+	jq -c -L "${LIB_DIR:?}" --arg me "$2" 'include "records"; include "shepherd";
+		.reviews |= map(. + {generated: (.body | is_generated_review)}) | shepherd_facts($me)' <<<"$1"
+}
+
+# Prints the PR's change key now (shepherd_key in lib/shepherd.jq) from <facts> (shepherd_facts_json's), the same way
+# when it is drafted and when it is approved: rounds is the number of its trusted rounds, read from its reviews as
+# rounds and status read them (round_records: a generated header, not pending, a trusted author or <me>); <label>, the
+# status label (empty at approve: not compared). The PR: resolve_target's.
+# shellcheck disable=SC2153 # OWNER etc.: resolve_target's
+shepherd_key_now() { # <facts-json> <me> [<label>]
+	local reviews records
+	reviews=$(fetch_reviews "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") &&
+		records=$(round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$2" <<<"$reviews") || return 1
+	# shellcheck disable=SC2016 # $n and $l are jq variables
+	jq -c -L "${LIB_DIR:?}" --argjson n "$(jq length <<<"$records")" --arg l "${3:-}" 'include "shepherd";
+		shepherd_key($n; if $l == "" then null else $l end)' <<<"$1"
+}
+
 # Prints the latest proposal of the PR whose folder is <pr-dir> (by creation), or nothing.
 shepherd_last() { # <pr-dir>
 	local f
@@ -416,10 +438,10 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 		return 11
 	fi
 	shepherd_use_account "$api" "$account" || return 1
+	resolve_target "$url"
 	view=$(shepherd_pr_view "$api" "$owner" "$repo" "$n") || return 1
-	# shellcheck disable=SC2016 # $me and $c are jq variables
-	if ! facts=$(jq -c -L "${LIB_DIR:?}" --arg me "$account" 'include "shepherd"; shepherd_facts($me)' <<<"$view") ||
-		! ckey=$(jq -c -L "$LIB_DIR" --argjson c "$c" 'include "shepherd"; shepherd_key($c.pr.label)' <<<"$facts"); then
+	if ! facts=$(shepherd_facts_json "$view" "$account") ||
+		! ckey=$(shepherd_key_now "$facts" "$account" "$(jq -r .pr.label <<<"$c")"); then
 		echo "Error: could not read $key" >&2
 		return 1
 	fi
@@ -982,7 +1004,7 @@ shepherd_execute_exit() {
 # whose marker is already on the PR is not posted again. Marks it applied with its result, and logs it
 # (shepherd_log). none posts nothing. Runs in a subshell: the account's token stays in it.
 shepherd_execute() { # <file>
-	local file=$1 action dir view facts comments result
+	local file=$1 action dir view facts ckey comments result
 	action=$(jq -r .proposal.action "$file")
 	if [[ "$action" != none ]]; then
 		resolve_target "$(jq -r .pr.url "$file")"
@@ -999,15 +1021,17 @@ shepherd_execute() { # <file>
 		fi
 		shepherd_use_account "$GH_API_HOST" "$(jq -r .account.user "$file")" || return 1
 		view=$(shepherd_pr_view "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
-		# shellcheck disable=SC2016 # $me is a jq variable
-		facts=$(jq -c -L "${LIB_DIR:?}" --arg me "$(jq -r .account.user "$file")" 'include "shepherd"; shepherd_facts($me)' \
-			<<<"$view") || return 1
+		facts=$(shepherd_facts_json "$view" "$(jq -r .account.user "$file")") || return 1
 		if [[ "$(jq -r .state <<<"$facts")" != OPEN ]]; then
 			shepherd_stale "$file" "the PR is $(jq -r '.state | ascii_downcase' <<<"$facts")"
 			return 1
 		fi
-		# shellcheck disable=SC2016 # $f is a jq variable
-		if ! jq -e -L "$LIB_DIR" --argjson f "$facts" 'include "shepherd"; shepherd_same_key(.change_key; $f | shepherd_key(null))' \
+		ckey=$(shepherd_key_now "$facts" "$(jq -r .account.user "$file")") || {
+			echo "Not posted: could not read the rounds of the PR (check gh auth and network)." >&2
+			return 1
+		}
+		# shellcheck disable=SC2016 # $k is a jq variable
+		if ! jq -e -L "${LIB_DIR:?}" --argjson k "$ckey" 'include "shepherd"; shepherd_same_key(.change_key; $k)' \
 			"$file" >/dev/null; then
 			shepherd_stale "$file" "the PR changed since the proposal (a push, a round or a review)"
 			return 1
