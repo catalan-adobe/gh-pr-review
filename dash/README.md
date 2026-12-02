@@ -11,7 +11,8 @@ about reviews itself. The design is in
 This is phase D3: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background jobs,
 with a Jobs view, each job's log and a toast when one ends; `a` asks an agent about a PR, `w` opens a shell in its
 review worktree, `d` pages the delta since the last round, `e` opens a finding in `$EDITOR`, `o` and `y` open and copy
-its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)); `m` sets the rounds' model. D3 adds the shepherd:
+its URL, and `x` mutes it, `:mute-stale` the stale PRs you pick (see [Actions on a PR](#actions-on-a-pr)); `m` sets the
+rounds' model. D3 adds the shepherd:
 `s` runs it on a PR, `I` shows its drafts, and `A`, `E` and `X` approve, edit and reject one (see
 [The shepherd's drafts](#the-shepherds-drafts)). It runs on Unix (macOS, Linux).
 
@@ -66,7 +67,8 @@ cargo run -- --fixtures tests/fixtures/bad        # a schema 2 file: the error l
 The fixtures are made up and anonymised, in the shapes the CLI prints: `status.json` is a `status --json --all`
 view (so it lists a stale and an ignored PR), each `show/<key>.json` a `show <PR> --json`, `inbox.json` a
 `shepherd inbox --json` (two drafts, with what approving each posts: its `preview`), and
-`default-model.txt` what `gh pr-review --default-model` prints.
+`default-model.txt` what `gh pr-review --default-model` prints. `stale/status.json` (for the tests of `:mute-stale`) is
+another `--all` view, with stale PRs of yours and stale review requests, ignored or not.
 
 `--fixtures <dir>` reads `<dir>/status.json` and `<dir>/show/<key>.json`, where `<key>` is the PR key with every
 character other than letters, digits, `.` and `-` replaced by `_` (`github.com/acme/widgets#813` →
@@ -267,6 +269,23 @@ directly.
 | `y` | Copies the PR's URL: OSC 52 to the terminal, and the first of `pbcopy`, `wl-copy`, `xclip -selection clipboard` on `PATH`. A toast says `Copied <url>`. |
 | `x` | Mutes the PR, after a confirm: adds its key (`host/owner/repo#N`, an entry the CLI's `ignore` takes) to the `ignore` list of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`, then refreshes: `status` hides it from then on (`--all` lists it). A worker reads and writes the file, not the key: a slow or unavailable disk does not stop the screen; the refresh follows an edit that changed the list only. |
 | `:unmute` | In the palette: lists the `ignore` entries (a worker reads them, behind a dialog that Cancel closes: an answer after that opens nothing); `enter` removes the selected one (in the worker too), then refreshes. |
+| `:mute-stale` | In the palette: mutes stale PRs in bulk (see below). |
+
+**Muting stale PRs.** `status` hides a PR without an update for `--stale-days` (default 30), and they pile up: demos,
+tests, review requests nobody followed. `:mute-stale` lists them, to mute the ones you pick in one go. A worker reads
+`gh pr-review status --json --cached --all` (the last status, with the stale and ignored PRs; no GitHub call); when
+there is no cache, or it can't be read, the dialog says so and the worker runs `status --json --all` (up to 3 minutes,
+as a refresh); Cancel closes it, and an answer after that opens nothing. A checklist then shows two groups: **Your stale
+PRs** (label `stale`, role `author`), checked, and **Stale review requests** (label `stale`, role `reviewer`, not
+`author`), not checked; each row is `repo#N`, its age since the last update (`847 d`) and its title, the oldest first. A
+PR already ignored (flag `ignored`) is not listed; without any: "No stale PRs to mute.". `j`/`k` (or `↓`/`↑`) move, the
+list scrolls; `space` checks or unchecks a PR, `a` all of the cursor's group (none when all were); `enter` asks first
+("Mute 45 PRs? They stay open on GitHub; :unmute brings any back.", with their keys), then the worker adds the checked
+PRs' keys to the `ignore` list in one edit (one read and one write, under the lock: see the ignore list below), and the
+status is read again: "Muted N PRs (:unmute lists them)". `esc` cancels, from the confirm back to the list. Nothing is
+posted on GitHub: the CLI runs `status` only, and the PRs stay open. `status`, the dashboard and the shepherd stop
+showing them; `:unmute` brings any back, one at a time. The palette's command has no key; `dash.keys.mute_stale` gives
+it one.
 
 **The brief** holds the PR (title, URL, author, worktree, whose turn), its loop label, check, diagnosis and suggested
 move, the blocking count per round, a table of the rounds, the last code review's open findings and its Later list,
@@ -293,16 +312,17 @@ placeholder in single quotes, where the shell would not expand it, or in backquo
 `$(…)`), is a config error. Another agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in
 the review worktree with your rights: the reviewer's read-only rules do not apply to it.
 
-**The ignore list.** `x` and `:unmute` change only the `ignore` value of the config file: the rest of its text stays
-as it is, byte for byte, and the list is written on one line (`["owner/repo", "github.com/acme/widgets#813"]`). An
-entry already there (compared in lowercase, as the CLI compares them) is not added again. A file that is not valid
-JSON, not one object, or whose `ignore` is not a list of strings (`null` neither: only a missing `ignore` is an empty
-list) is refused, with a message, and never written. The new text goes to a temporary file next to the file (next to
-the one a symlink points at: the link stays), with the file's mode, then is renamed over it; a file made new is 0600.
-A symlink whose target can't be resolved (a dotfiles volume not mounted) is refused, and stays as it is. An edit (read,
-check, change, rename) holds an flock(2) on `.config.json.lock` next to that file (0600; it stays there), so two
-dashboards that mute at once both keep their entry; the kernel drops the lock with its process, so none is ever stale.
-`m` edits `dash.model` the same way, under the same lock (see [Jobs](#jobs)).
+**The ignore list.** `x`, `:mute-stale` and `:unmute` change only the `ignore` value of the config file: the rest of its
+text stays as it is, byte for byte, and the list is written on one line (`["owner/repo",
+"github.com/acme/widgets#813"]`). An entry already there (compared in lowercase, as the CLI compares them) is not added
+again (`:mute-stale` adds the others, and says how many were there). A file that is not valid JSON, not one object, or
+whose `ignore` is not a list of strings (`null` neither: only a missing `ignore` is an empty list) is refused, with a
+message, and never written. The new text goes to a temporary file next to the file (next to the one a symlink points at:
+the link stays), with the file's mode, then is renamed over it; a file made new is 0600. A symlink whose target can't be
+resolved (a dotfiles volume not mounted) is refused, and stays as it is. An edit (read, check, change, rename) holds an
+flock(2) on `.config.json.lock` next to that file (0600; it stays there), so two dashboards that mute at once both keep
+their entry; the kernel drops the lock with its process, so none is ever stale. `m` edits `dash.model` the same way,
+under the same lock (see [Jobs](#jobs)).
 
 ## The shepherd's drafts
 
@@ -476,9 +496,9 @@ Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `
 Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`, `next_group`,
 `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
-`ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` (no key by default: the
-palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`, `inbox`, `approve_draft`, `edit_draft`,
-`reject_draft`.
+`ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` and `mute_stale` (no key
+by default: the palette's `:unmute` and `:mute-stale`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
+`inbox`, `approve_draft`, `edit_draft`, `reject_draft`.
 
 ## The JSON it reads
 
@@ -500,7 +520,8 @@ Rules for the three commands:
 ### `status --json`
 
 The dashboard runs it without options (`--cached` too at start), so it lists neither bots, stale PRs nor ignored ones:
-they are counted in `hidden`.
+they are counted in `hidden`. `:mute-stale` runs `status --json --cached --all` (else `status --json --all`): it reads
+`label` (`stale`), `roles` (`author`, `reviewer`), `flags` (`ignored`), `updated_at`, `title` and `key`.
 
 | Field | Type | The dashboard |
 | --- | --- | --- |
@@ -615,8 +636,8 @@ cargo test --locked
 
 `tests/contract.rs` checks the JSON contract against the real CLI: `tests/contract.sh <dir>` runs `status --json` (every
 label, three accounts, one failed; hidden bots, stale and ignored PRs; `gc_candidates` a number and `null`; field errors
-(a size count, a title, a date or `draft` `null` in one PR each); a PR superseded by its restart; `--all` and
-`--cached`) and `show --json` from the `gh-pr-review` script of this checkout, against the stub `gh` of
+(a size count, a title, a date or `draft` `null` in one PR each); a PR superseded by its restart; `--all`, `--cached`
+and `--cached --all`) and `show --json` from the `gh-pr-review` script of this checkout, against the stub `gh` of
 `tests/status.sh` and `tests/show.sh` (`tests/lib/status-stub.sh` and `tests/lib/show-stub.sh`, which those tests source
 too), and writes what they print into `<dir>`. The test reads each file with the model and checks the fields the
 dashboard shows, that the labels the CLI prints are the ones the `label` row above documents, and that the fixtures'

@@ -639,7 +639,8 @@ a review, whoever posted it):
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
 are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
 is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared
-in lowercase.
+in lowercase. The dashboard's `:mute-stale` adds the stale PRs you pick to it in one go
+([dash/README.md](dash/README.md#actions-on-a-pr)).
 
 The last line also counts the review worktrees of merged or closed PRs, the ones [`gc`](#cleaning-up) looks at: the PR
 folders in the state folder whose `pr.json` names a review worktree that is still there, and whose PR is merged or
