@@ -923,7 +923,8 @@ approve it. The model proposes; the code acts.
 **Which PRs.** It runs `status --all` on every account (or `-u`'s) and looks at the PRs that are Churning, a Nit loop,
 stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or yours and waiting on
 others (not a draft, no update for `shepherd.nudge_after_days` days, default 7: a nudge to the reviewers already on
-it, read and drafted as the account that wrote the PR, whichever of your accounts listed it). Bots, the config's `ignore` list, superseded PRs and Stale ones (no update for 30 days) are left out. A PR is skipped while its change
+it, read and drafted as the account that wrote the PR, whichever of your accounts listed it). Bots, the config's
+`ignore` list, superseded PRs and Stale ones (no update for 30 days) are left out. A PR is skipped while its change
 key (head commit, number of trusted gh-pr-review rounds as `gh pr-review rounds` counts them, latest human review,
 status label) is the one of its last proposal, whatever became of that proposal: a rejected action is not proposed
 again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. Each PR is

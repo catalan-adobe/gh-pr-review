@@ -450,7 +450,7 @@ shepherd_busy() { # <pr-dir>
 	return 1
 }
 
-# Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
+# Looks at one candidate (shepherd_candidates' {pr, why, nudge_mine}), in a subshell of its own (the account's token stays in it):
 # skips it when a review of it is running (11, printed), before any call; reads the PR with the account that listed
 # it, and its change key. 12 when that read takes it off the list (shepherd_moved: printed). 10 when the key is its last
 # proposal's (nothing changed since: printed). With <dry-run> true,
