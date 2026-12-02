@@ -2563,6 +2563,31 @@ expect "default model: an empty GH_PR_REVIEW_MODEL is the built-in one, as a run
 default_model - https://github.com/o/r/pull/1
 expect "default model: with anything else it is refused, before any call" \
 	'[[ $rc == 1 && ! -s "$stub/out.log" && "$(cat "$stub/err.log")" == "Error: --default-model goes alone: gh pr-review --default-model" ]] && no_calls'
+# Anywhere among the CLI's own arguments, before --help, a subcommand or an option that takes a value can have it; not
+# after `--`, where the arguments are the program's.
+cli() { # args...: gh pr-review with these arguments only, GH_PR_REVIEW_MODEL unset
+	fresh
+	(
+		cd "$stub/work" || exit 1
+		unset GH_PR_REVIEW_MODEL
+		HOME="$stub/home" PATH="$stub/bin:$PATH" "$ext_bash" "$root/gh-pr-review" "$@" >"$stub/out.log" 2>"$stub/err.log"
+	) && rc=0 || rc=$?
+	collect
+}
+refused='Error: --default-model goes alone: gh pr-review --default-model'
+for args in "--help --default-model" "--doctor --model --default-model" "status --default-model" \
+	"https://github.com/o/r/pull/1 -m --default-model"; do
+	# shellcheck disable=SC2086 # the words of $args
+	cli $args
+	expect "default model: $args is refused, before any call" \
+		'[[ $rc == 1 && ! -s "$stub/out.log" && "$(cat "$stub/err.log")" == "$refused" ]] && no_calls'
+done
+cli --default-model
+expect "default model: --default-model alone prints the model (control)" \
+	'[[ $rc == 0 && "$(cat "$stub/out.log")" == "$default" && ! -s "$stub/err.log" ]] && no_calls'
+cli session https://github.com/o/r/pull/1 -- prog --default-model
+expect "default model: after session's --, --default-model is the program's, not refused (control)" \
+	'! grep -qF -- "$refused" "$stub/out.log" "$stub/err.log"'
 mv "$stub/gh.real" "$stub/bin/gh"
 run --help
 expect "--help: lists --default-model" 'grep -q "^  --default-model " "$stub/out.log"'

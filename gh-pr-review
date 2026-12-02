@@ -81,6 +81,19 @@ git_env_clear
 # A relative state folder is the launch folder's, for the whole run.
 state_root_pin
 
+# --default-model goes alone (it is answered below): with anything else, among the CLI's own arguments, it is refused
+# first, before --help, a subcommand or an option that takes a value can read it. Not after `--`: from there the
+# arguments are a program's (`session <PR> -- <program> [<arg>...]`).
+if [[ $# -gt 1 ]]; then
+	for ARG in "$@"; do
+		[[ "$ARG" == -- ]] && break
+		if [[ "$ARG" == --default-model ]]; then
+			echo "Error: --default-model goes alone: gh pr-review --default-model" >&2
+			exit 1
+		fi
+	done
+fi
+
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
@@ -100,11 +113,7 @@ esac
 MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
 # --default-model prints the model a run uses without --model, for the dashboard, which shows it: no gh, git or pi
 # call, no check of the prerequisites, nothing written.
-if [[ "${1:-}" == --default-model ]]; then
-	[[ $# -eq 1 ]] || {
-		echo "Error: --default-model goes alone: gh pr-review --default-model" >&2
-		exit 1
-	}
+if [[ $# -eq 1 && "$1" == --default-model ]]; then
 	printf '%s\n' "$MODEL"
 	exit 0
 fi
@@ -201,10 +210,6 @@ while [[ $# -gt 0 ]]; do
 	--doctor)
 		DOCTOR=true
 		shift
-		;;
-	--default-model)
-		echo "Error: --default-model goes alone: gh pr-review --default-model" >&2
-		exit 1
 		;;
 	-h | --help)
 		sed -n '2,${/^#/!q;s/^# \{0,1\}//p;}' "$0"

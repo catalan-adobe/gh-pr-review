@@ -97,7 +97,7 @@ default), one line and nothing else: the dashboard shows it.
 | `--clone <path>` | looked up | Review in a worktree of this local clone (see [Where reviews run](#where-reviews-run)) |
 | `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
 | `--doctor` | — | Check prerequisites, print the state folder, the config file and the clone roots, and exit |
-| `--default-model` | — | Print the model a run uses without `--model` and exit, with no `gh`, `git` or pi call. It goes alone |
+| `--default-model` | — | Print the model a run uses without `--model` and exit, with no `gh`, `git` or pi call. It goes alone: with any other argument, in any order, it is refused before anything else (after `session … --` it is the program's) |
 
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
 `GH_PR_REVIEW_USER` (default `--user`),
