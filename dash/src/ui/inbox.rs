@@ -61,7 +61,7 @@ pub fn draft_text(app: &App, p: &Proposal, width: usize, with_pr: bool) -> Text<
     lines.push(Line::raw(""));
     lines.extend(kv(t, "As", vec![Span::raw(p.account_text())], width));
     let why = if p.reason.trim().is_empty() {
-        "—".to_string()
+        t.sym("—", "-").to_string()
     } else {
         p.reason.split_whitespace().collect::<Vec<_>>().join(" ")
     };
