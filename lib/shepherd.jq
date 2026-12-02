@@ -109,12 +109,13 @@ def shepherd_candidates($now; $only; $opts):
 def shepherd_candidates($now; $only): shepherd_candidates($now; $only; {});
 
 # The Stale PRs the shepherd drafts nothing for, from status --json (the input), for a person to mute or ignore:
-# {requested (my review requested), mine}, each [{key, days (since its last update), role}], in status's order (the
-# most recently updated first). Ignored ones are left out; a bot's PR is never Stale.
+# {requested (my review requested, not mine), mine}, each [{key, days (since its last update), role}], in status's
+# order (the most recently updated first): the same groups as the dashboard's :mute-stale (dash/src/mute_stale.rs),
+# where a PR of mine that also asks my review is mine. Ignored ones are left out; a bot's PR is never Stale.
 def shepherd_housekeeping($now):
   [.prs[] | select(.label == "stale" and (any(.flags[]?; . == "ignored") | not) and (.author | shepherd_bot | not))
     | {key, days: (($now - (.updated_at | fromdateiso8601)) / 86400 | floor),
-      role: (if any(.roles[]; . == "reviewer") then "reviewer" elif any(.roles[]; . == "author") then "author"
+      role: (if any(.roles[]; . == "author") then "author" elif any(.roles[]; . == "reviewer") then "reviewer"
         else null end)}
     | select(.role != null)]
   | {requested: map(select(.role == "reviewer")), mine: map(select(.role == "author"))};

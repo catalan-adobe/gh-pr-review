@@ -931,7 +931,8 @@ again until the PR moves. A PR whose review is running (its lock held) is skippe
 would look at, and why, with no model call and nothing written. The shepherd never writes the status cache.
 Without `--pr`, a run and a dry run end with **Housekeeping**: the Stale PRs with your review requested, then your own,
 each with its days since the last update (10 a list, then how many more), to mute from the dashboard or add to the
-`ignore` list; the shepherd drafts nothing for them. `shepherd inbox` counts them in one line, from the status cache
+`ignore` list; the shepherd drafts nothing for them. They are in the same groups as the dashboard's `:mute-stale`: a
+PR of yours that also asks your review is with yours. `shepherd inbox` counts them in one line, from the status cache
 (none without a cache from this version: run `gh pr-review status`).
 
 **One model call per PR**, with the model of your reviews (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).

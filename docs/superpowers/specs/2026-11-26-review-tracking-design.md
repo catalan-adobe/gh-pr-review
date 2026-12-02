@@ -613,7 +613,8 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
   stays out unless a loop rule holds. Bots and the ignore list are left out. Superseded is left out until
   `pr.close-superseded`. Stale PRs are never drafted for: without `--pr`, a run and a dry run end with
   **Housekeeping**, the Stale PRs with my review requested and my own Stale PRs (key, days since the last update,
-  role; 10 a list, then "… and N more"), and how to mute them (`:mute-stale`, or the ignore list). `shepherd inbox`
+  role; 10 a list, then "… and N more"), and how to mute them (`:mute-stale`, or the ignore list), in the same groups
+  as the dashboard's `:mute-stale` (a PR of mine that also asks my review is mine). `shepherd inbox`
   (text only) counts them in one line, from the status cache, with no gh call. A PR is skipped when its
   change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
   label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the

@@ -223,6 +223,14 @@ out=$(jq -r -L "$root/lib" 'include "shepherd"; shepherd_candidates(now; ""; {nu
 expect "candidates: nudge_after_days, 6: after 6 days" '[[ $out == "2 1 3 4 13 14 17" ]]'
 out=$(pick https://github.com/O/r/pull/1)
 expect "candidates: --pr keeps that PR alone, its URL in any case" '[[ $out == "1:churning" ]]'
+# Housekeeping's groups are the dashboard's :mute-stale's (dash/src/mute_stale.rs): author wins over reviewer.
+out=$(jq -c -n -L "$root/lib" --argjson a "$(cand stale others '["author", "reviewer"]' '{key: "k#1"}')" \
+	--argjson r "$(cand stale others '["reviewer"]' '{key: "k#2"}')" --argjson m "$(cand stale others '["author"]' '{key: "k#3"}')" \
+	'include "shepherd"; {prs: [$a, $r, $m]} | shepherd_housekeeping(now) | map_values(map(.key + ":" + .role))')
+expect "housekeeping: a Stale PR that is mine and asks my review is under Yours, as :mute-stale groups it" \
+	'[[ $out == "{\"requested\":[\"k#2:reviewer\"],\"mine\":[\"k#1:author\",\"k#3:author\"]}" ]]'
+expect "housekeeping (control): my review requested alone under Your review requested, mine alone under Yours" \
+	'jq -e "(.requested | index(\"k#2:reviewer\")) and (.mine | index(\"k#3:author\"))" <<<"$out" >/dev/null'
 
 # ── The off switch ──
 for cmd in "inbox" "reject r-42-261126T091500" "edit r-42-261126T091500"; do
