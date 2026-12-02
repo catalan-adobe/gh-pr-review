@@ -41,8 +41,9 @@ fn app(o: &Opts) -> App {
     for (key, show) in shows {
         app.set_show(&key, show);
     }
-    // The CLI's default model, as the worker reads it at start.
+    // The CLI's default model, as the worker reads it at start; the shepherd's drafts.
     app.default_model_read(src.default_model());
+    app.set_inbox(src.inbox());
     app
 }
 
@@ -233,6 +234,61 @@ fn shepherd_tab_120x40() {
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
 }
 
+// ── the shepherd's inbox ───────────────────────────────────────────────────
+
+#[test]
+fn inbox_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "I");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The text below the list; the second draft, an issue: its title, its body, then the comment that links it.
+#[test]
+fn inbox_follow_ups_120x40() {
+    let mut app = app(&DARK);
+    press(&mut app, "Ij");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// Narrow: the list, then enter shows the text full screen; esc goes back to the list, esc again to the dashboard.
+#[test]
+fn inbox_80x24() {
+    let mut app = app(&DARK);
+    app.size = (80, 24);
+    press(&mut app, "I");
+    insta::assert_snapshot!("inbox_80x24_list", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\n");
+    insta::assert_snapshot!("inbox_80x24_text", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\x1b");
+    assert!(!app.inbox.fullscreen && app.view == gh_pr_review_dash::app::View::Inbox);
+    press(&mut app, "\x1b");
+    assert_eq!(app.view, gh_pr_review_dash::app::View::Dashboard);
+}
+
+#[test]
+fn inbox_empty_120x40() {
+    let mut app = app(&DARK);
+    app.set_inbox(gh_pr_review_dash::model::parse_inbox(r#"{"schema":1,"proposals":[]}"#).map_err(|e| e.to_string()));
+    press(&mut app, "I");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// An inbox that can't be read: its error in the view, and the drafts read before stay.
+#[test]
+fn inbox_errors() {
+    let mut app = app(&DARK);
+    press(&mut app, "I");
+    app.set_inbox(Err("shepherd inbox --json: exited with code 1: The shepherd is off".into()));
+    let screen = text(&render(&mut app, 160, 45));
+    assert!(screen.contains("could not read the inbox again, showing the last one: shepherd inbox"), "{screen}");
+    assert!(screen.contains("widgets#813"), "{screen}");
+    let mut fresh = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+    fresh.set_inbox(Err("boom".into()));
+    press(&mut fresh, "I");
+    assert!(text(&render(&mut fresh, 80, 24)).contains("could not read the inbox: boom"));
+}
+
 #[test]
 fn missing_detail_80x24() {
     let mut app = app(&DARK);
@@ -361,8 +417,10 @@ fn styles_no_color() {
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
     // Every tab, a round's review, threads unfolded, help, palette and filter.
-    let paths =
-        ["", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G"];
+    let paths = [
+        "", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G", "I",
+        "Ij\n", "I\tG",
+    ];
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
@@ -831,15 +889,25 @@ mod actions {
     }
 
     /// The dashboard's model (dash.model) in the header; the CLI's when its `--default-model` failed: "gh pr-review
-    /// default", and the error on the message line. At 80 columns, the header has no room for it.
+    /// default", and the error on the message line. At 80 columns, the header has no room for it. The shepherd's
+    /// drafts come next: the model is the first left out when the line is short, then the drafts.
     #[test]
     fn model_in_the_header() {
         let mut app = app(&DARK);
         app.config.model = Some("github-copilot/claude-sonnet-5".into());
+        let out = text(&render(&mut app, 160, 45));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · ✎ 2 drafts · "), "{out}");
         let out = text(&render(&mut app, 120, 40));
-        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "{out}");
+        let head = out.lines().next().unwrap();
+        assert!(!head.contains("model") && head.contains(" ✎ 2 drafts · 3 accounts"), "{out}");
         let out = text(&render(&mut app, 80, 24));
-        assert!(!out.lines().next().unwrap().contains("model"), "{out}");
+        let head = out.lines().next().unwrap();
+        assert!(!head.contains("model") && !head.contains("drafts"), "{out}");
+        app.set_inbox(
+            gh_pr_review_dash::model::parse_inbox(r#"{"schema":1,"proposals":[]}"#).map_err(|e| e.to_string()),
+        );
+        let out = text(&render(&mut app, 120, 40));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "no drafts: {out}");
         let mut app = super::app(&DARK);
         app.cli_model = None;
         app.default_model_read(Err("--default-model: Unknown option: --default-model  (try --help)".into()));

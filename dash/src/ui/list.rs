@@ -1,6 +1,6 @@
 //! The PR list: group headers, then one row per PR.
 //!
-//! `▌ ● Churning   widgets#813  14 …▅▆▅▅▅▆▆▄▅▅ ⚑stuck,big → #823 Title`
+//! `▌ ● Churning   widgets#813  14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`
 
 use super::sparkline::{Trend, sparkline, trend};
 use super::{pad, truncate, width};
@@ -150,6 +150,11 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         let style = if job.state == crate::jobs::JobState::Running { t.accent() } else { t.muted() };
         let sym = if job.state == crate::jobs::JobState::Running { t.spinner() } else { t.sym("◌", ".") };
         push(&mut spans, format!("{sym} "), style, &mut room);
+    }
+    // Shepherd drafts wait for the PR (status's count): `I` lists them, `5` shows them.
+    if pr.shepherd_pending > 0 {
+        let n = if pr.shepherd_pending > 1 { pr.shepherd_pending.to_string() } else { String::new() };
+        push(&mut spans, format!("{}{n} ", t.sym("✎", "%")), t.accent(), &mut room);
     }
     if !pr.flags.is_empty() {
         let flags: Vec<&str> = pr.flags.iter().map(|f| flag_short(f)).collect();

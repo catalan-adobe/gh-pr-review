@@ -1,8 +1,9 @@
 ---
 source: tests/render.rs
+assertion_line: 514
 expression: "text(&render(&mut app, 120, 40))"
 ---
-╭─ gh pr-review ──────────────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
+╭─ gh pr-review ─── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  JOBS  2 running · 1 queued · 7 finished                                                                             │

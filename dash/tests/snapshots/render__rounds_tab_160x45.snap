@@ -1,13 +1,13 @@
 ---
 source: tests/render.rs
-assertion_line: 183
+assertion_line: 184
 expression: "text(&render(&mut app, 160, 45))"
 ---
-╭─ gh pr-review ─────────────────────────────────────────────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatu… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │    # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source  │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │    9 11-25 00:48 e4c736f  1 Questionable No     1  8  2   9 ● full   backfill│
 │  ◇ New        docs#142                    Document the new export API         │   10 11-25 03:00 f8e8c15  4 Questionable No     1  6  4   7 ● full   backfill│
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │   11 11-25 05:12 0bb1198  3 Questionable No     2  6  1   8 ● full   backfill│
-│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widge… │   12 11-25 07:24 1fe8863  2 Questionable No     1  7  2   8 ● full   backfill│
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Rework the wid… │   12 11-25 07:24 1fe8863  2 Questionable No     1  7  2   8 ● full   backfill│
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │   13 11-25 09:36 2309277  1 Rethink      No     -  -  -   -   full   model   │
 │                                                                               │ ▌ 14 11-25 11:48 36d3c7f  4 Questionable No     3  7  2  10 ● incr   model   │
 │                                                                               │                                                                              │

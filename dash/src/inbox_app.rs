@@ -6,7 +6,8 @@
 //! Approve and reject are short CLI commands run in a worker, not jobs: their answer goes on the message line, then the
 //! inbox and the status are read again. Edit hands the terminal over to `gh pr-review shepherd edit <id>`.
 
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, LayoutMode, View};
+use crate::keys::Action;
 use crate::model::{Inbox, Proposal};
 
 /// What `shepherd approve` or `reject` does to a draft.
@@ -49,6 +50,19 @@ pub struct InboxState {
     pub(crate) again: bool,
     /// The shepherd command running (approve, reject): its request and the draft's id.
     pub busy: Option<(u64, ShepherdOp)>,
+    /// The Inbox view: the selected draft (by id: it stays selected when the inbox is read again), its row, whether
+    /// the keys scroll its text (`tab`), and the text full screen (narrow screens).
+    pub selected: Option<String>,
+    pub cursor: usize,
+    pub text_focus: bool,
+    pub fullscreen: bool,
+    /// The text's scroll, its rows and the rows on screen: written by the renderer, as the detail's.
+    pub scroll: u16,
+    pub content_height: u16,
+    pub view_height: u16,
+    /// The list's first row on screen and its height, written by the renderer.
+    pub list_offset: usize,
+    pub list_height: usize,
 }
 
 impl InboxState {
@@ -64,6 +78,37 @@ impl InboxState {
 
     pub fn count(&self) -> usize {
         self.pending().len()
+    }
+
+    /// The selected draft of the Inbox view: the one selected while it is pending, else the one on its row.
+    pub fn selected_draft(&self) -> Option<&Proposal> {
+        let pending = self.pending();
+        let by_id = self.selected.as_deref().and_then(|id| pending.iter().find(|p| p.id == id).copied());
+        by_id.or_else(|| pending.get(crate::app::cursor_within(self.cursor, pending.len())).copied())
+    }
+
+    /// The selected draft's row.
+    pub fn selected_row(&self) -> Option<usize> {
+        let id = self.selected_draft()?.id.clone();
+        self.pending().iter().position(|p| p.id == id)
+    }
+
+    /// Selects the draft on `row` (clamped); its text starts at the top.
+    fn select(&mut self, row: usize) {
+        let pending = self.pending();
+        let row = crate::app::cursor_within(row, pending.len());
+        let id = pending.get(row).map(|p| p.id.clone());
+        if id != self.selected {
+            self.scroll = 0;
+        }
+        self.selected = id;
+        self.cursor = row;
+    }
+
+    /// After a read: the selected draft stays selected while it is pending; else the one now on its row.
+    fn keep_selection(&mut self) {
+        let row = self.selected_row().unwrap_or(self.cursor);
+        self.select(row);
     }
 }
 
@@ -98,6 +143,7 @@ impl App {
             Ok(inbox) => {
                 self.inbox.data = Some(inbox);
                 self.inbox.error = None;
+                self.inbox.keep_selection();
             }
             Err(e) => self.inbox.error = Some(e),
         }
@@ -109,6 +155,71 @@ impl App {
 }
 
 impl App {
+    /// `I`: the inbox, the dashboard's selection kept.
+    pub(crate) fn open_inbox(&mut self) {
+        if self.view == View::Log {
+            self.send_job(crate::jobs_worker::JobCmd::WatchLog(None));
+            self.log = None;
+        }
+        self.pending.clear();
+        self.view = View::Inbox;
+        self.inbox.keep_selection();
+    }
+
+    /// The Inbox view's keys. False for the actions that work everywhere (help, palette, refresh, quit, the rounds'
+    /// model); a PR's actions do nothing here.
+    pub(crate) fn dispatch_inbox_view(&mut self, action: Action) -> bool {
+        use Action::*;
+        if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
+            return false;
+        }
+        let narrow = self.layout() == LayoutMode::Narrow;
+        let on_text = self.inbox.text_focus || self.inbox.fullscreen;
+        let page = |h: usize| (h / 2).max(1) as isize;
+        let delta = match action {
+            MoveDown => 1,
+            MoveUp => -1,
+            HalfPageDown | HalfPageUp => {
+                let h = if on_text { self.inbox.view_height as usize } else { self.inbox.list_height };
+                if action == HalfPageDown { page(h) } else { -page(h) }
+            }
+            First => isize::MIN / 2,
+            Last => isize::MAX / 2,
+            _ => 0,
+        };
+        match action {
+            MoveDown | MoveUp | HalfPageDown | HalfPageUp | First | Last if on_text => {
+                let max = self.inbox.content_height.saturating_sub(self.inbox.view_height) as isize;
+                self.inbox.scroll = (self.inbox.scroll as isize).saturating_add(delta).clamp(0, max.max(0)) as u16;
+            }
+            MoveDown | MoveUp | HalfPageDown | HalfPageUp | First | Last => {
+                let row = self.inbox.selected_row().unwrap_or(0) as isize;
+                self.inbox.select(row.saturating_add(delta).max(0) as usize);
+            }
+            FocusNext | FocusPrev if narrow => {
+                self.inbox.fullscreen = !self.inbox.fullscreen && self.inbox.selected_draft().is_some()
+            }
+            FocusNext | FocusPrev => self.inbox.text_focus = !self.inbox.text_focus,
+            Open if self.inbox.selected_draft().is_some() => {
+                if narrow {
+                    self.inbox.fullscreen = true;
+                } else {
+                    self.inbox.text_focus = true;
+                }
+            }
+            Back if self.inbox.fullscreen => self.inbox.fullscreen = false,
+            Back if self.inbox.text_focus => self.inbox.text_focus = false,
+            Back | Inbox => {
+                self.view = View::Dashboard;
+                self.inbox.fullscreen = false;
+                self.inbox.text_focus = false;
+            }
+            Jobs => self.open_jobs_view(),
+            _ => {}
+        }
+        true
+    }
+
     /// Approve or reject answered: its line on the message line (the URLs it posted; why not, a stale draft's
     /// reason), then the inbox and the status are read again, whichever way it went (a stale draft left the inbox).
     pub(crate) fn shepherd_answered(&mut self, id: u64, op: ShepherdOp, result: Result<String, String>) {
@@ -136,7 +247,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::WorkerMsg;
+    use crate::app::{View, WorkerMsg};
     use crate::config::Config;
     use crate::keys::Keymap;
     use crate::model::parse_inbox;
@@ -162,6 +273,78 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn key(c: char) -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char(c), crossterm::event::KeyModifiers::NONE)
+    }
+
+    fn code(c: crossterm::event::KeyCode) -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(c, crossterm::event::KeyModifiers::NONE)
+    }
+
+    /// `I` opens the inbox; j/k move over the drafts, tab (or enter) moves the keys to the text, which they scroll;
+    /// esc steps back, to the dashboard at last. The selected draft stays selected when the inbox is read again, and
+    /// when it leaves the inbox, the one on its row is.
+    #[test]
+    fn the_inbox_view_keys() {
+        use crossterm::event::KeyCode;
+        let mut app = app();
+        app.set_inbox(Ok(inbox(&["c", "b", "a"])));
+        app.handle_key(key('I'));
+        assert_eq!(app.view, View::Inbox);
+        assert_eq!(app.inbox.selected_draft().map(|p| p.id.as_str()), Some("c"));
+        app.handle_key(key('j'));
+        app.handle_key(key('j'));
+        app.handle_key(key('j'));
+        assert_eq!(app.inbox.selected_draft().map(|p| p.id.as_str()), Some("a"), "the last one, no further");
+        app.handle_key(key('k'));
+        app.handle_key(code(KeyCode::Tab));
+        assert!(app.inbox.text_focus);
+        app.inbox.content_height = 30;
+        app.inbox.view_height = 10;
+        app.handle_key(key('j'));
+        app.handle_key(key('G'));
+        assert_eq!((app.inbox.scroll, app.inbox.selected_draft().unwrap().id.as_str()), (20, "b"));
+        app.handle_key(code(KeyCode::Esc));
+        assert!(!app.inbox.text_focus && app.view == View::Inbox);
+        // Read again: "b" stays selected; once it is gone, the draft on its row.
+        app.set_inbox(Ok(inbox(&["d", "c", "b", "a"])));
+        assert_eq!(app.inbox.selected_draft().unwrap().id, "b");
+        app.set_inbox(Ok(inbox(&["d", "c", "a"])));
+        assert_eq!(app.inbox.selected_draft().unwrap().id, "a");
+        // J and back; I and esc go back to the dashboard.
+        app.handle_key(key('J'));
+        assert_eq!(app.view, View::Jobs);
+        app.handle_key(key('I'));
+        assert_eq!(app.view, View::Inbox);
+        app.handle_key(key('I'));
+        assert_eq!(app.view, View::Dashboard);
+        app.handle_key(key('I'));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(app.view, View::Dashboard);
+        // A PR's keys do nothing in the inbox.
+        app.handle_key(key('I'));
+        app.handle_key(key('r'));
+        assert!(app.dialog.is_none() && app.view == View::Inbox);
+    }
+
+    /// Narrow: enter shows the text full screen, esc goes back to the list.
+    #[test]
+    fn the_inbox_narrow() {
+        use crossterm::event::KeyCode;
+        let mut app = app();
+        app.size = (80, 24);
+        app.set_inbox(Ok(inbox(&["a"])));
+        app.handle_key(key('I'));
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.inbox.fullscreen);
+        app.handle_key(code(KeyCode::Esc));
+        assert!(!app.inbox.fullscreen && app.view == View::Inbox);
+        // Nothing to read in an empty inbox.
+        app.set_inbox(Ok(inbox(&[])));
+        app.handle_key(code(KeyCode::Enter));
+        assert!(!app.inbox.fullscreen);
     }
 
     /// The inbox is read on start and with every status refresh, one read at a time: one asked for while one runs

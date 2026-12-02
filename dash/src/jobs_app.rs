@@ -277,7 +277,7 @@ impl App {
         self.jobs_ctx.is_some()
     }
 
-    fn send_job(&self, cmd: JobCmd) {
+    pub(crate) fn send_job(&self, cmd: JobCmd) {
         if let Some(ctx) = &self.jobs_ctx {
             ctx.handle.send(cmd);
         }
@@ -723,7 +723,7 @@ impl App {
     /// quit, the rounds' model); the PR's actions do nothing here.
     pub(crate) fn dispatch_jobs_view(&mut self, action: Action) -> bool {
         use Action::*;
-        if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
+        if matches!(action, Help | Palette | Refresh | Quit | SetModel | Inbox) {
             return false;
         }
         if self.view == View::Log {

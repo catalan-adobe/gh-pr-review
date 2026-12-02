@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 565
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
 │ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                 │
-│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ⟳ Validate webhook payload signat… │
+│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ⟳ ✎ Validate webhook payload sign… │
 │  ◐ Early      widgets#823  2 █▆           ◌ ⚑big Streaming export writers, … │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the pub… │
 │  ◇ New        infra#57                    Rotate the staging certificates a… │

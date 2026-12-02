@@ -156,7 +156,7 @@ pub fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'stat
 }
 
 /// A key and its value; long values wrap under the value column.
-fn kv(theme: &Theme, key: &str, value: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
+pub(super) fn kv(theme: &Theme, key: &str, value: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
     wrap_spans(value, width.saturating_sub(KEY_WIDTH))
         .into_iter()
         .enumerate()

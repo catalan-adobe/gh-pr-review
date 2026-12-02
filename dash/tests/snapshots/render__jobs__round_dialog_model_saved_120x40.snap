@@ -1,13 +1,12 @@
 ---
 source: tests/render.rs
-assertion_line: 540
 expression: "text(&render(&mut app, 120, 40))"
 ---
-╭─ gh pr-review ─────── model github-copilot/claude-sonnet-5 · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                                                         │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures                                        │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatures                                      │
 │▌ ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
 │  ◇ New        infra#57                    Rotate the staging certificates automatically                              │

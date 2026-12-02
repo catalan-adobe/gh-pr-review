@@ -254,7 +254,7 @@ impl Action {
     pub fn phase(self) -> Option<&'static str> {
         use Action::*;
         match self {
-            Shepherd | Inbox | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
+            Shepherd | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
             _ => None,
         }
     }
@@ -271,6 +271,8 @@ pub enum Focus {
     Detail,
     /// The Jobs view or a job's log.
     Jobs,
+    /// The Inbox view.
+    Inbox,
 }
 
 /// Where a binding applies.
@@ -282,6 +284,8 @@ pub enum Scope {
     List,
     Detail,
     Jobs,
+    /// The shepherd's drafts: the list and the detail (its Shepherd tab), and the Inbox view.
+    Drafts,
 }
 
 impl Scope {
@@ -293,6 +297,7 @@ impl Scope {
                 | (Scope::List, Focus::List)
                 | (Scope::Detail, Focus::Detail)
                 | (Scope::Jobs, Focus::Jobs)
+                | (Scope::Drafts, Focus::List | Focus::Detail | Focus::Inbox)
         )
     }
 }
@@ -530,6 +535,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("o", OpenBrowser, Dashboard),
         ("y", CopyUrl, Dashboard),
         ("x", Mute, Dashboard),
+        ("I", Inbox, Global),
         ("J", Action::Jobs, Global),
         ("K", StopJob, Scope::Jobs),
         ("c", ClearJobs, Scope::Jobs),
@@ -734,10 +740,27 @@ mod tests {
         assert!(Action::SetModel.available());
     }
 
+    /// `I` opens the inbox from anywhere; in the Inbox view the moves, the views and the drafts' keys work, a PR's
+    /// actions and the Jobs view's keys do not.
+    #[test]
+    fn inbox_keys() {
+        let map = Keymap::default();
+        for focus in [Focus::List, Focus::Detail, Focus::Jobs, Focus::Inbox] {
+            assert_eq!(map.lookup(&seq("I"), focus), Lookup::Action(Action::Inbox));
+        }
+        assert_eq!(map.lookup(&seq("j"), Focus::Inbox), Lookup::Action(Action::MoveDown));
+        assert_eq!(map.lookup(&seq("J"), Focus::Inbox), Lookup::Action(Action::Jobs));
+        assert_eq!(map.lookup(&seq("esc"), Focus::Inbox), Lookup::Action(Action::Back));
+        for k in ["r", "p", "a", "x", "K", "c"] {
+            assert_eq!(map.lookup(&seq(k), Focus::Inbox), Lookup::None, "{k}");
+        }
+        assert!(Action::Inbox.available());
+    }
+
     #[test]
     fn later_phase_actions_are_not_bound() {
         let map = Keymap::default();
-        for k in ["s", "A", "E", "X", "I"] {
+        for k in ["s", "A", "E", "X"] {
             assert_eq!(map.lookup(&seq(k), Focus::List), Lookup::None, "{k}");
             assert_eq!(map.lookup(&seq(k), Focus::Detail), Lookup::None, "{k}");
         }
@@ -752,7 +775,7 @@ mod tests {
         let mut o = BTreeMap::new();
         o.insert("move_down".to_string(), KeySpec::Many(vec!["n".into(), "down".into()]));
         o.insert("refresh".to_string(), KeySpec::One("j".into()));
-        o.insert("inbox".to_string(), KeySpec::One("a".into()));
+        o.insert("reject_draft".to_string(), KeySpec::One("a".into()));
         o.insert("bogus".to_string(), KeySpec::One("z".into()));
         o.insert("help".to_string(), KeySpec::One("ctrl+b".into()));
         let (map, warnings) = Keymap::with_overrides(&o);

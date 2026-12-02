@@ -87,12 +87,13 @@ pub enum Mode {
     Model,
 }
 
-/// What fills the body: the list and the detail, the Jobs view, or a job's log.
+/// What fills the body: the list and the detail, the Jobs view, a job's log, or the shepherd's inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Dashboard,
     Jobs,
     Log,
+    Inbox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -795,9 +796,13 @@ impl App {
 
     // ── keys ────────────────────────────────────────────────────────────────
 
-    /// The focus keys are looked up for: the Jobs view and the log have theirs.
+    /// The focus keys are looked up for: the Jobs view and the log have theirs, the inbox its own.
     pub fn key_focus(&self) -> Focus {
-        if self.view == View::Dashboard { self.focus } else { Focus::Jobs }
+        match self.view {
+            View::Dashboard => self.focus,
+            View::Jobs | View::Log => Focus::Jobs,
+            View::Inbox => Focus::Inbox,
+        }
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
@@ -840,7 +845,12 @@ impl App {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
-        if self.view != View::Dashboard && self.dispatch_jobs_view(action) {
+        let taken = match self.view {
+            View::Jobs | View::Log => self.dispatch_jobs_view(action),
+            View::Inbox => self.dispatch_inbox_view(action),
+            View::Dashboard => false,
+        };
+        if taken {
             return;
         }
         let in_detail = self.focus == Focus::Detail && self.detail_visible();
@@ -885,6 +895,7 @@ impl App {
             RunRound => self.start_job_dialog(crate::jobs::JobKind::Round),
             Preview => self.start_job_dialog(crate::jobs::JobKind::Preview),
             Jobs => self.open_jobs_view(),
+            Inbox => self.open_inbox(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {
@@ -1336,9 +1347,11 @@ mod tests {
         assert_eq!(app.mode, Mode::Help);
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Normal);
-        // Later-phase actions are not in the palette; :unmute is.
+        // :inbox and :unmute are; later-phase actions are not.
         app.palette_query = "inbox".into();
-        assert!(!app.palette_items().contains(&Action::Inbox));
+        assert_eq!(app.palette_items()[0], Action::Inbox);
+        app.palette_query = "approve".into();
+        assert!(!app.palette_items().contains(&Action::ApproveDraft));
         app.palette_query = "unmute".into();
         assert_eq!(app.palette_items()[0], Action::Unmute);
     }
