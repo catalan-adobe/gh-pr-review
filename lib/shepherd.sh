@@ -448,10 +448,11 @@ shepherd_busy() { # <pr-dir>
 
 # Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
 # skips it when a review of it is running (11, printed), before any call; reads the PR with the account that listed
-# it, and its change key. 10 when the key is its last proposal's (nothing changed since: printed). With <dry-run> true,
+# it, and its change key. 12 when that read takes it off the list (shepherd_moved: printed). 10 when the key is its last
+# proposal's (nothing changed since: printed). With <dry-run> true,
 # prints what it would look at, and why. Else drafts the proposal (shepherd_propose). Fails (1) with a message.
 shepherd_pr() { # <candidate-json> <dry-run> <model>
-	local c=$1 url key api owner repo n account view facts ckey dir last
+	local c=$1 url key api owner repo n account view facts ckey dir last moved
 	url=$(jq -r .pr.url <<<"$c")
 	key=$(jq -r .pr.key <<<"$c")
 	account=$(jq -r .pr.account <<<"$c")
@@ -475,6 +476,15 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 		! ckey=$(shepherd_key_now "$facts" "$view" "$account"); then
 		echo "Error: could not read $key" >&2
 		return 1
+	fi
+	# What the fresh read says can take it off the list (shepherd_moved): Stale now, or my PR's nudge with activity
+	# since the status was read. Skipped (12, printed) before a dry run's line or any model call.
+	# shellcheck disable=SC2016 # $l etc. are jq variables
+	moved=$(jq -r -L "$LIB_DIR" --arg l "$(jq -r .label <<<"$ckey")" --arg u "$(jq -r '.updatedAt // ""' <<<"$view")" \
+		--argjson d "$STATUS_STALE_DAYS" 'include "shepherd"; shepherd_moved($l; $u; $d) // empty' <<<"$c") || return 1
+	if [[ -n "$moved" ]]; then
+		printf '  skip %s: %s\n' "$key" "$moved"
+		return 12
 	fi
 	last=$(shepherd_last "$dir")
 	# shellcheck disable=SC2016 # $k is a jq variable
@@ -757,7 +767,7 @@ cmd_shepherd_run() {
 	# MODEL: the launcher's (--model, else GH_PR_REVIEW_MODEL, else the default), as a review's.
 	# shellcheck disable=SC2153
 	local only="" dry=false user="${GH_PR_REVIEW_USER:-}" model=$MODEL max nudge status rc=0 cands c
-	local looked=0 skipped=0 running=0 failed=0 left=0 code busy="" hk=""
+	local looked=0 skipped=0 running=0 moved=0 failed=0 left=0 code busy="" hk=""
 	local usage="Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -857,6 +867,7 @@ cmd_shepherd_run() {
 		0) looked=$((looked + 1)) ;;
 		10) skipped=$((skipped + 1)) ;;
 		11) running=$((running + 1)) ;;
+		12) moved=$((moved + 1)) ;;
 		*)
 			looked=$((looked + 1))
 			failed=$((failed + 1))
@@ -865,6 +876,7 @@ cmd_shepherd_run() {
 	done <<<"$cands"
 	[[ $left == 0 ]] || echo "  … and $left more, after shepherd.max_prs_per_run ($max): the next run looks at them"
 	[[ $running == 0 ]] || busy=", $running with a review running"
+	[[ $moved == 0 ]] || busy="$busy, $moved skipped: changed since the scan"
 	if [[ "$dry" == true ]]; then
 		echo "$looked to look at, $skipped unchanged since their last proposal$busy."
 	else

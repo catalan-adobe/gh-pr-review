@@ -790,8 +790,14 @@ pi_reset
 reply '{"action": "none", "reason": "r"}'
 jq -n '{updatedAt: (now - 40 * 86400 | todate)}' >"$stub/view.1.json"
 shep --pr https://github.com/o/r/pull/1
-expect "label: drafted with the label by status's rules (no update for 40 days: stale)" \
-	'[[ $rc == 0 && $(field "$(proposals)" .change_key.label) == stale ]]'
+expect "label: Stale by status's rules at the fresh read (no update for 40 days): skipped, no model call, no proposal" \
+	'[[ $rc == 0 && ! -s "$stub/pi.calls" && -z $(proposals) && $out == *"skip github.com/o/r#1: Stale now"* &&
+		$out == *"1 skipped: changed since the scan"* ]]'
+pi_reset
+reply '{"action": "none", "reason": "r"}'
+shep --pr https://github.com/o/r/pull/1
+expect "label (control): not Stale at the fresh read: drafted" \
+	'[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 && $(field "$(proposals)" .change_key.label) == churning ]]'
 
 # The account, the off switch, a running review.
 pi_reset
@@ -1004,6 +1010,19 @@ expect "housekeeping: a run ends with it too, after its summary" \
 	'[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 2 && "$(hk "$out")" == "$want_hk" && $out == *"inbox lists the proposals."$'"'"'\n\n'"'"'"Housekeeping: "* ]]'
 expect "housekeeping: no proposal for a Stale PR, nothing posted" \
 	'[[ -z $(find "$stub/state" -path "*/1[45]/shepherd/*" 2>/dev/null) && ! -s "$stub/posts.log" ]]'
+# A reply on 11 since the status was read (its fresh read updated after the snapshot): no nudge, no model call.
+pi_reset
+jq -n '{updatedAt: (now | todate)}' >"$stub/view.11.json"
+shep --dry-run
+expect "waiting: a reply since the scan: a dry run skips the nudge, says why" \
+	'[[ $rc == 0 && $out == *"skip github.com/o/r#11: activity since the scan"* && $(looks "$out") != *"o/r#11  "* &&
+		$out == *"1 skipped: changed since the scan"* ]]'
+reply '{"action": "none", "reason": "Nothing yet."}'
+shep
+expect "waiting: a reply since the scan: a run drafts no nudge, no model call for it" \
+	'[[ $rc == 0 && $out == *"skip github.com/o/r#11: activity since the scan"* && $(wc -l <"$stub/pi.calls") -eq 1 &&
+		-z $(find "$stub/state" -path "*/11/shepherd/*" 2>/dev/null) && $out == *"1 skipped: changed since the scan"* ]]'
+expect "waiting (control): Ready and waiting (16), drafted as before" '[[ -n $(find "$stub/state" -path "*/16/shepherd/*.json") ]]'
 pi_reset
 config '{"shepherd": {"nudge_after_days": 16}}'
 shep --dry-run

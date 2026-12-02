@@ -926,7 +926,9 @@ others (not a draft, no update for `shepherd.nudge_after_days` days, default 7: 
 it). Bots, the config's `ignore` list, superseded PRs and Stale ones (no update for 30 days) are left out. A PR is skipped while its change
 key (head commit, number of trusted gh-pr-review rounds as `gh pr-review rounds` counts them, latest human review,
 status label) is the one of its last proposal, whatever became of that proposal: a rejected action is not proposed
-again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. At most
+again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. Each PR is
+read again before its model call (a dry run's too): one that is Stale by then, or your PR's nudge with activity since
+the status was read, is skipped ("changed since the scan"). At most
 `shepherd.max_prs_per_run` PRs (default 5), your turn first. `--pr` looks at one PR; `--dry-run` lists the PRs it
 would look at, and why, with no model call and nothing written. The shepherd never writes the status cache.
 Without `--pr`, a run and a dry run end with **Housekeeping**: the Stale PRs with your review requested, then your own,

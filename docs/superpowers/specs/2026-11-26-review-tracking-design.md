@@ -618,7 +618,9 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
   (text only) counts them in one line, from the status cache, with no gh call. A PR is skipped when its
   change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
   label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the
-  same key. A PR whose review is running (its lock held) is skipped before anything is read. At most
+  same key. A PR whose review is running (its lock held) is skipped before anything is read. The fresh read of each
+  PR (a dry run's too) can take it off the list before any model call: Stale by then, or my PR's nudge with its
+  updatedAt newer than the status's ("changed since the scan"). At most
   `shepherd.max_prs_per_run` (default 5), my turn first. `--dry-run` lists them, and why, with no model call. The
   shepherd reads the status but never writes its cache.
 - **The pi call: the drafting model has no tools, no shell and no GitHub access.** Everything it uses is prepared
