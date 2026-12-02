@@ -193,7 +193,8 @@ expect "off: the proposal unchanged" '[[ $(field "$f42b" .state) == pending ]]'
 # The front gh answers what the shepherd reads and posts, from status's test data (prs.json): pr view, the REST
 # reviews, the review threads; the PR's comments (comments.json) and the repo's issues (issues.json); and the posts,
 # logged in posts.log (method, path and the JSON sent) and added to comments.json or issues.json. view.<N>.json is
-# merged over PR N's pr view (a state CLOSED); fail.post fails every post. Every call is logged in shep.log.
+# merged over PR N's pr view (a state CLOSED), view.<N>.after replaces it after a read; fail.post fails every post,
+# fail.reviewers the review requests. Every call is logged in shep.log.
 # shellcheck source=/dev/null # tests/lib/status-stub.sh, linted on its own
 source "$root/tests/lib/status-stub.sh"
 status_stub_init
@@ -222,9 +223,12 @@ case "$*" in
 		reviews: [.reviews.nodes[] | {author: {login: .author.login}, body, submittedAt, state}],
 		reviewRequests: [.reviewRequests.nodes[]?.requestedReviewer | if .login then {login} else {name: .slug} end],
 		comments: [.comments.nodes[]? | {author: {login: .author.login}, body, createdAt}]} * $o[0]' "$stub/prs.json"
+	# view.<N>.after: PR N's view from the next read on.
+	[[ ! -e "$stub/view.$3.after" ]] || mv "$stub/view.$3.after" "$stub/view.$3.json"
 	;;
 *"-X POST"*)
 	[[ ! -e "$stub/fail.post" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
+	[[ ! -e "$stub/fail.reviewers" || "$path" != */requested_reviewers ]] || { echo "gh: HTTP 422" >&2; exit 1; }
 	body=$(if [[ "$input" == - ]]; then cat; else cat "$input"; fi)
 	jq -nc --arg p "$path" --argjson b "$body" '{path: $p, body: $b}' >>"$stub/posts.log"
 	case "$path" in
@@ -262,7 +266,7 @@ chmod +x "$stub/bin/gh"
 printf '#!/usr/bin/env bash\necho called >>"%s/pi.calls"\n' "$stub" >"$stub/bin/pi"
 chmod +x "$stub/bin/pi"
 reset() { # the shepherd's state: no proposal, no comment or issue, no post
-	rm -rf "$stub/state" "$stub"/view.*.json "$stub/fail.post" "$stub/fail.view"
+	rm -rf "$stub/state" "$stub"/view.*.json "$stub"/view.*.after "$stub/fail.post" "$stub/fail.reviewers" "$stub/fail.view"
 	echo '[]' >"$stub/comments.json"
 	echo '[]' >"$stub/issues.json"
 	: >"$stub/posts.log"
@@ -584,9 +588,9 @@ mkp() { # <action> [<jq on the proposal>]: a pending proposal for PR 1 whose key
 	pid=$(field "$pf" .id)
 }
 posts() { jq -s length "$stub/posts.log"; }
-comment_at() { # <id> <days ago>: a shepherd comment on PR 1
-	jq -c --arg m "<!-- gh-pr-review shepherd id=$1 -->" --argjson d "$2" '. + [{id: 900, body: "x\n\($m)",
-		created_at: (now - $d * 86400 | todate), user: {login: "me"}, html_url: "https://github.com/o/r/pull/1#issuecomment-900"}]' \
+comment_at() { # <id> <days ago> [<login>]: a shepherd comment on PR 1, by <login> (default me)
+	jq -c --arg m "<!-- gh-pr-review shepherd id=$1 -->" --argjson d "$2" --arg u "${3:-me}" '. + [{id: 900, body: "x\n\($m)",
+		created_at: (now - $d * 86400 | todate), user: {login: $u}, html_url: "https://github.com/o/r/pull/1#issuecomment-900"}]' \
 		"$stub/comments.json" >"$stub/c" && mv "$stub/c" "$stub/comments.json"
 }
 pi_reset
@@ -616,6 +620,13 @@ comment_at "$pid" 0
 shep approve "$pid" -y
 expect "idempotent: the marker on the PR: not posted again, applied" \
 	'[[ $rc == 0 && $(posts) == 0 && $(field "$pf" "[.state, .result.posted, .result.comment_url] | join(\" \")") == "applied false https://github.com/o/r/pull/1#issuecomment-900" ]]'
+
+pi_reset
+mkp comment.loop-check
+comment_at "$pid" 4 eve
+shep approve "$pid" -y
+expect "idempotent: the marker in another account's comment: not taken as posted; posted" \
+	'[[ $rc == 0 && $(posts) == 1 && $(field "$pf" "[.state, .result.posted] | join(\" \")") == "applied true" ]]'
 
 # The interval between shepherd comments.
 pi_reset
@@ -739,6 +750,42 @@ mkp comment.nudge '.proposal.reviewers = ["ann"]'
 shep approve "$pid" -y
 expect "nudge: ann no longer on the PR: refused, nothing posted" \
 	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] && grep -q "only reviewers already on the PR; not ann" "$stub/err"'
+
+# A nudge half-applied: the comment posted, the review request failed. A retry posts no second comment (and so waits for
+# no interval), and checks the reviewers again.
+nudge_half() { # a nudge for ann, approved while the review requests fail
+	pi_reset
+	mkp comment.nudge '.proposal.reviewers = ["ann"]'
+	echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+	touch "$stub/fail.reviewers"
+	shep approve "$pid" -y
+	rm -f "$stub/fail.reviewers"
+}
+nudge_half
+expect "half a nudge: the comment posted, the request failed: still pending, its comment kept" \
+	'[[ $rc == 1 && $(posts) == 1 && $(field "$pf" "[.state, .result.comment_url] | join(\" \")") == "pending https://github.com/o/r/pull/1#issuecomment-1" ]]'
+echo '{}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "half a nudge: ann removed since, without a review: the retry requests nobody, still pending" \
+	'[[ $rc == 1 && $(posts) == 1 && $(field "$pf" .state) == pending ]] && grep -q "not ann" "$stub/err"'
+echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "half a nudge (control): ann still requested: the retry requests her, no second comment, no interval refused" \
+	'[[ $rc == 0 && $(posts) == 2 && $(jq -sr ".[1].path" "$stub/posts.log") == repos/o/r/pulls/1/requested_reviewers &&
+		$(field "$pf" "[.state, .result.posted, .result.reviewers_requested] | join(\" \")") == "applied false true" ]]'
+nudge_half
+comment_at r-1-other 1
+shep approve "$pid" -y
+expect "half a nudge: another shepherd comment since: the interval holds for comments, not for this request" \
+	'[[ $rc == 0 && $(posts) == 2 && $(field "$pf" .state) == applied ]]'
+pi_reset
+mkp comment.nudge '.proposal.reviewers = ["ann"]'
+echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+echo '{"reviewRequests": []}' >"$stub/view.1.after"
+shep approve "$pid" -y
+expect "nudge: ann removed between the first read and the request: the PR read again, nobody requested" \
+	'[[ $rc == 1 && $(posts) == 1 && $(jq -r .path "$stub/posts.log") == repos/o/r/issues/1/comments && $(field "$pf" .state) == pending ]] &&
+		grep -q "not ann" "$stub/err"'
 
 # Follow-ups: the issue, then the comment that links it; never twice.
 pi_reset

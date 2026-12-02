@@ -891,6 +891,24 @@ shepherd_comment() { # <text>
 		jq -re '.html_url // empty'
 }
 
+# Prints the URL of the PR's comment that carries the marker of the proposal <id> and was posted by <me>, the account
+# that posts it (an earlier approve's), or nothing: a comment by another account that carries it is not one.
+shepherd_posted() { # <comments-json> <id> <me>
+	# shellcheck disable=SC2016 # $m and $me are jq variables
+	jq -r --arg m "$SHEPHERD_MARKER$2 -->" --arg me "$3" '[.[] | select(((.body // "") | contains($m))
+		and ((.user.login // "") | ascii_downcase) == ($me | ascii_downcase))][0].html_url // empty' <<<"$1"
+}
+
+# Refuses (1), saying so, when a reviewer the proposal in <file> re-requests is not on the PR: not among <facts>'
+# involved (shepherd_facts).
+shepherd_reviewers_on_pr() { # <file> <facts-json>
+	local off
+	off=$(jq -r --argjson f "$2" '(.proposal.reviewers // []) - $f.involved | join(", ")' "$1") || return 1
+	[[ -z "$off" ]] && return 0
+	echo "Refused: a nudge re-requests only reviewers already on the PR; not $off" >&2
+	return 1
+}
+
 # The executors, one per action: shepherd_apply_<action, . and - as _> <file> <comments-json>. Each posts what the
 # proposal says, as the account in use (shepherd_use_account), and prints its result as JSON. The PR's comments come
 # in: a comment that already carries the proposal's marker was posted by an earlier approve (not posted again).
@@ -900,13 +918,23 @@ shepherd_apply_comment_loop_check() { # <file> <comments-json>
 	shepherd_apply_comment "$1" "$2"
 }
 
-# comment.nudge: a comment on the PR, then a review re-requested from its reviewers (shepherd_limits: only people on
-# the PR), unless an earlier approve did.
+# comment.nudge: a comment on the PR (kept in the proposal at once), then a review re-requested from its reviewers,
+# unless an earlier approve did. The PR is read again just before that request: each reviewer must still be on it
+# (shepherd_reviewers_on_pr), else nothing is requested, and the proposal stays pending.
 shepherd_apply_comment_nudge() { # <file> <comments-json>
-	local result reviewers
+	local result reviewers view facts
 	result=$(shepherd_apply_comment "$1" "$2") || return 1
+	# shellcheck disable=SC2016 # $u is a jq variable
+	shepherd_update "$1" pending '.result.comment_url = $u' --arg u "$(jq -r .comment_url <<<"$result")" || return 1
 	reviewers=$(jq -c '.proposal.reviewers // []' "$1")
 	if [[ "$reviewers" != "[]" && "$(jq -r '.result.reviewers_requested // false' "$1")" != true ]]; then
+		view=$(shepherd_pr_view "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") &&
+			facts=$(shepherd_facts_json "$view" "$(jq -r .account.user "$1")") || return 1
+		if ! shepherd_reviewers_on_pr "$1" "$facts"; then
+			echo "The comment is on the PR ($(jq -r .comment_url <<<"$result")); no review requested. The proposal" \
+				"stays pending: reject it, or approve it again once the reviewers are on the PR." >&2
+			return 1
+		fi
 		shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/pulls/$PR_NUM/requested_reviewers" \
 			"$(jq -nc --argjson r "$reviewers" '{reviewers: $r}')" >/dev/null || return 1
 		result=$(jq -c --argjson r "$reviewers" '. + {reviewers_requested: true, reviewers: $r}' <<<"$result")
@@ -914,11 +942,10 @@ shepherd_apply_comment_nudge() { # <file> <comments-json>
 	printf '%s\n' "$result"
 }
 
-# The comment of <file>, unless the PR has it already: {comment_url, posted}.
+# The comment of <file>, unless the PR has it already, posted by the account (shepherd_posted): {comment_url, posted}.
 shepherd_apply_comment() { # <file> <comments-json>
-	local marker url
-	marker="$SHEPHERD_MARKER$(jq -r .id "$1") -->"
-	url=$(jq -r --arg m "$marker" '[.[] | select((.body // "") | contains($m))][0].html_url // empty' <<<"$2")
+	local url
+	url=$(shepherd_posted "$2" "$(jq -r .id "$1")" "$(jq -r .account.user "$1")")
 	if [[ -n "$url" ]]; then
 		jq -nc --arg u "$url" '{comment_url: $u, posted: false}'
 		return 0
@@ -958,7 +985,7 @@ shepherd_apply_issue_follow_ups() { # <file> <comments-json>
 	# Kept at once: an approve that stops here finds the issue again.
 	# shellcheck disable=SC2016 # $u is a jq variable
 	shepherd_update "$file" pending '.result.issue_url = $u' --arg u "$url" || return 1
-	comment=$(jq -r --arg m "$marker" '[.[] | select((.body // "") | contains($m))][0].html_url // empty' <<<"$2")
+	comment=$(shepherd_posted "$2" "$id" "$me")
 	if [[ -z "$comment" ]]; then
 		text=$(shepherd_wrap "$id" "$(jq -r .model "$file")" "The findings that can wait are follow-ups: $url")
 		comment=$(shepherd_comment "$text") || return 1
@@ -975,10 +1002,12 @@ shepherd_stale() { # <file> <why>
 }
 
 # The hard limits, which no policy changes, checked on GitHub just before an action is applied: an action of the
-# catalog with an executor; a nudge re-requests only people already on the PR (<facts>' involved); and no new shepherd
-# comment within shepherd.min_days_between_comments of the last one on the PR (any id: its marker in <comments>). Never
-# merge, push, dismiss, approve or close: no executor does. Fails (1) saying which limit holds.
-shepherd_limits() { # <file> <facts-json> <comments-json>
+# catalog with an executor; a nudge re-requests only people already on the PR (<facts>' involved; checked again just
+# before the request: shepherd_apply_comment_nudge); and no new shepherd comment within
+# shepherd.min_days_between_comments of the last one on the PR (any id: its marker in <comments>), unless <posted> (the
+# proposal's own comment is on the PR already, by an earlier approve: nothing new is commented). Never merge, push,
+# dismiss, approve or close: no executor does. Fails (1) saying which limit holds.
+shepherd_limits() { # <file> <facts-json> <comments-json> [<posted: its comment's URL>]
 	local action days last
 	action=$(jq -r .proposal.action "$1")
 	# shellcheck disable=SC2016 # $a is a jq variable
@@ -987,11 +1016,8 @@ shepherd_limits() { # <file> <facts-json> <comments-json>
 		echo "Refused: $action is not an action the shepherd applies" >&2
 		return 1
 	fi
-	if ! jq -e --argjson f "$2" '(.proposal.reviewers // []) - $f.involved == []' "$1" >/dev/null; then
-		echo "Refused: a nudge re-requests only reviewers already on the PR; not $(jq -r --argjson f "$2" \
-			'(.proposal.reviewers // []) - $f.involved | join(", ")' "$1")" >&2
-		return 1
-	fi
+	shepherd_reviewers_on_pr "$1" "$2" || return 1
+	[[ -z "${4:-}" ]] || return 0
 	days=$(shepherd_config_int min_days_between_comments 3) || return 1
 	last=$(jq -r --arg m "$SHEPHERD_MARKER" '[.[] | select((.body // "") | contains($m)) | .created_at] | sort | last // empty' \
 		<<<"$3")
@@ -1049,11 +1075,10 @@ shepherd_execute() { # <file>
 			return 1
 		fi
 		comments=$(shepherd_comments "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
-		# Already posted by an earlier approve: no limit applies to a text that is there.
-		if ! jq -e --arg m "$SHEPHERD_MARKER$(jq -r .id "$file") -->" 'any(.[]; (.body // "") | contains($m))' \
-			<<<"$comments" >/dev/null; then
-			shepherd_limits "$file" "$facts" "$comments" || return 1
-		fi
+		# Its comment posted already by an earlier approve: not posted again, so the interval between comments is not
+		# checked; every other limit is.
+		shepherd_limits "$file" "$facts" "$comments" \
+			"$(shepherd_posted "$comments" "$(jq -r .id "$file")" "$(jq -r .account.user "$file")")" || return 1
 		result=$("shepherd_apply_$(tr '.-' '__' <<<"$action")" "$file" "$comments") || return 1
 	else
 		result='{"posted": false}'
