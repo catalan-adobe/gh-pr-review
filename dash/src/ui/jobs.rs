@@ -315,6 +315,25 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             ];
             (format!(" Mute {} ", r.short()), v)
         }
+        Dialog::MuteStale { keys, path, .. } => {
+            let mut v = vec![
+                Line::from(vec![
+                    Span::styled(format!("Mute {}?", crate::mute_stale::prs(keys.len())), t.bold()),
+                    Span::raw(" They stay open on GitHub; :unmute brings any back."),
+                ]),
+                Line::raw(""),
+                Line::from(Span::styled(
+                    format!(
+                        "Their keys go to the ignore list of {path}, in one edit: status, the dashboard and the \
+                         shepherd stop showing them. Nothing is posted on GitHub."
+                    ),
+                    t.muted(),
+                )),
+                Line::raw(""),
+            ];
+            v.extend(keys.iter().map(|k| Line::from(Span::styled(format!("\"{k}\""), t.accent()))));
+            (" Mute stale PRs ".into(), v)
+        }
         Dialog::Session { key, need, path, .. } => {
             let r = PrRef::parse(key);
             let v = vec![

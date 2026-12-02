@@ -48,6 +48,8 @@ pub enum Action {
     Mute,
     /// The palette's `:unmute`: no key.
     Unmute,
+    /// The palette's `:mute-stale`: no key.
+    MuteStale,
     Jobs,
     StopJob,
     ClearJobs,
@@ -81,7 +83,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 44] = [
+    pub const ALL: [Action; 45] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -118,6 +120,7 @@ impl Action {
         Action::CopyUrl,
         Action::Mute,
         Action::Unmute,
+        Action::MuteStale,
         Action::Jobs,
         Action::StopJob,
         Action::ClearJobs,
@@ -168,6 +171,7 @@ impl Action {
             CopyUrl => "copy_url",
             Mute => "mute",
             Unmute => "unmute",
+            MuteStale => "mute_stale",
             Jobs => "jobs",
             StopJob => "stop_job",
             ClearJobs => "clear_jobs",
@@ -223,6 +227,7 @@ impl Action {
             CopyUrl => "Copy the PR URL",
             Mute => "Mute the PR (the config's ignore list)",
             Unmute => "Unmute: remove an ignore entry",
+            MuteStale => "Mute stale PRs: pick them, then mute them all",
             Jobs => "Jobs: running, queued, finished",
             StopJob => "Stop the job (or unqueue it)",
             ClearJobs => "Clear finished jobs",
@@ -243,7 +248,7 @@ impl Action {
             }
             Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
-            | CopyUrl | Mute | Unmute => Area::Pr,
+            | CopyUrl | Mute | Unmute | MuteStale => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
             StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
@@ -712,6 +717,14 @@ mod tests {
             assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
         }
         assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
+        assert!(map.keys_for(Action::MuteStale).is_empty(), "the palette's :mute-stale has no key");
+        // One in dash.keys: mute_stale, as the other actions.
+        let mut o = BTreeMap::new();
+        o.insert("mute_stale".to_string(), KeySpec::One("M".into()));
+        let (map, warnings) = Keymap::with_overrides(&o);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(map.lookup(&seq("M"), Focus::List), Lookup::Action(Action::MuteStale));
+        assert_eq!(Action::from_name("mute_stale"), Some(Action::MuteStale));
     }
 
     /// `m` sets the rounds' model anywhere (it is not a PR's): in the list, the detail and the Jobs view.
@@ -741,7 +754,7 @@ mod tests {
     }
 
     /// The drafts' keys, `A`, `E` and `X`: in the list, the detail and the inbox (they act on a draft on screen), not
-    /// in the Jobs view. Every action has a key but `:unmute`; none is a multiplexer prefix.
+    /// in the Jobs view. Every action has a key but `:unmute` and `:mute-stale`; none is a multiplexer prefix.
     #[test]
     fn draft_keys_and_every_action_bound() {
         let map = Keymap::default();
@@ -751,7 +764,7 @@ mod tests {
             }
             assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
         }
-        for a in Action::ALL.into_iter().filter(|a| *a != Action::Unmute) {
+        for a in Action::ALL.into_iter().filter(|a| !matches!(a, Action::Unmute | Action::MuteStale)) {
             assert!(!map.keys_for(a).is_empty(), "{a:?}");
         }
         for b in map.bindings() {

@@ -170,6 +170,16 @@ fn status_json_reads_as_the_dashboard_expects() {
     let cached = status(dir, "status-cached.json");
     assert_eq!(cached.generated_at, s.generated_at);
     assert_eq!(cached.prs.len(), s.prs.len());
+    // --cached --all (:mute-stale's read): the cache, with the stale PR (mine: in "Your stale PRs") and the ignored one
+    // (left out of the checklist).
+    let cached_all = status(dir, "status-cached-all.json");
+    assert_eq!(cached_all.prs.len(), all.prs.len());
+    assert_eq!((cached_all.hidden.bots, cached_all.hidden.stale, cached_all.hidden.ignored), (0, 0, 0));
+    let now = gh_pr_review_dash::model::parse_time(cached_all.generated_at.as_deref().unwrap()).unwrap();
+    let rows = gh_pr_review_dash::mute_stale::stale_rows(&cached_all, now);
+    let keys: Vec<(&str, _)> = rows.iter().map(|r| (r.key.as_str(), r.group)).collect();
+    assert_eq!(keys, [("github.com/o/r#12", gh_pr_review_dash::mute_stale::StaleGroup::Yours)]);
+    assert!(rows[0].checked && rows[0].days.is_some_and(|d| d >= 40));
 }
 
 /// The labels the real CLI prints, over the samples, are the ones dash/README.md documents for `prs[].label`: every

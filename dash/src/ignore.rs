@@ -1,5 +1,5 @@
-//! The config's `ignore` list (`status` hides the PRs it names), edited in place: `x` adds a PR's key, `:unmute`
-//! removes an entry.
+//! The config's `ignore` list (`status` hides the PRs it names), edited in place: `x` adds a PR's key, `:mute-stale`
+//! adds the keys of the stale PRs picked, all in one edit, `:unmute` removes an entry.
 //!
 //! Only the `ignore` value changes, the rest of the text stays as it is, byte for byte (the list itself is written on
 //! one line), as `config_edit.rs` edits the file: under its lock, through a symlink, renamed over it. A file that is not
@@ -38,6 +38,34 @@ pub fn add(path: &Path, entry: &str) -> Result<Edit, String> {
     };
     write(path, &target, &text)?;
     Ok(Edit::Added)
+}
+
+/// Adds each of `keys` that is not in the list yet (compared in lowercase, as the CLI compares them; a key twice in
+/// `keys` once), in their order, in one edit: one read and one write under the lock, the list made when missing (with
+/// the file). The number added: 0 writes nothing.
+pub fn add_all(path: &Path, keys: &[String]) -> Result<usize, String> {
+    let target = target(path)?;
+    let _lock = lock(path, &target)?;
+    let (text, mut list) = match read(path, &target)? {
+        Some((text, list)) => (Some(text), list),
+        None => (None, Vec::new()),
+    };
+    let before = list.len();
+    for key in keys {
+        if !list.iter().any(|e| e.eq_ignore_ascii_case(key)) {
+            list.push(key.clone());
+        }
+    }
+    let added = list.len() - before;
+    if added == 0 {
+        return Ok(0);
+    }
+    let text = match text {
+        None => format!("{{\n  \"ignore\": {}\n}}\n", array(&list)),
+        Some(text) => splice(&text, &list)?,
+    };
+    write(path, &target, &text)?;
+    Ok(added)
 }
 
 /// Removes `entry` from the list (each one equal to it in lowercase).
@@ -178,6 +206,72 @@ mod tests {
             assert!(entries(&path).is_err(), "{bad}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
         }
+    }
+
+    /// `:mute-stale`: the keys not there yet, added in one write under the lock; the rest of the file as it was.
+    #[test]
+    fn adds_many_in_one_write() {
+        let d = Dir::new("add-all");
+        let path = d.0.join("config.json");
+        let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<String>>();
+        let before = "{\n    \"roots\": [\"~/repos\"],\n    \"ignore\": [\"owner/repo\",\n  \"H/O/R#1\"],\n    \"dash\": {\"ignore\": 1}\n}\n";
+        std::fs::write(&path, before).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let writes = config_edit::writes();
+        let added = add_all(&path, &keys(&["h/o/r#2", "h/o/r#1", "h/o/r#3", "H/O/R#2"])).unwrap();
+        assert_eq!(added, 2, "h/o/r#1 is there already (in other case), h/o/r#2 twice in the batch");
+        assert_eq!(config_edit::writes() - writes, 1, "one write for the whole batch");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n    \"roots\": [\"~/repos\"],\n    \"ignore\": [\"owner/repo\", \"H/O/R#1\", \"h/o/r#2\", \"h/o/r#3\"],\n    \"dash\": {\"ignore\": 1}\n}\n"
+        );
+        assert_eq!(mode(&path), 0o640, "the file keeps its mode");
+        // All there already: nothing written.
+        let writes = config_edit::writes();
+        assert_eq!(add_all(&path, &keys(&["H/O/R#3", "owner/repo"])).unwrap(), 0);
+        assert_eq!(add_all(&path, &[]).unwrap(), 0);
+        assert_eq!(config_edit::writes(), writes, "no write when nothing is new");
+        // No file: made, 0600, with the list.
+        let new = d.0.join("sub").join("config.json");
+        assert_eq!(add_all(&new, &keys(&["a/b#1", "a/b#2"])).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "{\n  \"ignore\": [\"a/b#1\", \"a/b#2\"]\n}\n");
+        assert_eq!(mode(&new), 0o600);
+        // A file without the key: added after the last member.
+        std::fs::write(&path, "{\"roots\": []}").unwrap();
+        assert_eq!(add_all(&path, &keys(&["a/b#1", "a/b#2"])).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"roots\": [], \"ignore\": [\"a/b#1\", \"a/b#2\"]}");
+    }
+
+    /// A malformed config is refused by the batch as by `x`: never written.
+    #[test]
+    fn add_all_refuses_what_it_cannot_read() {
+        let d = Dir::new("add-all-bad");
+        let path = d.0.join("config.json");
+        for bad in ["[1]", "{\"ignore\": \"a/b\"}", "{\"ignore\": [1]}", "", "{\"ignore\": null}", "{ roots: [] }"] {
+            std::fs::write(&path, bad).unwrap();
+            let writes = config_edit::writes();
+            assert!(add_all(&path, &["x/y#1".to_string()]).is_err(), "{bad}");
+            assert_eq!(config_edit::writes(), writes, "{bad}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+    }
+
+    /// The batch waits for the lock another edit holds (another dashboard's `x`), then edits the file as it is then.
+    #[test]
+    fn add_all_holds_the_lock() {
+        let d = Dir::new("add-all-lock");
+        let path = d.0.join("config.json");
+        std::fs::write(&path, "{\"ignore\": [\"a/b\"]}").unwrap();
+        let held = lock(&path, &target(&path).unwrap()).unwrap();
+        let p = path.clone();
+        let batch = std::thread::spawn(move || add_all(&p, &["c/d#1".to_string(), "c/d#2".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ignore\": [\"a/b\"]}", "written under another's lock");
+        // The other edit, while it holds the lock.
+        std::fs::write(&path, "{\"ignore\": [\"a/b\", \"e/f\"]}").unwrap();
+        drop(held);
+        assert_eq!(batch.join().unwrap().unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ignore\": [\"a/b\", \"e/f\", \"c/d#1\", \"c/d#2\"]}");
     }
 
     /// A config that is a symlink (a dotfiles folder): the file it points at changes, the link stays.

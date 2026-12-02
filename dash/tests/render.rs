@@ -994,6 +994,7 @@ mod jobs {
 
 mod actions {
     use super::*;
+    use gh_pr_review_dash::model::Status;
 
     /// `x`: the confirm, with the key it adds and the file it edits.
     #[test]
@@ -1055,6 +1056,168 @@ mod actions {
         press(&mut app, "j");
         insta::assert_snapshot!("unmute_list_120x40", text(&render(&mut app, 120, 40)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `:mute-stale` in the palette, its worker's answer fed: the status of `fixtures/stale` (from the cache, or read
+    /// from GitHub when `cached` is false).
+    fn mute_stale_app(status: &str, cached: bool) -> App {
+        mute_stale_app_with(status, cached, |_| {})
+    }
+
+    /// The same, with the status changed by `change` first.
+    fn mute_stale_app_with(status: &str, cached: bool, change: impl FnOnce(&mut Status)) -> App {
+        use gh_pr_review_dash::app::{Effect, WorkerMsg};
+        use gh_pr_review_dash::mute_stale::StaleAnswer;
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, ":mute-stale\n");
+        let Some(Effect::Stale(id)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let text = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(status)).unwrap();
+        let result = gh_pr_review_dash::model::parse_status(&text).map(|mut s| {
+            change(&mut s);
+            s
+        });
+        let result = result.map_err(|e| e.to_string());
+        app.on_worker(WorkerMsg::Stale { id, answer: StaleAnswer::Read { cached, result } });
+        app
+    }
+
+    const STALE: &str = "tests/fixtures/stale/status.json";
+
+    /// `:mute-stale`: your stale PRs checked, the stale review requests not; at 80×24 the list scrolls with the
+    /// cursor, a group's header with its first row.
+    #[test]
+    fn mute_stale_80x24() {
+        let mut app = mute_stale_app(STALE, true);
+        insta::assert_snapshot!("mute_stale_80x24_top", text(&render(&mut app, 80, 24)));
+        // The last row, checked: the review requests in view.
+        press(&mut app, "G ");
+        insta::assert_snapshot!("mute_stale_80x24_end", text(&render(&mut app, 80, 24)));
+        // Back up to the first of the requests: its header shows; to the top, the first group's.
+        press(&mut app, "kk");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("Stale review requests · 1 of 3 checked"), "{out}");
+        press(&mut app, "g");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("Your stale PRs · 14 of 14 checked") && out.contains("↓ more"), "{out}");
+    }
+
+    /// The whole list at 120×40, with a group unchecked (`a`), read from GitHub (no status cache).
+    #[test]
+    fn mute_stale_120x40() {
+        let mut app = mute_stale_app(STALE, false);
+        press(&mut app, "ja");
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    }
+
+    /// No stale PR to mute (the fixtures' one is ignored already).
+    #[test]
+    fn mute_stale_empty_80x24() {
+        let mut app = mute_stale_app("tests/fixtures/status.json", true);
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+        press(&mut app, "\n");
+        assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Normal);
+    }
+
+    /// A read with an account that failed (`ok: false`, as `status` exits 1 with the others' PRs): the PRs read are
+    /// listed, and one line names the account not read and its error; empty, the list does not say there are none.
+    #[test]
+    fn mute_stale_incomplete_80x24() {
+        let incomplete = "✗ Incomplete: could not read mira@git.example.com (token expired;";
+        // Partial: the stale fixture's git.example.com account failed; the PRs of the others are listed.
+        let mut app = mute_stale_app(STALE, true);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains(incomplete), "{out}");
+        assert!(out.contains("Your stale PRs · 14 of 14 checked"), "{out}");
+        // Two failed, one without its error: both in the same line.
+        let mut app = mute_stale_app_with(STALE, true, |s| s.accounts[1].ok = false);
+        let out = text(&render(&mut app, 120, 40));
+        assert!(
+            out.contains("✗ Incomplete: could not read mira-work@github.com, mira@git.example.com (token"),
+            "{out}"
+        );
+        // Empty, with an account that failed (the fixtures' mira@git.example.com): not "No stale PRs to mute.".
+        let mut app = mute_stale_app("tests/fixtures/status.json", true);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("No stale PRs found, but the list is incomplete:"), "{out}");
+        assert!(out.contains(incomplete) && !out.contains("No stale PRs to mute."), "{out}");
+        // Control: every account read, the list as it was, empty or not.
+        let all_ok = |s: &mut Status| s.accounts.iter_mut().for_each(|a| a.ok = true);
+        let mut app = mute_stale_app_with(STALE, true, all_ok);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("Incomplete") && out.contains("Your stale PRs · 14 of 14 checked"), "{out}");
+        let mut app = mute_stale_app_with("tests/fixtures/status.json", true, all_ok);
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("Incomplete") && out.contains("No stale PRs to mute."), "{out}");
+    }
+
+    /// Your stale PRs only, more than fit at 80×24: at the last row (`G`), the empty group of review requests below it
+    /// is shown, and no "↓ more" is left with nothing more to reach. The same at the top with review requests only
+    /// (`G`, then `g`): the empty group above, no "↑ more".
+    #[test]
+    fn mute_stale_one_group_80x24() {
+        let all_ok = |s: &mut Status| s.accounts.iter_mut().for_each(|a| a.ok = true);
+        let mut app = mute_stale_app_with(STALE, true, |s| {
+            all_ok(s);
+            s.prs.retain(|p| p.roles.iter().any(|r| r == "author"));
+        });
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("↓ more"), "control: the list is longer than the screen\n{out}");
+        press(&mut app, "G");
+        let out = text(&render(&mut app, 80, 24));
+        insta::assert_snapshot!("mute_stale_yours_only_80x24_end", out);
+        assert!(!out.contains("↓ more") && out.contains("↑ more"), "{out}");
+        assert!(out.contains("Stale review requests · 0 of 0 checked") && out.contains("None."), "{out}");
+        let mut app = mute_stale_app_with(STALE, true, |s| {
+            all_ok(s);
+            for p in &mut s.prs {
+                p.roles.retain(|r| r != "author");
+                p.roles.push("reviewer".into());
+            }
+        });
+        press(&mut app, "G");
+        render(&mut app, 80, 24);
+        press(&mut app, "g");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(!out.contains("↑ more") && out.contains("↓ more"), "{out}");
+        assert!(out.contains("Your stale PRs · 0 of 0 checked") && out.contains("None."), "{out}");
+    }
+
+    /// The checklist, empty or not, and its confirm, at any size.
+    #[test]
+    fn mute_stale_never_panics_at_any_size() {
+        for (w, h) in [(1, 1), (10, 3), (20, 6), (40, 10), (60, 12), (99, 23), (139, 30)] {
+            for status in [STALE, "tests/fixtures/status.json"] {
+                let mut app = mute_stale_app(status, true);
+                render(&mut app, w, h);
+                press(&mut app, "G kk a");
+                render(&mut app, w, h);
+                press(&mut app, "\n");
+                render(&mut app, w, h);
+            }
+        }
+    }
+
+    /// enter: the confirm, with the count, what it does and the keys it adds.
+    #[test]
+    fn mute_stale_confirm_80x24() {
+        let mut app = mute_stale_app(STALE, true);
+        press(&mut app, "\n");
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// No status cache: the dialog says GitHub is read.
+    #[test]
+    fn mute_stale_reading_github_80x24() {
+        use gh_pr_review_dash::app::{Effect, WorkerMsg};
+        use gh_pr_review_dash::mute_stale::StaleAnswer;
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, ":mute-stale\n");
+        let Some(Effect::Stale(id)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let why = "status --json --cached --all: exited with code 1: Error: no status result yet";
+        app.on_worker(WorkerMsg::Stale { id, answer: StaleAnswer::NoCache(why.into()) });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
     }
 
     /// `m`: the input for `dash.model`, empty (the CLI's default), then with a model that is not one.
