@@ -11,6 +11,17 @@ pi_bin() { # <dir>
 	chmod +x "$1/git"
 }
 
+# Sets PI_ARGS, the flags of every pi call the tool makes (the reviewer's passes and the shepherd's): print the reply,
+# <model>, no context files, skills or extensions (but GH_PR_REVIEW_PI_EXTENSION's, when it is a file), its tools
+# approved (it runs in the sandbox, pi_env), high thinking, and <name> for its session.
+# shellcheck disable=SC2034 # the global is the result, read by the caller
+pi_args() { # <model> <name>
+	PI_ARGS=(--print --model "$1" --no-context-files --no-skills --no-extensions --approve --thinking high --name "$2")
+	if [[ -n "${GH_PR_REVIEW_PI_EXTENSION:-}" && -f "$GH_PR_REVIEW_PI_EXTENSION" ]]; then
+		PI_ARGS+=(--extension "$GH_PR_REVIEW_PI_EXTENSION")
+	fi
+}
+
 # 0 when git reads config from the environment (GIT_CONFIG_COUNT: git 2.31 and later). pi_env turns credentials and
 # hooks off that way; an older git ignores it. The probe runs without GIT_CONFIG (`git config` would read that file
 # only), without a parent git's -c settings (GIT_CONFIG_PARAMETERS, which win) and, as rgit (lib/clones.sh), without

@@ -371,7 +371,7 @@ shepherd_pr_view() { # <api-host> <owner> <repo> <N>
 shepherd_last() { # <pr-dir>
 	local f
 	for f in "$1"/shepherd/*.json; do
-		[[ -f "$f" ]] && jq -c 'select(type == "object" and .id != null)' "$f" 2>/dev/null
+		[[ ! -f "$f" ]] || jq -c 'select(type == "object" and .id != null)' "$f" 2>/dev/null || true
 	done | jq -cs 'sort_by(.created_at, .id) | last // empty'
 }
 
@@ -422,10 +422,258 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 	shepherd_propose "$c" "$view" "$facts" "$ckey" "$dir" "$3"
 }
 
-# Not before step 4.
-shepherd_propose() {
-	echo "Error: not yet available" >&2
+# ── the pi call ──────────────────────────────────────────────────────────────
+
+# The most bytes of each long input the prompt quotes (the whole file is in the run's context folder): the prompt goes
+# to pi as one argument, which Linux caps at 128 KiB.
+SHEPHERD_CAP=24000
+
+# Prints the rejected proposals of the PR whose folder is <pr-dir> under the change key <key>, [{action, reason}]: the
+# actions not to propose again until the PR changes.
+shepherd_rejected() { # <pr-dir> <key-json>
+	local f
+	for f in "$1"/shepherd/*.json; do
+		[[ ! -f "$f" ]] || jq -c 'select(type == "object" and .state == "rejected")' "$f" 2>/dev/null || true
+	done | jq -cs -L "${LIB_DIR:?}" --argjson k "$2" 'include "shepherd";
+		map(select(shepherd_same_key(.change_key; $k)) | {action: .proposal.action, reason: .rejected_reason})'
+}
+
+# Prints the PR's discussion as Markdown: the description, the comments and reviews (a gh-pr-review round only named:
+# the round records and the latest review have it), then the review threads. In: <view> (shepherd_pr_view's) and
+# <threads> (fetch_pr_threads').
+shepherd_discussion() { # <view-json> <threads-json>
+	jq -r -n -L "${LIB_DIR:?}" --argjson v "$1" --argjson t "$2" 'include "shepherd";
+		"# Description\n\n\(($v.body // "") | if . == "" then "(none)" else . end)\n",
+		"# Conversation\n",
+		([($v.comments[]? | {who: .author.login, kind: "comment", at: .createdAt, body}),
+			($v.reviews[]? | {who: .author.login, kind: .state, at: .submittedAt,
+				body: (if .body | shepherd_round_body then "(a gh-pr-review round: see the round records)" else .body end)})]
+		| map(select((.body // "") != "")) | sort_by(.at)
+		| if length == 0 then "(no comments or reviews)\n" else .[] | "## \(.who) · \(.kind) · \(.at)\n\n\(.body)\n" end),
+		"# Review threads\n",
+		($t.threads | if length == 0 then "(none)" else .[]
+			| "## \(.path)\(if .line then ":\(.line)" else "" end) · \(.state) · \(.author // "ghost") (\(.comments) comments)\n\n\(.body // "")\n" end)'
+}
+
+# Prints <file>, cut at SHEPHERD_CAP bytes with a note that names it.
+shepherd_quote() { # <file>
+	head -c "$SHEPHERD_CAP" "$1"
+	[[ $(wc -c <"$1") -le $SHEPHERD_CAP ]] || printf '\n\n(cut here: the whole file is %s)\n' "$1"
+}
+
+# Writes the prompt to <run>/prompt.md from the context files in <run>/context. <account>: who runs the shepherd.
+shepherd_prompt() { # <run> <account> <key>
+	local ctx=$1/context
+	{
+		cat <<EOF
+You are the shepherd of a GitHub pull request's review loop: $3. You read what happened on the PR and draft the
+one next move that helps it most. You only propose: the tool shows your proposal to $2, who runs gh pr-review and
+approves, edits or rejects it before anything is posted.
+
+Stay read-only. Do not change files, do not run git commands that write, and do not run gh commands that write
+(no comment, review, edit, merge, close or issue; no gh api with -X POST, PATCH, PUT or DELETE). The files below are
+yours to read; so is the repository, when this folder is the PR's review checkout.
+
+## Your reply
+
+Exactly one JSON object, in a \`\`\`json fenced block, and nothing after it:
+
+\`\`\`json
+{"action": "<one of the catalog>", "reason": "<one or two sentences for $2: why this, now; not posted>",
+ "body": "<Markdown posted on the PR, when the action needs one>",
+ "reviewers": ["<logins to re-request, comment.nudge only, from the involved list>"],
+ "issue": {"title": "<issue title>", "body": "<Markdown checklist>"}}
+\`\`\`
+
+- Only the fields the action needs. "none" needs only a reason: choose it when nothing clearly helps.
+- Texts are GitHub Markdown, posted as written, as $2. Be short, concrete and polite. Quote numbers and findings from
+  the round records; never invent them. No HTML comments: the tool adds its own footer and marker.
+
+## Action catalog
+
+EOF
+		jq -r 'to_entries[] | "### \(.key)\n\n\(.value.purpose)\n\nNeeds: \(.value.needs + .value.optional
+			| if . == [] then "a reason only" else join(", ") end)\n\n" + (.value.constraints | map("- " + .) | join("\n")) + "\n"' \
+			"$ctx/catalog.json"
+		# shellcheck disable=SC2016 # Markdown's backticks
+		printf '## The PR now (the status entry)\n\nWhy the shepherd looks at it: %s\n\n```json\n%s\n```\n\n' \
+			"$(jq -r '.why | join(", ")' "$ctx/status.json")" "$(jq '.pr' "$ctx/status.json")"
+		printf 'Involved (a nudge may re-request them): %s\n\n' \
+			"$(jq -r '.involved | if . == [] then "nobody" else join(", ") end' "$ctx/facts.json")"
+		printf '## Proposals rejected in this state of the PR (do not propose these actions again)\n\n%s\n\n' \
+			"$(jq -r 'if . == [] then "(none)" else .[] | "- \(.action): \(.reason // "no reason given")" end' "$ctx/rejected.json")"
+		printf '## Loop diagnosis\n\n'
+		shepherd_quote "$ctx/loop-check.md"
+		printf '\n## Round records, oldest first\n\n```json\n'
+		shepherd_quote "$ctx/rounds.json"
+		printf '\n```\n\n## Latest review\n\n'
+		shepherd_quote "$ctx/latest-review.md"
+		printf '\n## Discussion\n\n'
+		shepherd_quote "$ctx/pr-discussion.md"
+		printf '\n## Files\n\nThe inputs above, whole: %s (status.json, facts.json, rounds.json, latest-review.md,\n' "$ctx"
+		printf 'pr-discussion.md, loop-check.md, catalog.json, rejected.json).\n'
+	} >"$1/prompt.md"
+}
+
+# Prints the last ```json fenced block of the reply in <file>, else the whole reply when it is one JSON object.
+shepherd_reply_json() { # <file>
+	local block
+	block=$(awk '/^[ \t]*```json[ \t]*$/ { on = 1; cur = ""; next }
+		on && /^[ \t]*```[ \t]*$/ { on = 0; last = cur; found = 1; next }
+		on { cur = cur $0 "\n" }
+		END { if (found) printf "%s", last }' "$1")
+	[[ -n "$block" ]] || block=$(cat "$1")
+	jq -ce 'select(type == "object")' <<<"$block" 2>/dev/null
+}
+
+# Releases what shepherd_propose holds: the clone's lock, then the PR's, and removes the private folder.
+shepherd_release() {
+	[[ -z "${CLONE_LOCK:-}" ]] || lock_release "$CLONE_LOCK" || true
+	[[ -z "${SHEPHERD_PR_LOCK:-}" ]] || lock_release "$SHEPHERD_PR_LOCK" || true
+	[[ -z "${SHEPHERD_TMP:-}" ]] || rm -rf "$SHEPHERD_TMP"
+	CLONE_LOCK="" SHEPHERD_PR_LOCK="" SHEPHERD_TMP=""
+}
+
+# Fails, saying why, for the PR <key>: no proposal. Keeps the reason in <run>/error.txt when given.
+shepherd_fail() { # <key> <message> [<run>]
+	echo "  $1: no proposal: $2" >&2
+	[[ -z "${3:-}" ]] || printf '%s\n' "$2" >>"$3/error.txt" 2>/dev/null || true
 	return 1
+}
+
+# Takes the PR's lock and the clone's for its review worktree, as a round does, and prints the worktree (its physical
+# path) and the clone, on two lines, when the PR's pr.json names a worktree that is the tool's; prints nothing when it
+# names none (pi then runs in a private folder). Fails (1) when a lock is held: a review of the PR is running.
+# OWNER, REPO, PR_NUM and GH_HOST_NAME: resolve_target's.
+# shellcheck disable=SC2153
+shepherd_worktree() { # <pr-dir>
+	local clone wt real pkey
+	[[ -f "$1/pr.json" ]] || return 0
+	lock_take "$1/lock" "review of this PR" || return 1
+	clone=$(pr_json_get clone) && wt=$(pr_json_get worktree) || return 1
+	if [[ -n "$clone" && -n "$wt" && -d "$clone" ]] &&
+		pkey=$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM") && owned_worktree "$clone" "$wt" &&
+		real=$(cd -P "$wt" && pwd -P) && [[ "$real/" == "$(cd -P "$clone" && pwd -P).reviews/"* ]]; then
+		clone_lock "$clone" "$pkey" || return 1
+		printf '%s\n%s\n' "$real" "$clone"
+	fi
+}
+
+# Drafts the proposal for one PR: gathers its context, runs pi once on the prompt, checks the reply against the
+# catalog, and stores the proposal (shepherd_store). Runs in shepherd_pr's subshell. pi runs as the reviewer's passes
+# do (pi_args, pi_env: the read-only git, the git sandbox): in the PR's review worktree when its pr.json names one that
+# is the tool's, under the PR's lock and the clone's (a review of the PR running meanwhile: refused), between two
+# tripwire snapshots; else in a private temporary folder. Prints the proposal, or fails saying why.
+shepherd_propose() { # <candidate-json> <view-json> <facts-json> <key-json> <pr-dir> <model>
+	local c=$1 view=$2 facts=$3 ckey=$4 dir=$5 model=$6 key t run ctx records threads bodies decision where
+	local clone="" wt="" refs="" work code=0 reply check proposal file action at
+	key=$(jq -r .pr.key <<<"$c")
+	resolve_target "$(jq -r .pr.url <<<"$c")"
+	t=$(shepherd_now %Y%m%dT%H%M%SZ)
+	# shellcheck disable=SC2034 # read by pr_state_mkdir and pr_json_get
+	PR_STATE_DIR=$dir
+	pr_state_mkdir || return 1
+	run="$dir/shepherd/run-$t"
+	ctx="$run/context"
+	if ! (umask 077 && mkdir -p "$ctx"); then
+		shepherd_fail "$key" "could not make $run"
+		return 1
+	fi
+	# The context: every round record and the loop decision (rounds_model), the description and threads, the reviews.
+	if ! records=$(rounds_model true) || ! threads=$(fetch_pr_threads "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") ||
+		! bodies=$(round_review_bodies <<<"$records"); then
+		shepherd_fail "$key" "could not read its rounds and discussion" "$run"
+		return 1
+	fi
+	decision=$(jq -c .decision <<<"$records")
+	if ! jq '.records' <<<"$records" >"$ctx/rounds.json" || ! jq '{pr, why}' <<<"$c" >"$ctx/status.json" ||
+		! printf '%s\n' "$facts" >"$ctx/facts.json" ||
+		! jq -r 'last // "(no gh-pr-review round yet)"' <<<"$bodies" >"$ctx/latest-review.md" ||
+		! shepherd_discussion "$view" "$threads" >"$ctx/pr-discussion.md" ||
+		! { loop_text "$decision" && { [[ ! -f "$dir/loop-check.md" ]] ||
+			printf '\nThe last run the loop check stopped said:\n\n%s\n' "$(cat "$dir/loop-check.md")"; }; } \
+			>"$ctx/loop-check.md" ||
+		! jq -n -L "$LIB_DIR" 'include "shepherd"; shepherd_catalog' >"$ctx/catalog.json" ||
+		! shepherd_rejected "$dir" "$ckey" >"$ctx/rejected.json" ||
+		! shepherd_prompt "$run" "$(jq -r .pr.account <<<"$c")" "$key"; then
+		shepherd_fail "$key" "could not write its context in $ctx" "$run"
+		return 1
+	fi
+	# Where pi runs: the review worktree, under the PR's lock and the clone's, else a private folder.
+	# The locks are taken in a command substitution, with this run's process ID: released here (lock_release leaves a
+	# lock that holds another one's).
+	trap shepherd_release EXIT
+	[[ ! -f "$dir/pr.json" ]] || SHEPHERD_PR_LOCK="$dir/lock"
+	if ! where=$(shepherd_worktree "$dir"); then
+		[[ -z "$SHEPHERD_PR_LOCK" ]] || CLONE_LOCK=$(clone_lock_path "$(pr_json_get clone 2>/dev/null)" \
+			"$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")" 2>/dev/null) || CLONE_LOCK=""
+		shepherd_release
+		shepherd_fail "$key" "a review of it is running, or its review worktree can't be used (the next run looks at it)" "$run"
+		return 1
+	fi
+	if [[ -n "$where" ]]; then
+		wt=$(sed -n 1p <<<"$where")
+		clone=$(sed -n 2p <<<"$where")
+		CLONE_LOCK=$(clone_lock_path "$clone" "$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")")
+		refs=$(pr_refs "$(pr_key "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM")")
+		work=$wt
+		if ! tripwire_snapshot "$clone" "$wt" "$run/tripwire/before" "$refs"; then
+			shepherd_release
+			shepherd_fail "$key" "could not read the review checkout, so a change by the model could not be seen" "$run"
+			return 1
+		fi
+	else
+		SHEPHERD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-shepherd.XXXXXX") || return 1
+		work=$SHEPHERD_TMP
+	fi
+	pi_bin "$run/bin"
+	pi_args "$model" "pr-shepherd #${PR_NUM} ${OWNER}/${REPO}"
+	echo "  $key: asking ${model}…"
+	(cd "$work" && pi_env "$run/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$run/prompt.md")") \
+		>"$run/reply.md" 2>"$run/pi.err" || code=$?
+	if [[ -n "$wt" ]] && { ! tripwire_snapshot "$clone" "$wt" "$run/tripwire/after" "$refs" ||
+		! tripwire_check "$run/tripwire/before" "$run/tripwire/after" "$run/warnings.txt"; }; then
+		shepherd_release
+		shepherd_fail "$key" "the model changed the review checkout, which must stay read-only (left as it is)" "$run"
+		return 1
+	fi
+	shepherd_release
+	trap - EXIT
+	if [[ $code != 0 ]]; then
+		shepherd_fail "$key" "pi failed ($code): $run/pi.err" "$run"
+		return 1
+	fi
+	# The reply, checked against the catalog.
+	if ! reply=$(shepherd_reply_json "$run/reply.md"); then
+		shepherd_fail "$key" "the reply is not one JSON object: $run/reply.md" "$run"
+		return 1
+	fi
+	# shellcheck disable=SC2016 # $inv is a jq variable
+	check=$(jq -c -L "$LIB_DIR" --argjson inv "$(jq -c .involved <<<"$facts")" 'include "shepherd"; shepherd_check($inv)' \
+		<<<"$reply") || check='{"ok": false, "error": "the reply could not be checked"}'
+	if [[ "$(jq -r .ok <<<"$check")" != true ]]; then
+		shepherd_fail "$key" "$(jq -r .error <<<"$check") ($run/reply.md)" "$run"
+		return 1
+	fi
+	proposal=$(jq -c .proposal <<<"$check")
+	action=$(jq -r .action <<<"$proposal")
+	if jq -e --arg a "$action" 'any(.[]; .action == $a)' "$ctx/rejected.json" >/dev/null; then
+		shepherd_fail "$key" "$action was rejected for the PR as it is now" "$run"
+		return 1
+	fi
+	at="${t:0:4}-${t:4:2}-${t:6:2}T${t:9:2}:${t:11:2}:${t:13:2}Z"
+	# shellcheck disable=SC2016 # $c etc. are jq variables
+	if ! proposal=$(jq -nc --argjson c "$c" --argjson p "$proposal" --argjson k "$ckey" --arg api "$GH_API_HOST" \
+		--arg model "$model" --arg at "$at" --arg run "$run" --arg owner "$OWNER" --arg repo "$REPO" \
+		--argjson n "$PR_NUM" '
+		{pr: {key: $c.pr.key, url: $c.pr.url, title: $c.pr.title, host: ($c.pr.key | split("/")[0]), owner: $owner,
+			repo: $repo, number: $n},
+		account: {host: $api, user: $c.pr.account}, model: $model, change_key: $k, why: $c.why, created_at: $at,
+		run_dir: $run, proposal: $p}') || ! file=$(shepherd_store "$proposal" "$t" "${t:2:6}T${t:9:6}"); then
+		shepherd_fail "$key" "could not store the proposal" "$run"
+		return 1
+	fi
+	printf '  %s: %s (%s): %s\n' "$key" "$action" "$(jq -r .id "$file")" "$(jq -r .proposal.reason "$file")"
 }
 
 cmd_shepherd_run() {
@@ -503,7 +751,12 @@ cmd_shepherd_run() {
 		fi
 		return 0
 	fi
-	[[ "$dry" == true ]] && echo "Dry run: no model call, nothing written. The PRs it would look at (at most $max):"
+	if [[ "$dry" == true ]]; then
+		echo "Dry run: no model call, nothing written. The PRs it would look at (at most $max):"
+	elif ! command -v pi >/dev/null; then
+		echo "Error: pi (pi-coding-agent) not found: npm install -g @earendil-works/pi-coding-agent" >&2
+		return 1
+	fi
 	while IFS= read -r c; do
 		if [[ $looked -ge $max ]]; then
 			left=$((left + 1))

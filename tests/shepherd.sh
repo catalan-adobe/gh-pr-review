@@ -325,5 +325,147 @@ reset
 GH_PR_REVIEW_SHEPHERD=off shep --dry-run
 expect "off: shepherd --dry-run refused, before any call" '[[ $rc == 1 && ! -s "$stub/shep.log" ]] && grep -q "The shepherd is off" "$stub/err"'
 
+# ── The pi call: a stub pi (its reply in $stub/reply), the prompt, the guards, the check of the reply ──
+cat >"$stub/bin/pi" <<S
+#!/usr/bin/env bash
+stub=$stub
+S
+cat >>"$stub/bin/pi" <<'S'
+echo called >>"$stub/pi.calls"
+pwd -P >"$stub/pi.pwd"
+n=$#
+args=("$@")
+printf '%s\n' "${args[@]:0:n-1}" >"$stub/pi.flags"
+printf '%s' "${!n}" >"$stub/pi.prompt"
+{
+	echo "git=$(command -v git)"
+	echo "count=${GIT_CONFIG_COUNT:-} prompt=${GIT_TERMINAL_PROMPT:-} ssh=${GIT_SSH_COMMAND:-} askpass=${GIT_ASKPASS:-}"
+	git commit -m x 2>&1 | head -n 1
+} >"$stub/pi.env"
+[[ ! -f "$stub/pi.script" ]] || bash "$stub/pi.script" >>"$stub/pi.env" 2>&1
+cat "$stub/reply"
+[[ ! -f "$stub/pi.fail" ]] || exit 3
+S
+chmod +x "$stub/bin/pi"
+reply() { # <JSON>: the reply, after some prose, in a json block
+	printf 'I read the rounds.\n\n```json\n%s\n```\n' "$1" >"$stub/reply"
+}
+pi_reset() { reset && rm -f "$stub/pi.script" "$stub/pi.fail" "$stub/pi.pwd" "$stub/pi.flags" "$stub/pi.prompt"; }
+proposals() { find "$stub/state" -path '*/shepherd/*.json' ! -path '*/run-*' 2>/dev/null | sort; }
+pi_reset
+reply '{"action": "comment.loop-check", "reason": "Blocking went 5, 6, 7.", "body": "Blocking findings went **5, 6, 7**. Which of F1 and F2 should we settle first?"}'
+shep --pr https://github.com/o/r/pull/1 --model test/model
+p1=$(proposals)
+expect "pi: one call, one proposal, pending" \
+	'[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 && -n $p1 && $(field "$p1" .state) == pending && $(field "$p1" .proposal.action) == comment.loop-check ]]'
+expect "pi: the proposal says the PR, the account, the model, the key and why" \
+	'[[ $(field "$p1" "[.pr.key, .pr.url, .account.host, .account.user, .model, .change_key.head, .change_key.rounds, .change_key.label, (.why | join(\",\"))] | join(\" \")") == "github.com/o/r#1 https://github.com/o/r/pull/1 github.com me test/model head1 3 churning churning" ]]'
+expect "pi: the .md is the body, the footer and the marker" \
+	'[[ $(head -n 1 "$(field "$p1" .md_path)") == "Blocking findings went **5, 6, 7**. Which of F1 and F2 should we settle first?" && $(tail -n 1 "$(field "$p1" .md_path)") == "<!-- gh-pr-review shepherd id=$(field "$p1" .id) -->" ]]'
+expect "pi: printed, with the reason" '[[ $out == *"github.com/o/r#1: comment.loop-check (r-1-"*"): Blocking went 5, 6, 7."* ]]'
+expect "pi: the reviewer's flags: the model, no context files, skills or extensions" \
+	'[[ $(tr "\n" " " <"$stub/pi.flags") == "--print --model test/model --no-context-files --no-skills --no-extensions --approve --thinking high --name pr-shepherd #1 o/r " ]]'
+expect "pi: the read-only git first on its PATH, and the git sandbox" \
+	'[[ $(sed -n 1p "$stub/pi.env") == git=*/shepherd/run-*/bin/git && $(sed -n 2p "$stub/pi.env") == "count=4 prompt=0 ssh=false askpass=false" &&
+		$(sed -n 3p "$stub/pi.env") == "git commit is not allowed in a read-only review" ]]'
+expect "pi: no review worktree: it runs in a private folder, removed after" \
+	'[[ $(cat "$stub/pi.pwd") == */gh-pr-review-shepherd.* && ! -e $(cat "$stub/pi.pwd") ]]'
+prompt=$(cat "$stub/pi.prompt")
+for want in '"key": "github.com/o/r#1"' 'Why the shepherd looks at it: churning' '"round": 3' 'Loop check for round 4: warn' \
+	'## Latest review' '## a.sh:3 · open · bob (1 comments)' '### comment.loop-check' '### issue.follow-ups' \
+	'### comment.nudge' '### none' 'Proposals rejected in this state of the PR' 'Exactly one JSON object'; do
+	expect "prompt: has $want" '[[ $prompt == *"$want"* ]]'
+done
+expect "prompt (control): no later action in the catalog" '[[ $prompt != *"review.round"* && $prompt != *"pr.close-superseded"* ]]'
+expect "pi: the run folder keeps the prompt, the reply and the context" \
+	'run=$(field "$p1" .run_dir) && [[ -f $run/prompt.md && -f $run/reply.md && -f $run/context/rounds.json && -f $run/context/pr-discussion.md && -f $run/context/catalog.json ]]'
+expect "pi: nothing posted" '[[ ! -s "$stub/posts.log" ]] && ! grep -q -- "-X POST" "$stub/shep.log"'
+shep --pr https://github.com/o/r/pull/1 --model test/model
+expect "pi: a second run, nothing changed: no call" '[[ $rc == 0 && $(wc -l <"$stub/pi.calls") -eq 1 && $out == *"skip github.com/o/r#1"* ]]'
+
+bad() { # <name> <reply> <error>
+	pi_reset
+	printf '%s\n' "$2" >"$stub/reply"
+	want_err=$3
+	shep --pr https://github.com/o/r/pull/1
+	expect "check: $1: no proposal, the error printed and kept" \
+		'[[ $rc == 1 && -z $(proposals) && $(wc -l <"$stub/pi.calls") -eq 1 ]] && grep -qF -- "$want_err" "$stub/err" &&
+			grep -qF -- "$want_err" "$(find "$stub/state" -name error.txt)"'
+}
+bad "not JSON" 'I think we should wait.' "the reply is not one JSON object"
+bad "unknown action" '{"action": "pr.merge", "reason": "r"}' "unknown action: pr.merge"
+bad "a later action" '{"action": "review.round", "reason": "r"}' "unknown action: review.round"
+bad "no body" '{"action": "comment.loop-check", "reason": "r"}' "comment.loop-check needs a body"
+bad "an empty body" '{"action": "comment.nudge", "reason": "r", "body": "  \n "}' "comment.nudge needs a body"
+bad "no reason" '{"action": "none"}' "no reason"
+bad "an issue without a title" '{"action": "issue.follow-ups", "reason": "r", "issue": {"body": "- [ ] x"}}' \
+	"issue.follow-ups needs an issue with a title and a body"
+bad "a reviewer not on the PR" '{"action": "comment.nudge", "reason": "r", "body": "b", "reviewers": ["zed"]}' \
+	"reviewers not already on the PR: zed"
+bad "reviewers on a loop check" '{"action": "comment.loop-check", "reason": "r", "body": "b", "reviewers": ["zed"]}' \
+	"comment.loop-check takes no reviewers"
+pi_reset
+touch "$stub/pi.fail"
+reply '{"action": "none", "reason": "r"}'
+shep --pr https://github.com/o/r/pull/1
+expect "pi fails: no proposal" '[[ $rc == 1 && -z $(proposals) ]] && grep -q "pi failed (3)" "$stub/err"'
+pi_reset
+reply '{"action": "none", "reason": "Nothing to do."}'
+shep --pr https://github.com/o/r/pull/1
+expect "check (control): none with a reason is a proposal" '[[ $rc == 0 && $(field "$(proposals)" .proposal.action) == none ]]'
+pi_reset
+reply '{"action": "comment.nudge", "reason": "r", "body": "Hi @ann, could you look again?", "reviewers": ["ann"], "issue": {"title": "x", "body": "y"}}'
+echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+shep --pr https://github.com/o/r/pull/1
+expect "check (control): a nudge re-requests a reviewer on the PR; fields it does not take are dropped" \
+	'[[ $rc == 0 && $(field "$(proposals)" ".proposal | [.action, (.reviewers | join(\",\")), has(\"issue\")] | join(\" \")") == "comment.nudge ann false" ]]'
+lib 'shepherd_rejected "$1" "$2"' "$(dirname "$(dirname "$(proposals)")")" '{"head": "head1", "rounds": 3, "last_human_review": null, "label": "churning"}'
+expect "rejected (control): none while pending" '[[ $out == "[]" ]]'
+shep reject "$(field "$(proposals)" .id)" --reason "ann is away"
+lib 'shepherd_rejected "$1" "$2"' "$(dirname "$(dirname "$(proposals)")")" '{"head": "head1", "rounds": 3, "last_human_review": null, "label": "churning"}'
+expect "rejected: the action and reason, under the same key" '[[ $out == "[{\"action\":\"comment.nudge\",\"reason\":\"ann is away\"}]" ]]'
+lib 'shepherd_rejected "$1" "$2"' "$(dirname "$(dirname "$(proposals)")")" '{"head": "head2", "rounds": 3, "last_human_review": null, "label": "churning"}'
+expect "rejected (control): not under another key" '[[ $out == "[]" ]]'
+
+# ── The pi call in the PR's review worktree: under its locks, between the tripwire's snapshots ──
+git_q() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+mkrepo() { # the PR's clone, with a review worktree, named by its pr.json
+	rm -rf "$stub/clone" "$stub/clone.reviews"
+	git_q init "$stub/clone"
+	echo a >"$stub/clone/a.sh"
+	git_q -C "$stub/clone" add a.sh
+	git_q -C "$stub/clone" commit -m a
+	mkdir -p "$stub/clone.reviews/github.com/o/r/b"
+	git_q -C "$stub/clone" worktree add --detach "$stub/clone.reviews/github.com/o/r/b/1" HEAD
+	mkdir -p "$stub/state/github.com/o/r/1"
+	printf '{"clone": "%s", "worktree": "%s"}\n' "$stub/clone" "$stub/clone.reviews/github.com/o/r/b/1" \
+		>"$stub/state/github.com/o/r/1/pr.json"
+}
+pi_reset
+mkrepo
+reply '{"action": "none", "reason": "Nothing to do."}'
+printf 'ls "%s/state/github.com/o/r/1/lock/pid" >/dev/null && echo pr-lock\nls "%s/clone.reviews/.locks/github.com/o/r/1/pid" >/dev/null && echo clone-lock\n' "$stub" "$stub" >"$stub/pi.script"
+shep --pr https://github.com/o/r/pull/1
+expect "worktree: pi runs in the PR's review worktree" '[[ $rc == 0 && $(cat "$stub/pi.pwd") == "$stub/clone.reviews/github.com/o/r/b/1" ]]'
+expect "worktree: under the PR's lock and the clone's, released after" \
+	'grep -q pr-lock "$stub/pi.env" && grep -q clone-lock "$stub/pi.env" && [[ ! -e $stub/state/github.com/o/r/1/lock && ! -e $stub/clone.reviews/.locks/github.com/o/r/1 ]]'
+pi_reset
+mkrepo
+echo 'echo changed >>a.sh' >"$stub/pi.script"
+shep --pr https://github.com/o/r/pull/1
+expect "worktree: the tripwire: a change in the review worktree, no proposal" \
+	'[[ $rc == 1 && -z $(proposals) ]] && grep -q "the model changed the review checkout" "$stub/err" && [[ ! -e $stub/state/github.com/o/r/1/lock ]]'
+pi_reset
+mkrepo
+mkdir "$stub/state/github.com/o/r/1/lock"
+sleep 600 &
+held=$!
+echo "$held" >"$stub/state/github.com/o/r/1/lock/pid"
+shep --pr https://github.com/o/r/pull/1
+expect "worktree: a review of the PR running: no pi call, no proposal" \
+	'[[ $rc == 1 && ! -s "$stub/pi.calls" && -z $(proposals) ]] && grep -q "a review of it is running" "$stub/err" && [[ $(cat "$stub/state/github.com/o/r/1/lock/pid") == "$held" ]]'
+kill "$held" 2>/dev/null || true
+wait "$held" 2>/dev/null || true
+
 finished=true
 exit "$fail"

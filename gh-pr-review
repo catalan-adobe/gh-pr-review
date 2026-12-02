@@ -1413,21 +1413,9 @@ echo ""
 
 cd "$REVIEW_DIR"
 
-PI_ARGS=(
-	--print
-	--model "$MODEL"
-	--no-context-files
-	--no-skills
-	--no-extensions
-	--approve
-	--thinking high
-	--name "pr-review #${PR_NUM} ${OWNER}/${REPO}"
-)
-
-# Optional: load one pi extension during the review (e.g. session archival).
-if [[ -n "${GH_PR_REVIEW_PI_EXTENSION:-}" && -f "$GH_PR_REVIEW_PI_EXTENSION" ]]; then
-	PI_ARGS+=(--extension "$GH_PR_REVIEW_PI_EXTENSION")
-fi
+# The flags of every pi call (lib/guard.sh), the shepherd's too; GH_PR_REVIEW_PI_EXTENSION loads one pi extension
+# during the review (e.g. session archival).
+pi_args "$MODEL" "pr-review #${PR_NUM} ${OWNER}/${REPO}"
 
 APPROACH=""
 APPROACH_VERDICT=""
