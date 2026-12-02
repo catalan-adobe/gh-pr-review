@@ -323,6 +323,8 @@ pub struct App {
     pub now: i64,
     pub size: (u16, u16),
     pub should_quit: bool,
+    /// What a shepherd command that the quit waited for answered: printed on the terminal after the quit.
+    pub exit_note: Option<String>,
     pub effects: Vec<Effect>,
     pub view: View,
     /// A dialog over everything: it takes the keys.
@@ -415,6 +417,7 @@ impl App {
             now: 0,
             size: (160, 45),
             should_quit: false,
+            exit_note: None,
             effects: Vec::new(),
             view: View::Dashboard,
             dialog: None,

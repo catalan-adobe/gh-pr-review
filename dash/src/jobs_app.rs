@@ -799,11 +799,17 @@ impl App {
         }
     }
 
-    /// The dashboard quits, once the model is saved when it is being saved (`App::quitting`).
+    /// The dashboard quits, once the model is saved when it is being saved, and once the shepherd command asked for
+    /// has answered (`App::quitting`).
     fn quit_now(&mut self) {
         self.should_quit = true;
         if self.model_saving.is_some() {
             self.info(format!("Saving the model{}: quits once it is saved", self.theme.ellipsis()));
+        } else if let Some((_, op)) = &self.inbox.busy {
+            let what =
+                if matches!(op, crate::inbox_app::ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };
+            let text = format!("{what} {}{}: quits once it finishes", op.id(), self.theme.ellipsis());
+            self.info(text);
         }
     }
 

@@ -419,6 +419,10 @@ impl App {
             )),
             Err(e) => self.warn(format!("{failed} {}: {}", op.id(), e.text)),
         }
+        // The quit waited for it: its answer goes to the terminal after.
+        if self.should_quit {
+            self.exit_note = self.message.as_ref().map(|m| m.text.clone());
+        }
         self.read_inbox();
         if self.refreshing {
             self.refresh_again = true;
@@ -719,6 +723,50 @@ mod tests {
         app.set_inbox(Ok(draft("d3", "comment.nudge", "x")));
         assert!(app.dialog.is_none());
         assert_eq!(app.message.as_ref().unwrap().text, "d2 is no longer pending: nothing approved");
+    }
+
+    /// `A`, its confirm and `q` in one batch of events: the dashboard does not quit before the approval it confirmed has
+    /// run and answered (nor while it runs: quitting would stop it half-way); `q` says so. Its answer, a failure too, is
+    /// kept for the terminal after the quit. Reject waits the same way.
+    #[test]
+    fn quit_waits_for_a_shepherd_command() {
+        use crossterm::event::KeyCode;
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "x")));
+        app.handle_key(key('I'));
+        app.handle_key(key('A'));
+        app.dialog_view.seen_all = true;
+        // One batch: the confirm, then q.
+        app.handle_key(key('y'));
+        app.handle_key(key('q'));
+        assert!(app.effects.iter().any(|e| matches!(e, Effect::Shepherd(_))), "the approval is still dispatched");
+        assert!(app.should_quit && !app.quitting(), "not before the approval has run");
+        assert_eq!(app.message.as_ref().unwrap().text, "Approving d1…: quits once it finishes");
+        let Some(Effect::Shepherd(req)) = app.effects.iter().find(|e| matches!(e, Effect::Shepherd(_))).cloned() else {
+            panic!()
+        };
+        app.on_worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result: Ok("Applied d1: https://x".into()) });
+        assert!(app.quitting());
+        assert_eq!(app.exit_note.as_deref(), Some("Applied d1: https://x"));
+        // A failure, and reject.
+        let mut app = self::app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "comment.nudge", "x")));
+        app.handle_key(key('I'));
+        app.handle_key(key('X'));
+        app.handle_key(code(KeyCode::Enter));
+        app.handle_key(key('q'));
+        assert!(!app.quitting());
+        assert_eq!(app.message.as_ref().unwrap().text, "Rejecting d1…: quits once it finishes");
+        let Some(Effect::Shepherd(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
+        app.on_worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result: Err("gh: HTTP 502".into()) });
+        assert!(app.quitting());
+        assert_eq!(app.exit_note.as_deref(), Some("Not rejected d1: gh: HTTP 502"));
+        // Control: nothing running, q quits at once, with no note.
+        let mut app = self::app();
+        app.handle_key(key('q'));
+        assert!(app.quitting() && app.exit_note.is_none());
     }
 
     /// `E` on a draft that posts nothing: nothing to edit; else the terminal goes to `shepherd edit <id>`.

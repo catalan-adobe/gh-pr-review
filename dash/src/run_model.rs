@@ -85,9 +85,11 @@ impl App {
     }
 
     /// Whether the dashboard quits now: once asked to (`q`), and not while the model is being saved, which would be
-    /// lost (the worker that saves it is not waited for at exit). A save that fails cancels the quit.
+    /// lost (the worker that saves it is not waited for at exit), nor while a shepherd approve or reject is asked for
+    /// or runs (the quit would stop it half-way: an issue opened, its comment not posted). A save that fails cancels
+    /// the quit.
     pub fn quitting(&self) -> bool {
-        self.should_quit && self.model_saving.is_none()
+        self.should_quit && self.model_saving.is_none() && self.inbox.busy.is_none()
     }
 
     /// `m`: the input, with `dash.model` in it (empty when it is unset).
