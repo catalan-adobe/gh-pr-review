@@ -54,13 +54,19 @@ def shepherd_facts($me):
       | map(select(. != $author and . != $me and (shepherd_bot | not))) | unique)};
 
 # The change key of shepherd_facts' output (the input): what must move for the shepherd to look at a PR again.
-# $rounds: the number of its trusted rounds; $label: the status label (null at approve, where it is not compared).
+# $rounds: the number of its trusted rounds; $label: its status label (status_label in lib/status.jq).
 def shepherd_key($rounds; $label): {head, rounds: $rounds, last_human_review, label: $label};
 
-# True when two keys match: the label only when both have one.
-def shepherd_same_key($a; $b):
-  $a.head == $b.head and $a.rounds == $b.rounds and $a.last_human_review == $b.last_human_review
-  and ($a.label == null or $b.label == null or $a.label == $b.label);
+# The fields of a change key.
+def shepherd_key_fields: ["head", "rounds", "last_human_review", "label"];
+
+# True when two keys match, in all four fields.
+def shepherd_same_key($a; $b): all(shepherd_key_fields[]; $a[.] == $b[.]);
+
+# What differs between two keys, for a person: "label stale → churning, head a → b", or "".
+def shepherd_key_changes($a; $b):
+  [shepherd_key_fields[] as $f | select($a[$f] != $b[$f]) | "\($f) \($a[$f] // "none") → \($b[$f] // "none")"]
+  | join(", ");
 
 # Why the shepherd looks at a status --json PR (the input): a list of reasons, empty when it does not. $now in seconds.
 # Bots and ignored PRs never; a superseded one not in v1 (its action, pr.close-superseded, comes later).

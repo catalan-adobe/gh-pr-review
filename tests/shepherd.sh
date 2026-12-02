@@ -217,7 +217,7 @@ case "$*" in
 	[[ ! -e "$stub/fail.view" ]] || exit 1
 	over=$stub/view.$3.json
 	[[ -e "$over" ]] || over=$stub/empty.json
-	jq --arg id "P$3" --slurpfile o "$over" '.[$id] | {state, headRefOid, title, body: (.body // ""), url,
+	jq --arg id "P$3" --slurpfile o "$over" '.[$id] | {state, headRefOid, title, body: (.body // ""), url, updatedAt,
 		additions, deletions, changedFiles, author: {login: .author.login},
 		reviews: [.reviews.nodes[] | {author: {login: .author.login}, body, submittedAt, state}],
 		reviewRequests: [.reviewRequests.nodes[]?.requestedReviewer | if .login then {login} else {name: .slug} end],
@@ -687,6 +687,25 @@ shep approve "$(field "$pf" .id)" -y
 expect "rounds (control): a trusted round since: stale, nothing posted" \
 	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale ]]'
 cp "$stub/prs.orig" "$stub/prs.json"
+
+# The label, recomputed at approve by status's rules: a Stale PR that gets a comment (its update time moves; its head,
+# rounds and reviews do not) is Stale no more.
+pi_reset
+mkp comment.nudge '.change_key.label = "stale"'
+shep approve "$pid" -y
+expect "label: a Stale PR commented on since: the nudge is stale, nothing posted" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == stale && $(field "$pf" .stale_reason) == *"label stale → churning"* ]]'
+pi_reset
+mkp comment.nudge '.change_key.label = "stale"'
+jq -n '{updatedAt: (now - 40 * 86400 | todate)}' >"$stub/view.1.json"
+shep approve "$pid" -y
+expect "label (control): still no update for 40 days, still Stale: posted" '[[ $rc == 0 && $(posts) == 1 ]]'
+pi_reset
+reply '{"action": "none", "reason": "r"}'
+jq -n '{updatedAt: (now - 40 * 86400 | todate)}' >"$stub/view.1.json"
+shep --pr https://github.com/o/r/pull/1
+expect "label: drafted with the label by status's rules (no update for 40 days: stale)" \
+	'[[ $rc == 0 && $(field "$(proposals)" .change_key.label) == stale ]]'
 
 # The account, the off switch, a running review.
 pi_reset

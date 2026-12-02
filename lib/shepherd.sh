@@ -361,7 +361,8 @@ shepherd_use_account() { # <api-host> <login>
 # Prints the PR as `gh pr view --json` gives it: what shepherd_facts reads, and the discussion for the prompt.
 shepherd_pr_view() { # <api-host> <owner> <repo> <N>
 	gh pr view "$4" --repo "$1/$2/$3" \
-		--json state,headRefOid,author,title,body,url,reviews,reviewRequests,comments 2>/dev/null || {
+		--json state,headRefOid,author,title,body,url,reviews,reviewRequests,comments,updatedAt,additions,deletions,changedFiles \
+		2>/dev/null || {
 		echo "Error: could not read $2/$3#$4 (check gh auth and network)" >&2
 		return 1
 	}
@@ -375,18 +376,28 @@ shepherd_facts_json() { # <view-json> <me>
 		.reviews |= map(. + {generated: (.body | is_generated_review)}) | shepherd_facts($me)' <<<"$1"
 }
 
-# Prints the PR's change key now (shepherd_key in lib/shepherd.jq) from <facts> (shepherd_facts_json's), the same way
-# when it is drafted and when it is approved: rounds is the number of its trusted rounds, read from its reviews as
-# rounds and status read them (round_records: a generated header, not pending, a trusted author or <me>); <label>, the
-# status label (empty at approve: not compared). The PR: resolve_target's.
+# Prints the PR's change key now (shepherd_key in lib/shepherd.jq) from <facts> (shepherd_facts_json's) and <view>
+# (shepherd_pr_view's), the same way when it is drafted and when it is approved. rounds: the number of its trusted
+# rounds, read from its reviews as rounds and status read them (round_records: a generated header, not pending, a
+# trusted author or <me>). label: its status label by status's rules (status_label in lib/status.jq: Stale after
+# STATUS_STALE_DAYS without an update, else its loop label, In review or New), from those rounds, their loop check, its
+# reviews, its author and its update time. The PR: resolve_target's.
 # shellcheck disable=SC2153 # OWNER etc.: resolve_target's
-shepherd_key_now() { # <facts-json> <me> [<label>]
-	local reviews records
+shepherd_key_now() { # <facts-json> <view-json> <me>
+	local reviews records loop
 	reviews=$(fetch_reviews "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") &&
-		records=$(round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$2" <<<"$reviews") || return 1
-	# shellcheck disable=SC2016 # $n and $l are jq variables
-	jq -c -L "${LIB_DIR:?}" --argjson n "$(jq length <<<"$records")" --arg l "${3:-}" 'include "shepherd";
-		shepherd_key($n; if $l == "" then null else $l end)' <<<"$1"
+		records=$(round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$3" <<<"$reviews") &&
+		loop=$(loop_decide_json "$records" "$(jq -c '{lines: ((.additions // 0) + (.deletions // 0)), files: .changedFiles}' \
+			<<<"$2")" "$(jq -r '.headRefOid // ""' <<<"$2")" false) || return 1
+	# Records, reviews and the view on stdin: a long history is never one argument.
+	# shellcheck disable=SC2016 # $loop etc. are jq variables
+	printf '%s\n%s\n%s\n' "$records" "$reviews" "$2" | jq -c -n -L "${LIB_DIR:?}" --argjson loop "$loop" --argjson f "$1" \
+		--argjson stale "$((STATUS_STALE_DAYS * 86400))" 'include "status"; include "shepherd";
+		input as $records | input as $reviews | input as $v
+		| status_label($records; $loop; [$reviews[] | select(.state != "PENDING")];
+			{login: ($v.author.login // "ghost"), type: (if $v.author.is_bot == true then "Bot" else "User" end)};
+			now - ($v.updatedAt | fromdateiso8601); $stale) as $label
+		| $f | shepherd_key($records | length; $label)'
 }
 
 # Prints the latest proposal of the PR whose folder is <pr-dir> (by creation), or nothing.
@@ -441,7 +452,7 @@ shepherd_pr() { # <candidate-json> <dry-run> <model>
 	resolve_target "$url"
 	view=$(shepherd_pr_view "$api" "$owner" "$repo" "$n") || return 1
 	if ! facts=$(shepherd_facts_json "$view" "$account") ||
-		! ckey=$(shepherd_key_now "$facts" "$account" "$(jq -r .pr.label <<<"$c")"); then
+		! ckey=$(shepherd_key_now "$facts" "$view" "$account"); then
 		echo "Error: could not read $key" >&2
 		return 1
 	fi
@@ -1026,14 +1037,15 @@ shepherd_execute() { # <file>
 			shepherd_stale "$file" "the PR is $(jq -r '.state | ascii_downcase' <<<"$facts")"
 			return 1
 		fi
-		ckey=$(shepherd_key_now "$facts" "$(jq -r .account.user "$file")") || {
+		ckey=$(shepherd_key_now "$facts" "$view" "$(jq -r .account.user "$file")") || {
 			echo "Not posted: could not read the rounds of the PR (check gh auth and network)." >&2
 			return 1
 		}
 		# shellcheck disable=SC2016 # $k is a jq variable
 		if ! jq -e -L "${LIB_DIR:?}" --argjson k "$ckey" 'include "shepherd"; shepherd_same_key(.change_key; $k)' \
 			"$file" >/dev/null; then
-			shepherd_stale "$file" "the PR changed since the proposal (a push, a round or a review)"
+			shepherd_stale "$file" "the PR changed since the proposal ($(jq -r -L "$LIB_DIR" --argjson k "$ckey" \
+				'include "shepherd"; shepherd_key_changes(.change_key; $k)' "$file"))"
 			return 1
 		fi
 		comments=$(shepherd_comments "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") || return 1
