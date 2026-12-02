@@ -705,10 +705,10 @@ impl App {
     }
 
     /// The keys of the Jobs view and the log. False for the actions that work everywhere (help, palette, refresh,
-    /// quit); the PR's actions do nothing here.
+    /// quit, the rounds' model); the PR's actions do nothing here.
     pub(crate) fn dispatch_jobs_view(&mut self, action: Action) -> bool {
         use Action::*;
-        if matches!(action, Help | Palette | Refresh | Quit) {
+        if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
             return false;
         }
         if self.view == View::Log {

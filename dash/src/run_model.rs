@@ -345,6 +345,33 @@ mod tests {
         assert!(app.quitting());
     }
 
+    /// `m` and `:model` work in the Jobs view and a job's log too: the input opens there, and esc goes back to the same
+    /// view (the log still open).
+    #[test]
+    fn m_in_the_jobs_view_and_a_log() {
+        use crate::app::View;
+        use crate::jobs_app::LogView;
+        let (mut app, _d) = app("jobs");
+        for view in [View::Jobs, View::Log] {
+            for palette in [false, true] {
+                app.view = view;
+                app.log = (view == View::Log).then(|| LogView { id: "j1".into(), ..LogView::default() });
+                if palette {
+                    app.handle_key(key(':'));
+                    assert_eq!(app.mode, Mode::Palette, "{view:?}");
+                    typed(&mut app, "model");
+                    app.handle_key(code(KeyCode::Enter));
+                } else {
+                    app.handle_key(key('m'));
+                }
+                assert_eq!(app.mode, Mode::Model, "{view:?}, palette: {palette}");
+                app.handle_key(code(KeyCode::Esc));
+                assert_eq!((app.mode, app.view), (Mode::Normal, view));
+                assert_eq!(app.log.as_ref().map(|l| l.id.as_str()), (view == View::Log).then_some("j1"));
+            }
+        }
+    }
+
     /// In the `r`/`p` dialog, `m` changes the model: the dialog's command takes it once saved (and is to be read
     /// again before Start), and Start waits for the save.
     #[test]

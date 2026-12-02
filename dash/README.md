@@ -356,6 +356,7 @@ In the Jobs view and a job's log:
 | `F` | Follow the log on or off |
 | `K` | Stop the running job, or take a queued one off the queue (after a confirm) |
 | `c` | Clear the finished jobs and their files |
+| `m` | The rounds' model, as in the dashboard (`:model` too) |
 | `esc` | Back |
 
 `ctrl+b`, `ctrl+a` and `ctrl+space` are never bound: they are the usual multiplexer prefixes.
