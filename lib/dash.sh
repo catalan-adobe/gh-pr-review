@@ -84,9 +84,12 @@ dash_exec() { # <bin> [args...]
 	GH_PR_REVIEW_BIN=${GH_PR_REVIEW_BIN:-${LIB_DIR%/lib}/gh-pr-review} exec "$bin" "$@"
 }
 
-# The managed binary's path, where dash_install puts it (it may not be there).
+# The managed binary's path, where dash_install puts it (it may not be there): in $XDG_DATA_HOME, else ~/.local/share.
+# A relative XDG_DATA_HOME is invalid (XDG Base Directory spec), so ignored, as state_root does for XDG_STATE_HOME.
 dash_managed_bin() {
-	printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/gh-pr-review/bin/gh-pr-review-dash"
+	local xdg="${XDG_DATA_HOME:-}"
+	[[ "$xdg" == /* ]] || xdg="$HOME/.local/share"
+	printf '%s\n' "$xdg/gh-pr-review/bin/gh-pr-review-dash"
 }
 
 # The version this checkout needs: dash/Cargo.toml's. Fails (1) when the checkout has none.

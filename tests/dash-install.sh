@@ -336,6 +336,18 @@ run "$all" dash --install
 expect "no dash/Cargo.toml: --install says there is no version" '[[ $rc == 1 && $err == *"no dash/Cargo.toml"* ]]'
 mv "$t/Cargo.toml.away" "$co/dash/Cargo.toml"
 
+# ── the managed binary's path: XDG_DATA_HOME when absolute, else ~/.local/share ──
+managed_of() { # <XDG_DATA_HOME or nothing>
+	out=$(cd "$t" && XDG_DATA_HOME=$1 LIB_DIR="$co/lib" "$BASH" -c 'source "$LIB_DIR/dash.sh"; dash_managed_bin')
+}
+managed_of /x/data
+expect "XDG_DATA_HOME absolute: in it" '[[ $out == /x/data/gh-pr-review/bin/gh-pr-review-dash ]]'
+for x in "" data ./data; do
+	managed_of "$x"
+	expect "XDG_DATA_HOME ${x:-empty}: ~/.local/share (a relative one is invalid)" \
+		'[[ $out == "$HOME/.local/share/gh-pr-review/bin/gh-pr-review-dash" ]]'
+done
+
 # ── the release's repo: the checkout's origin on github.com ──
 repo_of() { # <origin URL or nothing>
 	git -C "$co" remote remove origin 2>/dev/null || true
