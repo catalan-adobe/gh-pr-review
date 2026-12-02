@@ -16,10 +16,13 @@ on:
 
 permissions: {}
 
-# One release run at a time, never cancelled half-way: the next one finds the tag this one created, and stops.
+# One release run at a time, in order, none cancelled: not the running one (cancel-in-progress), nor the ones waiting
+# (queue: max keeps up to 100 pending; by default a new run cancels the pending one, whose version would then never be
+# released). The next one finds the tag this one created, and stops (or fails: dash-release-check.sh).
 concurrency:
   group: dash-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   version:

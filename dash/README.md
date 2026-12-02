@@ -47,7 +47,8 @@ commit has the same build inputs, and fails when they differ ("dash-v<version> e
 sources: bump dash/Cargo.toml"; `.github/dash-release-check.sh`): two PRs that bumped to the same version, each passing
 against the same base, then both merged. The fix is a new PR with another bump. To catch that before the merge, we
 recommend that branch protection on `main` requires the `dash-version` check with branches up to date before merging
-(a repository setting). Users get it with their next `gh extension upgrade` and `gh pr-review dash`. Until the
+(a repository setting). Release runs queue and run one at a time (`concurrency` with `queue: max`): a burst of
+merges cancels none of them. Users get it with their next `gh extension upgrade` and `gh pr-review dash`. Until the
 release is published (a few minutes), `gh pr-review dash` builds that version with cargo when it can, or starts the
 one it had.
 
