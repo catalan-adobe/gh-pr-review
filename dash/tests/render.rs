@@ -518,6 +518,7 @@ mod jobs {
             job(app, "h", "api#486", Round, Failed(Some(6)), 2700, Some(600)),
             job(app, "i", "docs#142", Round, Stopped, 2600, Some(30)),
             job(app, "j", "cli#91", Preview, Lost, 2500, Some(100)),
+            job(app, "k", "api#486", JobKind::Shepherd, Done, 2400, Some(40)),
         ];
         app.jobs.jobs.extend(jobs);
     }

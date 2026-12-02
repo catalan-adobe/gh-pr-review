@@ -624,6 +624,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::OpenBrowser), "browser"),
             (hint(Action::CopyUrl), "copy"),
             (hint(Action::Mute), "mute"),
+            (hint(Action::Shepherd), "shepherd"),
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),
             (hint(Action::Refresh), "refresh"),

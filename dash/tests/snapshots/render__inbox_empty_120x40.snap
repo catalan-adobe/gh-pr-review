@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 274
+assertion_line: 291
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -9,7 +9,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │  SHEPHERD DRAFTS 0                                                                                                   │
 │                                                                                                                      │
 │ No drafts wait for you.                                                                                              │
-│ gh pr-review shepherd drafts the next move of every PR that needs one.                                               │
+│ s runs the shepherd on the PR selected in the dashboard; gh pr-review shepherd, on every PR that needs a move.       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                                      │
 │                                                                                                                      │

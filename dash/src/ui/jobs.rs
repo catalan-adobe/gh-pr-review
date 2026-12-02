@@ -80,7 +80,7 @@ pub fn render_jobs(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut lines = vec![Line::from(Span::styled(head, t.accent().add_modifier(Modifier::BOLD)))];
     let w = area.width as usize;
     // Kind, PR, started, duration, state, then the last log line or the account.
-    let (kind_w, pr_w, start_w, dur_w, state_w) = (8, 18, 9, 9, 27);
+    let (kind_w, pr_w, start_w, dur_w, state_w) = (9, 18, 9, 9, 27);
     lines.push(Line::from(Span::styled(
         format!(
             "    {}{}{}{}{}",

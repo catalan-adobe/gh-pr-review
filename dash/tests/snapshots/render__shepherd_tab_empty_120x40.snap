@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 251
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -25,7 +26,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
 │ No shepherd draft waits for this PR.                                                                                 │
-│ gh pr-review shepherd --pr <URL> drafts the next move when the PR needs one.                                         │
+│ s runs the shepherd on it: it drafts the next move when the PR needs one.                                            │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

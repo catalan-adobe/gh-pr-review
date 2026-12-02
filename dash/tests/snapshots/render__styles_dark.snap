@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 393
+assertion_line: 410
 expression: "styles(&render(&mut app, 160, 45))"
 ---
  0   0-2   DarkGray - - "╭─"
@@ -252,8 +252,8 @@ expression: "styles(&render(&mut app, 160, 45))"
 43 115-121 DarkGray - - " copy"
 43 122-122 Cyan - - "x"
 43 123-129 DarkGray - - " mute"
-43 130-130 Cyan - - "/"
-43 131-139 DarkGray - - " filter"
+43 130-130 Cyan - - "s"
+43 131-141 DarkGray - - " shepherd"
 43 143-146 DarkGray - - "gc:"
 43 147-147 Yellow - - "3"
 43 148-159 DarkGray - - " worktrees │"

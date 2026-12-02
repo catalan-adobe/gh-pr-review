@@ -896,6 +896,7 @@ impl App {
             Preview => self.start_job_dialog(crate::jobs::JobKind::Preview),
             Jobs => self.open_jobs_view(),
             Inbox => self.open_inbox(),
+            Shepherd => self.run_shepherd(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {

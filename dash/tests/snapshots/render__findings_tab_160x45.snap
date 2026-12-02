@@ -46,5 +46,5 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  o browser  y copy  x mute  / filter     gc: 3 worktrees │
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  o browser  y copy  x mute  s shepherd   gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

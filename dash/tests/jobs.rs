@@ -310,6 +310,55 @@ fn a_round_ends_with_a_toast_from_the_refreshed_status() {
     assert_eq!(app.status.as_ref().unwrap().find("github.com/o/r#1").unwrap().rounds.len(), 3);
 }
 
+/// The inbox after a shepherd job: one loop-check draft for PR 1, made when the job ends (`@NOW@`).
+const INBOX_AFTER: &str = r#"{"schema":1,"proposals":[{"id":"r-1-x","key":"github.com/o/r#1","url":"https://github.com/o/r/pull/1",
+    "account":{"host":"github.com","user":"me"},"action":"comment.loop-check","reason":"churning","created_at":"@NOW@",
+    "state":"pending","md_path":null}]}"#;
+
+/// `s`: the shepherd on the PR as a job, as the PR's account, with dash.model; no dialog (it posts nothing). Its end
+/// reads the inbox again, and the toast names the draft it made; nothing to do, or a failure, says so. One job per PR,
+/// whatever its kind.
+#[test]
+fn the_shepherd_runs_as_a_job() {
+    let fake = Fake::new("shepherd");
+    fake.set("inbox-after.json", INBOX_AFTER);
+    fake.set("job.sleep", "0.3");
+    let l = Loop::new(&fake);
+    let config = Config { model: Some("github-copilot/claude-sonnet-5".into()), ..Config::default() };
+    let mut app = fake.app(config, &l);
+    l.started(&mut app);
+    assert_eq!(app.inbox.count(), 0);
+    press(&mut app, "s");
+    assert!(app.dialog.is_none());
+    l.until(&mut app, "running", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Running));
+    // One job per PR: no round, no second shepherd, while it runs.
+    press(&mut app, "s");
+    assert!(app.message.as_ref().is_some_and(|m| m.error && m.text == "r#1 already has a shepherd running"));
+    app.message = None;
+    press(&mut app, "r");
+    assert!(
+        app.dialog.is_none() && app.message.as_ref().is_some_and(|m| m.text == "r#1 already has a shepherd running")
+    );
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Shepherd #1: 1 draft · comment.loop-check"]);
+    assert_eq!(app.inbox.count(), 1, "the inbox read after it");
+    assert_eq!(fake.job_calls(), [format!("shepherd --pr {URL1} -u me --model github-copilot/claude-sonnet-5")]);
+    let store = fake.store();
+    let [record] = &store.records()[..] else { panic!("{:?}", store.records()) };
+    assert_eq!((record.kind, record.login.as_deref()), (JobKind::Shepherd, Some("me")));
+
+    // Nothing new: the draft it made before is not this run's.
+    let _ = std::fs::remove_file(fake.0.join("inbox-after.json"));
+    press(&mut app, "s");
+    l.until(&mut app, "toasted", |a| a.toasts.len() == 2);
+    assert_eq!(toasts(&app)[1], "Shepherd #1: nothing to do");
+    // A failure.
+    fake.set("job.code", "1");
+    press(&mut app, "s");
+    l.until(&mut app, "toasted", |a| a.toasts.len() == 3);
+    assert_eq!(toasts(&app)[2], "Shepherd #1 failed · see the log");
+}
+
 /// A loop-check stop (3) and no new commits (5): the dialog says so, Cancel is the default, and "run anyway" runs the
 /// job with `--force-round`. A preview runs with `--no-post`.
 #[test]

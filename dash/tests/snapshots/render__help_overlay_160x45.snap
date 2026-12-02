@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 305
+assertion_line: 322
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -43,8 +43,8 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ w                 Shell in the review worktree                                           │                                 │
 │                                 │ d                 Delta since the last round                                             │                                 │
 │                                 │ e                 Open the finding in $EDITOR                                            │                                 │
+│                                 │ s                 Run the shepherd                                                       │                                 │
 │                                 │ o                 Open in the browser                                                    │                                 │
-│                                 │ y                 Copy the PR URL                                                        │                                 │
-├─────────────────────────────────│ x                 Mute the PR (the config's ignore list)                                 │─────────────────────────────────┤
+├─────────────────────────────────│ y                 Copy the PR URL                                                        │─────────────────────────────────┤
 │ j/k scroll  esc close           ╰──────────────────────────────────────────────────────────────────────────────────────────╯                 gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

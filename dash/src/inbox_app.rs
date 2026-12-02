@@ -48,6 +48,10 @@ pub struct InboxState {
     /// Unix seconds: when the read running (or the last one) started.
     pub(crate) started_at: i64,
     pub(crate) again: bool,
+    /// Shepherd jobs whose toast waits for an inbox read started after their end: (job ID, read).
+    pub(crate) awaiting: Vec<(String, u64)>,
+    /// The drafts each shepherd job of this dashboard found pending when it started, by job ID: not the job's own.
+    pub(crate) before: std::collections::HashMap<String, Vec<String>>,
     /// The shepherd command running (approve, reject): its request and the draft's id.
     pub busy: Option<(u64, ShepherdOp)>,
     /// The Inbox view: the selected draft (by id: it stays selected when the inbox is read again), its row, whether
@@ -125,6 +129,24 @@ impl App {
         self.effects.push(Effect::Inbox(self.inbox.seq));
     }
 
+    /// The inbox read that starts after `ended_at`: the one running when it started after, else the next (now, or
+    /// after the one running).
+    pub(crate) fn inbox_after(&mut self, ended_at: i64) -> u64 {
+        let covers = ended_at < self.inbox.started_at;
+        if let Some(current) = self.inbox.reading {
+            if covers {
+                return current;
+            }
+            self.inbox.again = true;
+            return self.inbox.seq + 1;
+        }
+        if covers && self.inbox.done == self.inbox.seq && self.inbox.data.is_some() {
+            return self.inbox.done;
+        }
+        self.read_inbox();
+        self.inbox.seq
+    }
+
     /// Takes the inbox (fixtures, tests): as a read's answer.
     pub fn set_inbox(&mut self, result: Result<Inbox, String>) {
         self.inbox.seq += 1;
@@ -132,13 +154,15 @@ impl App {
         self.inbox_answered(self.inbox.seq, result);
     }
 
-    /// A read answered: a failure keeps the drafts read before. A read asked for meanwhile starts.
+    /// A read answered: a failure keeps the drafts read before. The shepherd jobs' toasts that waited for it show; a
+    /// read asked for meanwhile starts.
     pub(crate) fn inbox_answered(&mut self, id: u64, result: Result<Inbox, String>) {
         if self.inbox.reading != Some(id) {
             return;
         }
         self.inbox.reading = None;
         self.inbox.done = id;
+        let ok = result.is_ok();
         match result {
             Ok(inbox) => {
                 self.inbox.data = Some(inbox);
@@ -146,6 +170,11 @@ impl App {
                 self.inbox.keep_selection();
             }
             Err(e) => self.inbox.error = Some(e),
+        }
+        let (ready, waiting): (Vec<_>, Vec<_>) = self.inbox.awaiting.drain(..).partition(|(_, n)| *n <= id);
+        self.inbox.awaiting = waiting;
+        for (job, _) in ready {
+            self.show_shepherd_toast(&job, ok);
         }
         if self.inbox.again {
             self.inbox.again = false;
@@ -374,5 +403,18 @@ mod tests {
         assert_eq!(app.inbox.count(), 1);
         app.on_worker(WorkerMsg::Inbox { id: 3, result: Ok(inbox(&["a", "b"])) });
         assert_eq!((app.inbox.count(), app.inbox.error.as_deref()), (2, None));
+    }
+
+    /// The read for something that ended at a time: the read running when it started after that end, else the next.
+    #[test]
+    fn a_read_after_an_end() {
+        let mut app = app();
+        app.read_inbox();
+        app.inbox.started_at = 100;
+        assert_eq!(app.inbox_after(50), 1, "the running read started after the end");
+        assert_eq!(app.inbox_after(150), 2, "it started before: the next one");
+        assert!(app.inbox.again);
+        app.on_worker(WorkerMsg::Inbox { id: 1, result: Ok(inbox(&[])) });
+        assert_eq!(app.inbox.reading, Some(2));
     }
 }

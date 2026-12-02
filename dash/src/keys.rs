@@ -254,7 +254,7 @@ impl Action {
     pub fn phase(self) -> Option<&'static str> {
         use Action::*;
         match self {
-            Shepherd | ApproveDraft | EditDraft | RejectDraft => Some("D3"),
+            ApproveDraft | EditDraft | RejectDraft => Some("D3"),
             _ => None,
         }
     }
@@ -535,6 +535,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("o", OpenBrowser, Dashboard),
         ("y", CopyUrl, Dashboard),
         ("x", Mute, Dashboard),
+        ("s", Shepherd, Dashboard),
         ("I", Inbox, Global),
         ("J", Action::Jobs, Global),
         ("K", StopJob, Scope::Jobs),
@@ -716,6 +717,7 @@ mod tests {
             ("o", Action::OpenBrowser),
             ("y", Action::CopyUrl),
             ("x", Action::Mute),
+            ("s", Action::Shepherd),
         ];
         for (k, action) in keys {
             assert!(action.available(), "{action:?}");
@@ -760,7 +762,7 @@ mod tests {
     #[test]
     fn later_phase_actions_are_not_bound() {
         let map = Keymap::default();
-        for k in ["s", "A", "E", "X"] {
+        for k in ["A", "E", "X"] {
             assert_eq!(map.lookup(&seq(k), Focus::List), Lookup::None, "{k}");
             assert_eq!(map.lookup(&seq(k), Focus::Detail), Lookup::None, "{k}");
         }
