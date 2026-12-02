@@ -822,7 +822,8 @@ review), in the review worktree. Its `git` is a wrapper that runs only the
 commands that read (`show`, `diff`, `log`, `range-diff`, `status`, …) and
 refuses the rest. Git hooks, credential helpers and prompts are disabled. pi
 keeps its authenticated `gh` access (with `--user`, that account's token), so
-the wrapper is a guard rail against mistakes, not credential isolation. A
+the wrapper is a guard rail against mistakes, not credential isolation (the
+[shepherd](#shepherd)'s drafting call has no tools and no token). A
 snapshot of the review worktree (its HEAD, `git status`, its own refs and the
 PR's `refs/pr-review/…` refs) and of the clone it belongs to (its refs, HEAD
 and stash) is taken before and after each model call:
@@ -870,19 +871,24 @@ approve it. The model proposes; the code acts.
 **Which PRs.** It runs `status --all` on every account (or `-u`'s) and looks at the PRs that are Churning, a Nit loop,
 stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or Stale with your
 review requested. Bots, the config's `ignore` list and superseded PRs are left out. A PR is skipped while its change
-key (head commit, number of gh-pr-review rounds, latest human review, label) is the one of its last proposal, whatever
-became of that proposal: a rejected action is not proposed again until the PR moves. At most
+key (head commit, number of trusted gh-pr-review rounds as `gh pr-review rounds` counts them, latest human review,
+status label) is the one of its last proposal, whatever became of that proposal: a rejected action is not proposed
+again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. At most
 `shepherd.max_prs_per_run` PRs (default 5), your turn first. `--pr` looks at one PR; `--dry-run` lists the PRs it
-would look at, and why, with no model call and nothing written.
+would look at, and why, with no model call and nothing written. The shepherd never writes the status cache.
 
 **One model call per PR**, with the model of your reviews (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
-It runs as the reviewer does: no context files, skills or extensions, the read-only `git` and the git sandbox. When
-the PR has a review worktree on this machine, in it, under the PR's lock and the clone's (a review of the PR running
-meanwhile: skipped), with the tripwire around it; else in a private temporary folder. Its prompt holds the status
-entry, every round record, the latest review, the discussion and review threads, the loop diagnosis, the actions
-rejected in this state of the PR, and the action catalog. It answers one JSON object, which `jq` checks against the
-catalog: an unknown action, a missing field, an empty text or a reviewer not already on the PR gives no proposal, and
-the error is printed and kept in the run folder.
+**The drafting model has no tools, no shell and no GitHub access**: everything it uses is in its prompt. pi runs with
+the reviewer's flags (no context files, skills or extensions) and `--no-tools --no-mcp --no-approve` (no built-in,
+extension or MCP tool, no project-local file; `GH_PR_REVIEW_PI_EXTENSION` is not loaded), in a private temporary folder
+(never the review worktree), without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN`, and
+with `GH_CONFIG_DIR` an empty private folder. Only the executor writes, and only after you approve. The prompt goes to
+pi on its stdin and holds the status entry, every round record, the latest review, the discussion and review threads,
+the loop diagnosis, the actions rejected in this state of the PR, and the action catalog. It is at most 200 KB: each
+comment, review or thread is cut at 10,000 characters, the long inputs share what the rest leaves, and a cut one says so
+(the whole files stay in the run folder). It answers one JSON object, which `jq` checks against the catalog: an unknown
+action, a missing field, an empty text or a reviewer not already on the PR gives no proposal, and the error is printed
+and kept in the run folder.
 
 **What it can propose** (v1):
 
@@ -914,10 +920,12 @@ its marker on GitHub when you approve. A nudge re-requests only reviewers who al
 
 - `approve <id>` shows what it posts, where and as whom, and the exact text, then asks (`-y` doesn't; without a
   terminal it needs `-y`). Under the PR's lock it reads the PR again as the account that listed it: a PR that is no
-  longer open, or whose change key moved, makes the proposal stale and posts nothing (run the shepherd again); another
-  account than the proposal's is refused. Every text carries `<!-- gh-pr-review shepherd id=<id> -->` and a footer; a
-  text whose marker is already on the PR (or a follow-up issue with its title and marker) is not posted again, so an
-  approve that stopped half-way can be run again. Each applied action is a line of `<state>/shepherd-log.jsonl`.
+  longer open, or whose change key moved (any of its four fields, the label by status's rules), makes the proposal stale
+  and posts nothing (run the shepherd again); another account than the proposal's is refused. Every text carries
+  `<!-- gh-pr-review shepherd id=<id> -->` and a footer; a text whose marker is already on the PR in a comment by that account
+  (or a follow-up issue by it with its title and marker) is not posted again, so an approve that stopped half-way can be
+  run again: it skips only that text and the interval between comments, and a nudge's reviewers are checked on the PR
+  again just before the review request. Each applied action is a line of `<state>/shepherd-log.jsonl`.
 - `edit <id>` opens the text in `$VISUAL`/`$EDITOR`; the marker and the footer are put back if you remove them.
 - `reject <id> [--reason <text>]` keeps the proposal, rejected, with your reason.
 
