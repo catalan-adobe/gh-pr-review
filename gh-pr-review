@@ -14,6 +14,7 @@
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review --doctor
+#   gh pr-review --default-model   (the model a run uses without --model)
 #
 # Options:
 #   --model <id>    Pi model ID (default: github-copilot/gpt-5.6-sol)
@@ -31,6 +32,7 @@
 #   --clone <path>  Review in a worktree of this local clone (default: found under the config's roots, ~/repos)
 #   --fresh         Review in a throwaway depth-50 clone in the run folder instead of a local clone
 #   --doctor        Check all prerequisites, print the state folder, config file and clone roots, and exit
+#   --default-model Print the model a run uses without --model (GH_PR_REVIEW_MODEL, else the default above), and exit
 #   -h, --help      Show this help
 #
 # Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout, or it could
@@ -96,6 +98,16 @@ esac
 
 # ── defaults ────────────────────────────────────────────────────────────────
 MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
+# --default-model prints the model a run uses without --model, for the dashboard, which shows it: no gh, git or pi
+# call, no check of the prerequisites, nothing written.
+if [[ "${1:-}" == --default-model ]]; then
+	[[ $# -eq 1 ]] || {
+		echo "Error: --default-model goes alone: gh pr-review --default-model" >&2
+		exit 1
+	}
+	printf '%s\n' "$MODEL"
+	exit 0
+fi
 POST_TO_PR=true
 DECISION=
 YES=false
@@ -189,6 +201,10 @@ while [[ $# -gt 0 ]]; do
 	--doctor)
 		DOCTOR=true
 		shift
+		;;
+	--default-model)
+		echo "Error: --default-model goes alone: gh pr-review --default-model" >&2
+		exit 1
 		;;
 	-h | --help)
 		sed -n '2,${/^#/!q;s/^# \{0,1\}//p;}' "$0"
