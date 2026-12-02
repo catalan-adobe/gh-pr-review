@@ -11,6 +11,9 @@
 #   gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #                       [--refresh | --cached]
 #   gh pr-review status --short
+#   gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
+#                       (drafts the next move for stuck PRs; nothing is posted before you approve it)
+#   gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review --doctor
@@ -48,6 +51,7 @@
 #   GH_PR_REVIEW_MODEL          Default model override (same as --model)
 #   GH_PR_REVIEW_PI_EXTENSION   Path to a pi extension to load during the review
 #   GH_PR_REVIEW_USER           Default gh account (same as --user)
+#   GH_PR_REVIEW_SHEPHERD       off: every shepherd command is off
 #   GH_PR_REVIEW_STATE          State folder (default: ${XDG_STATE_HOME:-~/.local/state}/gh-pr-review)
 #   GITHUB_TOKEN                For private repos (gh auth is usually sufficient)
 

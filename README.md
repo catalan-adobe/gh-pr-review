@@ -66,6 +66,8 @@ gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
+gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
 gh pr-review --default-model
@@ -75,7 +77,8 @@ gh pr-review --default-model
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
 last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
-turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
+turn each one is (see [Status](#status)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
+reject (see [Shepherd](#shepherd)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
 install it. `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
@@ -225,6 +228,7 @@ folders are readable by you only (`0700`), whatever the umask. It holds:
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
+- `shepherd/`: the shepherd's proposals and its runs (see [Shepherd](#shepherd))
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))
 - `pr.json`: facts about the PR kept between runs: its clone, its review worktree and the commit the run made it at
   (`worktree_sha`), its head branch, and the `gh` account the run selected (`--user` or `GH_PR_REVIEW_USER`), if any:
@@ -241,6 +245,8 @@ A run folder holds:
 - `tripwire/`: the snapshots of the review worktree and its clone around each model call
 - `warnings.txt`, when there is one: the run's warnings about its checkout, such as a dirty review worktree it reset,
   or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
+
+`<state>/shepherd-log.jsonl` lists the shepherd's applied proposals.
 
 Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone.
 
@@ -289,13 +295,14 @@ that names it.
     "ghe.local:8443/team/app": "/Volumes/code/app"
   },
   "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
-  "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"]
+  "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"],
+  "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3}
 }
 ```
 
 `roots`: the folders the scan looks in, a list or one string; `[]` turns the scan off. `clones`: a clone per
 `<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `accounts` and `ignore` are for
-[`status`](#status). `gh pr-review --doctor` prints the state folder, the config file and the roots.
+[`status`](#status) and the shepherd; `shepherd` for [the shepherd](#shepherd). `gh pr-review --doctor` prints the state folder, the config file and the roots.
 
 ### Cleaning up
 
@@ -848,6 +855,107 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 4 | The reviewer changed the review checkout (its HEAD, its files, its refs or the PR's refs, or it stashed there), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
+
+## Shepherd
+
+```
+gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
+gh pr-review shepherd inbox [--json]
+gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+```
+
+The shepherd drafts the next move for the PRs whose loop needs one, and waits for you: nothing is posted before you
+approve it. The model proposes; the code acts.
+
+**Which PRs.** It runs `status --all` on every account (or `-u`'s) and looks at the PRs that are Churning, a Nit loop,
+stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or Stale with your
+review requested. Bots, the config's `ignore` list and superseded PRs are left out. A PR is skipped while its change
+key (head commit, number of gh-pr-review rounds, latest human review, label) is the one of its last proposal, whatever
+became of that proposal: a rejected action is not proposed again until the PR moves. At most
+`shepherd.max_prs_per_run` PRs (default 5), your turn first. `--pr` looks at one PR; `--dry-run` lists the PRs it
+would look at, and why, with no model call and nothing written.
+
+**One model call per PR**, with the model of your reviews (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
+It runs as the reviewer does: no context files, skills or extensions, the read-only `git` and the git sandbox. When
+the PR has a review worktree on this machine, in it, under the PR's lock and the clone's (a review of the PR running
+meanwhile: skipped), with the tripwire around it; else in a private temporary folder. Its prompt holds the status
+entry, every round record, the latest review, the discussion and review threads, the loop diagnosis, the actions
+rejected in this state of the PR, and the action catalog. It answers one JSON object, which `jq` checks against the
+catalog: an unknown action, a missing field, an empty text or a reviewer not already on the PR gives no proposal, and
+the error is printed and kept in the run folder.
+
+**What it can propose** (v1):
+
+| Action | What approve does |
+| --- | --- |
+| `comment.loop-check` | A comment with the round trend, what is settled, and the one question to answer first |
+| `comment.nudge` | A comment that reminds whoever's turn it is; it may re-request a review from people already on the PR |
+| `issue.follow-ups` | A checklist issue in the PR's repo with the findings that can wait, then a comment on the PR that links it |
+| `none` | Nothing: the reason only. Applied at once, nothing posted |
+
+**What it can't do.** It never merges, pushes, approves, dismisses a review or closes anything: no code path does.
+No shepherd comment within `shepherd.min_days_between_comments` days (default 3) of the last one on the PR, found by
+its marker on GitHub when you approve. A nudge re-requests only reviewers who already reviewed or are requested.
+`GH_PR_REVIEW_SHEPHERD=off` turns every shepherd command off.
+
+**The inbox.** `shepherd inbox` lists the pending proposals of all PRs, newest first: id, PR, action and reason.
+`--json` is for the dashboard and scripts:
+
+```json
+{"schema": 1, "generated_at": "2026-11-26T09:12:00Z",
+ "proposals": [{"id": "skills-813-261126T091200", "key": "github.com/adobe/skills#813",
+   "url": "https://github.com/adobe/skills/pull/813", "title": "…",
+   "account": {"host": "github.com", "user": "me"}, "action": "comment.loop-check", "reason": "…",
+   "created_at": "2026-11-26T09:12:00Z", "state": "pending", "model": "…", "reviewers": [], "issue_title": null,
+   "md_path": "…/shepherd/20261126T091200Z-comment.loop-check.md", "json_path": "…"}]}
+```
+
+`status --json` counts each PR's pending proposals in `shepherd_pending`.
+
+- `approve <id>` shows what it posts, where and as whom, and the exact text, then asks (`-y` doesn't; without a
+  terminal it needs `-y`). Under the PR's lock it reads the PR again as the account that listed it: a PR that is no
+  longer open, or whose change key moved, makes the proposal stale and posts nothing (run the shepherd again); another
+  account than the proposal's is refused. Every text carries `<!-- gh-pr-review shepherd id=<id> -->` and a footer; a
+  text whose marker is already on the PR (or a follow-up issue with its title and marker) is not posted again, so an
+  approve that stopped half-way can be run again. Each applied action is a line of `<state>/shepherd-log.jsonl`.
+- `edit <id>` opens the text in `$VISUAL`/`$EDITOR`; the marker and the footer are put back if you remove them.
+- `reject <id> [--reason <text>]` keeps the proposal, rejected, with your reason.
+
+A proposal is `<state>/<host>/<owner>/<repo>/<N>/shepherd/<time>-<action>.json` (0600) and, but for `none`, a `.md`
+next to it: exactly what is posted. Its id is `<repo>-<N>-<yymmdd>T<HHMMSS>`. Its state is pending, applied, rejected
+or stale; a new proposal for a PR makes its older pending ones stale. Each model call keeps its prompt, context, reply
+and errors in `shepherd/run-<time>/`.
+
+### Every weekday morning (macOS)
+
+Not built in. A launchd job that runs the shepherd at 9:00 on weekdays and shows a notification,
+`~/Library/LaunchAgents/com.example.gh-pr-review-shepherd.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.example.gh-pr-review-shepherd</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/zsh</string><string>-lc</string>
+    <string>gh pr-review shepherd >~/Library/Logs/gh-pr-review-shepherd.log 2>&amp;1;
+      n=$(gh pr-review shepherd inbox --json | jq '.proposals | length');
+      t=$(gh pr-review status --short);
+      osascript -e "display notification \"$t · $n proposals waiting\" with title \"gh pr-review\""</string>
+  </array>
+  <key>StartCalendarInterval</key><array>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+</dict></plist>
+```
+
+Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.gh-pr-review-shepherd.plist`
+(`bootout` with the same arguments removes it). `zsh -l` gives the job your `PATH`, so it finds `gh`, `jq` and `pi`.
+It only drafts: `gh pr-review shepherd inbox` shows what waits for you.
 
 ## Troubleshooting
 

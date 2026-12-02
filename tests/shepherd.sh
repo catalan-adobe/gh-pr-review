@@ -621,5 +621,14 @@ expect "policy (control): the inbox is empty" '[[ $(jq ".proposals | length" <<<
 expect "hard limits: no merge, close, dismiss, approve or edit call in any run" \
 	'! grep -Eq -- "-X (PATCH|PUT|DELETE)|pr (merge|close|review|edit)|/merge|dismissals|event.*APPROVE" "$stub/shep.log"'
 
+# ── Help ──
+shep --help
+expect "help: the forms, and what it can't do" \
+	'[[ $rc == 0 && $out == "Usage: gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]"* && $out == *"Nothing is posted before you approve it"* && $out == *"GH_PR_REVIEW_SHEPHERD=off"* ]]'
+shep --bogus
+expect "help: an unknown option, refused" '[[ $rc == 1 ]] && grep -q "Unknown option for shepherd: --bogus" "$stub/err"'
+out=$(bash "$root/gh-pr-review" --help)
+expect "help: the script's usage names the shepherd" '[[ $out == *"gh pr-review shepherd inbox [--json] | approve <id>"* ]]'
+
 finished=true
 exit "$fail"
