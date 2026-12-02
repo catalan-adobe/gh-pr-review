@@ -666,18 +666,42 @@ is ignored with a warning, and every PR read.
   describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
   no cache. It prints the line of a cache from another version too: that version worked it out whole.
 
-Call the script itself (`gh` adds its own start-up), and keep the cache current with a run now and then, such as
-`gh pr-review status >/dev/null` from cron, or the dashboard's refresh:
+### In a shell prompt or a status bar
+
+Call the script itself, not `gh pr-review` (`gh` adds its own start-up): `status --short` takes about 15 ms, so a
+prompt can run it each time. Keep the cache current with a run now and then, such as `gh pr-review status >/dev/null`
+from cron, or the dashboard's refresh. Each recipe prints nothing when gh-pr-review is not installed or has no cache
+yet.
+
+Bash or zsh, the counts and a space before the prompt:
 
 ```sh
-# ~/.zshrc
-setopt prompt_subst
-RPROMPT='$(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+# ~/.bashrc or ~/.zshrc
+pr_review_short() {
+	local s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review line
+	[[ -x $s ]] && line=$("$s" status --short) && [[ -n $line ]] && printf '%s ' "$line"
+}
+[ -n "${ZSH_VERSION:-}" ] && setopt prompt_subst
+PS1='$(pr_review_short)'$PS1
 ```
+
+[Starship](https://starship.rs), a custom module (add `${custom.pr_review}` to `format` if yours lists the modules):
+
+```toml
+# ~/.config/starship.toml
+[custom.pr_review]
+command = "~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short"
+when = "test -x ~/.local/share/gh/extensions/gh-pr-review/gh-pr-review"
+shell = ["sh"]
+format = "([$output]($style) )"
+```
+
+tmux, on the right of the status line, read again every minute:
 
 ```
 # ~/.tmux.conf
-set -g status-right '#(~/.local/share/gh/extensions/gh-pr-review/gh-pr-review status --short)'
+set -g status-interval 60
+set -g status-right '#(s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review; [ -x "$s" ] && "$s" status --short) %H:%M'
 ```
 
 ## Round 2 and later
