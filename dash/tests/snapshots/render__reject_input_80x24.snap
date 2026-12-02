@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 363
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ╭ Reject widgets-813-261126T084000 ────────────────────────────────────────╮ │
+│▌│ > ▏                                                                      │ │
+│ │ Optional: a reason, kept with the rejected draft                         │ │
+│ │                                                                          │ │
+│ │ Draft     comment.loop-check on acme/widgets#813                         │ │
+│ │ Why       Churning for 14 rounds with the blocking count flat; the       │ │
+│ │           restart in #823 may make this one moot.                        │ │
+│ │                                                                          │ │
+│ │ The shepherd won't propose comment.loop-check on #813 again until the PR │ │
+│ │ changes.                                                                 │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ type the reason  ⏎ reject (empty: no reason)  esc cancel     gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────╯

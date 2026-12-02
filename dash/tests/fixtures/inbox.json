@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "generated_at": "2026-11-26T09:12:00Z",
+  "proposals": [
+    {
+      "id": "widgets-813-261126T084000",
+      "key": "github.com/acme/widgets#813",
+      "url": "https://github.com/acme/widgets/pull/813",
+      "title": "Rework the widget export pipeline around streaming writers",
+      "account": {
+        "host": "github.com",
+        "user": "mira-dev"
+      },
+      "action": "comment.loop-check",
+      "reason": "Churning for 14 rounds with the blocking count flat; the restart in #823 may make this one moot.",
+      "created_at": "2026-11-26T08:40:00Z",
+      "state": "pending",
+      "model": "github-copilot/claude-sonnet-5",
+      "reviewers": [],
+      "issue_title": null,
+      "risk": "low",
+      "preview": [
+        {
+          "kind": "comment",
+          "target": "github.com/acme/widgets#813",
+          "body": "Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7, 7, 8, 8, 6, 7, 7, 8, 7.\n\n**What is settled.** The streaming writer itself is fine; the open findings are all in the export pipeline's retry\nand cleanup paths, and each round moves them rather than closing them.\n\n**The one question to answer before another round:** should a failed chunk retry inside the writer, or should the\npipeline restart the whole export? #823 restarts this PR with the second answer; if that is the plan, this one can\nclose in its favour.\n\n---\n*Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting*\n<!-- gh-pr-review shepherd id=widgets-813-261126T084000 -->"
+        }
+      ],
+      "revision": "1f2112c43bf0d6fa10fb08396cc5ebb48a3e6b958d7b104e00091cc6496acc0b",
+      "md_path": "shepherd/20261126T084000Z-comment.loop-check.md",
+      "json_path": "shepherd/20261126T084000Z-comment.loop-check.json"
+    },
+    {
+      "id": "api-504-261125T160500",
+      "key": "github.com/acme/api#504",
+      "url": "https://github.com/acme/api/pull/504",
+      "title": "Validate webhook payload signatures",
+      "account": {
+        "host": "github.com",
+        "user": "mira-work"
+      },
+      "action": "issue.follow-ups",
+      "reason": "A nit loop: the last three rounds found only minor items, which can wait in an issue.",
+      "created_at": "2026-11-25T16:05:00Z",
+      "state": "pending",
+      "model": "github-copilot/claude-sonnet-5",
+      "reviewers": [],
+      "issue_title": "Follow-ups from the review of #504",
+      "risk": "low",
+      "preview": [
+        {
+          "kind": "issue",
+          "target": "github.com/acme/api",
+          "title": "Follow-ups from the review of #504",
+          "body": "Findings from the review of #504 that can wait until after it merges:\n\n- [ ] **L1** `src/webhooks/verify.ts:88` Log the rejected signature's key id, not only the delivery id.\n- [ ] **L2** `src/webhooks/verify.ts:120` The tolerance window is a constant: make it a setting.\n- [ ] **F9** `test/webhooks.test.ts:40` The replay test sleeps for a second; use a fake clock.\n\n---\n*Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting*\n<!-- gh-pr-review shepherd id=api-504-261125T160500 -->"
+        },
+        {
+          "kind": "comment",
+          "target": "github.com/acme/api#504",
+          "body": "The findings that can wait are follow-ups: <issue URL>\n\n---\n*Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a person before posting*\n<!-- gh-pr-review shepherd id=api-504-261125T160500 -->"
+        }
+      ],
+      "revision": "6e61ebe0f9b47f054ddf570d09275d9d2f31d98da624bb1a2b146efb85c7969d",
+      "md_path": "shepherd/20261125T160500Z-issue.follow-ups.md",
+      "json_path": "shepherd/20261125T160500Z-issue.follow-ups.json"
+    }
+  ]
+}

@@ -133,6 +133,10 @@ fn main() {
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &source, tx, rx);
     ratatui::restore();
+    // What the shepherd command the quit waited for answered (its URLs, or why it posted nothing).
+    if let Some(note) = &app.exit_note {
+        eprintln!("gh-pr-review-dash: {note}");
+    }
     // The stops under way finish (SIGTERM, then SIGKILL; at most 5 s): a quit does not leave a job half stopped. The
     // jobs left running go on.
     let stopping = app.stopping();
@@ -264,7 +268,8 @@ fn run(
                 Event::Worker(msg) => app.on_worker(msg),
             }
         }
-        // Not while the model is being saved: the loop goes on until the worker answers.
+        // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs: the loop goes
+        // on (its effect dispatched) until the worker answers.
         if app.quitting() {
             break;
         }

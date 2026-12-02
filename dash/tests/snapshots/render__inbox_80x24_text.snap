@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 279
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│ comment.loop-check · low risk · 34m ago · widgets-813-261126T084000          │
+│                                                                              │
+│ As        mira-dev on github.com                                             │
+│ Why       Churning for 14 rounds with the blocking count flat; the restart   │
+│           in #823 may make this one moot.                                    │
+│ Posts     a comment on acme/widgets#813                                      │
+│                                                                              │
+│ ── the comment on acme/widgets#813 ────────────────────────                  │
+│ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7,  │
+│ 7, 8, 8, 6, 7, 7, 8, 7.                                                      │
+│                                                                              │
+│ What is settled. The streaming writer itself is fine; the open findings are  │
+│ all in the export pipeline's retry and cleanup paths, and each round moves   │
+│ them rather than closing them.                                               │
+│                                                                              │
+│ The one question to answer before another round: should a failed chunk retry │
+│ inside the writer, or should the pipeline restart the whole export? #823     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k scroll  A approve  E edit  X reject  esc back  ? help  q quit  J jobs    │
+╰──────────────────────────────────────────────────────────────────────────────╯

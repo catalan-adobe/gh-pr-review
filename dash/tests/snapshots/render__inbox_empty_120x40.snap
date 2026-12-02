@@ -1,0 +1,45 @@
+---
+source: tests/render.rs
+assertion_line: 291
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  SHEPHERD DRAFTS 0                                                                                                   │
+│                                                                                                                      │
+│ No drafts wait for you.                                                                                              │
+│ s runs the shepherd on the PR selected in the dashboard; gh pr-review shepherd, on every PR that needs a move.       │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  esc back  ? help  q quit  J jobs  R refresh                                                gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

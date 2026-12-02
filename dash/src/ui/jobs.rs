@@ -80,7 +80,7 @@ pub fn render_jobs(frame: &mut Frame, app: &mut App, area: Rect) {
     let mut lines = vec![Line::from(Span::styled(head, t.accent().add_modifier(Modifier::BOLD)))];
     let w = area.width as usize;
     // Kind, PR, started, duration, state, then the last log line or the account.
-    let (kind_w, pr_w, start_w, dur_w, state_w) = (8, 18, 9, 9, 27);
+    let (kind_w, pr_w, start_w, dur_w, state_w) = (9, 18, 9, 9, 27);
     lines.push(Line::from(Span::styled(
         format!(
             "    {}{}{}{}{}",
@@ -333,6 +333,7 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             ];
             (format!(" {} ", r.short()), v)
         }
+        Dialog::Approve { draft, .. } => super::inbox::approve_lines(app, draft, inner),
     };
     let mut buttons = Vec::new();
     for (i, (label, _)) in dialog.buttons().iter().enumerate() {
@@ -347,22 +348,12 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // The text's rows at the dialog's width; the popup is as tall as it needs, up to the screen. The buttons and the
     // line above them (blank, or "more") take two rows; the borders two.
+    let para_lines = lines.clone();
     let para = Paragraph::new(lines).wrap(Wrap { trim: false });
     let rows = para.line_count(w.saturating_sub(4));
     let room = area.height.saturating_sub(2 + 2 + 2) as usize;
     let text_h = rows.min(room);
     let rect = popup(area, w, text_h as u16 + 4);
-    let view = &mut app.dialog_view;
-    view.rows = rows;
-    view.height = text_h;
-    view.drawn = true;
-    view.scroll = view.scroll.min(view.max_scroll());
-    if view.scroll + text_h >= rows {
-        view.seen_all = true;
-    }
-    let scroll = view.scroll;
-    let more = scroll + text_h < rows;
-
     let block = Block::new()
         .borders(Borders::ALL)
         .border_set(Lines::for_theme(t).border_set())
@@ -370,6 +361,16 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
         .title(Line::from(Span::styled(title, t.accent().add_modifier(Modifier::BOLD))))
         .padding(ratatui::widgets::Padding::horizontal(1));
     let body = block.inner(rect);
+    let view = &mut app.dialog_view;
+    view.rows = rows;
+    view.height = text_h;
+    view.scroll = view.scroll.min(view.max_scroll());
+    let scroll = view.scroll;
+    let more = scroll + text_h < rows;
+    // The rows drawn now: the text's, less the two the hint and the buttons take when the screen is too short.
+    let shown = text_h.min(body.height.saturating_sub(2) as usize);
+    view.drew(layout_digest(&para_lines, area), scroll, scroll + shown);
+
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
     let text_area = Rect { height: (text_h as u16).min(body.height), ..body };
@@ -382,6 +383,20 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
     if body.height >= 1 {
         frame.render_widget(Paragraph::new(Line::from(buttons)), Rect { y: body.bottom() - 1, height: 1, ..body });
     }
+}
+
+/// A digest of a dialog's text and the screen's size: the rows drawn count for this text at this size only.
+fn layout_digest(lines: &[Line], area: Rect) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (area.width, area.height).hash(&mut h);
+    for line in lines {
+        for span in &line.spans {
+            span.content.hash(&mut h);
+        }
+        '\n'.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// The `r`/`p` dialog once the loop check answered: the PR, the account, what the check says, the command.

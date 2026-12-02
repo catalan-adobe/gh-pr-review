@@ -595,12 +595,12 @@ v1 is the draft-only shepherd with the low-risk actions. The rest of this phase 
 ```
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json]
-gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 ```
 
 - **Actions:** `comment.loop-check`, `comment.nudge`, `issue.follow-ups` and `none`. `review.round`,
   `review.approve-with-follow-ups`, `pr.close-superseded` and `comment.split-plan` come later: each is one catalog
-  entry (`lib/shepherd.jq`) and one executor function (`lib/shepherd.sh`).
+  entry (`lib/shepherd.jq`), one executor function and its steps in `shepherd_preview` (`lib/shepherd.sh`).
 - **Draft only:** no `--mode`, no `auto` config. One function, the policy, says draft or apply; in v1 it says draft
   for every action but `none`, which is applied at once (nothing is posted). Apply calls the executor `approve` uses.
 - **On demand:** `gh pr-review shepherd`; the README shows a launchd job. The dashboard's inbox (D3) reads
@@ -632,7 +632,10 @@ gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <tex
   is already on the PR in a comment by that account, or an issue by it with its title and marker, is not posted again;
   only that comment and the interval between comments are skipped then, the other limits are checked, and a nudge's
   reviewers are checked again on the PR just before the review request. Each applied action goes to
-  `<state>/shepherd-log.jsonl`.
+  `<state>/shepherd-log.jsonl`. What it posts is rendered once, under the lock, by the code that renders the inbox's
+  `preview` (`shepherd_preview`), and those texts are posted. `--revision <revision>` (the dashboard passes the one it
+  showed) posts only while the draft's revision is that one: else, under the lock and before any write or GitHub call,
+  it exits 7 ("the draft changed since it was shown"), nothing posted, the draft still pending.
 - **Hard limits, in code:** no merge, push, dismiss, approve or close (the executor has no such call); no shepherd
   comment within `shepherd.min_days_between_comments` (default 3) of the last one on the PR, found by its marker on
   GitHub; a nudge re-requests only reviewers already on the PR; `GH_PR_REVIEW_SHEPHERD=off` turns every shepherd
@@ -646,9 +649,19 @@ gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <tex
     "url": "https://github.com/adobe/skills/pull/813", "title": "…",
     "account": { "host": "github.com", "user": "catalan-adobe" },
     "action": "comment.loop-check", "reason": "…", "created_at": "2026-11-26T09:12:00Z", "state": "pending",
-    "model": "…", "reviewers": [], "issue_title": null,
+    "model": "…", "reviewers": [], "issue_title": null, "risk": "low",
+    "preview": [ { "kind": "comment", "target": "github.com/adobe/skills#813", "body": "…\n<!-- gh-pr-review shepherd id=… -->" } ],
+    "revision": "<64 hex digits>",
     "md_path": "…/shepherd/20261126T091200Z-comment.loop-check.md", "json_path": "…" } ] }
 ```
+
+Schema 1; `risk`, `preview` and `revision` were added for D3. `risk` is the catalog's (`low`, `none`; `null` for an
+action not in it). `preview` is what approving does, in order, each body exactly as posted (marker and footer): a
+`comment` on the PR (`target`: its key), an `issue` in the repo (`target`: `host/owner/repo`, with `title`), a
+`review-request` (`reviewers`); `issue.follow-ups` is the issue, then the comment that links it, in which
+`<issue URL>` stands for the issue's URL. `none`: `[]`. `revision` is the SHA-256 (hex) of the compact JSON, keys
+sorted, of `{account, action, id, posts: <preview>, pr: <key>}`: what approving posts, where and as whom. Both are
+`null` when the text can't be read.
 
 ## Phase 6: `gh pr-review gc`
 

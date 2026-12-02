@@ -1,13 +1,13 @@
 ---
 source: tests/render.rs
-assertion_line: 479
+assertion_line: 572
 expression: "text(&render(&mut app, 160, 45))"
 ---
-╭─ gh pr-review ───────────────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
+╭─ gh pr-review ──────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       ⟳ Validate webhook payload signatu… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       ⟳ ✎ Validate webhook payload signa… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │  ◐ Early      widgets#823  2 █▆           ◌ ⚑big Streaming export writers, t… │                                                                              │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
 │  ◇ New        infra#57                    Rotate the staging certificates au… │ Flags     ⚑ approach-stuck · too-big                                         │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versio… │ Size      +4,512 -215 · 66 files · checks success                            │
 │  ◇ New        docs#142                    Document the new export API         │ People    by mira-dev · you: author · as mira-dev                            │
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │ Threads   2 open · 1 outdated · 9 resolved                                   │
-│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⟳ ⚑stuck,big → #823 Rework the wid… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⟳ ✎ ⚑stuck,big → #823 Rework the w… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │ Shepherd  1 draft pending                                                    │
 │                                                                               │ Dates     updated 20h ago · opened 9d ago                                    │
 │                                                                               │ URL       https://github.com/acme/widgets/pull/813                           │
@@ -46,5 +46,5 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │                │ ✗ Review of #88 failed · see the log                      │ │
 │                                                                               │                ╰───────────────────────────────────────────────────────────╯ │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  w worktree  d delta  o browser  y copy  x mute  / filter  : palette   gc: 3 worktrees │
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  o browser  y copy  x mute  s shepherd   gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

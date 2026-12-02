@@ -8,11 +8,12 @@ It is a thin client: it reads `gh pr-review status --json` and `gh pr-review sho
 about reviews itself. The design is in
 [docs/superpowers/specs/2026-11-26-review-dashboard-design.md](../docs/superpowers/specs/2026-11-26-review-dashboard-design.md).
 
-This is phase D2: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background jobs,
+This is phase D3: on top of D1's read-only screens, `r` runs a review round and `p` previews one, as background jobs,
 with a Jobs view, each job's log and a toast when one ends; `a` asks an agent about a PR, `w` opens a shell in its
 review worktree, `d` pages the delta since the last round, `e` opens a finding in `$EDITOR`, `o` and `y` open and copy
-its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)); `m` sets the rounds' model. The shepherd inbox
-comes in D3. It runs on Unix (macOS, Linux).
+its URL, and `x` mutes it (see [Actions on a PR](#actions-on-a-pr)); `m` sets the rounds' model. D3 adds the shepherd:
+`s` runs it on a PR, `I` shows its drafts, and `A`, `E` and `X` approve, edit and reject one (see
+[The shepherd's drafts](#the-shepherds-drafts)). It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -63,8 +64,9 @@ cargo run -- --fixtures tests/fixtures/bad        # a schema 2 file: the error l
 ```
 
 The fixtures are made up and anonymised, in the shapes the CLI prints: `status.json` is a `status --json --all`
-view (so it lists a stale and an ignored PR), each `show/<key>.json` a `show <PR> --json`, and `default-model.txt`
-what `gh pr-review --default-model` prints.
+view (so it lists a stale and an ignored PR), each `show/<key>.json` a `show <PR> --json`, `inbox.json` a
+`shepherd inbox --json` (two drafts, with what approving each posts: its `preview`), and
+`default-model.txt` what `gh pr-review --default-model` prints.
 
 `--fixtures <dir>` reads `<dir>/status.json` and `<dir>/show/<key>.json`, where `<key>` is the PR key with every
 character other than letters, digits, `.` and `-` replaced by `_` (`github.com/acme/widgets#813` →
@@ -118,10 +120,11 @@ PR, the account the job runs as (on the PR's host), the model (see below) and th
 
 `enter` takes the selected button, `tab` moves, `y` takes the first, `esc` or `n` cancels. The buttons always show;
 a dialog taller than the screen scrolls its text above them (`j`/`k`, the arrows, `space`, `G`), and Start (or Run
-anyway) is taken only once all of the text, the command included, has been on screen.
+anyway) is taken only once every row of the text, the command included, has been drawn on screen: `G` shows the end at
+once, but the rows it jumps over count only once they are drawn. A new text or terminal size counts again.
 
 **What the confirm shows.** The design's "confirm dialog that shows the exact text" is for what the dashboard posts
-itself (shepherd drafts, in D3). A round's review does not exist before the round writes it: the dialog shows the
+itself (shepherd drafts: see [The shepherd's drafts](#the-shepherds-drafts)). A round's review does not exist before the round writes it: the dialog shows the
 command, the account and what the loop check says, and says that the round posts the review it writes; `p` runs the
 same round with `--no-post`, to read the review first.
 
@@ -172,7 +175,7 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round` or `preview`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
 | `<id>.log` | stdout and stderr |
 | `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
@@ -301,22 +304,72 @@ check, change, rename) holds an flock(2) on `.config.json.lock` next to that fil
 dashboards that mute at once both keep their entry; the kernel drops the lock with its process, so none is ever stale.
 `m` edits `dash.model` the same way, under the same lock (see [Jobs](#jobs)).
 
+## The shepherd's drafts
+
+The shepherd ([the CLI's README](../README.md#shepherd)) drafts the next move of a PR whose loop needs one, and waits:
+nothing is posted before you approve it. The dashboard runs it, shows its drafts and acts on them, through the CLI.
+
+**`s`** runs it on the selected PR, as a job (kind `shepherd`, in the Jobs view like a round):
+`gh pr-review shepherd --pr <PR-URL> -u <login> [--model <id>]`, as the account that listed the PR, with `dash.model`
+when it is set. It posts nothing, so there is no confirm and no loop check; one job per PR, as for rounds. Its end reads
+the inbox again, and the toast says what it drafted (the drafts made while it ran, not one the dashboard knew when it
+started it): `Shepherd #813: 1 draft · comment.loop-check`, `Shepherd #813: nothing to do` (the PR needs no move, is
+unchanged since its last proposal, or its draft was `none`, applied at once), or `Shepherd #813 failed · see the log`.
+
+**The inbox** (`I`, `:inbox`) lists every pending draft, newest first: `repo#N`, action, age, account and reason. The
+right side (below at 100 to 139 columns; full screen on `enter` below 100) shows the selected draft: the PR, its action
+and risk (the CLI's: `risk` in `shepherd inbox --json`), the account that posts it, why, what approving does, then
+each text it posts, rendered as Markdown. Both are the CLI's `preview`, the texts approve posts, exactly, rendered by
+the code that posts them: a comment on the PR; for a nudge, then a review re-requested from its reviewers; for
+`issue.follow-ups`, the issue's title and body, then the PR comment that links it (`<issue URL>` stands for the URL
+the issue gets). The dashboard has no wording of its own for them. `j`/`k`
+move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. The keys' text always
+shows: focused on a wide screen, it shows full screen once the terminal is narrow. An empty inbox says how
+to get drafts. The header counts the drafts, and a PR's row is marked `✎`. **The Shepherd tab** (`5`) shows the selected
+PR's newest draft the same way (and how many older ones wait), with the same keys.
+
+**`A`** approves the draft on screen, after a confirm: the PR, the account, the action and its risk, why, what it posts
+(where, in order), then each exact text as it is posted (raw: the marker and the footer show), and the command,
+`gh pr-review shepherd approve <id> --revision <revision> -y`, with the revision of the preview on screen: the CLI
+posts only that draft. The buttons always show; the text scrolls above them, and Approve is taken only once every row
+of it has been drawn on screen, as for a round (`G` does not skip the rows between). Approve is the default button when the CLI rates the risk none, low or medium (every v1 action), Cancel for a high risk or none given. A draft
+whose preview the CLI could not render (its text can't be read) can't be approved here (Close only). The command runs
+in a worker, not as a job (a few GitHub calls, 180 s at most), one at a time: its last line goes on the message line
+(`Applied <id>: <URLs>`), or why it posted nothing, in red (`Not approved <id>: Not posted: the PR changed since the
+proposal … The proposal is stale: …`). Edited since the dialog showed it (approve exits 7), nothing is posted: `Not
+approved <id>: the draft changed since it was shown`, and `A` shows the new text. The inbox read again while the
+dialog is open (after `E`, say) with another text for the draft, or without the draft, closes the dialog and says so. `q`
+while an approve or a reject is asked for or runs waits for it (`Approving <id>…: quits once it finishes`), then quits
+and prints its answer on the terminal. The inbox and the status are read
+again either way.
+
+**`E`** hands the terminal to `gh pr-review shepherd edit <id>`, which opens `$VISUAL` or `$EDITOR` on a copy of the
+text and keeps the edit, its marker and footer put back; then the inbox is read again (the new text).
+
+**`X`** asks for a reason, in a one-line input (empty: none); `enter` runs `gh pr-review shepherd reject <id>
+[--reason <text>]` in a worker, `esc` cancels. The shepherd won't propose that action on the PR again until it changes.
+
+`A`, `E` and `X` act on the draft on screen: the inbox's selected one, or the Shepherd tab's; elsewhere they say so.
+With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
+
 ## Screen
 
-- **Header:** the rounds' model (see [Jobs](#jobs); left out first when the line is short), accounts (a red `✗` on
-  one that failed), when the data was generated, the running and queued jobs, a refresh in progress, the count per
-  group, and the filter.
+- **Header:** the rounds' model (see [Jobs](#jobs); left out first when the line is short), the shepherd's drafts
+  waiting (`✎ 2 drafts`, when there are any; left out next), accounts (a red `✗` on one that failed), when the data
+  was generated, the running and queued jobs, a refresh in progress, the count per group, and the filter.
 - **List:** groups Your turn, Waiting on author, Ready to merge, Others, by the PR's turn; a superseded PR is in
   Others whatever its turn, as `status` lists it. Inside a group: Churning, Nit loop, Converging, Early, Unknown,
   Ready, New, In review, then superseded PRs (whatever their own label), stale ones and the rest, most recently
   updated first. A row: label symbol and name, `repo#N`, rounds, a sparkline of blocking findings per round (a gap for
   a Rethink round, `?` for an unknown count; green when the last value is lower than the first, red when not), flags
-  (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
+  (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s
+  `shepherd_pending`; `✎2` for two), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
 - **Detail tabs:** 1 Overview, 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
   Open, New, Regressed, Later, Fixed, Declined, with a cursor that `j`/`k` move in the detail, for `e` and Enter; a
   dropped list says so), 4 Threads (open, outdated, then resolved
-  folded), 5 Shepherd (the pending count).
+  folded), 5 Shepherd (the PR's newest draft, as the inbox shows it, and how many older ones wait; see
+  [The shepherd's drafts](#the-shepherds-drafts)).
 - **Footer:** the keys (as many as fit), and on the right the review worktrees `gh pr-review gc` would clean up (`gc: 3 worktrees`;
   `?` when `status` could not tell; nothing when there are none): on the dashboard 100 columns wide or more, the keys
   leave room for it; elsewhere it shows when they do.
@@ -364,6 +417,11 @@ dashboards that mute at once both keep their entry; the kernel drops the lock wi
 | `o` | The PR in the browser |
 | `y` | Copy the PR's URL |
 | `x` | Mute the PR (the config's `ignore` list; `:unmute` in the palette undoes) |
+| `s` | Run the shepherd on the PR, as a job (see [The shepherd's drafts](#the-shepherds-drafts)) |
+| `I` | The shepherd's inbox (again, or `esc`: back) |
+| `A` | Approve the draft on screen (the inbox's, or the Shepherd tab's): a confirm with its exact text first |
+| `E` | Edit the draft on screen in `$EDITOR` (`gh pr-review shepherd edit`) |
+| `X` | Reject the draft on screen, with a reason |
 | `J` | The Jobs view (again, or `esc`: back) |
 | `m` | The rounds' model, `dash.model`: a one-line input, `<provider>/<model>`; empty: the CLI's default (see [Jobs](#jobs)). In the `r`/`p` dialog too |
 | `q` | Quit (asks when jobs run: they keep running) |
@@ -419,24 +477,25 @@ Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_p
 `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
 `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` (no key by default: the
-palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`. The names of later actions (`shepherd`, `inbox`,
-`approve_draft`, `edit_draft`, `reject_draft`) are accepted and ignored until their phase ships.
+palette's `:unmute`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`, `inbox`, `approve_draft`, `edit_draft`,
+`reject_draft`.
 
 ## The JSON it reads
 
-`gh pr-review status --json` and `gh pr-review show <PR> --json` are in `gh pr-review`: the main README describes them
-in [Status](../README.md#status) and [One PR as JSON](../README.md#one-pr-as-json). This is what the dashboard reads
-of them, field by field, as `src/model.rs` defines it. `tests/contract.rs` checks it against the CLI of the same
+`gh pr-review status --json`, `gh pr-review show <PR> --json` and `gh pr-review shepherd inbox --json` are in
+`gh pr-review`: the main README describes them in [Status](../README.md#status), [One PR as JSON](../README.md#one-pr-as-json)
+and [Shepherd](../README.md#shepherd). This is what the dashboard reads of them, field by field, as `src/model.rs`
+defines it. `tests/contract.rs` checks it against the CLI of the same
 checkout (see [Development](#development)).
 
-Rules for both commands:
+Rules for the three commands:
 
 - `"schema": 1` at the top. Another major version (`2`, `"2.0"`) is refused with a message that names both.
 - Unknown fields are ignored. An unknown label, turn, status or state reads as a neutral value (`Other`), so
   additive changes do not break the dashboard. `null` reads as empty or absent.
 - A count can be `null`: unknown. The dashboard shows it as `?` and never as 0.
 - `status` exits 1 when an account failed, and still prints the JSON, the account with its error: the dashboard reads
-  it. `show` prints nothing when it fails.
+  it. `show` and `shepherd inbox` print nothing when they fail.
 
 ### `status --json`
 
@@ -470,7 +529,7 @@ Each PR:
 | `threads` | `{open, outdated_unresolved, resolved}` | Threads line |
 | `superseded_by`, `restart_of` | a PR key or `null` | `→ #N`, a dim row in Others; Replaced and Restart lines |
 | `worktree` | path or `null` | Worktree line |
-| `shepherd_pending` | number (0 until the shepherd ships) | Shepherd line and tab |
+| `shepherd_pending` | number: the PR's pending shepherd drafts | `✎` on its row; Shepherd line |
 | `loop_check` | the object `gh pr-review <PR> --check --json` prints, or `null` without rounds | Check line (when not `run`); Next line: its `suggestion`, none when it is `null` |
 
 A round in `prs[].rounds[]`, a summary of its record: `round`, `at` (`posted_at`), `head` (short SHA),
@@ -526,6 +585,26 @@ The Findings tab groups them Open, New, Regressed, Later, Fixed, Declined.
 The two commands agree: a PR's `rounds[]` in `status` and the records in `show` have the same rounds and the same
 blocking counts (a test checks the fixtures).
 
+### `shepherd inbox --json`
+
+The pending drafts of every PR, newest first (`lib/shepherd.sh`'s `shepherd_inbox_json`). The dashboard reads it on
+start, with every status refresh, and after each shepherd command (`s`'s end, `A`, `E`, `X`), 30 s at most; a failure
+keeps the drafts read before, with the error in the inbox. `{schema, generated_at, proposals[]}`, each proposal:
+
+| Field | Type | The dashboard |
+| --- | --- | --- |
+| `id` | `<repo>-<N>-<yymmdd>T<HHMMSS>` | the argument of `approve`, `edit` and `reject`; the selection |
+| `key`, `url`, `title` | the PR | `repo#N`, the PR line, the Shepherd tab |
+| `account` | `{host, user}`: the account that listed the PR, which posts | As line |
+| `action` | `comment.loop-check`, `comment.nudge`, `issue.follow-ups`, `none`; any string | the action and its risk (the catalog's: an unknown one is high) |
+| `reason`, `created_at` | text; RFC 3339 | the row, Why line; the age and the order |
+| `state` | `pending` | only pending ones are listed |
+| `model` | the drafting model | not shown (the text's footer names it) |
+| `reviewers` | logins a nudge re-requests | Posts line |
+| `issue_title` | text, or `null` | `issue.follow-ups`: the Issue line |
+| `md_path` | the text it posts, exactly; `null` for `none` | read by the worker that read the inbox (1 MB at most): the draft's text |
+| `json_path` | the proposal's file | not used |
+
 ## Development
 
 ```
@@ -542,7 +621,9 @@ label, three accounts, one failed; hidden bots, stale and ignored PRs; `gc_candi
 too), and writes what they print into `<dir>`. The test reads each file with the model and checks the fields the
 dashboard shows, that the labels the CLI prints are the ones the `label` row above documents, and that the fixtures'
 objects have the keys the CLI prints. It needs bash, jq and the repo around `dash/`; without them `cargo test` skips it,
-unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets.
+unless `GH_PR_REVIEW_DASH_CONTRACT=require`, as CI's dash job sets. It also stores shepherd proposals with the
+shepherd's own code (`shepherd_store` of `lib/shepherd.sh`: a loop check, a nudge, follow-ups, `none`, a rejected one
+and a replaced one), runs `shepherd inbox --json` on them, and reads the drafts and their texts.
 
 `tests/jobs.rs` runs jobs end to end through the jobs worker and the real launcher, against
 `tests/fake-gh-pr-review.sh`: a fake `gh` and CLI that print a status and a loop check, refuse a login gh does not
@@ -551,8 +632,9 @@ store, sleep, write a log and exit with the code a test chooses. It covers a rou
 sent to a job another dashboard started, even when its process is verified), a job that outlives the dashboard (its
 toast shows once on the next start), a lost job, a jobs folder whose reads block (the keys and the screen go on), no
 round for an Enterprise login gh does not store, a quit during a stop (in a dashboard process of its own), a stop not
-resumed on the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn and a
-folder that can't be cleared.
+resumed on the next start, two dashboards on one folder, taking a job off the queue, toasts that wait their turn, a
+folder that can't be cleared, and the shepherd: `s` as a job and its toast, `A` running `shepherd approve` (posted, or
+stale).
 `tests/contract.rs` also checks that the dashboard finds the state folder, and a PR's folder in it, by the CLI's rules
 (`lib/state.sh`).
 

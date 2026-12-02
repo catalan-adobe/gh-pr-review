@@ -84,6 +84,8 @@ pub enum Choice {
     Mute,
     /// Open the agent or the shell in the review worktree, warned that it is the tool's.
     Open,
+    /// Approve the shepherd's draft: `shepherd approve <id> -y`, which posts it.
+    Approve,
     Cancel,
 }
 
@@ -133,6 +135,11 @@ pub enum Dialog {
         path: String,
         selected: usize,
     },
+    /// `A`: the shepherd's draft, its target, account and exact text, before it is posted.
+    Approve {
+        draft: Box<crate::model::Proposal>,
+        selected: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -152,21 +159,46 @@ impl Launch {
 }
 
 /// How much of a dialog's text shows: it scrolls (`j`/`k`) above the buttons, which always show. Written by the
-/// renderer; `seen_all` once every line of the text has been on screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// renderer; `seen_all` once every row of the text has been drawn on screen (`drew`), not when the scroll reaches the
+/// end: `G` jumps there over rows never drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DialogView {
     pub scroll: usize,
     /// The text's rows at the dialog's width, and how many show.
     pub rows: usize,
     pub height: usize,
     pub seen_all: bool,
-    /// The renderer has laid the dialog out.
-    pub drawn: bool,
+    /// The rows drawn so far, `[start, end)`, merged and sorted: of the text and the screen size `layout` names.
+    drawn: Vec<(usize, usize)>,
+    layout: Option<u64>,
 }
 
 impl DialogView {
     pub fn max_scroll(&self) -> usize {
         self.rows.saturating_sub(self.height)
+    }
+
+    /// The renderer drew the rows `start..end` of the text, laid out as `layout` says (a digest of the text and the
+    /// screen's size): `seen_all` once those drawn cover every row. Another text or size counts again from none.
+    pub fn drew(&mut self, layout: u64, start: usize, end: usize) {
+        if self.layout != Some(layout) {
+            self.layout = Some(layout);
+            self.drawn.clear();
+            self.seen_all = false;
+        }
+        if start < end {
+            self.drawn.push((start, end));
+            self.drawn.sort_unstable();
+            let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.drawn.len());
+            for &(s, e) in &self.drawn {
+                match merged.last_mut() {
+                    Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                    _ => merged.push((s, e)),
+                }
+            }
+            self.drawn = merged;
+        }
+        self.seen_all = self.rows == 0 || matches!(self.drawn[..], [(0, e)] if e >= self.rows);
     }
 }
 
@@ -192,6 +224,9 @@ impl Dialog {
             Dialog::NoWorktree { .. } => vec![("Close", Choice::Cancel)],
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
             Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
+            // A text that could not be read can't be approved here: what it posts would not be on screen.
+            Dialog::Approve { draft, .. } if !draft.approvable() => vec![("Close", Choice::Cancel)],
+            Dialog::Approve { .. } => vec![("Approve", Choice::Approve), ("Cancel", Choice::Cancel)],
         }
     }
 
@@ -202,7 +237,8 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
-            | Dialog::Session { selected, .. } => *selected,
+            | Dialog::Session { selected, .. }
+            | Dialog::Approve { selected, .. } => *selected,
         }
     }
 
@@ -213,13 +249,15 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
-            | Dialog::Session { selected, .. } => *selected = i,
+            | Dialog::Session { selected, .. }
+            | Dialog::Approve { selected, .. } => *selected = i,
         }
     }
 }
 
 /// The command a job runs: the CLI, the PR, `-y` (a loop-check stop then exits 3 instead of asking), the account,
-/// the model when `dash.model` sets one, `--no-post` for a preview, `--force-round` when asked.
+/// the model when `dash.model` sets one, `--no-post` for a preview, `--force-round` when asked. The shepherd's:
+/// `shepherd --pr <URL> -u <login> [--model <id>]`.
 pub fn job_argv(
     cli: &[String],
     url: &str,
@@ -229,6 +267,17 @@ pub fn job_argv(
     force: bool,
 ) -> Vec<String> {
     let mut argv: Vec<String> = cli.to_vec();
+    if kind == JobKind::Shepherd {
+        // It drafts and posts nothing: no loop check, no -y (it never asks), no --force-round.
+        argv.extend(["shepherd".into(), "--pr".into(), url.to_string()]);
+        if let Some(login) = account {
+            argv.extend(["-u".into(), login.to_string()]);
+        }
+        if let Some(model) = model {
+            argv.extend(["--model".into(), model.to_string()]);
+        }
+        return argv;
+    }
     argv.extend([url.to_string(), "-y".into()]);
     if let Some(login) = account {
         argv.extend(["-u".into(), login.to_string()]);
@@ -277,7 +326,7 @@ impl App {
         self.jobs_ctx.is_some()
     }
 
-    fn send_job(&self, cmd: JobCmd) {
+    pub(crate) fn send_job(&self, cmd: JobCmd) {
         if let Some(ctx) = &self.jobs_ctx {
             ctx.handle.send(cmd);
         }
@@ -349,6 +398,7 @@ impl App {
             JobsMsg::StopRefused { why, .. } => self.warn(why),
             JobsMsg::Cleared { cleared, failed } => {
                 self.awaiting.retain(|(id, _)| !cleared.contains(id));
+                self.inbox.awaiting.retain(|(id, _)| !cleared.contains(id));
                 if self.log.as_ref().is_some_and(|l| cleared.contains(&l.id)) {
                     self.log = None;
                     self.view = View::Jobs;
@@ -395,8 +445,15 @@ impl App {
         if job.record.notified {
             return;
         }
-        let epoch = self.refresh_after(job.ended_at.unwrap_or_else(unix_now));
-        if jobs::toast_needs_refresh(&job) {
+        let ended_at = job.ended_at.unwrap_or_else(unix_now);
+        let epoch = self.refresh_after(ended_at);
+        // A shepherd's drafts: its toast waits for the inbox read after its end, or shows now when the last one read is.
+        if job.record.kind == JobKind::Shepherd && job.state == JobState::Done {
+            match self.inbox_after(ended_at) {
+                Some(read) => self.inbox.awaiting.push((id.to_string(), read)),
+                None => self.show_shepherd_toast(id, true),
+            }
+        } else if jobs::toast_needs_refresh(&job) {
             self.awaiting.push((id.to_string(), epoch));
         } else {
             self.show_job_toast(id, true);
@@ -444,6 +501,21 @@ impl App {
         }
         let pr = self.status.as_ref().and_then(|s| s.find(&job.record.pr)).filter(|_| with_status);
         self.queue_toast(jobs::toast(&job, pr), Some(id.to_string()));
+    }
+
+    /// A shepherd job's end, with the drafts the inbox read after it lists (none when that read failed: the log says).
+    pub(crate) fn show_shepherd_toast(&mut self, id: &str, with_inbox: bool) {
+        let Some(job) = self.jobs.get(id).cloned() else { return };
+        if job.record.notified || self.toasts.iter().chain(&self.toast_queue).any(|t| t.job.as_deref() == Some(id)) {
+            return;
+        }
+        let before = self.inbox.before.remove(id).unwrap_or_default();
+        let toast = if with_inbox {
+            jobs::shepherd_toast(&job, &self.inbox.for_pr(&job.record.pr), &before)
+        } else {
+            jobs::toast(&job, None)
+        };
+        self.queue_toast(toast, Some(id.to_string()));
     }
 
     pub fn push_toast(&mut self, toast: Toast) {
@@ -543,8 +615,37 @@ impl App {
 
     fn launch(&mut self, launch: Launch) {
         let argv = self.launch_argv(&launch);
-        if let Some((kind, state)) = self.pr_job(&launch.key) {
-            self.warn(format!("{} already has a {} {state}", PrRef::parse(&launch.key).short(), kind.name()));
+        let login = launch.check.as_ref().ok().map(|a| a.login.clone());
+        self.enqueue(launch.kind, &launch.key, &launch.url, login, argv);
+    }
+
+    /// `s`: the shepherd on the selected PR, as a job, as the account that listed it, with `dash.model` when it is set.
+    /// No confirm: it drafts, and posts nothing (`A` approves a draft, after its own). One job per PR, as for rounds.
+    pub(crate) fn run_shepherd(&mut self) {
+        if !self.jobs_enabled() {
+            self.warn("Jobs need the CLI: not with --fixtures, nor without a state folder");
+            return;
+        }
+        let Some(pr) = self.selected_pr() else { return };
+        let (key, short) = (pr.key.clone(), pr.pr_ref().short());
+        let url = if pr.url.is_empty() { pr_url(&pr.key) } else { pr.url.clone() };
+        let Some(login) = pr.account.clone().filter(|a| !a.is_empty()) else {
+            self.warn(format!("No account lists {short}: can't tell whose PR the shepherd would read"));
+            return;
+        };
+        if let Some((kind, state)) = self.pr_job(&key) {
+            self.warn(format!("{short} already has a {} {state}", kind.name()));
+            return;
+        }
+        let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
+        let argv = job_argv(&cli, &url, Some(&login), self.config.model.as_deref(), JobKind::Shepherd, false);
+        self.enqueue(JobKind::Shepherd, &key, &url, Some(login), argv);
+    }
+
+    /// Sends a job to the worker, which queues it (or refuses it: the PR has one).
+    fn enqueue(&mut self, kind: JobKind, key: &str, url: &str, login: Option<String>, argv: Vec<String>) {
+        if let Some((kind, state)) = self.pr_job(key) {
+            self.warn(format!("{} already has a {} {state}", PrRef::parse(key).short(), kind.name()));
             return;
         }
         if self.jobs_ctx.is_none() {
@@ -552,14 +653,13 @@ impl App {
         }
         let seq = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let id = format!("{}-{}-{seq}", unix_now(), std::process::id());
-        let answer = launch.check.as_ref().ok();
         let record = JobRecord {
             id: id.clone(),
-            kind: launch.kind,
-            pr: launch.key.clone(),
-            url: launch.url.clone(),
-            account: answer.map(|a| a.login.clone()),
-            login: answer.map(|a| a.login.clone()),
+            kind,
+            pr: key.to_string(),
+            url: url.to_string(),
+            account: login.clone(),
+            login,
             argv,
             started_at: unix_now(),
             pid: 0,
@@ -568,9 +668,13 @@ impl App {
             stop_requested: false,
             notified: false,
         };
-        self.admitting.push((id, launch.key.clone(), launch.kind));
+        if kind == JobKind::Shepherd {
+            let known = self.inbox.for_pr(key).iter().map(|p| p.id.clone()).collect();
+            self.inbox.before.insert(id.clone(), known);
+        }
+        self.admitting.push((id, key.to_string(), kind));
         self.send_job(JobCmd::Enqueue(record));
-        self.info(format!("Starting the {} of {}{}", launch.kind.name(), number(&launch.key), self.theme.ellipsis()));
+        self.info(format!("Starting the {} of {}{}", kind.name(), number(key), self.theme.ellipsis()));
     }
 
     // ── dialogs ─────────────────────────────────────────────────────────────
@@ -602,11 +706,9 @@ impl App {
         let buttons = dialog.buttons();
         let n = buttons.len();
         let view = &mut self.dialog_view;
+        // Only the renderer marks rows seen (`DialogView::drew`): a key moves the scroll, nothing else.
         let scroll = |view: &mut DialogView, delta: isize| {
             view.scroll = (view.scroll as isize + delta).clamp(0, view.max_scroll() as isize) as usize;
-            if view.drawn && view.scroll >= view.max_scroll() {
-                view.seen_all = true;
-            }
         };
         let page = (view.height / 2).max(1) as isize;
         let chosen = match code {
@@ -647,8 +749,9 @@ impl App {
             _ => None,
         };
         let Some(choice) = chosen else { return };
-        // A job starts only once its whole dialog has been on screen: the command, the check, what it does.
-        if matches!(choice, Choice::Start { .. }) && !self.dialog_view.seen_all {
+        // A job starts, and a draft is posted, only once its whole dialog has been on screen: the command, the check,
+        // what it does; the draft's exact text.
+        if matches!(choice, Choice::Start { .. } | Choice::Approve) && !self.dialog_view.seen_all {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
             return;
         }
@@ -667,6 +770,11 @@ impl App {
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
+            // Bound to what the dialog showed: the CLI posts only while the draft's revision is this one.
+            (Choice::Approve, Dialog::Approve { draft, .. }) => {
+                let revision = draft.revision.clone().unwrap_or_default();
+                self.request_shepherd(crate::inbox_app::ShepherdOp::Approve { id: draft.id.clone(), revision })
+            }
             _ => {}
         }
     }
@@ -693,11 +801,17 @@ impl App {
         }
     }
 
-    /// The dashboard quits, once the model is saved when it is being saved (`App::quitting`).
+    /// The dashboard quits, once the model is saved when it is being saved, and once the shepherd command asked for
+    /// has answered (`App::quitting`).
     fn quit_now(&mut self) {
         self.should_quit = true;
         if self.model_saving.is_some() {
             self.info(format!("Saving the model{}: quits once it is saved", self.theme.ellipsis()));
+        } else if let Some((_, op)) = &self.inbox.busy {
+            let what =
+                if matches!(op, crate::inbox_app::ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };
+            let text = format!("{what} {}{}: quits once it finishes", op.id(), self.theme.ellipsis());
+            self.info(text);
         }
     }
 
@@ -723,7 +837,7 @@ impl App {
     /// quit, the rounds' model); the PR's actions do nothing here.
     pub(crate) fn dispatch_jobs_view(&mut self, action: Action) -> bool {
         use Action::*;
-        if matches!(action, Help | Palette | Refresh | Quit | SetModel) {
+        if matches!(action, Help | Palette | Refresh | Quit | SetModel | Inbox) {
             return false;
         }
         if self.view == View::Log {
@@ -947,6 +1061,11 @@ mod tests {
         assert_eq!(
             job_argv(&cli, url, None, Some("m/x"), JobKind::Preview, true).join(" "),
             "gh pr-review https://github.com/o/r/pull/1 -y --model m/x --no-post --force-round"
+        );
+        // The shepherd: no -y, no --no-post, no --force-round; the account and the model.
+        assert_eq!(
+            job_argv(&cli, url, Some("me"), Some("m/x"), JobKind::Shepherd, true).join(" "),
+            "gh pr-review shepherd --pr https://github.com/o/r/pull/1 -u me --model m/x"
         );
         let argv = vec!["/opt/my tools/gh-pr-review".to_string(), "it's".to_string(), "-y".to_string()];
         assert_eq!(shell_line(&argv), r#"'/opt/my tools/gh-pr-review' 'it'\''s' -y"#);

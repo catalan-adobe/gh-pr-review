@@ -13,7 +13,8 @@
 #   gh pr-review status --short
 #   gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 #                       (drafts the next move for stuck PRs; nothing is posted before you approve it)
-#   gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+#   gh pr-review shepherd inbox [--json] | approve <id> [--revision <rev>] [-y] | edit <id>
+#                         | reject <id> [--reason <text>]
 #   gh pr-review gc [--dry-run] [-u <login>]
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review dash --install [--from-source]   (installs or updates it: the release's binary, else cargo)
@@ -41,7 +42,8 @@
 #
 # Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout, or it could
 #   not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept), 5 no new
-#   commits since the last round, 6 the rounds changed while the review ran (nothing posted, the session is kept).
+#   commits since the last round, 6 the rounds changed while the review ran (nothing posted, the session is kept);
+#   shepherd approve --revision: 7 the draft changed since it was shown (nothing posted).
 #
 # Examples:
 #   gh pr-review https://github.com/owner/repo/pull/42

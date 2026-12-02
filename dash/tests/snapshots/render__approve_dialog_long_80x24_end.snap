@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 334
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ ╭ Approve the shepherd's draft for api#504 ────────────────────────────────╮ │
+├─│ *Drafted by gh pr-review shepherd · model:                               │─┤
+│ │ github-copilot/claude-sonnet-5 · approved by a person before posting*    │ │
+│ │ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                  │ │
+│▌│                                                                          │ │
+│ │ ── the comment on acme/api#504, exactly ────────────────────────         │ │
+│ │ The findings that can wait are follow-ups: <issue URL>                   │ │
+│ │                                                                          │ │
+│ │ ---                                                                      │ │
+│ │ *Drafted by gh pr-review shepherd · model:                               │ │
+│ │ github-copilot/claude-sonnet-5 · approved by a person before posting*    │ │
+│ │ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                  │ │
+│ │ ────────────────────────────────────────                                 │ │
+│ │ <issue URL> is the new issue's URL, put in once it is opened.            │ │
+│ │ Under the PR's lock, the CLI posts only the draft shown here (edited     │ │
+│ │ since: nothing posted), and reads the PR again: if it changed since the  │ │
+│ │ draft, the draft is stale and nothing is posted.                         │ │
+│ │ $ gh pr-review shepherd approve api-504-261125T160500 --revision         │ │
+│ │ 6e61ebe0f9b47f054ddf570d09275d9d2f31d98da624bb1a2b146efb85c7969d -y      │ │
+│ │                                                                          │ │
+├─│  Approve    Cancel                                                       │─┤
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────╯

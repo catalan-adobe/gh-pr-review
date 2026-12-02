@@ -12,8 +12,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 pub fn lines(app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let mut out = Vec::new();
-    for area in [Area::Move, Area::Views, Area::Pr, Area::Jobs] {
-        let actions: Vec<Action> = Action::ALL.into_iter().filter(|a| a.area() == area && a.available()).collect();
+    for area in [Area::Move, Area::Views, Area::Pr, Area::Drafts, Area::Jobs] {
+        let actions: Vec<Action> = Action::ALL.into_iter().filter(|a| a.area() == area).collect();
         let rows: Vec<(String, &str)> = actions
             .iter()
             .filter_map(|a| {
@@ -53,12 +53,13 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         "a, w, d and e hand the terminal over (the agent, $SHELL, $PAGER, $EDITOR) until the program exits.",
         t.muted(),
     )));
+    out.push(Line::from(Span::styled(":unmute (palette) removes an ignore entry. Keys: dash.keys.", t.muted())));
     out.push(Line::from(Span::styled(
-        ":unmute (palette) removes an ignore entry. The shepherd's drafts come later. Keys: dash.keys.",
+        "m sets the rounds' model, dash.model (<provider>/<model>; empty: gh pr-review's), in the r/p dialog too.",
         t.muted(),
     )));
     out.push(Line::from(Span::styled(
-        "m sets the rounds' model, dash.model (<provider>/<model>; empty: gh pr-review's), in the r/p dialog too.",
+        "A, E and X act on the draft on screen: in the inbox (I), and in the selected PR's Shepherd tab (5).",
         t.muted(),
     )));
     out

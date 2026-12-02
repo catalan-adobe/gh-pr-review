@@ -9,6 +9,7 @@ use crate::actions_app::{
     BriefRequest, DeltaRequest, Detached, Handover, IgnoreAnswer, IgnoreOp, IgnoreRequest, Tools,
 };
 use crate::config::Config;
+use crate::inbox_app::{InboxState, ShepherdOp, ShepherdRequest};
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
 use crate::jobs_app::{Dialog, DialogView, JobsCtx, LogView, ToastMsg};
@@ -84,14 +85,17 @@ pub enum Mode {
     Unmute,
     /// `m`: the one-line input for `dash.model`.
     Model,
+    /// `X`: the one-line reason for rejecting a shepherd draft.
+    Reject,
 }
 
-/// What fills the body: the list and the detail, the Jobs view, or a job's log.
+/// What fills the body: the list and the detail, the Jobs view, a job's log, or the shepherd's inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Dashboard,
     Jobs,
     Log,
+    Inbox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +172,10 @@ pub enum Effect {
     DefaultModel,
     /// `m`: `dash.model` saved in the config file.
     SaveModel(ModelRequest),
+    /// `shepherd inbox --json`, and each draft's text: the read `id`.
+    Inbox(u64),
+    /// `A`, `X`: `shepherd approve` or `reject`.
+    Shepherd(ShepherdRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -240,6 +248,17 @@ pub enum WorkerMsg {
         model: Option<String>,
         result: Result<crate::config::ModelEdit, String>,
     },
+    /// The answer to the inbox read `id`.
+    Inbox {
+        id: u64,
+        result: Result<crate::model::Inbox, String>,
+    },
+    /// The answer to the shepherd command `id`: the line it ended with, or why it failed.
+    Shepherd {
+        id: u64,
+        op: ShepherdOp,
+        result: Result<String, crate::cli::ShepherdFailure>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -304,6 +323,8 @@ pub struct App {
     pub now: i64,
     pub size: (u16, u16),
     pub should_quit: bool,
+    /// What a shepherd command that the quit waited for answered: printed on the terminal after the quit.
+    pub exit_note: Option<String>,
     pub effects: Vec<Effect>,
     pub view: View,
     /// A dialog over everything: it takes the keys.
@@ -357,6 +378,8 @@ pub struct App {
     /// `m`'s input, and the save under way (its request's id).
     pub model_input: String,
     pub model_saving: Option<u64>,
+    /// The shepherd's drafts and the Inbox view.
+    pub inbox: InboxState,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -394,6 +417,7 @@ impl App {
             now: 0,
             size: (160, 45),
             should_quit: false,
+            exit_note: None,
             effects: Vec::new(),
             view: View::Dashboard,
             dialog: None,
@@ -424,6 +448,7 @@ impl App {
             cli_model: None,
             model_input: String::new(),
             model_saving: None,
+            inbox: InboxState::default(),
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -435,6 +460,7 @@ impl App {
         self.refreshing = true;
         self.refresh_epoch += 1;
         self.refresh_started_at = crate::jobs_app::unix_now();
+        self.read_inbox();
         self.effects.push(Effect::LoadInitial);
         self.effects.push(Effect::DefaultModel);
         // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
@@ -523,6 +549,8 @@ impl App {
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
             WorkerMsg::DefaultModel(result) => self.default_model_read(result),
             WorkerMsg::Model { id, model, result } => self.model_saved(id, model, result),
+            WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
+            WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -552,7 +580,9 @@ impl App {
         self.start_refresh();
     }
 
+    /// A status read, and an inbox read with it.
     pub(crate) fn start_refresh(&mut self) {
+        self.read_inbox();
         self.refreshing = true;
         self.refresh_epoch += 1;
         self.refresh_started_at = crate::jobs_app::unix_now();
@@ -771,15 +801,23 @@ impl App {
 
     // ── keys ────────────────────────────────────────────────────────────────
 
-    /// The focus keys are looked up for: the Jobs view and the log have theirs.
+    /// The focus keys are looked up for: the Jobs view and the log have theirs, the inbox its own.
     pub fn key_focus(&self) -> Focus {
-        if self.view == View::Dashboard { self.focus } else { Focus::Jobs }
+        match self.view {
+            View::Dashboard => self.focus,
+            View::Jobs | View::Log => Focus::Jobs,
+            View::Inbox => Focus::Inbox,
+        }
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
         // Over a dialog too: `m` in the `r`/`p` dialog.
         if self.mode == Mode::Model {
             self.model_key(ev);
+            return;
+        }
+        if self.mode == Mode::Reject {
+            self.reject_key(ev);
             return;
         }
         if self.dialog.is_some() {
@@ -791,7 +829,7 @@ impl App {
             Mode::Palette => self.palette_key(ev),
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
-            Mode::Model => {}
+            Mode::Model | Mode::Reject => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
@@ -816,7 +854,12 @@ impl App {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
-        if self.view != View::Dashboard && self.dispatch_jobs_view(action) {
+        let taken = match self.view {
+            View::Jobs | View::Log => self.dispatch_jobs_view(action),
+            View::Inbox => self.dispatch_inbox_view(action),
+            View::Dashboard => false,
+        };
+        if taken {
             return;
         }
         let in_detail = self.focus == Focus::Detail && self.detail_visible();
@@ -861,6 +904,11 @@ impl App {
             RunRound => self.start_job_dialog(crate::jobs::JobKind::Round),
             Preview => self.start_job_dialog(crate::jobs::JobKind::Preview),
             Jobs => self.open_jobs_view(),
+            Inbox => self.open_inbox(),
+            Shepherd => self.run_shepherd(),
+            ApproveDraft => self.approve_draft(),
+            EditDraft => self.edit_draft(),
+            RejectDraft => self.ask_reject(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {
@@ -878,10 +926,6 @@ impl App {
             CopyUrl => self.copy_url(),
             Mute => self.ask_mute(),
             Unmute => self.open_unmute(),
-            other => {
-                let phase = other.phase().unwrap_or("a later version");
-                self.info(format!("{} comes in phase {phase}", other.title()));
-            }
         }
     }
 
@@ -1043,7 +1087,7 @@ impl App {
 
     /// The palette's actions for the current query, best match first.
     pub fn palette_items(&mut self) -> Vec<Action> {
-        let all: Vec<Action> = Action::ALL.into_iter().filter(|a| a.available()).collect();
+        let all: Vec<Action> = Action::ALL.to_vec();
         let q = self.palette_query.trim();
         if q.is_empty() {
             return all;
@@ -1312,9 +1356,11 @@ mod tests {
         assert_eq!(app.mode, Mode::Help);
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Normal);
-        // Later-phase actions are not in the palette; :unmute is.
+        // :inbox and :unmute too, and the drafts' actions.
         app.palette_query = "inbox".into();
-        assert!(!app.palette_items().contains(&Action::Inbox));
+        assert_eq!(app.palette_items()[0], Action::Inbox);
+        app.palette_query = "reject".into();
+        assert_eq!(app.palette_items()[0], Action::RejectDraft);
         app.palette_query = "unmute".into();
         assert_eq!(app.palette_items()[0], Action::Unmute);
     }
@@ -1324,9 +1370,9 @@ mod tests {
         let mut app = app();
         app.handle_key(key('R'));
         assert!(app.refreshing);
-        assert_eq!(app.effects, vec![Effect::Refresh]);
+        assert_eq!(app.effects, vec![Effect::Inbox(1), Effect::Refresh]);
         app.handle_key(key('R'));
-        assert_eq!(app.effects.len(), 1);
+        assert_eq!(app.effects.len(), 2);
         app.on_worker(WorkerMsg::Status { cached: false, result: Err("boom".into()) });
         assert!(!app.refreshing);
         assert_eq!(app.status_error.as_deref(), Some("boom"));

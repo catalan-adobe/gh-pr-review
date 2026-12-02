@@ -93,11 +93,29 @@ expect "wrap: markers the text holds are dropped, once" \
 shep inbox --json
 expect "inbox --json: schema 1, the pending ones, newest first" \
 	'[[ $rc == 0 && $(jq -r "[.schema, (.proposals | map(.id) | join(\",\"))] | join(\" \")" <<<"$out") == "1 r-42-261126T091500,r-44-261126T091400,r-43-261126T091300" ]]'
-want='["account","action","created_at","id","issue_title","json_path","key","md_path","model","reason","reviewers","state","title","url"]'
+want='["account","action","created_at","id","issue_title","json_path","key","md_path","model","preview","reason","reviewers","revision","risk","state","title","url"]'
 expect "inbox --json: each entry's fields" \
 	'[[ $(jq -c ".proposals | map(keys) | unique" <<<"$out") == "[$want]" ]]'
 expect "inbox --json: key and url of the PR, the account" \
 	'[[ $(jq -r ".proposals[0] | [.key, .url, .account.user, .md_path == \"${f42b%.json}.md\"] | join(\" \")" <<<"$out") == "github.com/o/r#42 https://github.com/o/r/pull/42 me true" ]]'
+entry() { jq -c --arg id "$1" '.proposals[] | select(.id == $id)' <<<"$out"; }
+expect "inbox --json: each one's risk, from the catalog (lib/shepherd.jq)" \
+	'[[ $(jq -r "[.proposals[] | \"\\(.action)=\\(.risk)\"] | join(\" \")" <<<"$out") == "comment.nudge=low issue.follow-ups=low none=none" ]]'
+md42b=$(field "$f42b" .md_path)
+md44=$(field "$f44" .md_path)
+expect "inbox --json: a comment's preview: the PR comment, exactly as approve posts it (the .md, marker and footer)" \
+	'[[ $(entry r-42-261126T091500 | jq -c ".preview | map(del(.body))") == "[{\"kind\":\"comment\",\"target\":\"github.com/o/r#42\"}]" &&
+		"$(entry r-42-261126T091500 | jq -r ".preview[0].body")" == "$(cat "$md42b")" ]]'
+expect "inbox --json: follow-ups' preview: the issue (title, body), then the PR comment that links it, the URL a placeholder" \
+	'[[ $(entry r-44-261126T091400 | jq -c ".preview | map(del(.body))") == "[{\"kind\":\"issue\",\"target\":\"github.com/o/r\",\"title\":\"Follow-ups for #44\"},{\"kind\":\"comment\",\"target\":\"github.com/o/r#44\"}]" &&
+		"$(entry r-44-261126T091400 | jq -r ".preview[0].body")" == "$(cat "$md44")" &&
+		"$(entry r-44-261126T091400 | jq -r ".preview[1].body")" == "The findings that can wait are follow-ups: <issue URL>"*"*Drafted by gh pr-review shepherd · model: test/model · approved by a person before posting*"*"<!-- gh-pr-review shepherd id=r-44-261126T091400 -->" ]]'
+expect "inbox --json: none's preview: nothing posted" '[[ $(entry r-43-261126T091300 | jq -c .preview) == "[]" ]]'
+revs=$(jq -r ".proposals[].revision" <<<"$out")
+expect "inbox --json: a revision each, a SHA-256, one per draft" \
+	'[[ $(grep -cE "^[0-9a-f]{64}$" <<<"$revs") == 3 && $(sort -u <<<"$revs" | wc -l | tr -d " ") == 3 ]]'
+shep inbox --json
+expect "inbox --json: the same revision when read again" '[[ $(jq -r ".proposals[].revision" <<<"$out") == "$revs" ]]'
 shep inbox
 expect "inbox: id, PR, action, reason" \
 	'[[ $rc == 0 && $(head -n 2 <<<"$out") == "r-42-261126T091500  o/r#42  comment.nudge"$'"'"'\n'"'"'"    because 42" ]]'
@@ -126,15 +144,19 @@ cat >"$stub/edit.sh" <<'E'
 printf 'Edited text\n' >"$1"
 E
 chmod +x "$stub/edit.sh"
-md42b=$(field "$f42b" .md_path)
+rev42() { shep inbox --json && jq -r '.proposals[] | select(.id == "r-42-261126T091500") | .revision' <<<"$out"; }
+rev_before=$(rev42)
 EDITOR="$stub/edit.sh" shep edit r-42-261126T091500
 expect "edit: the new text, with the footer and the marker again" \
 	'[[ $rc == 0 && $(head -n 1 "$md42b") == "Edited text" && $(tail -n 1 "$md42b") == "<!-- gh-pr-review shepherd id=r-42-261126T091500 -->" &&
 		$(grep -c "Drafted by gh pr-review shepherd" "$md42b") == 1 && $(field "$f42b" .edited_at) != null ]]'
 printf '#!/usr/bin/env bash\n: \n' >"$stub/edit.sh"
 before=$(cat "$md42b")
+rev_edited=$(rev42)
+expect "edit: the draft's revision changes" '[[ -n $rev_edited && $rev_edited != "$rev_before" ]]'
 EDITOR="$stub/edit.sh" shep edit r-42-261126T091500
 expect "edit (control): no change, nothing written" '[[ $rc == 0 && $out == *"No change"* && $(cat "$md42b") == "$before" ]]'
+expect "edit (control): no change, the same revision" '[[ $(rev42) == "$rev_edited" ]]'
 printf '#!/usr/bin/env bash\nprintf "\\n<!-- gh-pr-review shepherd id=x -->\\n" >"$1"\n' >"$stub/edit.sh"
 EDITOR="$stub/edit.sh" shep edit r-42-261126T091500
 expect "edit: an empty text is refused, the proposal unchanged" '[[ $rc == 1 && $(cat "$md42b") == "$before" ]]'
@@ -842,6 +864,64 @@ mkp issue.follow-ups
 touch "$stub/fail.post"
 shep approve "$pid" -y
 expect "follow-ups: a failed post: nothing applied, still pending" '[[ $rc == 1 && $(field "$pf" .state) == pending ]]'
+
+# What approve posts is the inbox's preview, exactly; --revision binds it to the preview that was shown.
+prev() { # <id>: the draft's preview and revision in inbox --json: pv, rev
+	shep inbox --json
+	pv=$(jq -c --arg id "$1" '.proposals[] | select(.id == $id) | .preview' <<<"$out")
+	rev=$(jq -r --arg id "$1" '.proposals[] | select(.id == $id) | .revision' <<<"$out")
+}
+pi_reset
+mkp comment.loop-check
+prev "$pid"
+shep approve "$pid" --revision "$rev" -y
+expect "preview: loop-check: the revision shown: the comment posted is the preview's" \
+	'[[ $rc == 0 && $(posts) == 1 && $(jq -r .path "$stub/posts.log") == repos/o/r/issues/1/comments &&
+		"$(jq -r .body.body "$stub/posts.log")" == "$(jq -r ".[0].body" <<<"$pv")" ]]'
+pi_reset
+mkp comment.nudge '.proposal.reviewers = ["ann"]'
+echo '{"reviewRequests": [{"login": "ann"}]}' >"$stub/view.1.json"
+prev "$pid"
+shep approve "$pid" --revision "$rev" -y
+expect "preview: nudge: the comment, then the review request, as previewed" \
+	'[[ $rc == 0 && $(posts) == 2 && $(jq -r ".[1] | [.kind, .target] | join(\" \")" <<<"$pv") == "review-request github.com/o/r#1" &&
+		"$(jq -sr ".[0].body.body" "$stub/posts.log")" == "$(jq -r ".[0].body" <<<"$pv")" &&
+		$(jq -sc ".[1].body.reviewers" "$stub/posts.log") == "$(jq -c ".[1].reviewers" <<<"$pv")" ]]'
+pi_reset
+mkp issue.follow-ups
+prev "$pid"
+shep approve "$pid" --revision "$rev" -y
+expect "preview: follow-ups: the issue's title and body, then the comment, its placeholder the new issue's URL" \
+	'[[ $rc == 0 && $(posts) == 2 && "$(jq -sr ".[0].body.title" "$stub/posts.log")" == "$(jq -r ".[0].title" <<<"$pv")" &&
+		"$(jq -sr ".[0].body.body" "$stub/posts.log")" == "$(jq -r ".[0].body" <<<"$pv")" &&
+		"$(jq -sr ".[1].body.body" "$stub/posts.log")" == "$(jq -r ".[1].body | split(\"<issue URL>\") | join(\"https://github.com/o/r/issues/77\")" <<<"$pv")" ]]'
+pi_reset
+mkp comment.loop-check
+prev "$pid"
+printf '#!/usr/bin/env bash\nprintf "Changed text\\n" >"$1"\n' >"$stub/edit.sh"
+EDITOR="$stub/edit.sh" shep edit "$pid"
+# The PR moved too: a check after the revision's would make the draft stale.
+echo '{"headRefOid": "pushed"}' >"$stub/view.1.json"
+: >"$stub/shep.log"
+shep approve "$pid" --revision "$rev" -y
+expect "revision: the draft edited since it was shown: exit 7, says so, nothing posted, no GitHub call" \
+	'[[ $rc == 7 && $(posts) == 0 && ! -s "$stub/shep.log" ]] && grep -q "Not posted: the draft changed since it was shown" "$stub/err"'
+expect "revision: refused before any write: still pending, not made stale" '[[ $(field "$pf" .state) == pending ]]'
+rm -f "$stub/view.1.json"
+prev "$pid"
+shep approve "$pid" --revision "$rev" -y
+expect "revision (control): the edited draft's revision: the edited text posted" \
+	'[[ $rc == 0 && $(posts) == 1 && "$(jq -r .body.body "$stub/posts.log")" == "Changed text"* ]]'
+pi_reset
+mkp comment.loop-check
+shep approve "$pid" --revision 0123abcd -y
+expect "revision: another one: exit 7, nothing posted, still pending" '[[ $rc == 7 && $(posts) == 0 && $(field "$pf" .state) == pending ]]'
+shep approve "$pid" -y --revision
+expect "revision: needs a value" '[[ $rc == 1 && $(posts) == 0 ]] && grep -q -- "--revision requires" "$stub/err"'
+EDITOR="$stub/edit.sh" shep edit "$pid"
+shep approve "$pid" -y
+expect "revision (control): without --revision, the text now is posted, as before" \
+	'[[ $rc == 0 && $(posts) == 1 && "$(jq -r .body.body "$stub/posts.log")" == "Changed text"* ]]'
 
 # none: the policy applies it at once, nothing posted.
 pi_reset

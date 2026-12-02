@@ -71,7 +71,7 @@ gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
-gh pr-review shepherd inbox [--json] | approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+gh pr-review shepherd inbox [--json] | approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
 gh pr-review dash --install [--from-source]
@@ -913,7 +913,7 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 ```
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json]
-gh pr-review shepherd approve <id> [-y] | edit <id> | reject <id> [--reason <text>]
+gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 ```
 
 The shepherd drafts the next move for the PRs whose loop needs one, and waits for you: nothing is posted before you
@@ -964,8 +964,20 @@ its marker on GitHub when you approve. A nudge re-requests only reviewers who al
    "url": "https://github.com/adobe/skills/pull/813", "title": "…",
    "account": {"host": "github.com", "user": "me"}, "action": "comment.loop-check", "reason": "…",
    "created_at": "2026-11-26T09:12:00Z", "state": "pending", "model": "…", "reviewers": [], "issue_title": null,
+   "risk": "low",
+   "preview": [{"kind": "comment", "target": "github.com/adobe/skills#813",
+     "body": "…\n\n---\n*Drafted by gh pr-review shepherd · model: … · approved by a person before posting*\n<!-- gh-pr-review shepherd id=skills-813-261126T091200 -->"}],
+   "revision": "3f1c…(64 hex digits)",
    "md_path": "…/shepherd/20261126T091200Z-comment.loop-check.md", "json_path": "…"}]}
 ```
+
+`risk` is the action's in the catalog (`lib/shepherd.jq`; `null` for one not in it). `preview` is what approving it
+does, in order, each body exactly as it is posted, marker and footer included: `{"kind": "comment", "target": <PR
+key>, "body"}`, `{"kind": "issue", "target": "<host>/<owner>/<repo>", "title", "body"}` or `{"kind":
+"review-request", "target": <PR key>, "reviewers"}`. A follow-ups draft is the issue, then the PR comment that links
+it, where `<issue URL>` stands for the issue's URL, not known before it is opened; `none` is `[]`. `revision` is the
+SHA-256 (hex) of what approving posts, where and as whom: the compact JSON, keys sorted, of `{account, action, id,
+posts: <preview>, pr: <key>}`. Both are `null` when the draft's text can't be read.
 
 `status --json` counts each PR's pending proposals in `shepherd_pending`.
 
@@ -977,7 +989,10 @@ its marker on GitHub when you approve. A nudge re-requests only reviewers who al
   account (or a follow-up issue by it with its title and marker) is not posted again, so an approve that stopped
   half-way can be run again: it skips only that text and the interval between comments, and a nudge's reviewers are
   checked on the PR again just before the review request. Each applied action is a line of
-  `<state>/shepherd-log.jsonl`.
+  `<state>/shepherd-log.jsonl`. It posts the texts of the preview `inbox --json` shows, rendered by the same code
+  under the lock. `--revision <revision>` posts only while the draft's revision is that one (an edit changes it):
+  else it posts nothing, leaves the draft pending, says "the draft changed since it was shown" and **exits 7**, before
+  any write or GitHub call. The dashboard approves with the revision of the text it showed.
 - `edit <id>` opens the text in `$VISUAL`/`$EDITOR`; the marker and the footer are put back if you remove them.
 - `reject <id> [--reason <text>]` keeps the proposal, rejected, with your reason.
 

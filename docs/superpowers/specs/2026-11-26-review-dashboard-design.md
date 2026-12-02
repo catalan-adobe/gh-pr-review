@@ -369,7 +369,7 @@ The dashboard reads the `dash` section of the shared config file
 | --- | --- | --- |
 | D1 | Read-only dashboard: list, groups, labels, sparklines, detail tabs, filter, palette, help, refresh | tracking phases 1 and 4 (`status --json`, `show --json`) |
 | D2 | Actions and jobs, inline launcher: `r`, `p`, `a`, `w`, `d`, `e`, `o`, `y`, `x`; Jobs view, log view, toasts | D1; tracking phases 2 and 3 |
-| D3 | Inbox and shepherd keys | D1; tracking phase 5 |
+| D3 | Inbox and shepherd keys. Done: `s` (a job), `I` and the Shepherd tab, `A` (a confirm with the exact text; Cancel the default for a high-risk action), `E`, `X`; dash/README's "The shepherd's drafts" | D1; tracking phase 5 |
 | D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux. Done: [Entry point and install](#entry-point-and-install), the README's "In a shell prompt or a status bar" | D2 |
 | D5 | Optional launchers: `command` templates and the `herdr` preset | D2 |
 

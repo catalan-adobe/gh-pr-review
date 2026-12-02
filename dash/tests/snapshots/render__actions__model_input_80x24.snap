@@ -1,13 +1,13 @@
 ---
 source: tests/render.rs
-assertion_line: 748
+assertion_line: 884
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  Y╭ Model of the rounds ─────────────────────────────────────────────────╮   │
-│▌ ◆│ > ▏                                                                  │r… │
+│▌ ◆│ > ▏                                                                  │t… │
 │  ◐│ Empty: rounds use gh pr-review's default (dash.model removed)        │a… │
 │  ◐│                                                                      │b… │
 │  ◇│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │a… │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │  ◇ New        cli#91                      draft Bump the minimum Node versi… │
 │  ◇ New        docs#142                    Document the new export API        │
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Wi… │
-│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
+│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Rework the wi… │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ type <provider>/<model>  ⏎ save (empty: the CLI's)  esc cancel               │

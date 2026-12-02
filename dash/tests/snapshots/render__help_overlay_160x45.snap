@@ -1,9 +1,9 @@
 ---
 source: tests/render.rs
-assertion_line: 249
+assertion_line: 322
 expression: "text(&render(&mut app, 160, 45))"
 ---
-╭─ gh pr-review ─────────────────────────────────────────────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author ╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮                        / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
 │  YOUR TURN 4                    │ j ↓               Next row                                                               │ipeline around streaming writers │
@@ -33,8 +33,9 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ q                 Quit                                                                   │                                 │
 │                                 │ m                 Set the rounds' model (dash.model)                                     │                                 │
 │                                 │ J                 Jobs: running, queued, finished                                        │                                 │
-│                                 │                                                                                          │                                 │
-│                                 │ Selected PR                                                                              │irst.                            │
+│                                 │ I                 Shepherd inbox                                                         │                                 │
+│                                 │                                                                                          │irst.                            │
+│                                 │ Selected PR                                                                              │                                 │
 │                                 │ ⏎                 Open the detail / the round                                            │                                 │
 │                                 │ r                 Run a review round                                                     │                                 │
 │                                 │ p                 Preview a round                                                        │                                 │
@@ -42,9 +43,8 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ w                 Shell in the review worktree                                           │                                 │
 │                                 │ d                 Delta since the last round                                             │                                 │
 │                                 │ e                 Open the finding in $EDITOR                                            │                                 │
+│                                 │ s                 Run the shepherd                                                       │                                 │
 │                                 │ o                 Open in the browser                                                    │                                 │
-│                                 │ y                 Copy the PR URL                                                        │                                 │
-│                                 │ x                 Mute the PR (the config's ignore list)                                 │                                 │
-├─────────────────────────────────│                                                                                          │─────────────────────────────────┤
+├─────────────────────────────────│ y                 Copy the PR URL                                                        │─────────────────────────────────┤
 │ j/k scroll  esc close           ╰──────────────────────────────────────────────────────────────────────────────────────────╯                 gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

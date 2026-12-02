@@ -1,13 +1,13 @@
 ---
 source: tests/render.rs
-assertion_line: 233
+assertion_line: 235
 expression: "text(&render(&mut app, 120, 40))"
 ---
-╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                                                         │
-│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatures                                        │
+│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatures                                      │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
 │  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
 │  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
@@ -25,21 +25,21 @@ expression: "text(&render(&mut app, 120, 40))"
 │ acme/api#504  Validate webhook payload signatures                                                                    │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
-│ 1 shepherd draft pending for this PR.                                                                                │
+│ issue.follow-ups · low risk · 17h ago · api-504-261125T160500                                                        │
 │                                                                                                                      │
-│ Drafts come with the shepherd: reading, approving (A), editing (E) and rejecting (X) them arrives in a later version │
-│ of the dashboard. Until then: gh pr-review shepherd inbox.                                                           │
+│ As        mira-work on github.com                                                                                    │
+│ Why       A nit loop: the last three rounds found only minor items, which can wait in an issue.                      │
+│ Posts     an issue in acme/api, then a comment on acme/api#504                                                       │
 │                                                                                                                      │
+│ ── the issue in acme/api ────────────────────────                                                                    │
+│ Title     Follow-ups from the review of #504                                                                         │
 │                                                                                                                      │
+│ Findings from the review of #504 that can wait until after it merges:                                                │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
+│ - [ ] L1 src/webhooks/verify.ts:88 Log the rejected signature's key id, not only the delivery id.                    │
+│ - [ ] L2 src/webhooks/verify.ts:120 The tolerance window is a constant: make it a setting.                           │
+│ - [ ] F9 test/webhooks.test.ts:40 The replay test sleeps for a second; use a fake clock.                             │
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  w worktree  d delta           gc: 3 worktrees │
+│ j/k move  A approve  E edit  X reject  ⏎ open  s shepherd  I inbox  ? help  q quit                   gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

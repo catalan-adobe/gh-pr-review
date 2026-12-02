@@ -103,7 +103,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
             (text, false)
         }
         Tab::Threads => (threads(&t, &show, app.detail.threads_unfolded, width), false),
-        Tab::Shepherd => (shepherd(&t, &pr), true),
+        Tab::Shepherd => (shepherd(app, &pr, width), true),
     };
 
     let mut para = Paragraph::new(text);
@@ -156,7 +156,7 @@ pub fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'stat
 }
 
 /// A key and its value; long values wrap under the value column.
-fn kv(theme: &Theme, key: &str, value: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
+pub(super) fn kv(theme: &Theme, key: &str, value: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
     wrap_spans(value, width.saturating_sub(KEY_WIDTH))
         .into_iter()
         .enumerate()
@@ -972,25 +972,54 @@ fn threads(t: &Theme, show: &Detail, unfolded: bool, width: usize) -> Text<'stat
     Text::from(lines)
 }
 
-fn shepherd(t: &Theme, pr: &Pr) -> Text<'static> {
-    let n = pr.shepherd_pending;
-    let first = if n == 0 {
-        Line::from(Span::raw("No shepherd drafts pending for this PR."))
-    } else {
-        Line::from(vec![
-            Span::styled(n.to_string(), t.accent().add_modifier(Modifier::BOLD)),
-            Span::raw(format!(" shepherd draft{} pending for this PR.", if n == 1 { "" } else { "s" })),
-        ])
-    };
-    let mut lines = vec![first, Line::raw("")];
-    lines.push(Line::from(Span::styled(
-        "Drafts come with the shepherd: reading, approving (A), editing (E) and rejecting (X) them \
-         arrives in a later version of the dashboard. Until then: gh pr-review shepherd inbox.",
-        t.muted(),
-    )));
+/// The PR's shepherd drafts: the newest one, as the inbox shows it (`A`, `E` and `X` act on it), and how many older
+/// ones wait (the inbox lists them).
+fn shepherd(app: &App, pr: &Pr, width: usize) -> Text<'static> {
+    let t = &app.theme;
+    let drafts = app.inbox.for_pr(&pr.key);
+    let mut lines = Vec::new();
+    if let Some(e) = &app.inbox.error {
+        lines.push(Line::from(Span::styled(format!("{} could not read the inbox: {e}", t.cross()), t.bad())));
+        lines.push(Line::raw(""));
+    }
+    match drafts.first() {
+        Some(p) => {
+            if drafts.len() > 1 {
+                let older = drafts.len() - 1;
+                let inbox = app.keymap.hint(crate::keys::Action::Inbox, t.ascii).unwrap_or_else(|| ":inbox".into());
+                lines.push(Line::from(Span::styled(
+                    format!("The newest of {} drafts; {inbox} lists the {older} older.", drafts.len()),
+                    t.warn(),
+                )));
+                lines.push(Line::raw(""));
+            }
+            lines.extend(super::inbox::draft_text(app, p, width, false).lines);
+        }
+        None if app.inbox.data.is_none() && app.inbox.error.is_none() => {
+            lines.push(Line::from(Span::styled(format!("Reading the shepherd's drafts{}", t.ellipsis()), t.muted())));
+        }
+        None => {
+            lines.push(Line::raw("No shepherd draft waits for this PR."));
+            if pr.shepherd_pending > 0 {
+                let n = pr.shepherd_pending;
+                lines.push(Line::from(Span::styled(
+                    format!("The status counts {n} pending: the inbox read before it, or after an approve or reject."),
+                    t.muted(),
+                )));
+            }
+            let run = match app.keymap.hint(crate::keys::Action::Shepherd, t.ascii) {
+                Some(k) => format!("{k} runs the shepherd on it: it drafts the next move when the PR needs one."),
+                None => "gh pr-review shepherd --pr <URL> drafts the next move when the PR needs one.".into(),
+            };
+            lines.push(Line::from(Span::styled(run, t.muted())));
+        }
+    }
     if pr.label == Label::Superseded || pr.superseded_by.is_some() {
         lines.push(Line::raw(""));
-        lines.push(Line::from(Span::styled("This PR is superseded: the shepherd may propose closing it.", t.muted())));
+        lines.push(Line::from(Span::styled(
+            "This PR is superseded: a later shepherd may propose closing it.",
+            t.muted(),
+        )));
     }
     Text::from(lines)
 }

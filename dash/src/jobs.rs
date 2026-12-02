@@ -26,6 +26,8 @@ pub enum JobKind {
     Round,
     /// `gh pr-review <PR> -y --no-post`: runs a round and prints it.
     Preview,
+    /// `gh pr-review shepherd --pr <PR> -u <login>`: drafts the PR's next move, posts nothing.
+    Shepherd,
 }
 
 impl JobKind {
@@ -33,6 +35,7 @@ impl JobKind {
         match self {
             JobKind::Round => "round",
             JobKind::Preview => "preview",
+            JobKind::Shepherd => "shepherd",
         }
     }
 }
@@ -278,6 +281,8 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
             (parts.join(" · "), Level::Good)
         }
         (JobState::Done, JobKind::Preview) => (format!("Preview of {number} done · see the log"), Level::Good),
+        // Its drafts are in the inbox read after it (`shepherd_toast`); without them, the log says.
+        (JobState::Done, JobKind::Shepherd) => (format!("Shepherd {number} done · see the log"), Level::Good),
         (JobState::LoopStop, _) => {
             let label = label.map(|l| format!(" · {l}")).unwrap_or_default();
             (format!("Loop check stopped {number}{label} · see the diagnosis"), Level::Warn)
@@ -291,6 +296,7 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
         }
         (JobState::Failed(_), JobKind::Round) => (format!("Review of {number} failed · see the log"), Level::Bad),
         (JobState::Failed(_), JobKind::Preview) => (format!("Preview of {number} failed · see the log"), Level::Bad),
+        (JobState::Failed(_), JobKind::Shepherd) => (format!("Shepherd {number} failed · see the log"), Level::Bad),
         (JobState::Stopped, kind) => (format!("Stopped the {} of {number}", kind.name()), Level::Warn),
         (JobState::Lost, kind) => {
             (format!("Lost the {} of {number}: it ended without an exit code · see the log", kind.name()), Level::Bad)
@@ -298,6 +304,32 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
         (JobState::Queued | JobState::Running, kind) => (format!("The {} of {number} runs", kind.name()), Level::Warn),
     };
     Toast { text, level }
+}
+
+/// A shepherd job's end, with the PR's pending drafts as the inbox read after it lists them, but the ones `before` it
+/// (the drafts the dashboard knew when it started the job): the ones made while it ran, by this machine's clock, from
+/// its start to its end. `Shepherd #813: 1 draft · comment.loop-check`, or nothing to do (the PR needs no move, is
+/// unchanged since its last proposal, or its draft was `none`, applied at once).
+pub fn shepherd_toast(job: &Job, drafts: &[&crate::model::Proposal], before: &[String]) -> Toast {
+    let number = format!("#{}", PrRef::parse(&job.record.pr).number);
+    let ended = job.ended_at.unwrap_or(i64::MAX - 1);
+    let made: Vec<&str> = drafts
+        .iter()
+        .filter(|p| !before.contains(&p.id))
+        .filter(|p| {
+            p.created_at
+                .as_deref()
+                .and_then(parse_time)
+                .is_some_and(|at| at >= job.record.started_at && at <= ended + 1)
+        })
+        .map(|p| p.action.as_str())
+        .collect();
+    let text = match made.len() {
+        0 => format!("Shepherd {number}: nothing to do"),
+        1 => format!("Shepherd {number}: 1 draft · {}", made[0]),
+        n => format!("Shepherd {number}: {n} drafts · {}", made.join(", ")),
+    };
+    Toast { text, level: Level::Good }
 }
 
 #[cfg(test)]
@@ -321,6 +353,37 @@ mod tests {
             stop_requested: false,
             notified: false,
         }
+    }
+
+    /// A shepherd job's toast: the drafts made while it ran (not one known before it, nor one older than its start),
+    /// nothing to do, or its failure.
+    #[test]
+    fn shepherd_toasts() {
+        use crate::model::parse_inbox;
+        let mut job = Job::queued(record("s", "github.com/o/r#7", JobKind::Shepherd));
+        job.record.started_at = parse_time("2026-11-26T09:00:00Z").unwrap();
+        job.state = JobState::Done;
+        job.ended_at = Some(job.record.started_at + 60);
+        let inbox = parse_inbox(
+            r#"{"schema":1,"proposals":[
+              {"id":"new","key":"github.com/o/r#7","action":"comment.nudge","created_at":"2026-11-26T09:00:40Z"},
+              {"id":"known","key":"github.com/o/r#7","action":"comment.nudge","created_at":"2026-11-26T09:00:00Z"},
+              {"id":"old","key":"github.com/o/r#7","action":"comment.loop-check","created_at":"2026-11-25T09:00:00Z"}]}"#,
+        )
+        .unwrap();
+        let drafts = inbox.for_pr("github.com/o/r#7");
+        let toast = shepherd_toast(&job, &drafts, &["known".into()]);
+        assert_eq!((toast.text.as_str(), toast.level), ("Shepherd #7: 1 draft · comment.nudge", Level::Good));
+        assert_eq!(shepherd_toast(&job, &drafts, &[]).text, "Shepherd #7: 2 drafts · comment.nudge, comment.nudge");
+        assert_eq!(shepherd_toast(&job, &drafts[2..], &[]).text, "Shepherd #7: nothing to do");
+        job.state = JobState::Failed(Some(1));
+        assert_eq!(toast_text(&job), "Shepherd #7 failed · see the log");
+        job.state = JobState::Stopped;
+        assert_eq!(toast_text(&job), "Stopped the shepherd of #7");
+    }
+
+    fn toast_text(job: &Job) -> String {
+        toast(job, None).text
     }
 
     #[test]

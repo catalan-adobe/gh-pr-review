@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 411
 expression: styles(&buf)
 ---
  0   3-14  - - BOLD "gh pr-review"
@@ -16,8 +17,8 @@ expression: styles(&buf)
 14   3-8   - - BOLD "OTHERS"
 19   1-15  - - DIM "▌ ● Churning"
 19  16-26  - - BOLD | DIM "widgets#813"
-19  27-61  - - DIM " 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823"
-19  62-78  - - BOLD | DIM "Rework the widge…"
+19  27-63  - - DIM " 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823"
+19  64-78  - - BOLD | DIM "Rework the wid…"
 20   1-78  - - DIM "  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to …"
 23  82-92  - - BOLD "Description"
 31  82-99  - - BOLD "Superseded by #823"

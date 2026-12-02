@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 853
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                 │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       Validate webhook payload signatur… │
+│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signat… │
 │  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, ta… │
 │ ╭ widgets#813 ─────────────────────────────────────────────────────────────╮ │
 │ │ Open a shell in                                                          │ │
@@ -21,7 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │  Open the shell    Cancel                                                │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
 │  ◌ In review  widgets#801                 Fix the flaky snapshot test on Wi… │
-│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ⚑stuck,big → #823 Rework the widg… │
+│▌ ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Rework the wi… │
 │  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │

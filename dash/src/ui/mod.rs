@@ -2,6 +2,7 @@
 
 pub mod detail;
 pub mod help;
+pub mod inbox;
 pub mod jobs;
 pub mod list;
 pub mod markdown;
@@ -205,9 +206,25 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         frame.render_widget(m, Rect { x: msg.x + 1, width: msg.width.saturating_sub(1), ..msg });
     }
 
+    // The inbox splits as the dashboard does: its drafts for the list, the selected one's text for the detail.
+    let inbox = app.view == View::Inbox;
+    let render_list = |frame: &mut Frame, app: &mut App, r: Rect| {
+        if inbox { inbox::render_list(frame, app, r) } else { list::render(frame, app, r) }
+    };
+    let render_detail = |frame: &mut Frame, app: &mut App, r: Rect| {
+        if inbox { inbox::render_text(frame, app, r) } else { detail::render(frame, app, r) }
+    };
     match (app.view, app.layout()) {
         (View::Jobs, _) => jobs::render_jobs(frame, app, body),
         (View::Log, _) => jobs::render_log(frame, app, body),
+        (View::Inbox, LayoutMode::Narrow) => {
+            if app.inbox.on_text() {
+                let text_area = Rect::new(body.x + 1, body.y, body.width.saturating_sub(1), body.height);
+                inbox::render_text(frame, app, text_area);
+            } else {
+                inbox::render_list(frame, app, body);
+            }
+        }
         (_, LayoutMode::Wide) => {
             let list_w = (body.width / 2).max(40);
             let list_area = Rect::new(body.x, body.y, list_w, body.height);
@@ -223,17 +240,22 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                     put(frame.buffer_mut(), x, y, lines.v, border);
                 }
             }
-            list::render(frame, app, list_area);
-            detail::render(frame, app, detail_area);
+            render_list(frame, app, list_area);
+            render_detail(frame, app, detail_area);
         }
         (_, LayoutMode::Stacked) => {
-            let list_h = (body.height * 45 / 100).max(6).min(body.height.saturating_sub(4));
+            let mut list_h = (body.height * 45 / 100).max(6).min(body.height.saturating_sub(4));
+            if inbox {
+                // As tall as the drafts need (a heading, an error line), the rest for the text.
+                let need = app.inbox.count() as u16 + 1 + u16::from(app.inbox.error.is_some());
+                list_h = list_h.min(need.max(4));
+            }
             let list_area = Rect::new(body.x, body.y, body.width, list_h);
             let sep_y = body.y + list_h;
             hline(frame.buffer_mut(), area, sep_y, &lines, border);
             let detail_area = Rect::new(body.x + 1, sep_y + 1, body.width.saturating_sub(1), body.bottom() - sep_y - 1);
-            list::render(frame, app, list_area);
-            detail::render(frame, app, detail_area);
+            render_list(frame, app, list_area);
+            render_detail(frame, app, detail_area);
         }
         (_, LayoutMode::Narrow) => {
             if app.fullscreen {
@@ -275,6 +297,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.mode == Mode::Model {
         palette::render_model(frame, app, area);
     }
+    if app.mode == Mode::Reject {
+        inbox::render_reject(frame, app, area);
+    }
 
     if !theme.color {
         strip_colors(frame.buffer_mut());
@@ -290,6 +315,7 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
     let mut right: Vec<Span> = Vec::new();
     let dot = format!(" {} ", t.dot());
     let jobs = jobs::counts_text(app);
+    let has_jobs = jobs.is_some();
     // Narrow, the running jobs come first: the accounts and the time are cut before them.
     let jobs_first = area.width < 100;
     if let Some(jobs) = jobs.clone().filter(|_| jobs_first) {
@@ -350,6 +376,22 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
     };
     let min_x = area.x + 2 + 16;
     let room = area.right().saturating_sub(2).saturating_sub(min_x) as usize;
+    // The shepherd's drafts waiting, when there are: left out when the line is short, after the model (below 100
+    // columns, after the jobs).
+    let drafts = app.inbox.count();
+    if drafts > 0 {
+        let at = if jobs_first && has_jobs { 2 } else { 0 };
+        let mut spans = vec![Span::styled(
+            format!("{} {drafts} draft{}", t.sym("✎", "%"), if drafts == 1 { "" } else { "s" }),
+            t.accent(),
+        )];
+        if right.len() > at {
+            spans.push(Span::raw(dot.clone()));
+        }
+        if Line::from(right.clone()).width() + 2 + Line::from(spans.clone()).width() <= room {
+            right.splice(at..at, spans);
+        }
+    }
     if let Some((m, style)) = model {
         let rest = Line::from(right.clone()).width() + 2;
         let mut spans = vec![Span::styled("model ", t.muted()), Span::styled(m, style)];
@@ -467,6 +509,11 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
     let up_down = if a { "up/down" } else { "↑/↓" };
     let enter = if a { "enter" } else { "⏎" };
     let items: Vec<(Option<String>, &str)> = match app.mode {
+        Mode::Reject => vec![
+            (Some("type".into()), "the reason"),
+            (Some(enter.into()), "reject (empty: no reason)"),
+            (Some("esc".into()), "cancel"),
+        ],
         Mode::Model => vec![
             (Some("type".into()), "<provider>/<model>"),
             (Some(enter.into()), "save (empty: the CLI's)"),
@@ -502,6 +549,30 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::Help), "help"),
             (hint(Action::Quit), "quit"),
         ],
+        Mode::Normal if app.view == View::Inbox => {
+            let on_text = app.inbox.on_text();
+            let narrow = app.layout() == LayoutMode::Narrow;
+            let some = app.inbox.selected_draft().is_some();
+            let mut v = vec![(pair(Action::MoveDown, Action::MoveUp), if on_text { "scroll" } else { "move" })];
+            if !on_text && some {
+                v.push((hint(Action::Open), if narrow { "read" } else { "text" }));
+            }
+            if some {
+                v.extend([
+                    (hint(Action::ApproveDraft), "approve"),
+                    (hint(Action::EditDraft), "edit"),
+                    (hint(Action::RejectDraft), "reject"),
+                ]);
+            }
+            v.extend([
+                (hint(Action::Back), "back"),
+                (hint(Action::Help), "help"),
+                (hint(Action::Quit), "quit"),
+                (hint(Action::Jobs), "jobs"),
+                (hint(Action::Refresh), "refresh"),
+            ]);
+            v
+        }
         Mode::Normal if app.view == View::Jobs => vec![
             (pair(Action::MoveDown, Action::MoveUp), "move"),
             (hint(Action::Open), "log"),
@@ -542,6 +613,12 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             } else if app.tab == crate::app::Tab::Findings && app.finding_count() > 0 {
                 v[0].1 = "finding";
                 v.push((hint(Action::EditFinding), "edit"));
+            } else if app.tab == crate::app::Tab::Shepherd && app.draft_in_view().is_some() {
+                v.extend([
+                    (hint(Action::ApproveDraft), "approve"),
+                    (hint(Action::EditDraft), "edit"),
+                    (hint(Action::RejectDraft), "reject"),
+                ]);
             }
             v.extend([
                 (hint(Action::Back), "back"),
@@ -551,6 +628,18 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             ]);
             v
         }
+        // The Shepherd tab on screen with a draft: its keys first.
+        Mode::Normal if app.tab == crate::app::Tab::Shepherd && app.draft_in_view().is_some() => vec![
+            (pair(Action::MoveDown, Action::MoveUp), "move"),
+            (hint(Action::ApproveDraft), "approve"),
+            (hint(Action::EditDraft), "edit"),
+            (hint(Action::RejectDraft), "reject"),
+            (hint(Action::Open), "open"),
+            (hint(Action::Shepherd), "shepherd"),
+            (hint(Action::Inbox), "inbox"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
+        ],
         Mode::Normal => vec![
             (pair(Action::MoveDown, Action::MoveUp), "move"),
             (hint(Action::Open), "open"),
@@ -560,11 +649,13 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::Jobs), "jobs"),
             (hint(Action::Help), "help"),
             (hint(Action::Quit), "quit"),
+            (hint(Action::Inbox), "inbox"),
             (hint(Action::Worktree), "worktree"),
             (hint(Action::Delta), "delta"),
             (hint(Action::OpenBrowser), "browser"),
             (hint(Action::CopyUrl), "copy"),
             (hint(Action::Mute), "mute"),
+            (hint(Action::Shepherd), "shepherd"),
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),
             (hint(Action::Refresh), "refresh"),

@@ -41,8 +41,9 @@ fn app(o: &Opts) -> App {
     for (key, show) in shows {
         app.set_show(&key, show);
     }
-    // The CLI's default model, as the worker reads it at start.
+    // The CLI's default model, as the worker reads it at start; the shepherd's drafts.
     app.default_model_read(src.default_model());
+    app.set_inbox(src.inbox());
     app
 }
 
@@ -226,11 +227,189 @@ fn threads_tab_160x45() {
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
+/// The Shepherd tab: the PR's draft, as the inbox shows it (api#504's follow-ups issue).
 #[test]
 fn shepherd_tab_120x40() {
     let mut app = app(&DARK);
     press(&mut app, "5");
     insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// widgets#813's loop-check comment, the detail focused: the drafts' keys in the footer.
+#[test]
+fn shepherd_tab_focused_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, &format!("{ON_813}5\t"));
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// A PR without drafts: what `s` does.
+#[test]
+fn shepherd_tab_empty_120x40() {
+    let mut app = app(&DARK);
+    press(&mut app, "jj5");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+// ── the shepherd's inbox ───────────────────────────────────────────────────
+
+#[test]
+fn inbox_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "I");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The text below the list; the second draft, an issue: its title, its body, then the comment that links it.
+#[test]
+fn inbox_follow_ups_120x40() {
+    let mut app = app(&DARK);
+    press(&mut app, "Ij");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+/// Narrow: the list, then enter shows the text full screen; esc goes back to the list, esc again to the dashboard.
+#[test]
+fn inbox_80x24() {
+    let mut app = app(&DARK);
+    app.size = (80, 24);
+    press(&mut app, "I");
+    insta::assert_snapshot!("inbox_80x24_list", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\n");
+    insta::assert_snapshot!("inbox_80x24_text", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\x1b");
+    assert!(!app.inbox.on_text() && app.view == gh_pr_review_dash::app::View::Inbox);
+    press(&mut app, "\x1b");
+    assert_eq!(app.view, gh_pr_review_dash::app::View::Dashboard);
+}
+
+#[test]
+fn inbox_empty_120x40() {
+    let mut app = app(&DARK);
+    app.set_inbox(gh_pr_review_dash::model::parse_inbox(r#"{"schema":1,"proposals":[]}"#).map_err(|e| e.to_string()));
+    press(&mut app, "I");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    app.size = (80, 24);
+    insta::assert_snapshot!("inbox_empty_80x24", text(&render(&mut app, 80, 24)));
+}
+
+/// An inbox that can't be read: its error in the view, and the drafts read before stay.
+#[test]
+fn inbox_errors() {
+    let mut app = app(&DARK);
+    press(&mut app, "I");
+    app.set_inbox(Err("shepherd inbox --json: exited with code 1: The shepherd is off".into()));
+    let screen = text(&render(&mut app, 160, 45));
+    assert!(screen.contains("could not read the inbox again, showing the last one: shepherd inbox"), "{screen}");
+    assert!(screen.contains("widgets#813"), "{screen}");
+    let mut fresh = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+    fresh.set_inbox(Err("boom".into()));
+    press(&mut fresh, "I");
+    assert!(text(&render(&mut fresh, 80, 24)).contains("could not read the inbox: boom"));
+}
+
+/// `A`: the draft's target, account, action and exact text (its marker and footer too), then the command. Short: all
+/// of it shows, Approve selected.
+#[test]
+fn approve_dialog_160x45() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, "IA");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    assert!(app.dialog_view.seen_all);
+}
+
+/// Long: the text scrolls above the buttons, which always show; Approve waits until the end has been on screen.
+#[test]
+fn approve_dialog_long_80x24() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    app.size = (80, 24);
+    press(&mut app, "IjA");
+    insta::assert_snapshot!("approve_dialog_long_80x24_top", text(&render(&mut app, 80, 24)));
+    assert!(!app.dialog_view.seen_all);
+    press(&mut app, "\n");
+    assert!(app.dialog.is_some(), "not read to the end: not approved");
+    for _ in 0..20 {
+        press(&mut app, "j");
+        render(&mut app, 80, 24);
+    }
+    insta::assert_snapshot!("approve_dialog_long_80x24_end", text(&render(&mut app, 80, 24)));
+    assert!(app.dialog_view.seen_all);
+}
+
+/// A 90-line draft at 80×24: `G` (or `End`) shows its end at once, but the rows between were never drawn: Approve is
+/// not taken, whether a frame is drawn before `enter` or not. Paging through it, each page drawn: it is.
+#[test]
+fn approve_needs_every_row_drawn_80x24() {
+    use gh_pr_review_dash::app::Effect;
+    let body: Vec<String> = (1..=90).map(|i| format!("line {i} of the draft")).collect();
+    let preview =
+        serde_json::json!([{"kind": "comment", "target": "github.com/acme/widgets#813", "body": body.join("\n")}]);
+    let inbox = format!(
+        r#"{{"schema":1,"proposals":[{{"id":"w-1","key":"github.com/acme/widgets#813","action":"comment.loop-check",
+        "state":"pending","account":{{"host":"github.com","user":"me"}},"reason":"why","risk":"low","revision":"r90",
+        "preview":{preview}}}]}}"#
+    );
+    let approved = |app: &App| app.effects.iter().any(|e| matches!(e, Effect::Shepherd(_)));
+    for frame_between in [false, true] {
+        let mut app = app(&DARK);
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.size = (80, 24);
+        app.set_inbox(Ok(gh_pr_review_dash::model::parse_inbox(&inbox).unwrap()));
+        press(&mut app, "IA");
+        render(&mut app, 80, 24);
+        press(&mut app, "G");
+        if frame_between {
+            let out = text(&render(&mut app, 80, 24));
+            assert!(out.contains("line 90 of the draft") && !out.contains("line 40 of"), "{out}");
+        }
+        press(&mut app, "\n");
+        assert!(app.dialog.is_some() && !approved(&app), "frame between: {frame_between}");
+        assert_eq!(app.message.as_ref().unwrap().text, "Read the whole dialog first: j or ↓ scrolls it");
+        // From the top, page by page.
+        app.dialog_view.scroll = 0;
+        render(&mut app, 80, 24);
+        let mut pages = 0;
+        while !app.dialog_view.seen_all && pages < 40 {
+            press(&mut app, " ");
+            render(&mut app, 80, 24);
+            pages += 1;
+        }
+        assert!(pages > 2, "{pages}");
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none() && approved(&app), "frame between: {frame_between}");
+    }
+}
+
+/// From the Shepherd tab: the PR's draft.
+#[test]
+fn approve_from_the_shepherd_tab() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, &format!("{ON_813}5A"));
+    let screen = text(&render(&mut app, 120, 40));
+    assert!(screen.contains("Approve the shepherd's draft for widgets#813"), "{screen}");
+    assert!(screen.contains("gh pr-review shepherd approve widgets-813-261126T084000 --revision"), "{screen}");
+}
+
+/// `X`: the reason's input over the inbox, and what rejecting does.
+#[test]
+fn reject_input_120x40() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, "IjX");
+    press(&mut app, "after the release");
+    insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+}
+
+#[test]
+fn reject_input_80x24() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    app.size = (80, 24);
+    press(&mut app, "IX");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
 #[test]
@@ -247,6 +426,19 @@ fn help_overlay_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("{ON_813}?"));
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The help lists the drafts' keys, the inbox and the shepherd, as bound.
+#[test]
+fn help_lists_the_shepherd_keys() {
+    let app = app(&DARK);
+    let lines: Vec<String> = ui::help::lines(&app).iter().map(|l| l.to_string()).collect();
+    let at = lines.iter().position(|l| l == "Shepherd drafts").expect("the drafts' area");
+    for (key, title) in [("A", "Approve the draft"), ("E", "Edit the draft"), ("X", "Reject the draft")] {
+        assert!(lines[at..].iter().any(|l| l.starts_with(key) && l.ends_with(title)), "{key}: {lines:?}");
+    }
+    assert!(lines.iter().any(|l| l.starts_with("I ") && l.ends_with("Shepherd inbox")));
+    assert!(lines.iter().any(|l| l.starts_with("s ") && l.ends_with("Run the shepherd")));
 }
 
 #[test]
@@ -361,8 +553,10 @@ fn styles_no_color() {
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
     // Every tab, a round's review, threads unfolded, help, palette and filter.
-    let paths =
-        ["", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G"];
+    let paths = [
+        "", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G", "I",
+        "Ij\n", "I\tG",
+    ];
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
@@ -443,6 +637,7 @@ mod jobs {
             job(app, "h", "api#486", Round, Failed(Some(6)), 2700, Some(600)),
             job(app, "i", "docs#142", Round, Stopped, 2600, Some(30)),
             job(app, "j", "cli#91", Preview, Lost, 2500, Some(100)),
+            job(app, "k", "api#486", JobKind::Shepherd, Done, 2400, Some(40)),
         ];
         app.jobs.jobs.extend(jobs);
     }
@@ -729,6 +924,51 @@ mod jobs {
         assert!(app.dialog.is_some());
     }
 
+    /// The round dialog counts the rows drawn, as the approval's: `G` (or `End`) jumps to the end, drawn, but the rows
+    /// between were never on screen: no Start. Every row drawn, page by page: Start. A new size starts the count again.
+    #[test]
+    fn round_dialog_end_key_is_not_reading_80x24() {
+        let reason = "Churning in rounds 12 and 14: blocking findings do not go down. ".repeat(16);
+        let suggestion = "Settle the approach before the next round: answer the approach questions. ".repeat(16);
+        let decision = format!(
+            r#"{{"next_round":15,"label":"churning","series":[9,12,8,11],"decision":"warn","reason":"{}","suggestion":"{}"}}"#,
+            reason.trim(),
+            suggestion.trim()
+        );
+        let mut app = round_dialog("end-key", ON_813, 0, &decision);
+        render(&mut app, 80, 24);
+        for jump in [KeyCode::Char('G'), KeyCode::End] {
+            app.dialog_view.scroll = 0;
+            render(&mut app, 80, 24);
+            app.handle_key(KeyEvent::new(jump, KeyModifiers::NONE));
+            let out = text(&render(&mut app, 80, 24));
+            assert!(out.contains("$ gh pr-review") && !out.contains("more below"), "{jump:?}: the end, drawn: {out}");
+            press(&mut app, "\n");
+            assert!(app.dialog.is_some(), "{jump:?}: started with the middle never on screen");
+            assert!(!app.dialog_view.seen_all);
+        }
+        // Back to the top, then page by page, each page drawn.
+        app.dialog_view.scroll = 0;
+        render(&mut app, 80, 24);
+        for _ in 0..20 {
+            press(&mut app, " ");
+            render(&mut app, 80, 24);
+        }
+        assert!(app.dialog_view.seen_all, "every row drawn");
+        assert!(app.dialog_view.rows > 2 * app.dialog_view.height, "{:?}", app.dialog_view);
+        // Another size: counted again.
+        render(&mut app, 80, 20);
+        assert!(!app.dialog_view.seen_all, "a new size: the rows are counted again");
+        app.dialog_view.scroll = 0;
+        for _ in 0..30 {
+            render(&mut app, 80, 20);
+            press(&mut app, "j");
+        }
+        render(&mut app, 80, 20);
+        press(&mut app, "\n");
+        assert!(app.dialog.is_none(), "every row drawn: it starts");
+    }
+
     /// Every jobs screen at every size, without a panic.
     #[test]
     fn never_panics_with_jobs() {
@@ -831,15 +1071,25 @@ mod actions {
     }
 
     /// The dashboard's model (dash.model) in the header; the CLI's when its `--default-model` failed: "gh pr-review
-    /// default", and the error on the message line. At 80 columns, the header has no room for it.
+    /// default", and the error on the message line. At 80 columns, the header has no room for it. The shepherd's
+    /// drafts come next: the model is the first left out when the line is short, then the drafts.
     #[test]
     fn model_in_the_header() {
         let mut app = app(&DARK);
         app.config.model = Some("github-copilot/claude-sonnet-5".into());
+        let out = text(&render(&mut app, 160, 45));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · ✎ 2 drafts · "), "{out}");
         let out = text(&render(&mut app, 120, 40));
-        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "{out}");
+        let head = out.lines().next().unwrap();
+        assert!(!head.contains("model") && head.contains(" ✎ 2 drafts · 3 accounts"), "{out}");
         let out = text(&render(&mut app, 80, 24));
-        assert!(!out.lines().next().unwrap().contains("model"), "{out}");
+        let head = out.lines().next().unwrap();
+        assert!(!head.contains("model") && !head.contains("drafts"), "{out}");
+        app.set_inbox(
+            gh_pr_review_dash::model::parse_inbox(r#"{"schema":1,"proposals":[]}"#).map_err(|e| e.to_string()),
+        );
+        let out = text(&render(&mut app, 120, 40));
+        assert!(out.lines().next().unwrap().contains("model github-copilot/claude-sonnet-5 · "), "no drafts: {out}");
         let mut app = super::app(&DARK);
         app.cli_model = None;
         app.default_model_read(Err("--default-model: Unknown option: --default-model  (try --help)".into()));

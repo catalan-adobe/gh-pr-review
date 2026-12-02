@@ -325,6 +325,93 @@ fn fixtures_have_the_shapes_the_cli_prints() {
         &[".rounds.[].findings_dropped", ".rounds.[].findings.[].unverified"],
         &[".rounds.[].findings", ".rounds.[].later", ".rounds.[].findings.[].title"],
     );
+    assert_same_keys(&json_files(dir, "inbox"), &[fixtures.join("inbox.json")], &[], &[]);
+}
+
+/// `shepherd inbox --json`, from proposals the shepherd's own code stored: the pending ones, newest first, each with
+/// what the Inbox view shows (PR, action, reason, age, account), the catalog's risk, the revision approve checks, and
+/// the preview: each text it posts, exactly (the `.md` `md_path` names, the marker with its id last), in order, a
+/// follow-ups issue then the PR comment that links it. A rejected or replaced proposal is not in it; `none` posts
+/// nothing.
+#[test]
+fn the_inbox_reads_as_the_dashboard_expects() {
+    use gh_pr_review_dash::model::{ISSUE_URL, Risk, parse_inbox};
+    let Some(dir) = samples() else { return };
+    let empty = parse_inbox(&read(dir, "inbox-empty.json")).unwrap();
+    assert!(empty.pending().is_empty() && empty.generated_at.is_some());
+    let inbox = parse_inbox(&read(dir, "inbox.json")).unwrap();
+    let ids: Vec<&str> = inbox.pending().iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["r-4-261126T091500", "r-3-261126T091400", "r-2-261126T091300", "r-1-261126T091200"]);
+    assert_eq!(inbox.proposals.len(), 4, "only the pending ones");
+    for p in inbox.pending() {
+        let n = p.pr_ref().number;
+        assert_eq!(
+            (p.key.as_str(), p.url.as_str()),
+            (&*format!("github.com/o/r#{n}"), &*format!("https://github.com/o/r/pull/{n}"))
+        );
+        assert_eq!((p.title.as_str(), p.reason.as_str()), (&*format!("PR {n}"), &*format!("because {n}")));
+        let a = p.account.as_ref().unwrap();
+        assert_eq!((a.host.as_str(), a.user.as_str()), ("github.com", "me"));
+        assert!(p.created_at.as_deref().and_then(gh_pr_review_dash::model::parse_time).is_some());
+        assert!(p.is_pending() && p.json_path.as_deref().is_some_and(|j| j.ends_with(".json")));
+        assert_eq!(p.model.as_deref(), Some("test/model"));
+        match p.md_path.as_deref() {
+            None => assert_eq!(p.action, "none"),
+            Some(md) => {
+                let text = std::fs::read_to_string(md).unwrap();
+                assert!(text.ends_with(&format!("<!-- gh-pr-review shepherd id={} -->\n", p.id)), "{text}");
+                assert!(text.contains("*Drafted by gh pr-review shepherd"));
+                // The .md is the first text approving it posts.
+                let first = p.preview.as_ref().unwrap()[0].body.as_deref().unwrap();
+                assert_eq!(first, text.trim_end_matches('\n'), "{}", p.id);
+            }
+        }
+        let revision = p.revision.as_deref().unwrap();
+        assert!(revision.len() == 64 && revision.chars().all(|c| c.is_ascii_hexdigit()), "{revision}");
+        assert!(p.approvable(), "{}", p.id);
+        for step in p.preview.as_ref().unwrap().iter().filter_map(|s| s.body.as_deref()) {
+            assert!(step.ends_with(&format!("<!-- gh-pr-review shepherd id={} -->", p.id)), "{step}");
+        }
+    }
+    let by = |action: &str| inbox.pending().into_iter().find(|p| p.action == action).unwrap();
+    assert_eq!(by("comment.nudge").reviewers, ["ann"]);
+    assert_eq!(by("issue.follow-ups").issue_title.as_deref(), Some("Follow-ups for #3"));
+    assert!(
+        std::fs::read_to_string(by("issue.follow-ups").md_path.as_deref().unwrap()).unwrap().starts_with("- [ ] F1")
+    );
+    assert!(by("comment.loop-check").issue_title.is_none());
+    // The catalog's risks, exactly: Approve the default for each.
+    let risks: Vec<(&str, Risk)> = inbox.pending().iter().map(|p| (p.action.as_str(), p.risk())).collect();
+    assert_eq!(
+        risks,
+        [
+            ("none", Risk::None),
+            ("issue.follow-ups", Risk::Low),
+            ("comment.nudge", Risk::Low),
+            ("comment.loop-check", Risk::Low)
+        ]
+    );
+    assert!(inbox.pending().iter().all(|p| p.risk().approve_by_default()));
+    // The steps of each.
+    let steps = |action: &str| -> Vec<(String, String)> {
+        by(action).preview.as_ref().unwrap().iter().map(|s| (s.kind.clone(), s.target.clone())).collect()
+    };
+    let step = |k: &str, t: &str| (k.to_string(), t.to_string());
+    assert_eq!(steps("comment.loop-check"), [step("comment", "github.com/o/r#1")]);
+    assert_eq!(
+        steps("comment.nudge"),
+        [step("comment", "github.com/o/r#2"), step("review-request", "github.com/o/r#2")]
+    );
+    assert_eq!(by("comment.nudge").preview.as_ref().unwrap()[1].reviewers, ["ann"]);
+    assert_eq!(steps("issue.follow-ups"), [step("issue", "github.com/o/r"), step("comment", "github.com/o/r#3")]);
+    let follow_ups = by("issue.follow-ups").preview.clone().unwrap();
+    assert_eq!(follow_ups[0].title.as_deref(), Some("Follow-ups for #3"));
+    let link = follow_ups[1].body.as_deref().unwrap();
+    assert!(
+        link.contains(ISSUE_URL) && link.contains("*Drafted by gh pr-review shepherd · model: test/model"),
+        "{link}"
+    );
+    assert!(by("none").preview.as_ref().unwrap().is_empty());
 }
 
 /// The dashboard finds the CLI's state folder (for `<state>/jobs/`) by the CLI's own rule: `state_root` and
