@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The `gh pr-review dash` subcommand: the terminal dashboard (dash/ in this repo). Functions only.
 
-# The dashboard: gh-pr-review-dash, built from dash/ in this repo. `gh pr-review dash` runs the one of the version in this
-# checkout's dash/Cargo.toml (the version a release has: dash-release.yml publishes dash-v<version>), installing or
-# updating it first when the one it finds is of another version.
+# The dashboard: gh-pr-review-dash, built from dash/ in this repo. `gh pr-review dash` runs the one of the version in
+# this checkout's dash/Cargo.toml (the version a release has: dash-release.yml publishes dash-v<version>), installing
+# or updating it first when the one it finds is of another version.
 DASH_DEFAULT_REPO=catalan-adobe/gh-pr-review
 
 # Runs the dashboard with the arguments as given, in place of this script. It reads its data from this script
@@ -14,7 +14,7 @@ DASH_DEFAULT_REPO=catalan-adobe/gh-pr-review
 # installed beside it. When that fails, it starts the binary it had, with a warning, or fails (1) without one.
 # --install [--from-source] installs (dash_install) and starts nothing.
 cmd_dash() { # [--install [--from-source] | gh-pr-review-dash's arguments]
-	local arg install=false from_source=false want bin have managed
+	local arg install=false from_source=false want bin have managed line
 	for arg in "$@"; do
 		case "$arg" in
 		--install) install=true ;;
@@ -52,7 +52,8 @@ cmd_dash() { # [--install [--from-source] | gh-pr-review-dash's arguments]
 	# Without dash/Cargo.toml in this checkout there is no version to match, and nothing to build: the binary found.
 	if ! want=$(dash_required_version); then
 		[[ -n "$bin" ]] && dash_exec "$bin" "$@"
-		echo "Error: gh-pr-review-dash is not installed (not in $(dirname "$managed") or on PATH). Install it with Rust 1.88 or newer:" >&2
+		echo "Error: gh-pr-review-dash is not installed (not in $(dirname "$managed") or on PATH)." >&2
+		echo "Install it with Rust 1.88 or newer:" >&2
 		echo "  cargo install --locked --git https://github.com/$DASH_DEFAULT_REPO gh-pr-review-dash" >&2
 		return 1
 	fi
@@ -62,7 +63,8 @@ cmd_dash() { # [--install [--from-source] | gh-pr-review-dash's arguments]
 	if [[ -z "$bin" ]]; then
 		echo "The dashboard is missing; installing ${want}…" >&2
 	elif [[ "$bin" != "$managed" ]]; then
-		echo "The dashboard on PATH ($bin) is ${have:-of an unknown version}; installing $want in $(dirname "$managed") (the one on PATH stays)…" >&2
+		line="The dashboard on PATH ($bin) is ${have:-of an unknown version}; installing $want in"
+		echo "$line $(dirname "$managed") (the one on PATH stays)…" >&2
 	else
 		echo "The dashboard is ${have:-of an unknown version}; installing ${want}…" >&2
 	fi
@@ -70,7 +72,8 @@ cmd_dash() { # [--install [--from-source] | gh-pr-review-dash's arguments]
 		dash_exec "$managed" "$@"
 	fi
 	[[ -n "$bin" ]] || return 1
-	echo "Warning: the dashboard could not be updated to $want (above); starting $bin (${have:-unknown version}). Retry: gh pr-review dash --install" >&2
+	line="Warning: the dashboard could not be updated to $want (above); starting $bin (${have:-unknown version})."
+	echo "$line Retry: gh pr-review dash --install" >&2
 	dash_exec "$bin" "$@"
 }
 

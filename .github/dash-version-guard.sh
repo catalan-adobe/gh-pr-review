@@ -53,4 +53,4 @@ if [[ "$head_version" == "$base_version" ]]; then
 	echo "the release dash-v<version>, which gh pr-review dash installs. Without a bump, users keep the old build." >&2
 	exit 1
 fi
-echo "The dashboard's version changes: ${base_version:-none} -> $head_version (the merge publishes dash-v$head_version)."
+echo "The dashboard's version changes: ${base_version:-none} -> $head_version (dash-v$head_version on merge)."
