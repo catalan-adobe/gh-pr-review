@@ -42,6 +42,10 @@ anything missing. Once it's all ✓:
 gh pr-review https://github.com/owner/repo/pull/42
 ```
 
+`gh pr-review dash` starts the terminal dashboard. The first run installs it, and
+the first run after a `gh extension upgrade` that changed it updates it (see
+[Usage](#usage)).
+
 ## Requirements
 
 | What | Why | Get it |
@@ -68,6 +72,7 @@ gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 gh pr-review gc [--dry-run] [-u <login>]
 gh pr-review dash [--ascii] [--theme auto|dark|light]
+gh pr-review dash --install [--from-source]
 gh pr-review --default-model
 ```
 
@@ -77,8 +82,7 @@ last round (see [The delta since the last round](#the-delta-since-the-last-round
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
 turn each one is (see [Status](#status)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
-in [dash/](dash/README.md) (`cargo install --locked --path dash` from a clone); without it on `PATH`, it says how to
-install it. `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
+in [dash/](dash/README.md) (see [The dashboard's binary](#the-dashboards-binary)). `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
 default), one line and nothing else: the dashboard shows it.
 
 | Option | Default | Purpose |
@@ -102,7 +106,7 @@ default), one line and nothing else: the dashboard shows it.
 Environment variables: `GH_PR_REVIEW_MODEL` (default model),
 `GH_PR_REVIEW_USER` (default `--user`),
 `GH_PR_REVIEW_PI_EXTENSION` (path to a pi extension to load during
-review), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
+review), `GH_PR_REVIEW_DASH` (the dashboard's binary, see below), `GITHUB_TOKEN` (private repo clones; `gh` auth usually
 suffices).
 
 GitHub Enterprise: pass the full PR URL (e.g. `https://git.example.com/o/r/pull/1`)
@@ -123,6 +127,25 @@ the PR's host only (its HTTPS URL), with no other credential helper: a mirror th
 a run starts, checkouts included, runs without `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` and without a password prompt
 (`GIT_ASKPASS`, `SSH_ASKPASS`, the terminal): only that helper gets the token.
+
+### The dashboard's binary
+
+`gh pr-review dash` runs the dashboard of the version in its own checkout's `dash/Cargo.toml`, installed in
+`${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/gh-pr-review-dash`. When that binary is missing or of another
+version, as after a `gh extension upgrade` that changed the dashboard, it says so in one line and runs
+`dash --install` first. When that fails, it starts the binary it had, with a warning; with none, it fails (exit 1).
+
+`gh pr-review dash --install` installs that version:
+
+1. The prebuilt binary of the release `dash-v<version>` of the checkout's GitHub repo, for macOS (Apple silicon,
+   Intel) and Linux (x86_64, aarch64), downloaded with `gh release download`. Nothing runs before its checksum
+   matches the release's `SHA256SUMS`, and it must print that version for `--version`.
+2. Else (no release of that version yet, another platform, a failed download or check), a build of the checkout's
+   `dash/` with `cargo install` (Rust 1.88 or newer). `--from-source` builds it without trying the release.
+
+It prints each step and where it installed the binary. A `gh-pr-review-dash` on `PATH` is used when there is no
+installed one and it is of the right version; one of another version stays as it is, and the installed one is used.
+`GH_PR_REVIEW_DASH=<path>` runs that binary as is, with no version check, for working on the dashboard.
 
 Note: `gh pr review` (spaces) is GitHub's built-in approve/comment
 command; `gh pr-review` (hyphen) is this extension. They coexist.

@@ -16,23 +16,35 @@ comes in D3. It runs on Unix (macOS, Linux).
 
 ## Install
 
-From a clone of this repo:
+`gh pr-review dash` installs it: the first run, and the first run after a `gh extension upgrade` that changed it,
+installs the version in `dash/Cargo.toml` of the extension's checkout, as `gh pr-review dash --install` does. That is
+the prebuilt binary of the release `dash-v<version>` (macOS on Apple silicon and Intel, static Linux binaries for
+x86_64 and aarch64), checked against the release's `SHA256SUMS`, else a build of the checkout's `dash/` with cargo
+(`--install --from-source` skips the release). It goes in `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/`. See
+[the dashboard's binary](../README.md#the-dashboards-binary).
+
+`gh pr-review dash [options]` runs it with `GH_PR_REVIEW_BIN` set to the `gh-pr-review` script that started it (unless
+you set one), so the dashboard reads the same version of the CLI. `gh-pr-review-dash` also runs on its own.
+
+Building it yourself needs Rust 1.88 or newer. From a clone of this repo:
 
 ```
 cargo install --locked --path dash
+GH_PR_REVIEW_DASH=~/.cargo/bin/gh-pr-review-dash gh pr-review dash   # or a debug build: dash/target/debug/…
 ```
 
-Once it is published from the repo:
+`GH_PR_REVIEW_DASH` runs that binary as is, without the version check. Without it, a `gh-pr-review-dash` on `PATH` is
+used only when there is no installed one and it is of the checkout's version.
 
-```
-cargo install --locked --git https://github.com/catalan-adobe/gh-pr-review gh-pr-review-dash
-```
+### Releases
 
-`gh pr-review dash [options]` starts it: it runs `gh-pr-review-dash` from `PATH`, with `GH_PR_REVIEW_BIN` set to the
-`gh-pr-review` script that started it (unless you set one), so the dashboard reads the same version of the CLI. Without
-`gh-pr-review-dash` on `PATH` it says how to install it. `gh-pr-review-dash` also runs on its own.
-
-Rust 1.88 or newer.
+A release is cut by bumping `version` in `dash/Cargo.toml` (then `cargo check` updates `Cargo.lock`) in the PR that
+changes the dashboard. CI's `dash-version` job fails a PR that changes `dash/src`, `dash/Cargo.lock` or
+`dash/Cargo.toml` (other than its version) without a bump; a change to this README or the tests needs none. Once the
+PR is merged, the `dash-release` workflow builds the four binaries and publishes them, with `SHA256SUMS`, as the
+release `dash-v<version>` at the merged commit; it does nothing for a version that already has its tag. Users get it
+with their next `gh extension upgrade` and `gh pr-review dash`. Until the release is published (a few minutes),
+`gh pr-review dash` builds that version with cargo when it can, or starts the one it had.
 
 ## Try it on fixtures
 

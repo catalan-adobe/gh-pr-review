@@ -112,12 +112,19 @@ herdr tab bar.
 
 ### Entry point and install
 
-- `gh pr-review dash` is a Bash subcommand. It looks for the `gh-pr-review-dash` binary on `PATH`, then in
-  `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/`, and `exec`s it with `GH_PR_REVIEW_BIN` set to the running
-  script, so the dashboard always calls the same CLI version.
-- Missing binary: it prints the install command and exits 1:
-  `cargo install --locked --git https://github.com/catalan-adobe/gh-pr-review gh-pr-review-dash`.
-- Later: release binaries (cargo-dist) and `gh pr-review dash --install`, which downloads the one for this platform.
+- `gh pr-review dash` is a Bash subcommand. It runs `GH_PR_REVIEW_DASH` when set (as is, for development), else
+  `${XDG_DATA_HOME:-~/.local/share}/gh-pr-review/bin/gh-pr-review-dash` (the managed binary), else
+  `gh-pr-review-dash` on `PATH`, and `exec`s it with `GH_PR_REVIEW_BIN` set to the running script, so the dashboard
+  always calls the same CLI version.
+- The binary must be of the version in `dash/Cargo.toml` of the script's checkout. When it is not, or there is none,
+  `dash` says so in one line and installs it first (`dash --install`); when that fails, it starts the old one with a
+  warning, or exits 1. A `PATH` binary of another version stays; the managed one is installed and used.
+- `gh pr-review dash --install [--from-source]` (phase D4, done; see the README's "The dashboard's binary"): the
+  prebuilt binary of the release `dash-v<version>` of the checkout's GitHub repo, checked against its `SHA256SUMS`
+  and its `--version`, else `cargo install --locked --path <checkout>/dash`; installed in one rename. The releases are
+  built by `.github/workflows/dash-release.yml` (macOS aarch64 and x86_64, static Linux x86_64 and aarch64; plain
+  cargo, not cargo-dist), once per version: CI's `dash-version` job makes a PR that changes the dashboard's build bump
+  the version.
 - The crate lives in `dash/` in this repo. CI runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`
   there.
 
@@ -353,7 +360,7 @@ The dashboard reads the `dash` section of the shared config file
 | D1 | Read-only dashboard: list, groups, labels, sparklines, detail tabs, filter, palette, help, refresh | tracking phases 1 and 4 (`status --json`, `show --json`) |
 | D2 | Actions and jobs, inline launcher: `r`, `p`, `a`, `w`, `d`, `e`, `o`, `y`, `x`; Jobs view, log view, toasts | D1; tracking phases 2 and 3 |
 | D3 | Inbox and shepherd keys | D1; tracking phase 5 |
-| D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux | D2 |
+| D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux. Done: [Entry point and install](#entry-point-and-install), the README's "In a shell prompt or a status bar" | D2 |
 | D5 | Optional launchers: `command` templates and the `herdr` preset | D2 |
 
 D1 can start before tracking phase 4 ships: it is built and tested against synthetic `status --json` and
