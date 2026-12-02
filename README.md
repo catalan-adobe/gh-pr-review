@@ -323,7 +323,7 @@ that names it.
   },
   "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
   "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"],
-  "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3}
+  "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3, "nudge_after_days": 7}
 }
 ```
 
@@ -920,13 +920,18 @@ The shepherd drafts the next move for the PRs whose loop needs one, and waits fo
 approve it. The model proposes; the code acts.
 
 **Which PRs.** It runs `status --all` on every account (or `-u`'s) and looks at the PRs that are Churning, a Nit loop,
-stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or Stale with your
-review requested. Bots, the config's `ignore` list and superseded PRs are left out. A PR is skipped while its change
+stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or yours and waiting on
+others (not a draft, no update for `shepherd.nudge_after_days` days, default 7: a nudge to the reviewers already on
+it). Bots, the config's `ignore` list, superseded PRs and Stale ones (no update for 30 days) are left out. A PR is skipped while its change
 key (head commit, number of trusted gh-pr-review rounds as `gh pr-review rounds` counts them, latest human review,
 status label) is the one of its last proposal, whatever became of that proposal: a rejected action is not proposed
 again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. At most
 `shepherd.max_prs_per_run` PRs (default 5), your turn first. `--pr` looks at one PR; `--dry-run` lists the PRs it
 would look at, and why, with no model call and nothing written. The shepherd never writes the status cache.
+Without `--pr`, a run and a dry run end with **Housekeeping**: the Stale PRs with your review requested, then your own,
+each with its days since the last update (10 a list, then how many more), to mute from the dashboard or add to the
+`ignore` list; the shepherd drafts nothing for them. `shepherd inbox` counts them in one line, from the status cache
+(none without a cache from this version: run `gh pr-review status`).
 
 **One model call per PR**, with the model of your reviews (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
 **The drafting model has no tools, no shell and no GitHub access**: everything it uses is in its prompt. pi runs with

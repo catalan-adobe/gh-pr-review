@@ -527,7 +527,8 @@ the policy differs. That is how it can become fully automatic later without a re
 ### Which PRs it looks at
 
 On each run it builds the `status` model and picks PRs that are Churning, Nit loop, Superseded, Ready and waiting on
-a merge, or Stale with a review request on me, and PRs where a loop check stopped a run. It skips a PR unless
+a merge, or mine and waiting on others for a week, and PRs where a loop check stopped a run (Stale PRs: listed for
+housekeeping, never drafted for; see v1). It skips a PR unless
 something changed since its last proposal there: a new round, a push, a human review, or a new label. At most
 `max_prs_per_run` (default 5), my turn first.
 
@@ -607,8 +608,13 @@ gh pr-review shepherd approve <id> [--revision <revision>] [-y] | edit <id> | re
   `shepherd inbox --json`.
 - **Model:** the reviews' (`--model`, else `GH_PR_REVIEW_MODEL`, else the default).
 - **Which PRs:** from `status --all` (every account, or `-u`'s): Churning, Nit loop, a loop check that stops the next
-  round, Ready and not mine with no update for 3 days (a nudge), and Stale with my review requested (a nudge). Bots
-  and the ignore list are left out. Superseded is left out until `pr.close-superseded`. A PR is skipped when its
+  round, Ready and not mine with no update for 3 days (a nudge), and mine, not a draft, waiting on others with no
+  update for `shepherd.nudge_after_days` (default 7) and not Stale (a nudge to the reviewers already on it). My turn
+  stays out unless a loop rule holds. Bots and the ignore list are left out. Superseded is left out until
+  `pr.close-superseded`. Stale PRs are never drafted for: without `--pr`, a run and a dry run end with
+  **Housekeeping**, the Stale PRs with my review requested and my own Stale PRs (key, days since the last update,
+  role; 10 a list, then "… and N more"), and how to mute them (`:mute-stale`, or the ignore list). `shepherd inbox`
+  (text only) counts them in one line, from the status cache, with no gh call. A PR is skipped when its
   change key (head SHA, number of trusted gh-pr-review rounds as `rounds` reads them, latest human review, status
   label) is its last proposal's, whatever that proposal's state; a rejected action is never proposed again under the
   same key. A PR whose review is running (its lock held) is skipped before anything is read. At most
