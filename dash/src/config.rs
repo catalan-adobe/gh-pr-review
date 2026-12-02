@@ -121,6 +121,65 @@ pub fn config_path() -> Option<PathBuf> {
     Some(base.join("gh-pr-review").join("config.json"))
 }
 
+/// A model ID as `dash.model` takes it: `<provider>/<model>`, the provider without `/` or whitespace, the model not
+/// empty and without whitespace (it may hold `/`: `openrouter/anthropic/claude`). Not starting with `-`, which the CLI
+/// would read as an option.
+pub fn valid_model(id: &str) -> bool {
+    let Some((provider, model)) = id.split_once('/') else { return false };
+    let plain = |s: &str| !s.is_empty() && !s.chars().any(char::is_whitespace);
+    plain(provider) && plain(model) && !provider.starts_with('-')
+}
+
+/// What `save_model` did to the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelEdit {
+    Set,
+    Removed,
+    /// `dash.model` was that already (or unset, for a removal): nothing written.
+    Unchanged,
+}
+
+/// Sets `dash.model` in the config file `path` to `model`, or removes it (`None`: rounds use the CLI's default). Only
+/// that value changes, as `config_edit` edits the file: `dash` is made when missing; a removal takes the `model` member
+/// only, and leaves `dash`, empty or not. A file that is not one JSON object, or whose `dash` is not an object (`null`
+/// neither), is refused and left as it is. For a worker: it takes the file's lock.
+pub fn save_model(path: &Path, model: Option<&str>) -> Result<ModelEdit, String> {
+    use crate::config_edit::{lock, member, read, remove_member, root, set_member, string, target, write};
+    let target = target(path)?;
+    let _lock = lock(path, &target)?;
+    let text = match (read(path, &target)?, model) {
+        (None, None) => return Ok(ModelEdit::Unchanged),
+        (None, Some(m)) => format!("{{\n  \"dash\": {{\n    \"model\": {}\n  }}\n}}\n", string(m)),
+        (Some((text, obj)), model) => {
+            let dash = match obj.get("dash") {
+                None => None,
+                Some(serde_json::Value::Object(dash)) => Some(dash),
+                Some(_) => {
+                    return Err(format!("the dash of {} is not an object: it was left as it is", path.display()));
+                }
+            };
+            let current = dash.and_then(|d| d.get("model"));
+            match (dash, model) {
+                (_, Some(m)) if current.and_then(|c| c.as_str()) == Some(m) => return Ok(ModelEdit::Unchanged),
+                (_, None) if current.is_none() => return Ok(ModelEdit::Unchanged),
+                (None, Some(m)) => set_member(&text, root(&text), "dash", &format!("{{\"model\": {}}}", string(m)))?,
+                (Some(_), model) => {
+                    let (open, _) = member(&text, root(&text), "dash")?.ok_or("no dash in the file")?;
+                    match model {
+                        Some(m) => set_member(&text, open, "model", &string(m))?,
+                        None => remove_member(&text, open, "model")?,
+                    }
+                }
+                (None, None) => return Ok(ModelEdit::Unchanged),
+            }
+        }
+    };
+    // What the edit made must read back: never write a file the next read refuses.
+    serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("could not edit {}: {e}", path.display()))?;
+    write(path, &target, &text)?;
+    Ok(if model.is_some() { ModelEdit::Set } else { ModelEdit::Removed })
+}
+
 /// Parses the whole shared config file and returns its `dash` section.
 pub fn parse(text: &str) -> Result<Config, String> {
     let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -134,8 +193,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
             if cfg.max_jobs == 0 {
                 return Err("dash.max_jobs must be 1 or more".into());
             }
-            if cfg.model.as_deref().is_some_and(|m| m.trim().is_empty() || m.starts_with('-')) {
-                return Err("dash.model must be a model ID".into());
+            if let Some(m) = cfg.model.as_deref().filter(|m| !valid_model(m)) {
+                return Err(format!("dash.model must be <provider>/<model>, without spaces, not {m:?}"));
             }
             if cfg.agent.command.trim().is_empty() {
                 return Err("dash.agent.command must be a command line".into());
@@ -200,12 +259,153 @@ mod tests {
         assert!(parse(r#"{"dash": {"max_jobs": 0}}"#).is_err());
         assert!(parse(r#"{"dash": {"notify": "email"}}"#).is_err());
         assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
+        // dash.model is <provider>/<model>: a bare model, an empty part or whitespace is an error that says so.
+        for bad in ["gpt-5", "/gpt-5", "github-copilot/", "github copilot/gpt-5", "a/b c", " a/b", "a/b\n", "-x/y"] {
+            let err = parse(&format!(r#"{{"dash": {{"model": {}}}}}"#, serde_json::Value::from(bad))).unwrap_err();
+            assert!(err.starts_with("dash.model must be <provider>/<model>, without spaces, not "), "{bad}: {err}");
+        }
+        for good in ["github-copilot/gpt-5.6-sol", "openrouter/anthropic/claude-sonnet-5", "a/b"] {
+            let text = format!(r#"{{"dash": {{"model": {}}}}}"#, serde_json::Value::from(good));
+            assert_eq!(parse(&text).unwrap().model.as_deref(), Some(good));
+        }
         assert!(parse(r#"{"dash": {"agent": {"command": " "}}}"#).is_err());
         assert!(parse(r#"{"dash": {"agent": "pi"}}"#).is_err());
         // A placeholder in single quotes would not expand: a config error, which says so.
         let err = parse(r#"{"dash": {"agent": {"command": "pi 'Read {brief}'"}}}"#).unwrap_err();
         assert!(err.starts_with("dash.agent.command: {brief} is inside single quotes"), "{err}");
         assert!(parse("{").is_err());
+    }
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let d = std::env::temp_dir().join(format!("gh-pr-review-dash-model-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    /// No file: `dash.model` makes one, 0600, with the folder; a removal makes nothing.
+    #[test]
+    fn save_model_makes_the_file() {
+        let d = Dir::new("new");
+        let path = d.0.join("gh-pr-review").join("config.json");
+        assert_eq!(save_model(&path, None).unwrap(), ModelEdit::Unchanged);
+        assert!(!path.exists());
+        assert_eq!(save_model(&path, Some("a/b")).unwrap(), ModelEdit::Set);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"dash\": {\n    \"model\": \"a/b\"\n  }\n}\n");
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(load(Some(&path)).0.model.as_deref(), Some("a/b"));
+    }
+
+    /// Only `dash.model` changes: the rest of the text stays, byte for byte; `dash` is made when missing, and stays,
+    /// empty, when the model goes.
+    #[test]
+    fn save_model_changes_only_the_model() {
+        let d = Dir::new("edit");
+        let path = d.0.join("config.json");
+        let before = "{\n    \"roots\": [\"~/repos\"],\n    \"ignore\": [\"o/r\"]\n}\n";
+        std::fs::write(&path, before).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        assert_eq!(save_model(&path, Some("github-copilot/claude-sonnet-5")).unwrap(), ModelEdit::Set);
+        let with_dash = "{\n    \"roots\": [\"~/repos\"],\n    \"ignore\": [\"o/r\"],\n    \"dash\": {\"model\": \"github-copilot/claude-sonnet-5\"}\n}\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), with_dash);
+        assert_eq!(mode(&path), 0o644, "the file keeps its mode");
+        assert_eq!(save_model(&path, Some("github-copilot/claude-sonnet-5")).unwrap(), ModelEdit::Unchanged);
+        assert_eq!(save_model(&path, None).unwrap(), ModelEdit::Removed);
+        let empty_dash = "{\n    \"roots\": [\"~/repos\"],\n    \"ignore\": [\"o/r\"],\n    \"dash\": {}\n}\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), empty_dash);
+        assert_eq!(save_model(&path, None).unwrap(), ModelEdit::Unchanged);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), empty_dash);
+
+        let before = "{\n  \"dash\": {\n    \"max_jobs\": 2,\n    \"model\": \"x/y\",\n    \"theme\": {\"mode\": \"dark\"}\n  },\n  \"stale_days\": 30\n}\n";
+        std::fs::write(&path, before).unwrap();
+        assert_eq!(save_model(&path, Some("openrouter/anthropic/claude")).unwrap(), ModelEdit::Set);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before.replace("\"x/y\"", "\"openrouter/anthropic/claude\"")
+        );
+        assert_eq!(save_model(&path, None).unwrap(), ModelEdit::Removed);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n  \"dash\": {\n    \"max_jobs\": 2,\n    \"theme\": {\"mode\": \"dark\"}\n  },\n  \"stale_days\": 30\n}\n"
+        );
+        let cfg = load(Some(&path)).0;
+        assert_eq!((cfg.model, cfg.max_jobs), (None, 2));
+        let mut names: Vec<String> =
+            std::fs::read_dir(&d.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, [".config.json.lock", "config.json"], "no temporary file left; the lock stays");
+    }
+
+    /// A file it can't read as one object with an object `dash` is refused, and never written; so is a symlink whose
+    /// target is missing. Through a symlink, the file it points at changes.
+    #[test]
+    fn save_model_refuses_what_it_cannot_read() {
+        let d = Dir::new("refuse");
+        let path = d.0.join("config.json");
+        for bad in
+            ["{", "[1]", "", "{\"dash\": null}", "{\"dash\": 1}", "{\"dash\": [\"model\"]}", "{\"dash\": \"a/b\"}"]
+        {
+            std::fs::write(&path, bad).unwrap();
+            assert!(save_model(&path, Some("a/b")).is_err(), "{bad}");
+            assert!(save_model(&path, None).is_err(), "{bad}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        let err = save_model(&path, Some("a/b")).unwrap_err();
+        assert!(err.contains("the dash of") && err.contains("is not an object"), "{err}");
+
+        let real = d.0.join("dotfiles.json");
+        std::fs::write(&real, "{}").unwrap();
+        let link = d.0.join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(save_model(&link, Some("a/b")).unwrap(), ModelEdit::Set);
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"dash\": {\"model\": \"a/b\"}}");
+
+        let dangling = d.0.join("dangling.json");
+        std::os::unix::fs::symlink(d.0.join("unmounted").join("config.json"), &dangling).unwrap();
+        let err = save_model(&dangling, Some("a/b")).unwrap_err();
+        assert!(err.contains("is a symlink whose target can't be resolved"), "{err}");
+        assert!(std::fs::symlink_metadata(&dangling).unwrap().file_type().is_symlink());
+        assert!(!d.0.join("unmounted").exists());
+    }
+
+    /// The model and the ignore list edited at once (two dashboards, or `m` and `x` in one): each edit happens under
+    /// the lock beside the file, so neither is lost.
+    #[test]
+    fn save_model_and_the_ignore_list_lose_no_edit() {
+        let d = Dir::new("writers");
+        let path = d.0.join("config.json");
+        std::fs::write(&path, "{\"roots\": [\"~/repos\"]}\n").unwrap();
+        let (p1, p2) = (path.clone(), path.clone());
+        let models = std::thread::spawn(move || {
+            for i in 0..40 {
+                assert_eq!(save_model(&p1, Some(&format!("p/m{i}"))).unwrap(), ModelEdit::Set);
+            }
+        });
+        let ignores = std::thread::spawn(move || {
+            for i in 0..40 {
+                assert_eq!(crate::ignore::add(&p2, &format!("o/r#{i}")).unwrap(), crate::ignore::Edit::Added);
+            }
+        });
+        models.join().unwrap();
+        ignores.join().unwrap();
+        assert_eq!(load(Some(&path)).0.model.as_deref(), Some("p/m39"));
+        assert_eq!(crate::ignore::entries(&path).unwrap().len(), 40);
     }
 
     #[test]

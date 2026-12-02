@@ -12,6 +12,7 @@ pub mod actions_app;
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod config_edit;
 pub mod handover;
 pub mod ignore;
 pub mod jobs;
