@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 1117
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ ╭ Mute stale PRs ──────────────────────────────────────────────────────────╮ │
+├─│ Mute 14 PRs? They stay open on GitHub; :unmute brings any back.          │─┤
+│ │                                                                          │ │
+│▌│ Their keys go to the ignore list of                                      │ │
+│ │ /home/mira/.config/gh-pr-review/config.json, in one edit: status, the    │ │
+│ │ dashboard and the shepherd stop showing them. Nothing is posted on       │ │
+│ │ GitHub.                                                                  │ │
+│ │                                                                          │ │
+│ │ "github.com/mira-dev/demo-carousel#3"                                    │ │
+│ │ "github.com/mira-dev/scratch#41"                                         │ │
+│ │ "github.com/mira-dev/scratch#42"                                         │ │
+│ │ "github.com/acme/widgets#512"                                            │ │
+│ │ "github.com/mira-dev/dotfiles#7"                                         │ │
+│ │ "git.example.com/platform/infra#88"                                      │ │
+│ │ "github.com/mira-dev/demo-forms#2"                                       │ │
+│ │ "github.com/acme/api#300"                                                │ │
+│ │ "github.com/mira-dev/scratch#43"                                         │ │
+│ │ "github.com/mira-dev/scratch#44"                                         │ │
+│ │ "github.com/mira-dev/demo-tabs#1"                                        │ │
+│ │ ↓ more below: j or ↓ scrolls                                             │ │
+├─│  Mute    Cancel                                                          │─┤
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────╯

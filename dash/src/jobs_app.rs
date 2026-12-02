@@ -82,6 +82,8 @@ pub enum Choice {
     AskAgent,
     /// Add the PR to the config's ignore list.
     Mute,
+    /// `:mute-stale`: add the checked PRs to the config's ignore list.
+    MuteAll,
     /// Open the agent or the shell in the review worktree, warned that it is the tool's.
     Open,
     /// Approve the shepherd's draft: `shepherd approve <id> -y`, which posts it.
@@ -125,6 +127,12 @@ pub enum Dialog {
     /// `x`: add the PR's key to the ignore list of the config file `path`.
     Mute {
         key: String,
+        path: String,
+        selected: usize,
+    },
+    /// `:mute-stale`: add the checked PRs' `keys` to the ignore list of the config file `path`.
+    MuteStale {
+        keys: Vec<String>,
         path: String,
         selected: usize,
     },
@@ -223,6 +231,7 @@ impl Dialog {
             Dialog::Working { .. } => vec![("Cancel", Choice::Cancel)],
             Dialog::NoWorktree { .. } => vec![("Close", Choice::Cancel)],
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
+            Dialog::MuteStale { .. } => vec![("Mute", Choice::MuteAll), ("Cancel", Choice::Cancel)],
             Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
             // A text that could not be read can't be approved here: what it posts would not be on screen.
             Dialog::Approve { draft, .. } if !draft.approvable() => vec![("Close", Choice::Cancel)],
@@ -237,6 +246,7 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
+            | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
             | Dialog::Approve { selected, .. } => *selected,
         }
@@ -249,6 +259,7 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
+            | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
             | Dialog::Approve { selected, .. } => *selected = i,
         }
@@ -769,6 +780,7 @@ impl App {
             (Choice::Quit, Dialog::Quit { .. }) => self.quit_now(),
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
+            (Choice::MuteAll, Dialog::MuteStale { keys, .. }) => self.mute_all(keys),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
             // Bound to what the dialog showed: the CLI posts only while the draft's revision is this one.
             (Choice::Approve, Dialog::Approve { draft, .. }) => {

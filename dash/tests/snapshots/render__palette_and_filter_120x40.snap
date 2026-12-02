@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 312
+assertion_line: 448
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -16,8 +16,8 @@ expression: "text(&render(&mut app, 120, 40))"
 │  ✓ Ready      api#486     │   Detail: Shepherd                                         5 │                           │
 │  OTHERS 3                 │   Previous detail tab                                      h │                           │
 │  ○ Converging api#477     │   Next detail tab                                          l │                           │
-│  ◇ New        docs#142    ╰──────────────────────────────────────────────────────────────╯                           │
-│  ◌ In review  widgets#801            Fix the flaky snapshot test on Windows                                          │
+│  ◇ New        docs#142    │   Back, close, clear the filter                          esc │                           │
+│  ◌ In review  widgets#801 ╰──────────────────────────────────────────────────────────────╯                           │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

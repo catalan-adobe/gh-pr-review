@@ -290,6 +290,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Help => help::render(frame, app, area),
         Mode::Palette => palette::render(frame, app, area),
         Mode::Unmute => palette::render_unmute(frame, app, area),
+        Mode::MuteStale => palette::render_mute_stale(frame, app, area),
         _ => {}
     }
     jobs::render_dialog(frame, app, area);
@@ -595,6 +596,16 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (Some("esc".into()), "close"),
         ],
         Mode::Help => vec![(pair(Action::MoveDown, Action::MoveUp), "scroll"), (Some("esc".into()), "close")],
+        Mode::MuteStale if app.mute_stale.as_ref().is_none_or(|l| l.rows.is_empty()) => {
+            vec![(Some(enter.into()), "close"), (Some("esc".into()), "close")]
+        }
+        Mode::MuteStale => vec![
+            (Some("j/k".into()), "move"),
+            (Some("space".into()), "check"),
+            (Some("a".into()), "check the group"),
+            (Some(enter.into()), "mute the checked"),
+            (Some("esc".into()), "cancel"),
+        ],
         Mode::Unmute => vec![
             (Some(up_down.into()), "move"),
             (Some(enter.into()), "remove the entry"),

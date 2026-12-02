@@ -1057,6 +1057,95 @@ mod actions {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `:mute-stale` in the palette, its worker's answer fed: the status of `fixtures/stale` (from the cache, or read
+    /// from GitHub when `cached` is false).
+    fn mute_stale_app(status: &str, cached: bool) -> App {
+        use gh_pr_review_dash::app::{Effect, WorkerMsg};
+        use gh_pr_review_dash::mute_stale::StaleAnswer;
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, ":mute-stale\n");
+        let Some(Effect::Stale(id)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let text = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(status)).unwrap();
+        let result = gh_pr_review_dash::model::parse_status(&text).map_err(|e| e.to_string());
+        app.on_worker(WorkerMsg::Stale { id, answer: StaleAnswer::Read { cached, result } });
+        app
+    }
+
+    const STALE: &str = "tests/fixtures/stale/status.json";
+
+    /// `:mute-stale`: your stale PRs checked, the stale review requests not; at 80×24 the list scrolls with the
+    /// cursor, a group's header with its first row.
+    #[test]
+    fn mute_stale_80x24() {
+        let mut app = mute_stale_app(STALE, true);
+        insta::assert_snapshot!("mute_stale_80x24_top", text(&render(&mut app, 80, 24)));
+        // The last row, checked: the review requests in view.
+        press(&mut app, "G ");
+        insta::assert_snapshot!("mute_stale_80x24_end", text(&render(&mut app, 80, 24)));
+        // Back up to the first of the requests: its header shows; to the top, the first group's.
+        press(&mut app, "kk");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("Stale review requests · 1 of 3 checked"), "{out}");
+        press(&mut app, "g");
+        let out = text(&render(&mut app, 80, 24));
+        assert!(out.contains("Your stale PRs · 14 of 14 checked") && out.contains("↓ more"), "{out}");
+    }
+
+    /// The whole list at 120×40, with a group unchecked (`a`), read from GitHub (no status cache).
+    #[test]
+    fn mute_stale_120x40() {
+        let mut app = mute_stale_app(STALE, false);
+        press(&mut app, "ja");
+        insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
+    }
+
+    /// No stale PR to mute (the fixtures' one is ignored already).
+    #[test]
+    fn mute_stale_empty_80x24() {
+        let mut app = mute_stale_app("tests/fixtures/status.json", true);
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+        press(&mut app, "\n");
+        assert_eq!(app.mode, gh_pr_review_dash::app::Mode::Normal);
+    }
+
+    /// The checklist, empty or not, and its confirm, at any size.
+    #[test]
+    fn mute_stale_never_panics_at_any_size() {
+        for (w, h) in [(1, 1), (10, 3), (20, 6), (40, 10), (60, 12), (99, 23), (139, 30)] {
+            for status in [STALE, "tests/fixtures/status.json"] {
+                let mut app = mute_stale_app(status, true);
+                render(&mut app, w, h);
+                press(&mut app, "G kk a");
+                render(&mut app, w, h);
+                press(&mut app, "\n");
+                render(&mut app, w, h);
+            }
+        }
+    }
+
+    /// enter: the confirm, with the count, what it does and the keys it adds.
+    #[test]
+    fn mute_stale_confirm_80x24() {
+        let mut app = mute_stale_app(STALE, true);
+        press(&mut app, "\n");
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
+    /// No status cache: the dialog says GitHub is read.
+    #[test]
+    fn mute_stale_reading_github_80x24() {
+        use gh_pr_review_dash::app::{Effect, WorkerMsg};
+        use gh_pr_review_dash::mute_stale::StaleAnswer;
+        let mut app = app(&DARK);
+        app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+        press(&mut app, ":mute-stale\n");
+        let Some(Effect::Stale(id)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+        let why = "status --json --cached --all: exited with code 1: Error: no status result yet";
+        app.on_worker(WorkerMsg::Stale { id, answer: StaleAnswer::NoCache(why.into()) });
+        insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+    }
+
     /// `m`: the input for `dash.model`, empty (the CLI's default), then with a model that is not one.
     #[test]
     fn model_input_80x24() {

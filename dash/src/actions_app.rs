@@ -1,5 +1,6 @@
 //! The app's side of a PR's actions: `a` (a brief, then the agent), `w` (a shell), `d` (the delta in the pager), `e`
-//! (the finding in the editor), `o` (the browser), `y` (the clipboard), `x` and `:unmute` (the config's ignore list).
+//! (the finding in the editor), `o` (the browser), `y` (the clipboard), `x` and `:unmute` (the config's ignore list;
+//! `:mute-stale`, many keys at once, is in `mute_stale.rs`).
 //!
 //! The programs that take the terminal over (`a`, `w`, `d`, `e`) are left in `App::handover` for the event loop, which
 //! hands the terminal to them (`handover.rs`) and tells the app how they ended (`handover_done`). What needs the CLI or
@@ -91,8 +92,8 @@ pub struct Detached {
     pub what: String,
 }
 
-/// `x` and `:unmute`: what to do with the config's ignore list, in a worker (the disk may be slow: a home folder on a
-/// network volume).
+/// `x`, `:unmute` and `:mute-stale`: what to do with the config's ignore list, in a worker (the disk may be slow: a
+/// home folder on a network volume).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IgnoreOp {
     /// `x`: add the PR's key.
@@ -101,6 +102,8 @@ pub enum IgnoreOp {
     Remove(String),
     /// `:unmute`: the entries, to choose from.
     List,
+    /// `:mute-stale`'s choice: add the keys, in one edit.
+    AddAll(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +118,8 @@ pub struct IgnoreRequest {
 pub enum IgnoreAnswer {
     Edit(ignore::Edit),
     Entries(Vec<String>),
+    /// How many keys `AddAll` added (the others were there).
+    Added(usize),
 }
 
 /// Runs an ignore-list request: for the worker.
@@ -123,6 +128,7 @@ pub fn ignore_work(req: &IgnoreRequest) -> Result<IgnoreAnswer, String> {
         IgnoreOp::Add(key) => ignore::add(&req.path, key).map(IgnoreAnswer::Edit),
         IgnoreOp::Remove(entry) => ignore::remove(&req.path, entry).map(IgnoreAnswer::Edit),
         IgnoreOp::List => ignore::entries(&req.path).map(IgnoreAnswer::Entries),
+        IgnoreOp::AddAll(keys) => ignore::add_all(&req.path, keys).map(IgnoreAnswer::Added),
     }
 }
 
@@ -480,7 +486,7 @@ impl App {
                         self.unmute_selected = 0;
                         self.mode = Mode::Unmute;
                     }
-                    Ok(IgnoreAnswer::Edit(_)) => {}
+                    Ok(_) => {}
                     Err(e) => self.warn(e),
                 }
             }
@@ -507,14 +513,18 @@ impl App {
                     self.refresh_after_config();
                 }
                 Ok(IgnoreAnswer::Edit(_)) => self.info(format!("{entry} is not in the ignore list any more")),
-                Ok(IgnoreAnswer::Entries(_)) => {}
+                Ok(_) => {}
                 Err(e) => self.warn(format!("Could not unmute {entry}: {e}")),
             },
+            (IgnoreOp::AddAll(keys), result) => {
+                let result = result.map(|a| if let IgnoreAnswer::Added(n) = a { n } else { 0 });
+                self.mute_all_answered(&keys, result)
+            }
         }
     }
 
     /// The ignore list changed: `status` reads it again (after the one running, if any).
-    fn refresh_after_config(&mut self) {
+    pub(crate) fn refresh_after_config(&mut self) {
         if self.refreshing {
             self.refresh_again = true;
         } else {

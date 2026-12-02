@@ -1,0 +1,45 @@
+---
+source: tests/render.rs
+assertion_line: 1100
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  YOUR TURN 4                                                                                                         │
+│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatures                                      │
+│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
+│  ◐ Early╭ Mute stale PRs ──────────────────────────────────────────────────────────────────────────────────╮         │
+│  ◇ New  │ Checked PRs join the ignore list. Nothing is posted on GitHub.                                   │         │
+│  WAITING│ There was no status cache: read from GitHub now.                                                 │         │
+│  ● Churn│                                                                                                  │         │
+│  ○ Conve│ Your stale PRs · 0 of 14 checked                                                                 │         │
+│  ? Unkno│   [ ] demo-carousel#3  1312 d  Demo: a carousel for the landing page                             │         │
+│  READY T│ ▌ [ ] scratch#41        847 d  Test PR, please ignore                                            │         │
+│  ✓ Ready│   [ ] scratch#42        845 d  Test PR 2: does the bot comment on drafts?                        │         │
+│  OTHERS │   [ ] widgets#512       403 d  WIP: try the new date picker                                      │         │
+│  ○ Conve│   [ ] dotfiles#7        260 d  Try zsh-autosuggestions                                           │         │
+│  ◇ New  │   [ ] infra#88          190 d  Spike: Terraform 1.9 upgrade                                      │         │
+│  ◇ New  │   [ ] demo-forms#2       98 d  Demo: forms with validation, server-side and client-side, with a… │         │
+├─────────│   [ ] api#300            64 d  Experiment: gzip the responses                                    │─────────┤
+│ acme/api│   [ ] scratch#43         60 d  Test: a PR from a branch with a very long name                    │         │
+│ 1 Overvi│   [ ] scratch#44         58 d  Test: wide characters in the title 🎉 日本語                      │         │
+│         │   [ ] demo-tabs#1        55 d  Demo: tabs                                                        │         │
+│ Loop    │   [ ] demo-tabs#2        54 d  Demo: tabs, keyboard navigation                                   │         │
+│ Approach│   [ ] widgets#540        47 d  WIP: dark mode tokens                                             │         │
+│ Turn    │   [ ] sandbox#9          39 d  Try the merge queue                                               │         │
+│ Next    │                                                                                                  │         │
+│ Check   │ Stale review requests · 0 of 3 checked                                                           │         │
+│         │   [ ] api#410           120 d  Add the export endpoint                                           │         │
+│ Size    │   [ ] docs#77            75 d  Rewrite the onboarding guide                                      │         │
+│ People  │   [ ] infra#61           33 d  Rotate the staging certificates                                   │         │
+│ Worktree│                                                                                                  │         │
+│ Shepherd│ 0 of 17 checked                                                                                  │         │
+│ Dates   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
+│ URL       https://github.com/acme/api/pull/504                                                                       │
+│                                                                                                                      │
+│ Description                                                                                                          │
+│ Checks the X-Acme-Signature header on every webhook call.                                                            │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  space check  a check the group  ⏎ mute the checked  esc cancel                             gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

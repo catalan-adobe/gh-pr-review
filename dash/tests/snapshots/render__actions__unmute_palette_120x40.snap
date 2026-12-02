@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 867
+assertion_line: 1049
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -10,9 +10,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │▌ ◆ Nit loop   api#504     │ : unmute▏                                                    │                           │
 │  ◐ Early      widgets#823 │                                                              │                           │
 │  ◐ Early      api#331     │ ▌ Unmute: remove an ignore entry                             │                           │
-│  ◇ New        infra#57    │   Mute the PR (the config's ignore list)                   x │                           │
-│  WAITING ON AUTHOR 3      ╰──────────────────────────────────────────────────────────────╯                           │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
+│  ◇ New        infra#57    │   Mute stale PRs: pick them, then mute them all              │                           │
+│  WAITING ON AUTHOR 3      │   Mute the PR (the config's ignore list)                   x │                           │
+│  ● Churning   widgets#790 ╰──────────────────────────────────────────────────────────────╯                           │
 │  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
 │  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
 │  READY TO MERGE 1                                                                                                    │

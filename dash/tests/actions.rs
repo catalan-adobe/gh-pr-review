@@ -508,6 +508,133 @@ fn a_dismissed_unmute_does_not_reopen() {
     assert_eq!(app.mode, Mode::Unmute);
 }
 
+/// A fake `gh` in `dir` (`tests/fake-gh-pr-review.sh`) whose `status` prints the stale PRs' fixture; it logs each call.
+fn stale_cli(dir: &Dir) -> Source {
+    let gh = dir.path("gh");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-gh-pr-review.sh"), &gh).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stale/status.json"), dir.path("status.json"))
+        .unwrap();
+    Source::Cli(vec![gh.display().to_string(), "pr-review".into()])
+}
+
+/// `:mute-stale`: the stale PRs read from the status cache (`status --json --cached --all`), yours checked, the review
+/// requests not; one more checked, a confirm (esc goes back to the list), then the checked keys in the ignore list in
+/// one edit (the rest of the file as it was), the message and a refresh. The CLI ran `status` only: nothing posted.
+#[test]
+fn mute_stale_prs() {
+    let dir = Dir::new("mute-stale");
+    let src = stale_cli(&dir);
+    let mut app = app(&dir);
+    app.now = gh_pr_review_dash::model::parse_time("2026-11-26T09:12:00Z").unwrap();
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"]\n}\n").unwrap();
+    press(&mut app, ":mute-stale\n");
+    assert!(matches!(&app.dialog, Some(Dialog::Working { title, .. }) if title.contains("Mute stale PRs")));
+    pump(&mut app, &src, |a| a.mode == Mode::MuteStale);
+    let list = app.mute_stale.as_ref().unwrap();
+    assert_eq!(list.rows.len(), 17);
+    assert_eq!(list.checked_keys().len(), 14);
+    assert!(list.source.starts_with("From the status cache"), "{}", list.source);
+    // The last review request checked too: 15.
+    press(&mut app, "G \n");
+    let Some(Dialog::MuteStale { keys, .. }) = &app.dialog else { panic!("{:?}", app.dialog) };
+    assert_eq!(keys.len(), 15);
+    assert_eq!(keys.last().unwrap(), "git.example.com/platform/infra#61");
+    // Cancel: back to the list, as it was.
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none());
+    assert_eq!(app.mode, Mode::MuteStale);
+    assert_eq!(app.mute_stale.as_ref().unwrap().checked_keys().len(), 15);
+    press(&mut app, "\n");
+    // The key handler only asks the worker.
+    press(&mut app, "\n");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.mute_stale.is_none());
+    assert!(matches!(app.effects.last(), Some(Effect::Ignore(_))));
+    assert!(std::fs::read_to_string(&config).unwrap().contains("[\"acme/legacy\"]"));
+    pump(&mut app, &src, |a| message(a).starts_with("Muted"));
+    assert_eq!(message(&app), "Muted 15 PRs (:unmute lists them)");
+    let keys = [
+        "github.com/mira-dev/demo-carousel#3",
+        "github.com/mira-dev/scratch#41",
+        "github.com/mira-dev/scratch#42",
+        "github.com/acme/widgets#512",
+        "github.com/mira-dev/dotfiles#7",
+        "git.example.com/platform/infra#88",
+        "github.com/mira-dev/demo-forms#2",
+        "github.com/acme/api#300",
+        "github.com/mira-dev/scratch#43",
+        "github.com/mira-dev/scratch#44",
+        "github.com/mira-dev/demo-tabs#1",
+        "github.com/mira-dev/demo-tabs#2",
+        "github.com/acme/widgets#540",
+        "github.com/mira-dev/sandbox#9",
+        "git.example.com/platform/infra#61",
+    ];
+    let list = keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        format!("{{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\", {list}]\n}}\n")
+    );
+    // The refresh, then. The CLI's calls are reads: the stale PRs', then the refresh's (status and the inbox, as every
+    // refresh reads them, in two workers); none posts.
+    assert!(app.refreshing);
+    pump(&mut app, &src, |a| !a.refreshing);
+    let calls = dir.read("calls");
+    let mut calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls[0], "status --json --cached --all");
+    calls.sort_unstable();
+    assert_eq!(calls, ["shepherd inbox --json", "status --json", "status --json --cached --all"]);
+
+    // Again, with them all muted already (the cache does not know yet): nothing written, no refresh.
+    let before = std::fs::read_to_string(&config).unwrap();
+    press(&mut app, ":mute-stale\n");
+    pump(&mut app, &src, |a| a.mode == Mode::MuteStale);
+    press(&mut app, "G \n\n");
+    pump(&mut app, &src, |a| a.message.as_ref().is_some_and(|m| m.text.contains("already")));
+    assert_eq!(message(&app), "The 15 PRs were in the ignore list already");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    assert!(!app.refreshing && app.effects.is_empty(), "{:?}", app.effects);
+}
+
+/// Without a status cache, `:mute-stale` reads GitHub (`status --json --all`) and says so; with nothing checked,
+/// enter mutes nothing; a malformed config is refused and left as it is; esc closes.
+#[test]
+fn mute_stale_without_a_cache() {
+    let dir = Dir::new("mute-stale-no-cache");
+    let src = stale_cli(&dir);
+    std::fs::write(dir.path("no-cache"), "").unwrap();
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{ roots: [] }").unwrap();
+    press(&mut app, ":mute-stale\n");
+    pump(&mut app, &src, |a| a.mode == Mode::MuteStale);
+    assert_eq!(app.mute_stale.as_ref().unwrap().source, "There was no status cache: read from GitHub now.");
+    assert_eq!(dir.read("calls"), "status --json --cached --all\nstatus --json --all\n");
+    // Nothing checked: a message, no dialog.
+    press(&mut app, "a\n");
+    assert!(app.dialog.is_none() && message(&app).starts_with("Nothing checked"), "{}", message(&app));
+    press(&mut app, "a\ny");
+    pump(&mut app, &src, |a| a.message.as_ref().is_some_and(|m| m.error));
+    assert!(message(&app).starts_with("Could not mute the 14 PRs: ") && message(&app).contains("is not valid JSON"));
+    assert_eq!(std::fs::read_to_string(dir.path("config.json")).unwrap(), "{ roots: [] }");
+    assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+    // esc closes the list; a late answer to a dismissed read opens nothing.
+    press(&mut app, ":mute-stale\n\x1b");
+    assert!(app.dialog.is_none());
+    let (tx, rx) = mpsc::channel();
+    for effect in app.effects.drain(..) {
+        cli::spawn(&src, effect, tx.clone());
+    }
+    drop(tx);
+    while let Ok(Event::Worker(msg)) = rx.recv_timeout(Duration::from_secs(10)) {
+        app.on_worker(msg);
+    }
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.dialog.is_none() && app.mute_stale.is_none());
+    assert!(dir.read("calls").lines().all(|l| l.starts_with("status ")), "{}", dir.read("calls"));
+}
+
 /// The loop check's stop offers "ask an agent": `a` there runs it (here: no worktree, so it says so).
 #[test]
 fn the_loop_checks_stop_asks_an_agent() {

@@ -53,7 +53,10 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         "a, w, d and e hand the terminal over (the agent, $SHELL, $PAGER, $EDITOR) until the program exits.",
         t.muted(),
     )));
-    out.push(Line::from(Span::styled(":unmute (palette) removes an ignore entry. Keys: dash.keys.", t.muted())));
+    out.push(Line::from(Span::styled(
+        ":unmute (palette) removes an ignore entry; :mute-stale mutes stale PRs in bulk. Keys: dash.keys.",
+        t.muted(),
+    )));
     out.push(Line::from(Span::styled(
         "m sets the rounds' model, dash.model (<provider>/<model>; empty: gh pr-review's), in the r/p dialog too.",
         t.muted(),

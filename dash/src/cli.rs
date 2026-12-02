@@ -46,14 +46,27 @@ impl Source {
     }
 
     pub fn status(&self, cached: bool) -> Result<Status, String> {
-        let what = if cached { "status --json --cached" } else { "status --json" };
+        self.status_with(cached, false)
+    }
+
+    /// `status --json --all` (`--cached` too when `cached`): the stale and ignored PRs listed, for `:mute-stale`. The
+    /// fixtures' `status.json` is that view already.
+    pub fn status_all(&self, cached: bool) -> Result<Status, String> {
+        self.status_with(cached, true)
+    }
+
+    fn status_with(&self, cached: bool, all: bool) -> Result<Status, String> {
+        let mut args = vec!["status", "--json"];
+        if cached {
+            args.push("--cached");
+        }
+        if all {
+            args.push("--all");
+        }
+        let what = args.join(" ");
         let text = match self {
             Source::Fixtures(dir) => read_fixture(&dir.join("status.json"))?,
             Source::Cli(argv) => {
-                let mut args = vec!["status", "--json"];
-                if cached {
-                    args.push("--cached");
-                }
                 let timeout = if cached { 15 } else { 180 };
                 let out = run_output(argv, &args, Duration::from_secs(timeout)).map_err(|e| format!("{what}: {e}"))?;
                 match out.failure {
@@ -503,6 +516,9 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         Effect::Ignore(req) => {
             let result = crate::actions_app::ignore_work(&req);
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Ignore { id: req.id, op: req.op, result }));
+        }
+        Effect::Stale(id) => {
+            crate::mute_stale::read_stale(&source, id, |msg| tx.send(crate::Event::Worker(msg)).is_ok());
         }
         Effect::Inbox(id) => {
             let result = source.inbox();
