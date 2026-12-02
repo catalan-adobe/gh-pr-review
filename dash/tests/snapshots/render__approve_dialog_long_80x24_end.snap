@@ -1,0 +1,29 @@
+---
+source: tests/render.rs
+assertion_line: 332
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ ╭ Approve the shepherd's draft for api#504 ────────────────────────────────╮ │
+├─│                                                                          │─┤
+│ │ - [ ] **L1** `src/webhooks/verify.ts:88` Log the rejected signature's    │ │
+│ │ key id, not only the delivery id.                                        │ │
+│▌│ - [ ] **L2** `src/webhooks/verify.ts:120` The tolerance window is a      │ │
+│ │ constant: make it a setting.                                             │ │
+│ │ - [ ] **F9** `test/webhooks.test.ts:40` The replay test sleeps for a     │ │
+│ │ second; use a fake clock.                                                │ │
+│ │                                                                          │ │
+│ │ ---                                                                      │ │
+│ │ *Drafted by gh pr-review shepherd · model:                               │ │
+│ │ github-copilot/claude-sonnet-5 · approved by a person before posting*    │ │
+│ │ <!-- gh-pr-review shepherd id=api-504-261125T160500 -->                  │ │
+│ │ ────────────────────────────────────────                                 │ │
+│ │ Then on #504: "The findings that can wait are follow-ups: <the issue's   │ │
+│ │ URL>"                                                                    │ │
+│ │ Under the PR's lock, the CLI reads the PR again: if it changed since the │ │
+│ │ draft, the draft is stale and nothing is posted.                         │ │
+│ │ $ gh pr-review shepherd approve api-504-261125T160500 -y                 │ │
+│ │                                                                          │ │
+├─│  Approve    Cancel                                                       │─┤
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 235
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -40,5 +41,5 @@ expression: "text(&render(&mut app, 120, 40))"
 │ - [ ] F9 test/webhooks.test.ts:40 The replay test sleeps for a second; use a fake clock.                             │
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  gc: 3 worktrees │
+│ j/k move  A approve  ⏎ open  s shepherd  I inbox  ? help  q quit                                     gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

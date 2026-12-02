@@ -544,14 +544,19 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
         Mode::Normal if app.view == View::Inbox => {
             let on_text = app.inbox.text_focus || app.inbox.fullscreen;
             let narrow = app.layout() == LayoutMode::Narrow;
+            let some = app.inbox.selected_draft().is_some();
             let mut v = vec![(pair(Action::MoveDown, Action::MoveUp), if on_text { "scroll" } else { "move" })];
-            if !on_text {
+            if !on_text && some {
                 v.push((hint(Action::Open), if narrow { "read" } else { "text" }));
             }
+            if some {
+                v.extend([
+                    (hint(Action::ApproveDraft), "approve"),
+                    (hint(Action::EditDraft), "edit"),
+                    (hint(Action::RejectDraft), "reject"),
+                ]);
+            }
             v.extend([
-                (hint(Action::ApproveDraft), "approve"),
-                (hint(Action::EditDraft), "edit"),
-                (hint(Action::RejectDraft), "reject"),
                 (hint(Action::Back), "back"),
                 (hint(Action::Help), "help"),
                 (hint(Action::Quit), "quit"),
@@ -600,6 +605,12 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             } else if app.tab == crate::app::Tab::Findings && app.finding_count() > 0 {
                 v[0].1 = "finding";
                 v.push((hint(Action::EditFinding), "edit"));
+            } else if app.tab == crate::app::Tab::Shepherd && app.draft_in_view().is_some() {
+                v.extend([
+                    (hint(Action::ApproveDraft), "approve"),
+                    (hint(Action::EditDraft), "edit"),
+                    (hint(Action::RejectDraft), "reject"),
+                ]);
             }
             v.extend([
                 (hint(Action::Back), "back"),
@@ -609,6 +620,18 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             ]);
             v
         }
+        // The Shepherd tab on screen with a draft: its keys first.
+        Mode::Normal if app.tab == crate::app::Tab::Shepherd && app.draft_in_view().is_some() => vec![
+            (pair(Action::MoveDown, Action::MoveUp), "move"),
+            (hint(Action::ApproveDraft), "approve"),
+            (hint(Action::EditDraft), "edit"),
+            (hint(Action::RejectDraft), "reject"),
+            (hint(Action::Open), "open"),
+            (hint(Action::Shepherd), "shepherd"),
+            (hint(Action::Inbox), "inbox"),
+            (hint(Action::Help), "help"),
+            (hint(Action::Quit), "quit"),
+        ],
         Mode::Normal => vec![
             (pair(Action::MoveDown, Action::MoveUp), "move"),
             (hint(Action::Open), "open"),

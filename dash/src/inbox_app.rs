@@ -19,6 +19,11 @@ pub enum ShepherdOp {
     Reject { id: String, reason: String },
 }
 
+/// Whether the draft's text is on screen to approve: read, or none to post (`none`).
+pub fn readable(p: &Proposal) -> bool {
+    matches!(p.text, Some(Ok(_))) || (p.action == "none" && p.text.is_none())
+}
+
 impl ShepherdOp {
     pub fn id(&self) -> &str {
         match self {
@@ -184,6 +189,47 @@ impl App {
 }
 
 impl App {
+    /// The draft `A`, `E` and `X` act on: the inbox's selected one; on the dashboard, the newest draft of the selected
+    /// PR while its Shepherd tab is on screen. `None` elsewhere (said: they act on a draft that is on screen).
+    pub fn draft_in_view(&self) -> Option<Proposal> {
+        match self.view {
+            View::Inbox => self.inbox.selected_draft().cloned(),
+            View::Dashboard if self.tab == crate::app::Tab::Shepherd && self.detail_visible() => {
+                let key = self.selected.as_deref()?;
+                self.inbox.for_pr(key).first().map(|p| (*p).clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The draft `action` acts on, or why there is none; and the CLI, which runs it (not with `--fixtures`).
+    fn draft_for(&mut self, action: Action) -> Option<Proposal> {
+        let Some(draft) = self.draft_in_view() else {
+            let key = |a: Action| self.keymap.hint(a, self.theme.ascii).unwrap_or_else(|| format!(":{}", a.name()));
+            let text = format!(
+                "{} acts on a shepherd draft on screen: {} opens the inbox, {} shows the PR's drafts",
+                key(action),
+                key(Action::Inbox),
+                key(Action::TabShepherd)
+            );
+            self.info(text);
+            return None;
+        };
+        if self.cli.is_none() {
+            self.warn("The shepherd's drafts need the CLI, not --fixtures");
+            return None;
+        }
+        Some(draft)
+    }
+
+    /// `A`: the confirm with the draft's target, account, action and exact text. Approve is the default button, but for
+    /// a high-risk action (none in v1), whose default is Cancel. The draft is approved once all of it has been on screen.
+    pub(crate) fn approve_draft(&mut self) {
+        let Some(draft) = self.draft_for(Action::ApproveDraft) else { return };
+        let selected = usize::from(draft.risk() == crate::model::Risk::High);
+        self.set_dialog(Some(crate::jobs_app::Dialog::Approve { draft: Box::new(draft), selected }));
+    }
+
     /// `I`: the inbox, the dashboard's selection kept.
     pub(crate) fn open_inbox(&mut self) {
         if self.view == View::Log {
@@ -244,9 +290,25 @@ impl App {
                 self.inbox.text_focus = false;
             }
             Jobs => self.open_jobs_view(),
+            ApproveDraft => self.approve_draft(),
             _ => {}
         }
         true
+    }
+
+    /// Runs `shepherd approve` or `reject` in a worker; one at a time.
+    pub(crate) fn request_shepherd(&mut self, op: ShepherdOp) {
+        if let Some((_, running)) = &self.inbox.busy {
+            let what = if matches!(running, ShepherdOp::Approve(_)) { "Approving" } else { "Rejecting" };
+            self.warn(format!("{what} {}{}: one shepherd command at a time", running.id(), self.theme.ellipsis()));
+            return;
+        }
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        let what = if matches!(op, ShepherdOp::Approve(_)) { "Approving" } else { "Rejecting" };
+        self.info(format!("{what} {}{}", op.id(), self.theme.ellipsis()));
+        self.inbox.busy = Some((id, op.clone()));
+        self.effects.push(Effect::Shepherd(ShepherdRequest { id, op }));
     }
 
     /// Approve or reject answered: its line on the message line (the URLs it posted; why not, a stale draft's
@@ -374,6 +436,86 @@ mod tests {
         app.set_inbox(Ok(inbox(&[])));
         app.handle_key(code(KeyCode::Enter));
         assert!(!app.inbox.fullscreen);
+    }
+
+    fn draft(id: &str, action: &str, text: Option<Result<String, String>>) -> Inbox {
+        let mut inbox = parse_inbox(&format!(
+            r#"{{"schema":1,"proposals":[{{"id":"{id}","key":"github.com/o/r#1","action":"{action}","state":"pending",
+            "account":{{"host":"github.com","user":"me"}},"reason":"why","md_path":"/x.md"}}]}}"#
+        ))
+        .unwrap();
+        inbox.proposals[0].text = text;
+        inbox
+    }
+
+    /// `A`: a confirm, Approve selected for the catalog's low and medium actions and Cancel for a high-risk one (or one
+    /// this dashboard does not know); Approve only once the whole text has been on screen; a text that can't be read
+    /// can't be approved. It runs `shepherd approve <id> -y` in a worker.
+    #[test]
+    fn approve_asks_first() {
+        use crate::jobs_app::{Choice, Dialog};
+        use crossterm::event::KeyCode;
+        let mut app = app();
+        app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+        app.set_inbox(Ok(draft("d1", "issue.follow-ups", Some(Ok("Body\n".into())))));
+        // Not on screen: said.
+        app.handle_key(key('A'));
+        assert!(app.dialog.is_none());
+        assert!(app.message.as_ref().unwrap().text.starts_with("A acts on a shepherd draft on screen: I opens"));
+        app.handle_key(key('I'));
+        app.handle_key(key('A'));
+        let Some(dialog @ Dialog::Approve { .. }) = &app.dialog else { panic!("{:?}", app.dialog) };
+        assert_eq!(dialog.buttons()[dialog.selected()].1, Choice::Approve, "medium risk: Approve");
+        // Not drawn yet: not all of it seen.
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.dialog.is_some() && app.message.as_ref().unwrap().text.starts_with("Read the whole dialog"));
+        app.dialog_view.seen_all = true;
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.dialog.is_none());
+        let Some(Effect::Shepherd(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
+        assert_eq!(req.op, ShepherdOp::Approve("d1".into()));
+        // One at a time.
+        app.handle_key(key('A'));
+        app.dialog_view.seen_all = true;
+        app.handle_key(key('y'));
+        assert!(app.message.as_ref().unwrap().text.contains("one shepherd command at a time"));
+        // The answer: its line, then the inbox and the status read again.
+        app.effects.clear();
+        app.on_worker(WorkerMsg::Shepherd {
+            id: req.id,
+            op: req.op.clone(),
+            result: Ok("Applied d1: https://x".into()),
+        });
+        assert_eq!(app.message.as_ref().unwrap().text, "Applied d1: https://x");
+        assert!(app.effects.iter().any(|e| matches!(e, Effect::Inbox(_))) && app.effects.contains(&Effect::Refresh));
+        assert!(app.inbox.busy.is_none());
+        // A stale draft: why, in red.
+        app.on_worker(WorkerMsg::Shepherd {
+            id: 99,
+            op: ShepherdOp::Approve("d1".into()),
+            result: Err("Not posted: the PR changed since the proposal (head). The proposal is stale: run …".into()),
+        });
+        let m = app.message.as_ref().unwrap();
+        assert!(m.error && m.text.starts_with("Not approved d1: Not posted: the PR changed"), "{}", m.text);
+
+        // A high-risk action (a later catalog's), or an unknown one: Cancel is the default.
+        for action in ["pr.close-superseded", "pr.merge"] {
+            app.set_dialog(None);
+            app.set_inbox(Ok(draft("d2", action, Some(Ok("x".into())))));
+            app.handle_key(key('A'));
+            let Some(dialog) = &app.dialog else { panic!() };
+            assert_eq!(dialog.buttons()[dialog.selected()].1, Choice::Cancel, "{action}");
+        }
+        // A text that can't be read: Close only.
+        app.set_dialog(None);
+        app.set_inbox(Ok(draft("d3", "comment.nudge", Some(Err("gone".into())))));
+        app.handle_key(key('A'));
+        assert_eq!(app.dialog.as_ref().unwrap().buttons(), vec![("Close", Choice::Cancel)]);
+        // No CLI (fixtures): said.
+        app.set_dialog(None);
+        app.cli = None;
+        app.handle_key(key('A'));
+        assert!(app.dialog.is_none() && app.message.as_ref().unwrap().text.contains("--fixtures"));
     }
 
     /// The inbox is read on start and with every status refresh, one read at a time: one asked for while one runs

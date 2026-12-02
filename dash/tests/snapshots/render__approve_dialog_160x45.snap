@@ -1,0 +1,50 @@
+---
+source: tests/render.rs
+assertion_line: 316
+expression: "text(&render(&mut app, 160, 45))"
+---
+╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
+├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
+│  SHEPHERD DRAFTS 2                                                            │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│▌ widgets#813  comment.loop-check  34m  mira-dev   Churning for 14 rounds wit… │ comment.loop-check · low risk · 34m ago · widgets-813-261126T084000          │
+│  api#504      issue.follow-ups    17h  mira-work  A nit loop: the last three… │                                                                              │
+│                               ╭ Approve the shepherd's draft for widgets#813 ────────────────────────────────────────────────╮                               │
+│                               │ PR        acme/widgets#813  Rework the widget export pipeline around streaming writers       │king count flat; the restart   │
+│                               │ As        mira-dev on github.com                                                             │                               │
+│                               │ Action    comment.loop-check · low risk                                                      │                               │
+│                               │ Why       Churning for 14 rounds with the blocking count flat; the restart in #823 may make  │                               │
+│                               │           this one moot.                                                                     │───────────────                │
+│                               │ Posts     a comment on the PR                                                                │going down: 9, 7, 8, 7, 6, 7,  │
+│                               │                                                                                              │                               │
+│                               │ ── the exact text ────────────────────────                                                   │                               │
+│                               │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7, 7, 8, 8, 6, 7,   │s fine; the open findings are  │
+│                               │ 7, 8, 7.                                                                                     │ paths, and each round moves   │
+│                               │                                                                                              │                               │
+│                               │ **What is settled.** The streaming writer itself is fine; the open findings are all in the   │                               │
+│                               │ export pipeline's retry                                                                      │d: should a failed chunk retry │
+│                               │ and cleanup paths, and each round moves them rather than closing them.                       │art the whole export? #823     │
+│                               │                                                                                              │at is the plan, this one can   │
+│                               │ **The one question to answer before another round:** should a failed chunk retry inside the  │                               │
+│                               │ writer, or should the                                                                        │                               │
+│                               │ pipeline restart the whole export? #823 restarts this PR with the second answer; if that is  │                               │
+│                               │ the plan, this one can                                                                       │                               │
+│                               │ close in its favour.                                                                         │ub-copilot/claude-sonnet-5 ·   │
+│                               │                                                                                              │                               │
+│                               │ ---                                                                                          │                               │
+│                               │ *Drafted by gh pr-review shepherd · model: github-copilot/claude-sonnet-5 · approved by a    │26T084000 -->                  │
+│                               │ person before posting*                                                                       │                               │
+│                               │ <!-- gh-pr-review shepherd id=widgets-813-261126T084000 -->                                  │                               │
+│                               │ ────────────────────────────────────────                                                     │                               │
+│                               │ Under the PR's lock, the CLI reads the PR again: if it changed since the draft, the draft is │                               │
+│                               │ stale and nothing is posted.                                                                 │                               │
+│                               │ $ gh pr-review shepherd approve widgets-813-261126T084000 -y                                 │                               │
+│                               │                                                                                              │                               │
+│                               │  Approve    Cancel                                                                           │                               │
+│                               ╰──────────────────────────────────────────────────────────────────────────────────────────────╯                               │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+│                                                                               │                                                                              │
+├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
+│ ⏎ choose  tab move  y yes  esc cancel                                                                                                        gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

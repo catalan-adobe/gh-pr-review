@@ -206,3 +206,90 @@ pub fn render_text(frame: &mut Frame, app: &mut App, area: Rect) {
     app.inbox.scroll = app.inbox.scroll.min(rows.saturating_sub(area.height));
     frame.render_widget(para.scroll((app.inbox.scroll, 0)), area);
 }
+
+/// `A`'s confirm: where it posts (the PR, or the repo for an issue), as whom, the action and its risk, why, then the
+/// exact text, as it is posted (not rendered: the marker and the footer show), and the command that posts it.
+pub fn approve_lines(app: &App, p: &Proposal, width: usize) -> (String, Vec<Line<'static>>) {
+    let t = &app.theme;
+    let r = p.pr_ref();
+    // A key and its value, wrapped under the value.
+    let kv = |k: &str, v: Vec<Span<'static>>| kv(t, k, v, width);
+    let mut lines = Vec::new();
+    lines.extend(kv("PR", vec![Span::styled(r.full(), t.bold()), Span::raw(format!("  {}", p.title))]));
+    if p.action == "issue.follow-ups" {
+        lines.extend(kv(
+            "Target",
+            vec![Span::raw(format!("a new issue in {}/{}, then a comment on the PR", r.owner, r.repo))],
+        ));
+    }
+    let who = match &p.account {
+        Some(a) if !a.user.is_empty() => {
+            vec![Span::styled(a.user.clone(), t.bold()), Span::raw(format!(" on {}", a.host))]
+        }
+        _ => vec![Span::raw(p.account_text())],
+    };
+    lines.extend(kv("As", who));
+    let risk = p.risk();
+    let risk_style = if risk == crate::model::Risk::High { t.bad().add_modifier(Modifier::BOLD) } else { t.muted() };
+    lines.extend(kv(
+        "Action",
+        vec![
+            Span::styled(p.action.clone(), t.accent()),
+            Span::styled(format!(" {} ", t.dot()), t.muted()),
+            Span::styled(risk.name(), risk_style),
+        ],
+    ));
+    let why = p.reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    lines.extend(kv("Why", vec![Span::raw(why)]));
+    lines.extend(kv("Posts", vec![Span::raw(posts_text(p))]));
+    let title = format!(" Approve the shepherd's draft for {} ", r.short());
+    if p.action == "none" {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled("Nothing is posted: approving records it as applied.", t.muted())));
+        return (title, lines);
+    }
+    lines.push(Line::raw(""));
+    let rule = |label: &str| {
+        Line::from(Span::styled(format!("{} {label} {}", t.sym("──", "--"), t.sym("─", "-").repeat(24)), t.muted()))
+    };
+    if p.action == "issue.follow-ups" {
+        lines.extend(kv("Issue", vec![Span::styled(p.issue_title.clone().unwrap_or_default(), t.bold())]));
+        lines.push(rule("the issue's body, exactly"));
+    } else {
+        lines.push(rule("the exact text"));
+    }
+    match &p.text {
+        Some(Ok(text)) => lines.extend(text.replace("\r\n", "\n").lines().map(|l| Line::raw(l.to_string()))),
+        Some(Err(e)) => {
+            lines.push(Line::from(Span::styled(format!("{} could not read the text: {e}", t.cross()), t.bad())));
+            lines.push(Line::from(Span::styled(
+                "It can't be approved here: gh pr-review shepherd approve shows it.",
+                t.muted(),
+            )));
+            return (title, lines);
+        }
+        None => {
+            lines.push(Line::from(Span::styled("No text: this draft names no file.", t.bad())));
+            return (title, lines);
+        }
+    }
+    lines.push(Line::from(Span::styled(t.sym("─", "-").repeat(40), t.muted())));
+    if p.action == "issue.follow-ups" {
+        lines.push(Line::from(Span::styled(
+            format!("Then on #{}: \"The findings that can wait are follow-ups: <the issue's URL>\"", r.number),
+            t.muted(),
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        "Under the PR's lock, the CLI reads the PR again: if it changed since the draft, the draft is stale and \
+         nothing is posted.",
+        t.muted(),
+    )));
+    let mut argv = app.cli.clone().unwrap_or_else(|| vec!["gh".into(), "pr-review".into()]);
+    argv.extend(["shepherd".into(), "approve".into(), p.id.clone(), "-y".into()]);
+    lines.push(Line::from(vec![
+        Span::styled("$ ", t.muted()),
+        Span::styled(crate::jobs_app::shell_line(&argv), t.accent()),
+    ]));
+    (title, lines)
+}

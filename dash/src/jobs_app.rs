@@ -84,6 +84,8 @@ pub enum Choice {
     Mute,
     /// Open the agent or the shell in the review worktree, warned that it is the tool's.
     Open,
+    /// Approve the shepherd's draft: `shepherd approve <id> -y`, which posts it.
+    Approve,
     Cancel,
 }
 
@@ -131,6 +133,11 @@ pub enum Dialog {
         key: String,
         need: crate::actions_app::NeedsWorktree,
         path: String,
+        selected: usize,
+    },
+    /// `A`: the shepherd's draft, its target, account and exact text, before it is posted.
+    Approve {
+        draft: Box<crate::model::Proposal>,
         selected: usize,
     },
 }
@@ -192,6 +199,9 @@ impl Dialog {
             Dialog::NoWorktree { .. } => vec![("Close", Choice::Cancel)],
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
             Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
+            // A text that could not be read can't be approved here: what it posts would not be on screen.
+            Dialog::Approve { draft, .. } if !crate::inbox_app::readable(draft) => vec![("Close", Choice::Cancel)],
+            Dialog::Approve { .. } => vec![("Approve", Choice::Approve), ("Cancel", Choice::Cancel)],
         }
     }
 
@@ -202,7 +212,8 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
-            | Dialog::Session { selected, .. } => *selected,
+            | Dialog::Session { selected, .. }
+            | Dialog::Approve { selected, .. } => *selected,
         }
     }
 
@@ -213,7 +224,8 @@ impl Dialog {
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
             | Dialog::Mute { selected, .. }
-            | Dialog::Session { selected, .. } => *selected = i,
+            | Dialog::Session { selected, .. }
+            | Dialog::Approve { selected, .. } => *selected = i,
         }
     }
 }
@@ -712,8 +724,9 @@ impl App {
             _ => None,
         };
         let Some(choice) = chosen else { return };
-        // A job starts only once its whole dialog has been on screen: the command, the check, what it does.
-        if matches!(choice, Choice::Start { .. }) && !self.dialog_view.seen_all {
+        // A job starts, and a draft is posted, only once its whole dialog has been on screen: the command, the check,
+        // what it does; the draft's exact text.
+        if matches!(choice, Choice::Start { .. } | Choice::Approve) && !self.dialog_view.seen_all {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
             return;
         }
@@ -732,6 +745,9 @@ impl App {
             (Choice::AskAgent, Dialog::Launch(l)) => self.ask_agent_for(&l.key),
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
+            (Choice::Approve, Dialog::Approve { draft, .. }) => {
+                self.request_shepherd(crate::inbox_app::ShepherdOp::Approve(draft.id.clone()))
+            }
             _ => {}
         }
     }

@@ -1,6 +1,6 @@
 ---
 source: tests/render.rs
-assertion_line: 260
+assertion_line: 277
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -25,5 +25,5 @@ expression: "text(&render(&mut app, 80, 24))"
 │                                                                              │
 │                                                                              │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ j/k move  ⏎ read  esc back  ? help  q quit  J jobs  R refresh                │
+│ j/k move  ⏎ read  A approve  esc back  ? help  q quit  J jobs  R refresh     │
 ╰──────────────────────────────────────────────────────────────────────────────╯

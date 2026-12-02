@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 243
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -45,5 +46,5 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
-│ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                      gc: 3 worktrees │
+│ j/k scroll  1-5 tab  A approve  esc back  tab list  ? help  q quit                                                                           gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

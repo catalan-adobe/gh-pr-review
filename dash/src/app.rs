@@ -897,6 +897,7 @@ impl App {
             Jobs => self.open_jobs_view(),
             Inbox => self.open_inbox(),
             Shepherd => self.run_shepherd(),
+            ApproveDraft => self.approve_draft(),
             StopJob => {
                 let job = self.selected_pr().and_then(|p| self.jobs.active_for(&p.key)).map(|j| j.id().to_string());
                 match job {
@@ -1351,8 +1352,8 @@ mod tests {
         // :inbox and :unmute are; later-phase actions are not.
         app.palette_query = "inbox".into();
         assert_eq!(app.palette_items()[0], Action::Inbox);
-        app.palette_query = "approve".into();
-        assert!(!app.palette_items().contains(&Action::ApproveDraft));
+        app.palette_query = "reject".into();
+        assert!(!app.palette_items().contains(&Action::RejectDraft));
         app.palette_query = "unmute".into();
         assert_eq!(app.palette_items()[0], Action::Unmute);
     }

@@ -333,6 +333,7 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             ];
             (format!(" {} ", r.short()), v)
         }
+        Dialog::Approve { draft, .. } => super::inbox::approve_lines(app, draft, inner),
     };
     let mut buttons = Vec::new();
     for (i, (label, _)) in dialog.buttons().iter().enumerate() {

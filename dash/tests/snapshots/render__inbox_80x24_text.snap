@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 279
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -24,5 +25,5 @@ expression: "text(&render(&mut app, 80, 24))"
 │ The one question to answer before another round: should a failed chunk retry │
 │ inside the writer, or should the pipeline restart the whole export? #823     │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ j/k scroll  esc back  ? help  q quit  J jobs  R refresh      gc: 3 worktrees │
+│ j/k scroll  A approve  esc back  ? help  q quit  J jobs  R refresh           │
 ╰──────────────────────────────────────────────────────────────────────────────╯

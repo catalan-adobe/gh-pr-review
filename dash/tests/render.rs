@@ -306,6 +306,44 @@ fn inbox_errors() {
     assert!(text(&render(&mut fresh, 80, 24)).contains("could not read the inbox: boom"));
 }
 
+/// `A`: the draft's target, account, action and exact text (its marker and footer too), then the command. Short: all
+/// of it shows, Approve selected.
+#[test]
+fn approve_dialog_160x45() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, "IA");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    assert!(app.dialog_view.seen_all);
+}
+
+/// Long: the text scrolls above the buttons, which always show; Approve waits until the end has been on screen.
+#[test]
+fn approve_dialog_long_80x24() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    app.size = (80, 24);
+    press(&mut app, "IjA");
+    insta::assert_snapshot!("approve_dialog_long_80x24_top", text(&render(&mut app, 80, 24)));
+    assert!(!app.dialog_view.seen_all);
+    press(&mut app, "\n");
+    assert!(app.dialog.is_some(), "not read to the end: not approved");
+    press(&mut app, "G");
+    insta::assert_snapshot!("approve_dialog_long_80x24_end", text(&render(&mut app, 80, 24)));
+    assert!(app.dialog_view.seen_all);
+}
+
+/// From the Shepherd tab: the PR's draft.
+#[test]
+fn approve_from_the_shepherd_tab() {
+    let mut app = app(&DARK);
+    app.cli = Some(vec!["gh".into(), "pr-review".into()]);
+    press(&mut app, &format!("{ON_813}5A"));
+    let screen = text(&render(&mut app, 120, 40));
+    assert!(screen.contains("Approve the shepherd's draft for widgets#813"), "{screen}");
+    assert!(screen.contains("gh pr-review shepherd approve widgets-813-261126T084000 -y"), "{screen}");
+}
+
 #[test]
 fn missing_detail_80x24() {
     let mut app = app(&DARK);
