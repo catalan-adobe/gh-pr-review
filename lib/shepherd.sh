@@ -360,9 +360,8 @@ shepherd_use_account() { # <api-host> <login>
 
 # Prints the PR as `gh pr view --json` gives it: what shepherd_facts reads, and the discussion for the prompt.
 shepherd_pr_view() { # <api-host> <owner> <repo> <N>
-	gh pr view "$4" --repo "$1/$2/$3" \
-		--json state,headRefOid,author,title,body,url,reviews,reviewRequests,comments,updatedAt,additions,deletions,changedFiles \
-		2>/dev/null || {
+	local fields=state,headRefOid,author,title,body,url,reviews,reviewRequests,comments,updatedAt
+	gh pr view "$4" --repo "$1/$2/$3" --json "$fields,additions,deletions,changedFiles" 2>/dev/null || {
 		echo "Error: could not read $2/$3#$4 (check gh auth and network)" >&2
 		return 1
 	}
@@ -428,8 +427,8 @@ shepherd_busy() { # <pr-dir>
 
 # Looks at one candidate (shepherd_candidates' {pr, why}), in a subshell of its own (the account's token stays in it):
 # skips it when a review of it is running (11, printed), before any call; reads the PR with the account that listed
-# it, and its change key. 10 when the key is its last proposal's (nothing changed since: printed). With <dry-run> true, prints what it would look at, and why. Else drafts the proposal
-# (shepherd_propose). Fails (1) with a message.
+# it, and its change key. 10 when the key is its last proposal's (nothing changed since: printed). With <dry-run> true,
+# prints what it would look at, and why. Else drafts the proposal (shepherd_propose). Fails (1) with a message.
 shepherd_pr() { # <candidate-json> <dry-run> <model>
 	local c=$1 url key api owner repo n account view facts ckey dir last
 	url=$(jq -r .pr.url <<<"$c")
@@ -529,7 +528,7 @@ shepherd_quote() { # <file> <bytes>
 # Prints the bytes each of <file>... may take in the prompt, one per line (SHEPHERD_PROMPT_CAP): an equal part of
 # <budget> for the first, then of what it left for the next, and so on.
 shepherd_shares() { # <budget> <file>...
-	local left=$1 n size share
+	local left=$1 n size share f
 	shift
 	n=$#
 	for f in "$@"; do

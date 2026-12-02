@@ -922,10 +922,11 @@ its marker on GitHub when you approve. A nudge re-requests only reviewers who al
   terminal it needs `-y`). Under the PR's lock it reads the PR again as the account that listed it: a PR that is no
   longer open, or whose change key moved (any of its four fields, the label by status's rules), makes the proposal stale
   and posts nothing (run the shepherd again); another account than the proposal's is refused. Every text carries
-  `<!-- gh-pr-review shepherd id=<id> -->` and a footer; a text whose marker is already on the PR in a comment by that account
-  (or a follow-up issue by it with its title and marker) is not posted again, so an approve that stopped half-way can be
-  run again: it skips only that text and the interval between comments, and a nudge's reviewers are checked on the PR
-  again just before the review request. Each applied action is a line of `<state>/shepherd-log.jsonl`.
+  `<!-- gh-pr-review shepherd id=<id> -->` and a footer; a text whose marker is already on the PR in a comment by that
+  account (or a follow-up issue by it with its title and marker) is not posted again, so an approve that stopped
+  half-way can be run again: it skips only that text and the interval between comments, and a nudge's reviewers are
+  checked on the PR again just before the review request. Each applied action is a line of
+  `<state>/shepherd-log.jsonl`.
 - `edit <id>` opens the text in `$VISUAL`/`$EDITOR`; the marker and the footer are put back if you remove them.
 - `reject <id> [--reason <text>]` keeps the proposal, rejected, with your reason.
 

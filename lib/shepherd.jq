@@ -39,11 +39,12 @@ def shepherd_trim: sub("^\\s+"; "") | sub("\\s+$"; "");
 # A bot's login.
 def shepherd_bot: test("\\[bot\\]$");
 
-# What a PR is now, from `gh pr view --json state,headRefOid,author,reviews,reviewRequests` (the input), each review with
-# generated: whether it is a gh-pr-review round's (is_generated_review in lib/records.jq; shepherd_facts_json adds it):
-# {state, head, last_human_review (the time of the latest review by a person that is not generated nor pending, or
-# null), involved (the logins a nudge may re-request: those who reviewed or are requested, but the author, bots and
-# $me)}. The number of rounds is not here: the trusted rounds' (shepherd_key_now in lib/shepherd.sh).
+# What a PR is now, from `gh pr view --json state,headRefOid,author,reviews,reviewRequests` (the input), each review
+# with generated: whether it is a gh-pr-review round's (is_generated_review in lib/records.jq, which
+# shepherd_facts_json adds): {state, head, last_human_review (the time of the latest review by a person that is not
+# generated nor pending, or null), involved (the logins a nudge may re-request: those who reviewed or are requested,
+# but the author, bots and $me)}. The number of rounds is not here: the trusted rounds' (shepherd_key_now in
+# lib/shepherd.sh).
 def shepherd_facts($me):
   (.author.login // "") as $author
   | {state: .state, head: .headRefOid,
