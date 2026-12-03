@@ -150,6 +150,12 @@ done <<'T'
 29~others: waiting on a review from dave
 30~author: you left 1 open finding in round 1
 T
+expect "turn event: checks and review requests follow the head; reviews and comments follow their activity" \
+	'[[ $(field 1 ".turn.event | fromjson") == "[\"checks\",\"head1\"]" &&
+		$(field 6 ".turn.event | fromjson") == "[\"request\",\"head6\"]" &&
+		$(field 9 ".turn.event | fromjson | .[1].what") == "\"carol reviewed\"" &&
+		$(field 11 ".turn.event | fromjson | .[1].what") == "\"carol commented\"" &&
+		$(field 12 ".turn.event | fromjson | .[1].what") == "\"round 1\"" && $(field 8 .turn.event) == null ]]'
 while IFS='~' read -r n want; do
 	expect "label: #$n is $want" '[[ $(field "$n" "[.label, (.rounds | length), (.loop_check != null)]") == "$want" ]]'
 done <<'T'
@@ -181,7 +187,9 @@ and all(.prs[];
 	and (.roles | all(.[]; . == "author" or . == "reviewer" or . == "reviewed")) and (.draft | type == "boolean")
 	and (.checks | opt(str)) and (.size | keys == ["additions", "deletions", "files"] and all(.[]; num))
 	and (.created_at | time) and (.updated_at | time)
-	and (.turn | keys == ["reason", "who"] and (.who | IN("me", "author", "merge", "others")) and (.reason | str))
+	and (.turn | (.who | IN("me", "author", "merge", "others")) and (.reason | str)
+		and if .who == "me" then keys == ["event", "reason", "who"] and (.event | str)
+		else keys == ["reason", "who"] end)
 	and (.label | IN("ready", "early", "converging", "nit-loop", "churning", "unknown", "new", "in-review", "stale"))
 	and (.flags | all(.[]; str))
 	and all(.rounds[]; keys == ["approach", "at", "blocking", "code_review", "critical", "head", "important", "minor",

@@ -1,6 +1,6 @@
 [package]
 name = "gh-pr-review-dash"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 rust-version = "1.88"
 description = "Terminal dashboard for the gh pr-review GitHub CLI extension"

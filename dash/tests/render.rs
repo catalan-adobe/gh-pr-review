@@ -91,6 +91,33 @@ fn text(buf: &Buffer) -> String {
     out
 }
 
+#[test]
+fn the_unread_turn_dot_uses_the_theme_accent_and_has_an_ascii_fallback() {
+    for (opts, symbol, fg) in [
+        (DARK, "•", Color::Cyan),
+        (Opts { mode: Mode::Light, color: true, ascii: false }, "•", Color::Indexed(30)),
+        (Opts { mode: Mode::Dark, color: false, ascii: true }, "*", Color::Reset),
+    ] {
+        let mut app = app(&opts);
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key.ends_with("#823")).unwrap().turn.event = Some("new review".into());
+        app.turn_reads = gh_pr_review_dash::turn_reads::TurnReads::new(Some(Default::default()));
+        app.set_status(status);
+        let buf = render(&mut app, 80, 24);
+        let text = text(&buf);
+        let (y, x) = text
+            .lines()
+            .enumerate()
+            .find_map(|(y, line)| {
+                line.find(&format!("#823 {symbol}"))
+                    .map(|i| (y as u16, unicode_width::UnicodeWidthStr::width(&line[..i + 5]) as u16))
+            })
+            .unwrap();
+        assert_eq!(buf[(x, y)].symbol(), symbol);
+        assert_eq!(buf[(x, y)].fg, fg);
+    }
+}
+
 fn color_name(c: Color) -> String {
     match c {
         Color::Reset => "-".into(),

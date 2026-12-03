@@ -636,6 +636,8 @@ a review, whoever posted it):
 | `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round's open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
+For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses to identify an unread turn.
+
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
 are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
 is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared

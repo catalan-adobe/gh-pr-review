@@ -35,7 +35,8 @@ def status_size: {lines: (.additions + .deletions), files: .changedFiles};
 
 def status_plural($n; $word): "\($n) \($word)\(if $n == 1 then "" else "s" end)";
 
-# Whose turn it is, {who, reason}, from the facts status_pr gathers. The first rule that holds wins: my PR's failing
+# Whose turn it is, {who, reason}, from the facts status_pr gathers. My turn adds an opaque event key that the dashboard
+# can compare without treating unrelated updatedAt changes as new activity. The first rule wins: my PR's failing
 # checks; Ready and approved; my requested review not given since the last push; a review or comment by someone else
 # on my PR since my last push; my review since the last push, when my change request stands or my round since the push
 # left open blockers (unless that round is Ready: an approval whose open findings are follow-ups). "My review" is my latest one, whatever its state; my change request stands while it is my latest
@@ -45,13 +46,16 @@ def status_turn:
   . as $f
   | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
   | (($f.my.submitted_at // "") > $f.push) as $reviewed
-  | if $f.mine and ($f.checks == "failure" or $f.checks == "error") then {who: "me", reason: "checks fail"}
+  | if $f.mine and ($f.checks == "failure" or $f.checks == "error") then
+    {who: "me", reason: "checks fail", event: (["checks", $f.head] | tojson)}
   elif $f.label == "ready" and $f.decision == "APPROVED" then
     {who: "merge", reason: ((if $f.approvers == [] then "approved" else "approved by \($f.approvers | join(", "))" end)
       + (if $f.checks == "success" then " · checks green" else "" end))}
   elif $f.requested and ($reviewed | not) then
-    {who: "me", reason: (if $f.my == null then "review requested" else "review requested again after a push" end)}
-  elif $f.mine and $f.activity != null then {who: "me", reason: "\($f.activity.what) after your last push"}
+    {who: "me", reason: (if $f.my == null then "review requested" else "review requested again after a push" end),
+      event: (["request", $f.head] | tojson)}
+  elif $f.mine and $f.activity != null then
+    {who: "me", reason: "\($f.activity.what) after your last push", event: (["activity", $f.activity] | tojson)}
   elif $reviewed and $f.opinion.state == "CHANGES_REQUESTED" then
     {who: "author", reason: ("you asked for changes"
       + (if $myround != null and $myround.review_id == $f.opinion.id then " in round \($myround.round)" else "" end))}
@@ -109,7 +113,7 @@ def status_pr($keyhost; $me; $time; $stale):
     created_at: $n.createdAt, updated_at: $n.updatedAt,
     turn: (if $hide == "stale" then {who: "others", reason: "no activity for \($idle / 86400 | floor) days"}
       else {me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
-        label: $label, decision: $n.reviewDecision, push: $push, draft: $n.isDraft, rounds: $records,
+        label: $label, decision: $n.reviewDecision, head: ($n.headRefOid // $push), push: $push, draft: $n.isDraft, rounds: $records,
         round_labels: ($loop.labels // []),
         approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
         my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),

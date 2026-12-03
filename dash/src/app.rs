@@ -17,6 +17,7 @@ use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
 use crate::model::{Group, Pr, Show, Status, parse_time};
 use crate::run_model::ModelRequest;
 use crate::theme::Theme;
+use crate::turn_reads::{self, TurnReads};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
@@ -205,6 +206,8 @@ pub struct ShowRequest {
 /// What a worker sends back.
 #[derive(Debug)]
 pub enum WorkerMsg {
+    /// A local acknowledgment could not be saved.
+    TurnReadsError(String),
     Status {
         cached: bool,
         result: Result<Status, String>,
@@ -394,6 +397,9 @@ pub struct App {
     pub model_saving: Option<u64>,
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
+    pub turn_reads: TurnReads,
+    /// The turn explicitly opened while its detail is loading. Selection changes drop this intent.
+    open_turn: Option<(Option<String>, String)>,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
     matcher: Matcher,
@@ -465,6 +471,8 @@ impl App {
             model_input: String::new(),
             model_saving: None,
             inbox: InboxState::default(),
+            turn_reads: TurnReads::default(),
+            open_turn: None,
             selected_at: None,
             next_refresh: None,
             matcher: Matcher::new(nucleo_matcher::Config::DEFAULT),
@@ -531,11 +539,39 @@ impl App {
         // The selected PR's detail replaced: its cursor stays on a row it has.
         if self.selected.as_deref() == Some(key) {
             self.clamp_detail_cursor();
+            self.acknowledge_open_turn();
+        }
+    }
+
+    fn open_selected_turn(&mut self) {
+        self.open_turn = self
+            .selected_pr()
+            .filter(|pr| self.turn_reads.unread(pr))
+            .and_then(|pr| turn_reads::event(pr).map(|event| (pr.account.clone(), event.to_owned())));
+        self.acknowledge_open_turn();
+    }
+
+    fn acknowledge_open_turn(&mut self) {
+        let Some((account, event)) = &self.open_turn else { return };
+        if self.view != View::Dashboard || self.focus != Focus::Detail || !self.detail_visible() {
+            self.open_turn = None;
+            return;
+        }
+        // The startup cache can predate the last acknowledgment (e.g. another dashboard wrote it).
+        if self.generation != 0
+            && matches!(self.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh)))
+            && let Some(pr) = self.status.as_ref().and_then(|s| s.find(self.selected.as_deref()?))
+        {
+            if &pr.account == account && turn_reads::event(pr) == Some(event) {
+                self.turn_reads.mark(pr, event);
+            }
+            self.open_turn = None;
         }
     }
 
     pub fn on_worker(&mut self, msg: WorkerMsg) {
         match msg {
+            WorkerMsg::TurnReadsError(e) => self.warn(format!("Could not remember read turns: {e}")),
             WorkerMsg::Status { cached: true, result } => {
                 // A missing or bad cache is not an error yet: the full refresh follows.
                 if let Ok(status) = result
@@ -555,6 +591,7 @@ impl App {
                         // The detail may have changed with the list: each is read again when shown, and kept on
                         // screen until then.
                         self.generation += 1;
+                        self.turn_reads.observe(&status);
                         self.set_status(status);
                     }
                     Err(e) => self.status_error = Some(e),
@@ -767,6 +804,7 @@ impl App {
         let key = row.and_then(|r| self.row_key(r)).map(str::to_string);
         if key != self.selected {
             self.selected = key;
+            self.open_turn = None;
             self.detail = DetailState::default();
             self.selected_at = Some(Instant::now());
         }
@@ -945,6 +983,22 @@ impl App {
             Mute => self.ask_mute(),
             Unmute => self.open_unmute(),
             MuteStale => self.open_mute_stale(),
+        }
+        if self.view != View::Dashboard || self.focus != Focus::Detail || !self.detail_visible() {
+            self.open_turn = None;
+        } else if matches!(
+            action,
+            Open | FocusNext
+                | FocusPrev
+                | TabOverview
+                | TabRounds
+                | TabFindings
+                | TabThreads
+                | TabShepherd
+                | PrevTab
+                | NextTab
+        ) {
+            self.open_selected_turn();
         }
     }
 
@@ -1443,6 +1497,58 @@ mod tests {
     fn refreshed(app: &mut App) {
         let status = app.status.clone().unwrap();
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    }
+
+    #[test]
+    fn opening_a_turn_waits_for_a_successful_current_detail() {
+        let mut app = app();
+        let pr_key = app.selected.clone().unwrap();
+        let mut status = app.status.clone().unwrap();
+        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
+        pr.turn.event = Some("review".into());
+        app.turn_reads = TurnReads::new(Some(Default::default()));
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status.clone()) });
+        let unread = |app: &App| app.turn_reads.unread(app.status.as_ref().unwrap().find(&pr_key).unwrap());
+
+        app.set_show(&pr_key, Ok(show_of(&pr_key, "background peek")));
+        app.handle_key(key('j'));
+        app.handle_key(key('k'));
+        assert!(unread(&app));
+
+        refreshed(&mut app);
+        app.handle_key(code(KeyCode::Enter));
+        assert!(unread(&app)); // The preview now on screen is stale.
+        app.set_show(&pr_key, Err("unavailable".into()));
+        assert!(unread(&app));
+        app.set_show(&pr_key, Ok(show_of(&pr_key, "now visible")));
+        assert!(!unread(&app));
+
+        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
+        pr.turn.event = Some("another review".into());
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        assert!(unread(&app));
+        app.set_show(&pr_key, Ok(show_of(&pr_key, "unsolicited refresh while detail has focus")));
+        assert!(unread(&app));
+        app.handle_key(key('1'));
+        assert!(!unread(&app));
+    }
+
+    #[test]
+    fn opening_a_cached_turn_does_not_acknowledge_the_newer_turn() {
+        let mut app = app();
+        let pr_key = app.selected.clone().unwrap();
+        let mut status = app.status.clone().unwrap();
+        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
+        pr.turn.event = Some("cached".into());
+        app.turn_reads = TurnReads::new(Some(Default::default()));
+        app.set_status(status.clone());
+        app.set_show(&pr_key, Ok(show_of(&pr_key, "cached")));
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.turn_reads.take_changes().is_none());
+        status.prs.iter_mut().find(|p| p.key == pr_key).unwrap().turn.event = Some("new".into());
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.set_show(&pr_key, Ok(show_of(&pr_key, "fresh")));
+        assert!(app.turn_reads.unread(app.selected_pr().unwrap()));
     }
 
     /// A `show` answer counts only when it answers the PR's current request: one of an earlier request (a late or

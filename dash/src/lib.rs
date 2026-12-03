@@ -26,6 +26,7 @@ pub mod mute_stale;
 pub mod run_model;
 pub mod sys;
 pub mod theme;
+pub mod turn_reads;
 pub mod ui;
 
 /// Everything the event loop reacts to, on one channel.

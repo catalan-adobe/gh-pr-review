@@ -244,6 +244,9 @@ pub struct Turn {
     pub who: Who,
     #[serde(default)]
     pub reason: Option<String>,
+    /// An opaque key for the reason it is my turn. Older CLIs don't emit it.
+    #[serde(default)]
+    pub event: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

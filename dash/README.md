@@ -92,7 +92,7 @@ gh-pr-review-dash [--fixtures <dir>] [--ascii] [--theme auto|dark|light]
 | `GH_PR_REVIEW_BIN` | The CLI to run. Default `gh pr-review` (`gh pr-review dash` sets the script's path). A path to the script, or a command line |
 | `NO_COLOR` | No colors. Symbols, bold and dim still carry the meaning |
 | `XDG_CONFIG_HOME` | Where the config lives (below) |
-| `GH_PR_REVIEW_STATE`, `XDG_STATE_HOME` | The CLI's state folder, whose `jobs/` holds the jobs' files, read as the CLI reads them; `a` writes its brief in the PR's folder there |
+| `GH_PR_REVIEW_STATE`, `XDG_STATE_HOME` | The CLI's state folder, which holds job files, agent briefs and the dashboard's read turns |
 | `SHELL`, `EDITOR`, `PAGER` | What `w`, `e` and `d` run (default `/bin/sh`, `vi`, `less -R`) |
 
 On start it paints `status --json --cached` at once (the last run's result; nothing when there is none yet), then runs
@@ -390,6 +390,11 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   a Rethink round, `?` for an unknown count; green when the last value is lower than the first, red when not), flags
   (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s
   `shepherd_pending`; `✎2` for two), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
+  An accent-colored `•` (`*` in ASCII) by `#N` means it's your turn and you haven't opened that turn yet. Enter
+  clears it when the detail loads; focusing the detail or picking one of its tabs while focused also clears it.
+  Moving through the list does not. The first fresh list is the baseline, so existing turns don't all light up;
+  later turns (e.g. another push on a requested review or another review on your PR) bring the dot back. Title edits
+  don't. The dashboard remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder.
 - **Detail tabs:** 1 Overview, 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
   Open, New, Regressed, Later, Fixed, Declined, with a cursor that `j`/`k` move in the detail, for `e` and Enter; a

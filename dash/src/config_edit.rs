@@ -81,7 +81,8 @@ pub fn write(path: &Path, target: &Path, text: &str) -> Result<(), String> {
     let mode = std::fs::metadata(target).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let dir = target.parent().ok_or_else(|| format!("no folder for {}", path.display()))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(fail)?;
-    let tmp = dir.join(format!(".config.json.tmp.{}", std::process::id()));
+    let name = target.file_name().map_or("config.json".into(), |n| n.to_string_lossy());
+    let tmp = dir.join(format!(".{name}.tmp.{}", std::process::id()));
     let result = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;

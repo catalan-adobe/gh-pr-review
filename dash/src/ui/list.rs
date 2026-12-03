@@ -40,6 +40,7 @@ struct Widths {
     repo: usize,
     number: usize,
     author: usize,
+    unread: bool,
     rounds: usize,
     spark: usize,
 }
@@ -83,12 +84,17 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     });
     // A long repository name or login shouldn't crowd out the rest of the row.
     let name_limit = (usize::from(area.width) / 5).max(1);
+    let unread = app.rows.iter().any(|row| match row {
+        ListRow::Pr(i) => status.prs.get(*i).is_some_and(|pr| app.turn_reads.unread(pr)),
+        _ => false,
+    });
     let w = Widths {
         // Narrow lists keep the symbol and drop the label name.
         label: if area.width < 72 { 0 } else { LABEL_WIDTH },
         repo: repo.min(name_limit),
         number,
         author: author.min(name_limit),
+        unread,
         rounds: max_rounds.to_string().len().max(2),
         spark: max_rounds.clamp(2, SPARK_WIDTH),
     };
@@ -139,6 +145,14 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
     let number = format!("#{}", r.number);
     spans.push(Span::styled(format!("{number:>width$}", width = w.number), reference_style));
     spans.push(Span::raw(" "));
+    if w.unread {
+        spans.push(if app.turn_reads.unread(pr) {
+            Span::styled(t.sym("•", "*"), t.accent().add_modifier(Modifier::BOLD))
+        } else {
+            Span::raw(" ")
+        });
+        spans.push(Span::raw(" "));
+    }
     let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
     spans.push(Span::styled(pad(&creator, w.author, t.ellipsis()), t.muted()));
     spans.push(Span::raw(" "));

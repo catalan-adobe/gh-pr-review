@@ -10,6 +10,7 @@ use gh_pr_review_dash::handover::{self, InputGate, Screen};
 use gh_pr_review_dash::keys::Keymap;
 use gh_pr_review_dash::launcher;
 use gh_pr_review_dash::theme::Theme;
+use gh_pr_review_dash::turn_reads::{self, Changes, TurnReads};
 use gh_pr_review_dash::ui;
 use std::io::Write;
 use std::path::PathBuf;
@@ -35,7 +36,7 @@ Environment:
   NO_COLOR          No colors
   XDG_CONFIG_HOME   The config is ${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json
   GH_PR_REVIEW_STATE, XDG_STATE_HOME
-                    The CLI's state folder: the jobs' files (in jobs/), the briefs of a (in the PR's folder)
+                    The CLI's state folder: job files, agent briefs and the dashboard's read turns
   SHELL, EDITOR, PAGER
                     w, e and d run them (default: /bin/sh, vi, less -R)
 
@@ -114,14 +115,34 @@ fn main() {
     }
     app.state_root = launcher::state_root();
     app.config_path = config_path;
+    let (tx, rx) = mpsc::channel::<Event>();
+    let mut turn_writer = None;
+    let mut turn_thread = None;
     if args.fixtures.is_some() {
         app.source_note = Some("fixtures".into());
+    } else if let Some(root) = &app.state_root {
+        let path = root.join("dash-turns-seen.json");
+        match turn_reads::load(&path) {
+            Ok(seen) => {
+                app.turn_reads = TurnReads::new(seen);
+                let (writer, changes) = mpsc::channel::<Changes>();
+                let events = tx.clone();
+                turn_thread = Some(thread::spawn(move || {
+                    for change in changes {
+                        if let Err(e) = turn_reads::save(&path, change) {
+                            let _ = events.send(Event::Worker(gh_pr_review_dash::app::WorkerMsg::TurnReadsError(e)));
+                        }
+                    }
+                }));
+                turn_writer = Some(writer);
+            }
+            Err(e) => app.warn(format!("Could not load read turns: {e}")),
+        }
     }
     if let Some(w) = cfg_warning.or_else(|| key_warnings.first().cloned()) {
         app.warn(w);
     }
     app.start();
-    let (tx, rx) = mpsc::channel::<Event>();
     // Jobs run the CLI and keep their files in its state folder: not with fixtures. The jobs worker makes the folder.
     if let Source::Cli(argv) = &source {
         match launcher::state_root() {
@@ -131,8 +152,13 @@ fn main() {
     }
 
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut app, &source, tx, rx);
+    let result = run(&mut terminal, &mut app, &source, tx, rx, turn_writer.as_ref());
     ratatui::restore();
+    // Flush acknowledgments queued just before quit. The terminal is already restored.
+    drop(turn_writer);
+    if let Some(t) = turn_thread {
+        let _ = t.join();
+    }
     // What the shepherd command the quit waited for answered (its URLs, or why it posted nothing).
     if let Some(note) = &app.exit_note {
         eprintln!("gh-pr-review-dash: {note}");
@@ -200,6 +226,7 @@ fn run(
     source: &Source,
     tx: mpsc::Sender<Event>,
     rx: mpsc::Receiver<Event>,
+    turn_writer: Option<&mpsc::Sender<Changes>>,
 ) -> std::io::Result<()> {
     // Terminal events. The thread polls, so that it can stop at the gate while a program has the terminal: a key typed
     // then is the program's.
@@ -267,6 +294,11 @@ fn run(
                 }
                 Event::Worker(msg) => app.on_worker(msg),
             }
+        }
+        if let Some(change) = app.turn_reads.take_changes()
+            && let Some(writer) = turn_writer
+        {
+            let _ = writer.send(change);
         }
         // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs, nor while
         // :mute-stale's PRs are being added to the ignore list: the loop goes on (its effect dispatched) until the worker
