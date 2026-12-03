@@ -230,7 +230,7 @@ exit 4
         wait_file(&d.join(format!("stty.{n}"))).split_whitespace().map(String::from).collect()
     };
 
-    wait_for(&out, "widgets#813");
+    wait_for(&out, "widgets #813 @mira-dev");
     send(b"Gkw");
     wait_for(&out, "the next round or preview of this PR resets it");
     send(b"\r");

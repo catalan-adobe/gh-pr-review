@@ -1,29 +1,28 @@
 ---
 source: tests/render.rs
-assertion_line: 591
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                  │ acme/widgets#823  Streaming export writers, take two                         │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatu… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│▌ ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │ Flags     ⚑ too-big                                                          │
+│  ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pay… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│▌ ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export … │                                                                              │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers… │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging cer… │ Flags     ⚑ too-big                                                          │
 │  WAITING ON AUTHOR 3                                                          │ Approach  Questionable ×2                                                    │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ Turn      yours: 2 commits since round 2                                     │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │ Restart   of #813 (14 rounds, Churning)                                      │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │                                                                              │
+│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into… │ Turn      yours: 2 commits since round 2                                     │
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log… │ Restart   of #813 (14 rounds, Churning)                                      │
+│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag t… │                                                                              │
 │  READY TO MERGE 1                                                             │ Size      +2,939 -215 · 62 files · checks success                            │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │ People    by mira-dev · you: author · as mira-dev                            │
+│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups p… │ People    by mira-dev · you: author · as mira-dev                            │
 │  OTHERS 6                                                                     │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                   │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │ Dates     updated 1h ago · opened 2d ago                                     │
-│  ◇ New        cli#91          ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮/823                           │
-│  ◇ New        docs#142        │ PR       acme/widgets#823  Streaming export writers, take two                                │                               │
-│  ◌ In review  widgets#801     │ As       ana on github.com                                                                   │                               │
-│  ● Churning   widgets#813 14 …│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │and the CSV writer only;       │
-│  … Stale      legacy#12    1 █│ Loop     Early · blocking 9 7                                                                │                               │
+│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 a… │ Dates     updated 1h ago · opened 2d ago                                     │
+│  ◇ New        cli      #91 @mi╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮/823                           │
+│  ◇ New        docs    #142 @le│ PR       acme/widgets#823  Streaming export writers, take two                                │                               │
+│  ◌ In review  widgets #801 @mi│ As       ana on github.com                                                                   │                               │
+│  ● Churning   widgets #813 @mi│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │and the CSV writer only;       │
+│  … Stale      legacy   #12 @mi│ Loop     Early · blocking 9 7                                                                │                               │
 │                               │ Check    run                                                                                 │                               │
 │                               │                                                                                              │                               │
 │                               │ It runs in the background and posts its review on the PR.                                    │                               │

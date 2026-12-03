@@ -1,26 +1,25 @@
 ---
 source: tests/render.rs
-assertion_line: 830
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
-│  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
+│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export writers, take two                        │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers to the public API                       │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging certificates automatically                  │
 │  WAITING ON AUTHOR 3                                                                                                 │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into a shared package                        │
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
+│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
 │  READY TO MERGE 1                                                                                                    │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
+│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups per request                               │
 │  OTHERS 6                                                                                                            │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middleware                                       │
+│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 auth middleware                           │
 │  ◇ New    ╭ No review worktree ──────────────────────────────────────────────────────────────────────────╮           │
 │  ◇ New    │ Can't open a shell for acme/widgets#813: it has no review worktree on this machine.          │           │
 │  ◌ In revi│ Its pr.json names /home/mira/repos/acme/widgets.reviews/pr-813/813, which is gone (gc        │           │
-│▌ ● Churnin│ removes the worktree of a merged or closed PR).                                              │eaming wr… │
+│▌ ● Churnin│ removes the worktree of a merged or closed PR).                                              │e around … │
 ├───────────│                                                                                              │───────────┤
 │ acme/widge│ p previews a round, which makes the worktree and posts nothing; r runs a round.              │           │
 │ 1 Overview│ Not run in the PR's state folder instead: it holds no code, and its files (the lock, the     │           │

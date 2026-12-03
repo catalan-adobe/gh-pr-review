@@ -1,29 +1,28 @@
 ---
 source: tests/render.rs
-assertion_line: 322
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author ╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮                        / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
 │  YOUR TURN 4                    │ j ↓               Next row                                                               │ipeline around streaming writers │
-│  ◆ Nit loop   api#504      6 ▃▃█│ k ↑               Previous row                                                           │ 5 Shepherd                      │
-│  ◐ Early      widgets#823  2 █▆ │ gg home           First row                                                              │                                 │
-│  ◐ Early      api#331      2 ▅█ │ G end             Last row                                                               │9 → 10                           │
-│  ◇ New        infra#57          │ ctrl+d pgdn       Half a page down                                                       │                                 │
+│  ◆ Nit loop   api     #504 @lena│ k ↑               Previous row                                                           │ 5 Shepherd                      │
+│  ◐ Early      widgets #823 @mira│ gg home           First row                                                              │                                 │
+│  ◐ Early      api     #331 @jona│ G end             Last row                                                               │9 → 10                           │
+│  ◇ New        infra    #57 @pat-│ ctrl+d pgdn       Half a page down                                                       │                                 │
 │  WAITING ON AUTHOR 3            │ ctrl+u pgup       Half a page up                                                         │ionable                          │
-│  ● Churning   widgets#790  5 ▆█▆│ [                 Previous group                                                         │                                 │
-│  ○ Converging api#512      7 █▄▄│ ]                 Next group                                                             │t round: answer the approach     │
-│  ? Unknown    cli#88       2 █? │ tab               Focus list / detail                                                    │                                 │
+│  ● Churning   widgets #790 @kofi│ [                 Previous group                                                         │                                 │
+│  ○ Converging api     #512 @noor│ ]                 Next group                                                             │t round: answer the approach     │
+│  ? Unknown    cli      #88 @sam-│ tab               Focus list / detail                                                    │                                 │
 │  READY TO MERGE 1               │ shift+tab         Focus detail / list                                                    │rounds 12 and 14                 │
-│  ✓ Ready      api#486      4 █▁▃│ 1                 Detail: Overview                                                       │                                 │
+│  ✓ Ready      api     #486 @mira│ 1                 Detail: Overview                                                       │                                 │
 │  OTHERS 6                       │ 2                 Detail: Rounds                                                         │                                 │
-│  ○ Converging api#477      3 █▆▃│ 3                 Detail: Findings                                                       │ccess                            │
-│  ◇ New        cli#91            │ 4                 Detail: Threads                                                        │a-dev                            │
-│  ◇ New        docs#142          │ 5                 Detail: Shepherd                                                       │                                 │
-│  ◌ In review  widgets#801       │ h ←               Previous detail tab                                                    │ews/pr-813/813                   │
-│▌ ● Churning   widgets#813 14 …▇▆│ l →               Next detail tab                                                        │                                 │
-│  … Stale      legacy#12    1 █  │                                                                                          │                                 │
+│  ○ Converging api     #477 @jona│ 3                 Detail: Findings                                                       │ccess                            │
+│  ◇ New        cli      #91 @mira│ 4                 Detail: Threads                                                        │a-dev                            │
+│  ◇ New        docs    #142 @lena│ 5                 Detail: Shepherd                                                       │                                 │
+│  ◌ In review  widgets #801 @mira│ h ←               Previous detail tab                                                    │ews/pr-813/813                   │
+│▌ ● Churning   widgets #813 @mira│ l →               Next detail tab                                                        │                                 │
+│  … Stale      legacy   #12 @mira│                                                                                          │                                 │
 │                                 │ Views                                                                                    │ll/813                           │
 │                                 │ esc               Back, close, clear the filter                                          │                                 │
 │                                 │ /                 Filter the list                                                        │                                 │

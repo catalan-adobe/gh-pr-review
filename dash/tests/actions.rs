@@ -224,7 +224,15 @@ fn ask_an_agent() {
     );
     assert_eq!(dir.read("agent.out.cwd").trim(), worktree.display().to_string());
     assert!(message(&app).ends_with("it exited with code 3"), "{}", message(&app));
-    assert!(frame.contains("gh pr-review") && frame.contains("widgets#813"), "the dashboard is drawn again:\n{frame}");
+    assert!(
+        frame.contains("gh pr-review")
+            && frame.lines().any(|line| line
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .windows(3)
+                .any(|w| w == ["widgets", "#813", "@mira-dev"])),
+        "the dashboard is drawn again:\n{frame}"
+    );
     assert!(frame.contains("it exited with code 3"), "{frame}");
 }
 

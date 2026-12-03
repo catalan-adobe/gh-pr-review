@@ -385,7 +385,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 - **List:** groups Your turn, Waiting on author, Ready to merge, Others, by the PR's turn; a superseded PR is in
   Others whatever its turn, as `status` lists it. Inside a group: Churning, Nit loop, Converging, Early, Unknown,
   Ready, New, In review, then superseded PRs (whatever their own label), stale ones and the rest, most recently
-  updated first. A row: label symbol and name, `repo#N`, rounds, a sparkline of blocking findings per round (a gap for
+  updated first. A row: label symbol and name, separate repository, `#N` and `@creator` (GitHub login) columns,
+  rounds, a sparkline of blocking findings per round (a gap for
   a Rethink round, `?` for an unknown count; green when the last value is lower than the first, red when not), flags
   (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s
   `shepherd_pending`; `✎2` for two), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.

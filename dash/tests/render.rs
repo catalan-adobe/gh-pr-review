@@ -156,6 +156,21 @@ fn narrow_80x24_list() {
 }
 
 #[test]
+fn narrow_list_keeps_the_pr_number_between_long_names() {
+    let mut app = app(&DARK);
+    let status = app.status.as_mut().unwrap();
+    let pr = status.prs.iter_mut().find(|pr| pr.key == "github.com/acme/api#504").unwrap();
+    pr.key = "github.com/acme/long-repository-name#1234567".into();
+    pr.author = "long-github-login".into();
+    let pr = status.prs.iter_mut().find(|pr| pr.key == "github.com/acme/widgets#823").unwrap();
+    pr.author.clear();
+
+    let out = text(&render(&mut app, 48, 24));
+    assert!(out.contains("long-rep… #1234567 @long-gi…"), "{out}");
+    assert!(out.lines().any(|line| line.contains("widgets") && line.contains("#823 —")), "{out}");
+}
+
+#[test]
 fn narrow_80x24_detail_full_screen() {
     let mut app = app(&DARK);
     app.size = (80, 24);

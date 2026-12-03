@@ -1,6 +1,6 @@
 //! The PR list: group headers, then one row per PR.
 //!
-//! `▌ ● Churning   widgets#813  14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`
+//! `▌ ● Churning   widgets #813 @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`
 
 use super::sparkline::{Trend, sparkline, trend};
 use super::{pad, truncate, width};
@@ -37,7 +37,9 @@ pub fn link_ref(from: &PrRef, to_key: &str) -> String {
 
 struct Widths {
     label: usize,
-    reference: usize,
+    repo: usize,
+    number: usize,
+    author: usize,
     rounds: usize,
     spark: usize,
 }
@@ -66,19 +68,27 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
 
     app.scroll_list_into_view(area.height as usize);
     let status = app.status.as_ref().expect("checked above");
-    let prs: Vec<&Pr> = app
-        .rows
-        .iter()
-        .filter_map(|r| match r {
-            ListRow::Pr(i) => status.prs.get(*i),
-            _ => None,
-        })
-        .collect();
-    let max_rounds = prs.iter().map(|p| p.rounds.len()).max().unwrap_or(0);
+    // Size columns over the filtered list, not just the viewport, so they don't shift as it scrolls.
+    let (repo, number, author, max_rounds) = app.rows.iter().fold((0, 0, 1, 0), |widths, row| {
+        let ListRow::Pr(i) = row else { return widths };
+        let Some(pr) = status.prs.get(*i) else { return widths };
+        let r = pr.pr_ref();
+        let (repo, number, author, rounds) = widths;
+        (
+            repo.max(width(&r.repo)),
+            number.max(r.number.len() + 1),
+            author.max(width(&pr.author) + 1),
+            rounds.max(pr.rounds.len()),
+        )
+    });
+    // A long repository name or login shouldn't crowd out the rest of the row.
+    let name_limit = (usize::from(area.width) / 5).max(1);
     let w = Widths {
         // Narrow lists keep the symbol and drop the label name.
         label: if area.width < 72 { 0 } else { LABEL_WIDTH },
-        reference: prs.iter().map(|p| width(&p.pr_ref().short())).max().unwrap_or(8).min(18),
+        repo: repo.min(name_limit),
+        number,
+        author: author.min(name_limit),
         rounds: max_rounds.to_string().len().max(2),
         spark: max_rounds.clamp(2, SPARK_WIDTH),
     };
@@ -123,8 +133,14 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         spans.push(Span::raw(" "));
     }
     let r = pr.pr_ref();
-    spans
-        .push(Span::styled(pad(&r.short(), w.reference, t.ellipsis()), if selected { t.bold() } else { Style::new() }));
+    let reference_style = if selected { t.bold() } else { Style::new() };
+    spans.push(Span::styled(pad(&r.repo, w.repo, t.ellipsis()), reference_style));
+    spans.push(Span::raw(" "));
+    let number = format!("#{}", r.number);
+    spans.push(Span::styled(format!("{number:>width$}", width = w.number), reference_style));
+    spans.push(Span::raw(" "));
+    let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
+    spans.push(Span::styled(pad(&creator, w.author, t.ellipsis()), t.muted()));
     spans.push(Span::raw(" "));
     let rounds = if pr.rounds.is_empty() { String::new() } else { pr.rounds.len().to_string() };
     spans.push(Span::styled(format!("{rounds:>width$}", width = w.rounds), t.muted()));

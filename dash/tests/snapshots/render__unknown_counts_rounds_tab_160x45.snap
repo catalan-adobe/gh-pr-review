@@ -1,29 +1,28 @@
 ---
 source: tests/render.rs
-assertion_line: 206
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                  │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
-│  ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signatu… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, tak… │                                                                              │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the publ… │    # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source  │
-│  ◇ New        infra#57                    Rotate the staging certificates au… │                                                                              │
+│  ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pay… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export … │                                                                              │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers… │    # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source  │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging cer… │                                                                              │
 │  WAITING ON AUTHOR 3                                                          │    1 11-25 03:12 2bb9e0f    Sound        No     1  2  1   3 ◐ full   model   │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared pa… │ ▌  2 11-25 18:40 5c0e2a1  2 Sound        No     ?  ?  ?   ? ? full   backfill│
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint     │                                                                              │
-│▌ ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy… │ ? unknown count                                                              │
+│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into… │ ▌  2 11-25 18:40 5c0e2a1  2 Sound        No     ?  ?  ?   ? ? full   backfill│
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log… │                                                                              │
+│▌ ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag t… │ ? unknown count                                                              │
 │  READY TO MERGE 1                                                             │ ⏎ shows the round's review                                                   │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request    │                                                                              │
+│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups p… │                                                                              │
 │  OTHERS 6                                                                     │                                                                              │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlewa… │                                                                              │
-│  ◇ New        cli#91                      draft Bump the minimum Node versio… │                                                                              │
-│  ◇ New        docs#142                    Document the new export API         │                                                                              │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Win… │                                                                              │
-│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Rework the wid… │                                                                              │
-│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to … │                                                                              │
+│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 a… │                                                                              │
+│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimum… │                                                                              │
+│  ◇ New        docs    #142 @lena-p                    Document the new expor… │                                                                              │
+│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapshot… │                                                                              │
+│  ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Re… │                                                                              │
+│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the … │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │

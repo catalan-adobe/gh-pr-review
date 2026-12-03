@@ -1,20 +1,19 @@
 ---
 source: tests/render.rs
-assertion_line: 669
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4          ╭ Model of the rounds ─────────────────────────────────────────────────╮                       │
-│  ◆ Nit loop   api#504 │ > github-copilot/claude-sonnet-5▏                                    │                       │
-│▌ ◐ Early      widgets#│ enter saves it in dash.model                                         │                       │
-│  ◐ Early      api#331 │                                                                      │                       │
-│  ◇ New        infra#57│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │                       │
+│  ◆ Nit loop   api     │ > github-copilot/claude-sonnet-5▏                                    │                       │
+│▌ ◐ Early      widgets │ enter saves it in dash.model                                         │                       │
+│  ◐ Early      api     │                                                                      │                       │
+│  ◇ New        infra   │ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │cally                  │
 │  WAITING ON AUTHOR 3  │ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │                       │
-│  ● Churning   widgets#╰──────────────────────────────────────────────────────────────────────╯                       │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  ● Churning   widgets ╰──────────────────────────────────────────────────────────────────────╯                       │
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
+│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
 │  READY TO MERGE 1                                                                                                    │
 │  ✓ Ready  ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
 │  OTHERS 6 │ PR       acme/widgets#823  Streaming export writers, take two                                │           │

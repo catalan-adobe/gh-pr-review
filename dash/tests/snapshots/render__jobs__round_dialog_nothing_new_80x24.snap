@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 565
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -23,7 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Run anyway    Cancel                                                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
+│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  m model  esc cancel               gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

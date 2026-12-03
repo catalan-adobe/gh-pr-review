@@ -1,26 +1,25 @@
 ---
 source: tests/render.rs
-assertion_line: 565
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
 │ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                 │
-│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ⟳ ✎ Validate webhook payload sign… │
-│  ◐ Early      widgets#823  2 █▆           ◌ ⚑big Streaming export writers, … │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the pub… │
-│  ◇ New        infra#57                    Rotate the staging certificates a… │
+│▌ ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ⟳ ✎ Validate webhook … │
+│  ◐ Early      widgets #823 @mira-dev   2 █▆           ◌ ⚑big Streaming expo… │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit header… │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging ce… │
 │  WAITING ON AUTHOR 3                                                         │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared p… │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint    │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deplo… │
+│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens int… │
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit lo… │
+│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag … │
 │  READY TO MERGE 1                                                            │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request   │
+│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups … │
 │  OTHERS 6                                                                    │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlew… │
-│  ◇ New        cli#91                      draft Bump the minimum Node versi… │
-│  ◇ New        docs#142                    Document the new export API        │
+│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 … │
+│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimu… │
+│  ◇ New        docs    #142 @lena-p                    Document the new expo… │
 │  ◌ In review  wi╭──────────────────────────────────────────────────────────╮ │
 │  ● Churning   wi│ ■ Loop check stopped #790 · churning · see the diagnosis │ │
 │  … Stale      le╰──────────────────────────────────────────────────────────╯ │

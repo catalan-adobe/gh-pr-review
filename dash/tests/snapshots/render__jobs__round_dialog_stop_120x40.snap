@@ -1,26 +1,25 @@
 ---
 source: tests/render.rs
-assertion_line: 690
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, take two                                    │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the public API                                   │
-│  ◇ New        infra#57                    Rotate the staging certificates automatically                              │
+│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export writers, take two                        │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers to the public API                       │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging certificates automatically                  │
 │  WAITING ON AUTHOR 3                                                                                                 │
-│  ● Churning   widgets#790  5 ▆█▆▇█        Move theme tokens into a shared package                                    │
-│  ○ Converging api#512      7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                            │
-│  ? Unknown    cli#88       2 █?           Add a --dry-run flag to the deploy command                                 │
+│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into a shared package                        │
+│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
+│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
 │  READY TO MERGE 1                                                                                                    │
-│  ✓ Ready      api#486      4 █▁▃▁         Cache tenant lookups per request                                           │
+│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups per request                               │
 │  OTHERS 6 ╭ Run round 15 on widgets#813 ─────────────────────────────────────────────────────────────────╮           │
 │  ○ Converg│ PR       acme/widgets#813  Rework the widget export pipeline around streaming w…             │           │
 │  ◇ New    │ As       ana on github.com                                                                   │           │
 │  ◇ New    │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │           │
 │  ◌ In revi│ Loop     Churning · blocking 9 12 8 11 9 10 10 11 12 8 10 10 9 12                            │           │
-│▌ ● Churnin│ Check    stop: the loop check stops this round                                               │eaming wr… │
+│▌ ● Churnin│ Check    stop: the loop check stops this round                                               │e around … │
 ├───────────│ Why      Churning in rounds 12 and 14: blocking findings do not go down                      │───────────┤
 │ acme/widge│ Next     Settle the approach before the next round: answer the approach questions            │           │
 │ 1 Overview│          a asks an agent instead, in the review worktree, with a brief of the PR's history   │           │

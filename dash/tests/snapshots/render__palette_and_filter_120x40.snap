@@ -1,23 +1,22 @@
 ---
 source: tests/render.rs
-assertion_line: 448
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 3   Waiting on author 1   Ready 1   Others 3                                             / api  esc clears │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 3              ╭ Commands ────────────────────────────────────────────────────╮                           │
-│▌ ◆ Nit loop   api#504     │ : tab▏                                                       │                           │
-│  ◐ Early      widgets#823 │                                                              │                           │
-│  ◐ Early      api#331     │ ▌ Detail: Overview                                         1 │                           │
+│▌ ◆ Nit loop   api     #504│ : tab▏                                                       │                           │
+│  ◐ Early      widgets #823│                                                              │                           │
+│  ◐ Early      api     #331│ ▌ Detail: Overview                                         1 │                           │
 │  WAITING ON AUTHOR 1      │   Detail: Rounds                                           2 │                           │
-│  ○ Converging api#512     │   Detail: Findings                                         3 │                           │
+│  ○ Converging api     #512│   Detail: Findings                                         3 │                           │
 │  READY TO MERGE 1         │   Detail: Threads                                          4 │                           │
-│  ✓ Ready      api#486     │   Detail: Shepherd                                         5 │                           │
+│  ✓ Ready      api     #486│   Detail: Shepherd                                         5 │                           │
 │  OTHERS 3                 │   Previous detail tab                                      h │                           │
-│  ○ Converging api#477     │   Next detail tab                                          l │                           │
-│  ◇ New        docs#142    │   Back, close, clear the filter                          esc │                           │
-│  ◌ In review  widgets#801 ╰──────────────────────────────────────────────────────────────╯                           │
+│  ○ Converging api     #477│   Next detail tab                                          l │                           │
+│  ◇ New        docs    #142│   Back, close, clear the filter                          esc │                           │
+│  ◌ In review  widgets #801╰──────────────────────────────────────────────────────────────╯                           │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

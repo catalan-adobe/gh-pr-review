@@ -1,16 +1,15 @@
 ---
 source: tests/render.rs
-assertion_line: 1131
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  YOUR TURN 4                                                                 │
-│▌ ◆ Nit loop   api#504      6 ▃▃█▆██       ✎ Validate webhook payload signat… │
-│  ◐ Early      widgets#823  2 █▆           ⚑big Streaming export writers, ta… │
-│  ◐ Early      api#331      2 ▅█           Add rate-limit headers to the pub… │
-│  ◇ New        infra#57                    Rotate the staging certificates a… │
+│▌ ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pa… │
+│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export… │
+│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit header… │
+│  ◇ New        infra    #57 @pat-l                     Rotate the staging ce… │
 │ ╭ Mute stale PRs ──────────────────────────────────────────────────────────╮ │
 │ │ No status cache (status --json --cached --all: exited with code 1:       │ │
 │ │ Error: no status result yet): reading GitHub (status --json --all), up   │ │
@@ -18,12 +17,12 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Cancel                                                                  │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  ○ Converging api#477      3 █▆▃          Remove the legacy v1 auth middlew… │
-│  ◇ New        cli#91                      draft Bump the minimum Node versi… │
-│  ◇ New        docs#142                    Document the new export API        │
-│  ◌ In review  widgets#801                 Fix the flaky snapshot test on Wi… │
-│  ● Churning   widgets#813 14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Rework the wi… │
-│  … Stale      legacy#12    1 █            ⚑big,ignored Port the importer to… │
+│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 … │
+│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimu… │
+│  ◇ New        docs    #142 @lena-p                    Document the new expo… │
+│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapsho… │
+│  ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 R… │
+│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

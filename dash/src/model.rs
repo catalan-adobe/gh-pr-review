@@ -216,7 +216,7 @@ impl PrRef {
         PrRef { host, owner, repo, number: number.to_string() }
     }
 
-    /// `repo#number`, as in the list.
+    /// A compact `repo#number` reference.
     pub fn short(&self) -> String {
         format!("{}#{}", self.repo, self.number)
     }
