@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Runs `gh pr-review poll` against a stub gh (tests/lib/poll-stub.sh): one conditional call per account, ETags in and
+# out, what changed, the poll interval, each account's token, failures, the options. Conditions are single-quoted on
+# purpose: expect() evals them after each run sets out and rc.
+# shellcheck disable=SC2016,SC2034,SC2154,SC2329
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+# The caller's credentials never reach the stub: it only ever sees its own dummy tokens.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN XDG_STATE_HOME GH_PR_REVIEW_STATE
+stub=$(mktemp -d)
+# The script must reach its end: Bash 3.2 can stop on an error inside an EXIT trap with status 0.
+finished=false
+trap 'rm -rf "$stub"; [[ $finished == true ]] || { echo "FAIL stopped before the end"; exit 1; }' EXIT
+fail=0
+
+# shellcheck source=/dev/null # tests/lib/poll-stub.sh, linted on its own
+source "$root/tests/lib/poll-stub.sh"
+poll_stub_init
+expect() { # name condition
+	if eval "$2"; then echo "ok   $1"; else
+		echo "FAIL $1 ($2)"
+		printf '%s\n' "$out" | sed 's/^/     | /'
+		sed 's/^/     ! /' "$stub/err"
+		sed 's/^/     $ /' "$stub/calls.log"
+		fail=1
+	fi
+}
+acct() { jq -c --arg u "$1" '.accounts[] | select(.user == $u) | [.ok, .changed, .error]' <<<"$out"; }
+calls() { grep -c "notifications" "$stub/calls.log" || true; }
+path='notifications?all=true&participating=true&per_page=1'
+
+# ── The first poll: a baseline ──
+poll_reset
+poll
+expect "baseline: runs, one JSON line" '[[ $rc == 0 && $(wc -l <<<"$out") -eq 1 ]]'
+expect "baseline: schema 1, nothing changed (no ETag to compare)" \
+	'[[ $(jq -c "[.schema, .changed]" <<<"$out") == "[1,false]" && $(acct me) == "[true,false,null]" ]]'
+expect "baseline: the ETag, strong (W/ dropped), under host and login" \
+	'[[ $(jq -c .etags <<<"$out") == "{\"github.com me\":\"\\\"e0\\\"\"}" ]]'
+expect "baseline: GitHub's poll interval" '[[ $(jq .interval <<<"$out") == 60 ]]'
+expect "baseline: one call, the notifications I take part in, read or not, the first only, unconditional" \
+	'[[ $(calls) == 1 ]] && grep -qF "api --hostname github.com -i $path  token=tok-me" "$stub/calls.log" &&
+		! grep -q "If-None-Match" "$stub/calls.log"'
+expect "baseline: the account's entry" \
+	'[[ $(jq -c ".accounts" <<<"$out") == "[{\"host\":\"github.com\",\"user\":\"me\",\"ok\":true,\"changed\":false,\"error\":null}]" ]]'
+etags=$(jq -c .etags <<<"$out")
+
+# ── Nothing new: a 304 ──
+poll --since "$etags"
+expect "unchanged: exit 0, nothing changed, the same ETags" \
+	'[[ $rc == 0 && $(jq .changed <<<"$out") == false && $(jq -c .etags <<<"$out") == "$etags" ]]'
+expect "unchanged: the call is conditional, on the ETag given" \
+	'grep -qF "api --hostname github.com -i -H If-None-Match: \"e0\" $path" "$stub/calls.log"'
+expect "unchanged: the 304's message is not an error" '[[ ! -s "$stub/err" ]]'
+
+# ── Something new: a 200 with another ETag ──
+echo e1 >"$stub/etag.me"
+poll --since "$etags"
+expect "changed: exit 0, changed, the new ETag" \
+	'[[ $rc == 0 && $(jq .changed <<<"$out") == true && $(acct me) == "[true,true,null]" &&
+		$(jq -r ".etags[\"github.com me\"]" <<<"$out") == "\"e1\"" ]]'
+poll --since "$(jq -c .etags <<<"$out")"
+expect "changed: the next poll, with the new ETag, is a 304" '[[ $rc == 0 && $(jq .changed <<<"$out") == false ]]'
+
+# A 200 whose ETag is the one given, weak or strong: nothing changed.
+touch "$stub/always200.me"
+poll --since '{"github.com me": "\"e1\""}'
+expect "same ETag on a 200: not changed" '[[ $rc == 0 && $(jq .changed <<<"$out") == false ]]'
+poll --since '{"github.com me": "W/\"e1\""}'
+expect "same ETag, weak, on a 200: not changed, kept strong" \
+	'[[ $(jq .changed <<<"$out") == false && $(jq -r ".etags[\"github.com me\"]" <<<"$out") == "\"e1\"" ]]'
+rm "$stub/always200.me"
+
+# ── Several accounts: each with its own token and ETag; any change is a change ──
+poll_reset
+echo '{"hosts": {"ghe.example.com": [{"host": "ghe.example.com", "login": "gm", "state": "success"}],
+	"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "Alt"}]}}' \
+	>"$stub/auth.json"
+echo 90 >"$stub/interval.gm"
+poll
+expect "accounts: one call each, with its token, on its host" \
+	'[[ $(calls) == 3 ]] && grep -q "api --hostname ghe.example.com -i .* token=tok-gm" "$stub/calls.log" &&
+		grep -q "api --hostname github.com -i .* token=tok-me" "$stub/calls.log" &&
+		grep -q "api --hostname github.com -i .* token=tok-Alt" "$stub/calls.log"'
+expect "accounts: in the order gh auth status lists them" \
+	'[[ $(jq -c "[.accounts[].user]" <<<"$out") == "[\"gm\",\"me\",\"Alt\"]" ]]'
+expect "accounts: an ETag each, the login in lowercase" \
+	'[[ $(jq -c ".etags | keys" <<<"$out") == "[\"ghe.example.com gm\",\"github.com alt\",\"github.com me\"]" ]]'
+expect "accounts: the longest interval GitHub asks for" '[[ $(jq .interval <<<"$out") == 90 ]]'
+etags=$(jq -c .etags <<<"$out")
+echo e5 >"$stub/etag.Alt"
+poll --since "$etags"
+expect "accounts: one account's change is the poll's" \
+	'[[ $rc == 0 && $(jq .changed <<<"$out") == true && $(acct Alt) == "[true,true,null]" &&
+		$(acct me) == "[true,false,null]" && $(acct gm) == "[true,false,null]" ]]'
+expect "accounts: the ETag given in another case is the account's" \
+	'grep -qF "If-None-Match: \"e0\" $path  token=tok-Alt" "$stub/calls.log"'
+
+# An environment token is used where gh auth status found it, as status uses it.
+poll_reset
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true, "tokenSource": "GH_TOKEN"}]}}' \
+	>"$stub/auth.json"
+GH_TOKEN=env-me poll
+expect "environment token: used for its login" '[[ $rc == 0 ]] && grep -q "notifications.* token=env-me" "$stub/calls.log"'
+
+# The config's accounts, then -u: those, with their stored tokens.
+poll_reset
+poll_config '{"accounts": [{"user": "cfg"}, {"host": "ghe.example.com", "user": "gm"}]}'
+poll
+expect "config accounts: read, in their order" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[] | [.host, .user]]" <<<"$out") == "[[\"github.com\",\"cfg\"],[\"ghe.example.com\",\"gm\"]]" ]]'
+poll -u solo
+expect "-u: that login only" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[].user]" <<<"$out") == "[\"solo\"]" && $(calls) == 1 ]] &&
+		grep -q "token=tok-solo" "$stub/calls.log"'
+
+# No gh auth status list: the active account on GH_HOST's host, without a login.
+poll_reset
+echo '{"hosts": {}}' >"$stub/auth.json"
+poll
+expect "active account: polled with gh's own token, user null, keyed by its host" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[] | [.host, .user, .ok]]" <<<"$out") == "[[\"github.com\",null,true]]" &&
+		$(jq -c ".etags | keys" <<<"$out") == "[\"github.com \"]" ]] && grep -q "token=none" "$stub/calls.log"'
+
+# ── Failures: the account's error, its ETag kept, the others read, exit 1 ──
+poll_reset
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "pat"}]}}' \
+	>"$stub/auth.json"
+echo "403 Resource not accessible by personal access token" >"$stub/fail.pat"
+echo e2 >"$stub/etag.me"
+poll --since '{"github.com me": "\"e1\"", "github.com pat": "\"p1\""}'
+expect "failure: exit 1, the JSON printed" '[[ $rc == 1 && $(jq .schema <<<"$out") == 1 ]]'
+expect "failure: the account's error, as gh says it" \
+	'[[ $(acct pat) == "[false,false,\"Resource not accessible by personal access token (HTTP 403)\"]" ]]'
+expect "failure: the others read, their change counts" \
+	'[[ $(acct me) == "[true,true,null]" && $(jq .changed <<<"$out") == true ]]'
+expect "failure: its ETag kept for the next poll" '[[ $(jq -r ".etags[\"github.com pat\"]" <<<"$out") == "\"p1\"" ]]'
+expect "failure: said on stderr" 'grep -q "pat on github.com.*HTTP 403" "$stub/err"'
+
+poll_reset
+touch "$stub/down.me"
+poll
+expect "no answer: gh's words, no ETag" \
+	'[[ $rc == 1 && $(acct me) == "[false,false,\"error connecting to github.com\"]" &&
+		$(jq -c .etags <<<"$out") == "{}" ]]'
+expect "no answer: the default interval" '[[ $(jq .interval <<<"$out") == 60 ]]'
+
+poll_reset
+touch "$stub/noetag.me"
+poll
+expect "no ETag in a 200: an error (nothing to compare the next poll with)" \
+	'[[ $rc == 1 && $(acct me) == "[false,false,\"GitHub answered without an ETag\"]" ]]'
+
+poll_reset
+echo none >"$stub/interval.me"
+poll
+expect "no X-Poll-Interval: 60" '[[ $rc == 0 && $(jq .interval <<<"$out") == 60 ]]'
+echo 5 >"$stub/interval.me"
+poll
+expect "a shorter X-Poll-Interval: GitHub's" '[[ $rc == 0 && $(jq .interval <<<"$out") == 5 ]]'
+
+poll_reset
+touch "$stub/notoken.ghost"
+poll -u ghost
+expect "no stored login: the account's error, no notifications call" \
+	'[[ $rc == 1 && $(acct ghost) == "[false,false,\"no stored gh login for '\''ghost'\'' on github.com (gh auth login)\"]" &&
+		$(calls) == 0 ]]'
+
+# ── Options ──
+poll_reset
+poll --since '[1]'
+expect "--since: not an object of strings, refused before any call" \
+	'[[ $rc == 1 && -z $out ]] && grep -q "since" "$stub/err" && [[ ! -s "$stub/calls.log" ]]'
+poll --since
+expect "--since: needs its value" '[[ $rc == 1 ]] && grep -q "since" "$stub/err"'
+poll --bogus
+expect "unknown option: refused" '[[ $rc == 1 ]] && grep -q "Unknown option for poll: --bogus" "$stub/err"'
+poll --help
+expect "--help: the usage" '[[ $rc == 0 && $out == "Usage: gh pr-review poll"* ]]'
+
+# ── Read-only: nothing written, no lock ──
+poll_reset
+rm -rf "$stub/state"
+poll
+expect "read-only: no state folder made" '[[ $rc == 0 && ! -e "$stub/state" ]]'
+
+finished=true
+exit "$fail"

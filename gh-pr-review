@@ -11,6 +11,8 @@
 #   gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #                       [--refresh | --cached]
 #   gh pr-review status --short
+#   gh pr-review poll [--since <etags>] [-u <login>]
+#                       (whether GitHub's notifications changed since the last poll: the dashboard's refresh trigger)
 #   gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 #                       (drafts the next move for stuck PRs; nothing is posted before you approve it)
 #   gh pr-review shepherd inbox [--json] | approve <id> [--revision <rev>] [-y] | edit <id>
@@ -109,7 +111,7 @@ MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
-rounds | status | show | delta | session | shepherd | dash | gc)
+rounds | status | poll | show | delta | session | shepherd | dash | gc)
 	SUBCOMMAND="$1"
 	shift
 	if declare -F "cmd_${SUBCOMMAND}" >/dev/null; then
