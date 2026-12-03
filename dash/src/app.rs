@@ -498,7 +498,7 @@ impl App {
         self.effects.push(Effect::LoadInitial);
         self.effects.push(Effect::DefaultModel);
         // The first poll takes in the notifications' ETags, with the first refresh: what comes after either changes.
-        self.request_poll(Instant::now());
+        self.request_poll();
         // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
         if let Some(m) = self.config.model.as_deref().filter(|m| !crate::config::valid_model(m)) {
             self.warn(format!("dash.model {m} is not <provider>/<model>; m changes it"));

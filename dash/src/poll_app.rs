@@ -50,7 +50,7 @@ impl App {
     }
 
     /// Asks for a poll, unless one runs or the dashboard does not watch.
-    pub(crate) fn request_poll(&mut self, _now: Instant) {
+    pub(crate) fn request_poll(&mut self) {
         if !self.watching() || self.poll.in_flight.is_some() {
             return;
         }
@@ -68,7 +68,7 @@ impl App {
             self.refresh_for_poll();
         }
         if self.poll.next.is_some_and(|t| now >= t) {
-            self.request_poll(now);
+            self.request_poll();
         }
     }
 
