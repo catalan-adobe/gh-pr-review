@@ -6,7 +6,10 @@
 
 use crate::app::{Effect, WorkerMsg};
 use crate::jobs::CheckAnswer;
-use crate::model::{DataError, Inbox, LoopDecision, Show, Status, parse_inbox, parse_show, parse_status};
+use crate::model::{
+    DataError, Inbox, LoopDecision, Poll, Show, Status, parse_inbox, parse_poll, parse_show, parse_status,
+};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -126,6 +129,30 @@ impl Source {
                 .map_err(|e| format!("{what}: {e}"))?,
         };
         parse_inbox(&text).map_err(|e| format!("{what}: {e}"))
+    }
+
+    /// `poll --since <etags>`: whether GitHub's notifications changed since the poll that gave `since` (empty: the
+    /// first poll, which only takes them in). An account that failed exits 1 and is in the JSON's accounts, with its
+    /// error: the JSON stands. `None` with fixtures: there is nothing to poll.
+    pub fn poll(&self, since: &BTreeMap<String, String>) -> Result<Option<Poll>, String> {
+        let argv = match self {
+            Source::Fixtures(_) => return Ok(None),
+            Source::Cli(argv) => argv,
+        };
+        let since = serde_json::to_string(since).map_err(|e| format!("poll: {e}"))?;
+        let out = run_output(argv, &["poll", "--since", &since], Duration::from_secs(60))
+            .map_err(|e| format!("poll: {e}"))?;
+        match out.failure {
+            // A CLI from before poll reads `poll` as a PR, and refuses the option.
+            Some(failure) if failure.contains("Unknown option: --since") => {
+                Err("this gh-pr-review has no poll: gh extension upgrade pr-review".into())
+            }
+            Some(failure) => parse_poll(&out.stdout).map(Some).map_err(|e| match e {
+                DataError::Schema { .. } => format!("poll: {e}"),
+                _ => format!("poll: {failure}"),
+            }),
+            None => parse_poll(&out.stdout).map(Some).map_err(|e| format!("poll: {e}")),
+        }
     }
 
     /// `shepherd approve <id> --revision <revision> -y` (it posts, as the proposal's account, only the draft whose
@@ -483,6 +510,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.status(false);
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Status { cached: false, result }));
         }
+        Effect::Poll(req) => {
+            let result = source.poll(&req.since);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Poll { id: req.id, result }));
+        }
         Effect::LoadShow(req) => {
             let result = source.show(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Show { id: req.id, key: req.key, result }));
@@ -799,6 +830,42 @@ mod tests {
         assert!(err.contains("schema 2") && err.contains("schema 1"), "{err}");
         let src = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'not json'; echo 'Error: down' >&2; exit 1".into()]);
         assert_eq!(src.status(false).unwrap_err(), "status --json: exited with code 1: Error: down");
+    }
+
+    /// `poll --since <etags>`: the ETags as one JSON argument; its JSON on 0, and on 1 (an account failed); a CLI
+    /// from before poll is told apart; fixtures have nothing to poll.
+    #[cfg(unix)]
+    #[test]
+    fn poll_gives_the_etags_and_reads_its_json() {
+        let dir = TempDir::new("poll");
+        let answer = r#"{"schema":1,"changed":true,"interval":60,"etags":{"github.com me":"\"e1\""},"accounts":[{"host":"github.com","user":"me","ok":true,"changed":true,"error":null}]}"#;
+        let script =
+            format!("printf '%s\\n' \"$@\" >'{}/args'; echo '{answer}'; exit \"${{CODE:-0}}\"", dir.0.display());
+        let src = Source::Cli(vec!["sh".into(), "-c".into(), script.clone(), "gh-pr-review".into()]);
+        let since = BTreeMap::from([("github.com me".to_string(), "\"e0\"".to_string())]);
+        let poll = src.poll(&since).unwrap().unwrap();
+        assert!(poll.changed);
+        assert_eq!(poll.interval, Some(60));
+        assert_eq!(poll.etags["github.com me"], "\"e1\"");
+        let args = std::fs::read_to_string(dir.0.join("args")).unwrap();
+        assert_eq!(args, "poll\n--since\n{\"github.com me\":\"\\\"e0\\\"\"}\n");
+        // An account failed: exit 1, the JSON stands.
+        let failing = Source::Cli(vec!["sh".into(), "-c".into(), format!("CODE=1; {script}"), "gh-pr-review".into()]);
+        assert!(failing.poll(&BTreeMap::new()).unwrap().is_some());
+        // Exit 1 without JSON: the CLI's words.
+        let down = Source::Cli(vec!["sh".into(), "-c".into(), "echo 'Error: down' >&2; exit 1".into()]);
+        assert_eq!(down.poll(&BTreeMap::new()).unwrap_err(), "poll: exited with code 1: Error: down");
+        // A CLI from before poll: `poll` is a PR to it, and --since an unknown option.
+        let old = Source::Cli(vec![
+            "sh".into(),
+            "-c".into(),
+            "echo 'Unknown option: --since  (try --help)' >&2; exit 1".into(),
+        ]);
+        assert_eq!(
+            old.poll(&BTreeMap::new()).unwrap_err(),
+            "this gh-pr-review has no poll: gh extension upgrade pr-review"
+        );
+        assert!(fixtures().poll(&BTreeMap::new()).unwrap().is_none());
     }
 
     /// A CLI that logs each call's arguments, one call per line, and prints a `show --json`; with `-u nobody` it fails

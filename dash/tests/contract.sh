@@ -21,6 +21,9 @@
 #                       stale one (replaced) left out
 #   inbox-empty.json    shepherd inbox --json with no proposal
 #   shepherd-state/     the state folder of those proposals: their .md files
+#   poll-first.json     poll, two accounts: the first poll (no --since), their ETags
+#   poll-changed.json   poll --since those: one account's notifications changed
+#   poll-failed.json    poll --since those: one account failed (exit 1), the other unchanged
 # Needs bash and jq. Usage: bash dash/tests/contract.sh <out-dir>
 # shellcheck disable=SC2016,SC2034,SC2154 # jq in single quotes; the sourced parts use and set variables
 set -euo pipefail
@@ -165,4 +168,27 @@ shepherd reject r-5-261126T091600 --reason "not now"
 }
 shepherd inbox --json
 sample inbox.json "shepherd inbox --json"
+
+# ── poll: the stub gh of tests/poll.sh ──
+stub=$work/poll
+mkdir -p "$stub"
+# shellcheck source=/dev/null # tests/lib/poll-stub.sh, linted on its own
+source "$root/tests/lib/poll-stub.sh"
+poll_stub_init
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "alt"}]}}' \
+	>"$stub/auth.json"
+echo 90 >"$stub/interval.alt"
+poll
+sample poll-first.json "poll"
+etags=$(jq -c .etags <<<"$out")
+echo e1 >"$stub/etag.alt"
+poll --since "$etags"
+sample poll-changed.json "poll --since (changed)"
+echo "401 Bad credentials" >"$stub/fail.alt"
+poll --since "$(jq -c .etags <<<"$out")"
+[[ $rc == 1 ]] || {
+	echo "contract.sh: poll with a failed account exited $rc, not 1" >&2
+	exit 1
+}
+sample poll-failed.json "poll --since (an account failed)"
 echo "$out_dir"

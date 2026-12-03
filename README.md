@@ -70,6 +70,7 @@ gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review poll [--since <etags>] [-u <login>]
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json] | approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
@@ -82,7 +83,8 @@ gh pr-review --default-model
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
 last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
-turn each one is (see [Status](#status)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
+turn each one is (see [Status](#status)); `poll` says whether GitHub's notifications changed since the last poll, which
+the dashboard reads the status again on (see [Polling for changes](#polling-for-changes)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
 reject (see [Shepherd](#shepherd)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (see [The dashboard's binary](#the-dashboards-binary)). `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
@@ -740,6 +742,37 @@ tmux, on the right of the status line, read again every minute:
 set -g status-interval 60
 set -g status-right '#(s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review; [ -x "$s" ] && "$s" status --short) %H:%M'
 ```
+
+### Polling for changes
+
+```
+gh pr-review poll [--since <etags>] [-u <login>]
+```
+
+Whether anything happened on your PRs since the last poll, without reading them: one call per account (the accounts
+`status` reads, `-u` one), to GitHub's notifications, the ones the account takes part in (`participating=true`): a
+review request, a mention, a review or a comment on its PR or on a thread it commented on, read or not, the newest one
+(`notifications?all=true&participating=true&per_page=1`). New activity on such a thread makes it the newest, so the
+answer's ETag changes; the CI runs of watched repositories don't count. `--since` gives the ETags the last poll printed
+(`If-None-Match`): while nothing changed GitHub answers `304 Not Modified`, which does not count against the rate
+limit. It prints one line of JSON:
+
+```json
+{"schema": 1, "changed": true, "interval": 60,
+ "etags": {"github.com me": "\"94df…\"", "ghe.example.com gm": "\"0be1…\""},
+ "accounts": [{"host": "github.com", "user": "me", "ok": true, "changed": true, "error": null},
+              {"host": "ghe.example.com", "user": "gm", "ok": true, "changed": false, "error": null}]}
+```
+
+`changed` when an account's answer has another ETag than the one `--since` gave it; the first poll (no `--since`, or
+no ETag for the account) only takes the ETags in. `interval` is the longest `X-Poll-Interval` the accounts' answers
+gave (seconds GitHub asks to wait before the next poll; 60 when none did). `etags` is the next poll's `--since`, by
+`<host> <login>` (the host as `status` keys it, the login in lowercase; an empty login for the active account when gh
+lists none). An account that fails (an expired token, a fine-grained token, which can't read notifications, no answer)
+has `ok: false` and gh's words in `error`, keeps the ETag it was given, and makes the exit status 1; the others are
+read. It takes no lock and writes nothing. Your own actions (a push, a round you post) make no notification: the
+dashboard reads the status again after its own jobs, and every `dash.refresh_minutes` anyway. JSON is its only
+output: the dashboard runs it (see [dash/README.md](dash/README.md#usage)).
 
 ## Round 2 and later
 

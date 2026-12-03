@@ -21,6 +21,9 @@ pub struct Config {
     pub keys: BTreeMap<String, KeySpec>,
     /// `a`: the agent's command line.
     pub agent: AgentConfig,
+    /// Polls GitHub's notifications (`gh pr-review poll`, as often as GitHub allows: a 304 costs nothing) and reads the
+    /// status again when one comes, between the refreshes of `refresh_minutes`.
+    pub watch_notifications: bool,
 }
 
 /// `dash.agent`: `command` runs in the review worktree, through `sh -c`, with `{brief}`, `{worktree}`, `{pr}`, `{url}`
@@ -47,6 +50,7 @@ impl Default for Config {
             theme: ThemeConfig::default(),
             keys: BTreeMap::new(),
             agent: AgentConfig::default(),
+            watch_notifications: true,
         }
     }
 }
@@ -248,8 +252,10 @@ mod tests {
         assert_eq!(cfg.theme.accent, "magenta");
         assert_eq!(cfg.keys["move_down"].keys(), vec!["j", "n"]);
         assert_eq!(cfg.agent.command, "pi");
+        assert!(cfg.watch_notifications, "on unless turned off");
         let cfg = parse(r#"{"dash": {}}"#).unwrap();
         assert_eq!((cfg.max_jobs, cfg.notify, cfg.model), (3, Notify::Toast, None));
+        assert!(!parse(r#"{"dash": {"watch_notifications": false}}"#).unwrap().watch_notifications);
         assert_eq!(cfg.agent.command, crate::actions::DEFAULT_AGENT);
         assert!(cfg.agent.command.starts_with("pi --no-context-files --no-skills --no-extensions "));
     }
@@ -260,6 +266,7 @@ mod tests {
         assert!(parse(r#"{"dash": {"refresh_minutes": 0}}"#).is_err());
         assert!(parse(r#"{"dash": {"max_jobs": 0}}"#).is_err());
         assert!(parse(r#"{"dash": {"notify": "email"}}"#).is_err());
+        assert!(parse(r#"{"dash": {"watch_notifications": "yes"}}"#).is_err());
         assert!(parse(r#"{"dash": {"model": "--no-post"}}"#).is_err());
         // On load, dash.model is a model ID as it always was: not empty, no leading `-`. The `<provider>/<model>`
         // pattern is for new input (`m`), so a saved bare ID keeps working, and so does the rest of the config.

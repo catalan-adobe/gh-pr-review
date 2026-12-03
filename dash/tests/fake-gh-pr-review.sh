@@ -13,11 +13,19 @@
 #   inbox.json          what `shepherd inbox --json` prints (default: no proposals)
 #   inbox-after.json    becomes inbox.json when a shepherd job (`shepherd --pr <URL> …`) exits 0, @NOW@ in it the time
 #   shepherd.out        what `shepherd approve|reject …` prints; shepherd.err its stderr, shepherd.code its exit code
+#   poll.json           what `poll --since <etags>` prints (default: nothing changed, no account)
 # `--default-model` prints a model, as the dashboard reads it at start.
-# Every pr-review call is logged in calls, one per line; a job writes its PID in job.pid, and the account it runs as
-# (its -u, else active.<host>) in posted-as.
+# Every pr-review call is logged in calls, one per line, but a poll (the dashboard's own clock makes it): in polls. A
+# job writes its PID in job.pid, and the account it runs as (its -u, else active.<host>) in posted-as.
 d=$(dirname "$0")
 [ "$1" = pr-review ] && shift
+case "$1" in
+poll)
+	echo "$*" >>"$d/polls"
+	cat "$d/poll.json" 2>/dev/null || echo '{"schema":1,"changed":false,"interval":60,"etags":{},"accounts":[]}'
+	exit 0
+	;;
+esac
 echo "$*" >>"$d/calls"
 case "$1" in
 status)

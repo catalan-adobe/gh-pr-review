@@ -6,7 +6,9 @@
 //! It needs bash, jq and the repo around `dash/` (the `gh-pr-review` script and its `tests/`). Without them it is
 //! skipped, unless `GH_PR_REVIEW_DASH_CONTRACT=require` (CI) makes that a failure.
 
-use gh_pr_review_dash::model::{Blocking, Label, Pr, Show, Status, ThreadState, Who, parse_show, parse_status};
+use gh_pr_review_dash::model::{
+    Blocking, Label, Poll, Pr, Show, Status, ThreadState, Who, parse_poll, parse_show, parse_status,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -535,4 +537,32 @@ fn the_default_model_is_the_clis() {
             .unwrap();
     assert!(gh_pr_review_dash::config::valid_model(&fixture), "{fixture}");
     assert_eq!(run(Some("openrouter/anthropic/claude")), "openrouter/anthropic/claude");
+}
+
+fn poll(dir: &Path, name: &str) -> Poll {
+    parse_poll(&read(dir, name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// `poll`: the first gives each account's ETag and no change; the next, with those, says what changed; a failed
+/// account is in the accounts with its error, and keeps its ETag.
+#[test]
+fn poll_json_reads_as_the_dashboard_expects() {
+    let Some(dir) = samples() else { return };
+    let accounts = |p: &Poll| p.accounts.iter().map(|a| (a.user.clone().unwrap(), a.ok)).collect::<Vec<_>>();
+    let first = poll(dir, "poll-first.json");
+    assert!(!first.changed);
+    assert_eq!(first.interval, Some(90), "the longest X-Poll-Interval");
+    assert_eq!(first.etags.keys().collect::<Vec<_>>(), ["github.com alt", "github.com me"]);
+    assert_eq!(accounts(&first), [("me".to_string(), true), ("alt".to_string(), true)]);
+
+    let changed = poll(dir, "poll-changed.json");
+    assert!(changed.changed);
+    assert_ne!(changed.etags["github.com alt"], first.etags["github.com alt"]);
+    assert_eq!(changed.etags["github.com me"], first.etags["github.com me"]);
+
+    let failed = poll(dir, "poll-failed.json");
+    assert!(!failed.changed);
+    assert_eq!(accounts(&failed), [("me".to_string(), true), ("alt".to_string(), false)]);
+    assert_eq!(failed.accounts[1].error.as_deref(), Some("Bad credentials (HTTP 401)"));
+    assert_eq!(failed.etags, changed.etags, "the failed account keeps its ETag");
 }
