@@ -27,6 +27,19 @@ jobs:
       - name: tests
         run: for t in tests/*.sh; do bash "$t" || exit 1; done
 
+  # macOS's own bash is 3.2, whose set -u fails on an empty array's "${a[@]}": the commands that take options, run by it.
+  macos-bash:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: hold and lane on /bin/bash
+        run: TEST_BASH=/bin/bash /bin/bash tests/hold-lane.sh
+
   # A change to the dashboard's build (dash/src, dash/Cargo.lock, dash/Cargo.toml other than its version) needs a new
   # version: the merge publishes the release of that version (dash-release.yml), which `gh pr-review dash` installs.
   dash-version:

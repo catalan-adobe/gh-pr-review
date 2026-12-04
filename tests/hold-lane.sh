@@ -157,6 +157,9 @@ for bad in '{"hold": null}' '{"lanes": [{"name": "x", "prs": null}]}'; do
 	run hold
 	expect "hold: $bad is refused, as the writer refuses it" '[[ $rc == 1 ]]'
 done
+printf '{"lanes": []}\n{"lanes": [{"name": "x"}]}\n' >"$stub/config/gh-pr-review/config.json"
+run lane --json
+expect "lane: two JSON documents are not a config" '[[ $rc == 1 && -z "$out" && $err == "Error: invalid config file"* ]]'
 echo '{"ignore": []}' >"$stub/config/gh-pr-review/config.json"
 run lane --json
 expect "lane: a config without lanes has none" '[[ $rc == 0 && $out == "[]" ]]'

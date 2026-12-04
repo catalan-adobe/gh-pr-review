@@ -17,22 +17,28 @@ ORGANIZE_SHAPE='def ostr: . == null or type == "string";
 # is wrong with them. Read as the writer reads them (dash/src/organize.rs): from the one JSON document, a missing list
 # empty, a null one wrong.
 organize_config() {
-	local file
+	local file org
 	file=$(config_file)
 	[[ -e "$file" ]] || {
 		echo '{"hold":[],"lanes":[]}'
 		return 0
 	}
-	jq -se 'length == 1 and (.[0] | type) == "object"' "$file" >/dev/null 2>&1 || {
+	# One read: what it checks is what it prints.
+	org=$(jq -sc "if length == 1 and (.[0] | type) == \"object\" then .[0]
+		| {hold: (if has(\"hold\") then .hold else [] end), lanes: (if has(\"lanes\") then .lanes else [] end)}
+		| if $ORGANIZE_SHAPE then . else \"shape\" end else \"not one\" end" "$file" 2>/dev/null) || org='"not one"'
+	case "$org" in
+	'"not one"')
 		echo "Error: invalid config file (not one JSON object): $file" >&2
 		return 1
-	}
-	jq -c "{hold: (if has(\"hold\") then .hold else [] end), lanes: (if has(\"lanes\") then .lanes else [] end)}
-		| select($ORGANIZE_SHAPE)" "$file" 2>/dev/null | grep . || {
+		;;
+	'"shape"')
 		echo "Error: the config's hold must be a list of {\"pr\": <key>, \"note\": <text>, \"since\": <day>} and its" \
-			"lanes a list of {\"name\": <name>, \"prs\": [<key>, …], \"hold\": {…}}: $(config_file)" >&2
+			"lanes a list of {\"name\": <name>, \"prs\": [<key>, …], \"hold\": {…}}: $file" >&2
 		return 1
-	}
+		;;
+	*) printf '%s\n' "$org" ;;
+	esac
 }
 
 # A PR number without its leading zeros (0 for zeros only): the number as GitHub and status write it.
