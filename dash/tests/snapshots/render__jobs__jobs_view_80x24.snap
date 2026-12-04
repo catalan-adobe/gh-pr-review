@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
-│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  JOBS  2 running · 1 queued · 8 finished                                     │
 │    KIND     PR                STARTED  TIME     STATE                        │

@@ -10,6 +10,7 @@ pub mod palette;
 pub mod sparkline;
 
 use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
+use crate::grouping::Grouping;
 use crate::keys::{Action, Focus};
 use crate::model::{Stage, age, parse_time};
 use crate::run_model::ModelSource;
@@ -291,6 +292,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Palette => palette::render(frame, app, area),
         Mode::Unmute => palette::render_unmute(frame, app, area),
         Mode::MuteStale => palette::render_mute_stale(frame, app, area),
+        Mode::LanePick => palette::render_lane_pick(frame, app, area),
+        Mode::Lanes => palette::render_lanes(frame, app, area),
         _ => {}
     }
     jobs::render_dialog(frame, app, area);
@@ -435,7 +438,12 @@ fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(left), area);
 
     let filter_hint = app.keymap.hint(Action::Filter, t.ascii).unwrap_or_else(|| "/".into());
-    let right = match app.mode {
+    // The view (`v`), then the filter.
+    let view = match app.grouping {
+        Grouping::Repository => Span::styled(app.grouping.title(), t.muted()),
+        Grouping::Lane => Span::styled(app.grouping.title(), t.accent()),
+    };
+    let mut right = match app.mode {
         Mode::Filter => Line::from(vec![
             Span::styled(format!("{filter_hint} "), t.accent()),
             Span::styled(app.filter.clone(), t.bold()),
@@ -449,6 +457,7 @@ fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
         ]),
         _ => Line::from(Span::styled(format!("{filter_hint} filter "), t.muted())),
     };
+    right.spans.splice(0..0, [view, Span::raw("   ")]);
     let w = right.width() as u16;
     if w + 30 < area.width {
         let r = Rect::new(area.right() - w, area.y, w, 1);
@@ -523,6 +532,33 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (Some(enter.into()), "put on hold (empty: no note)"),
             (Some("esc".into()), "cancel"),
         ],
+        Mode::LanePick if app.lane_pick.as_ref().is_some_and(|p| p.naming.is_some()) => vec![
+            (Some("type".into()), "the name"),
+            (Some(enter.into()), "make it and move the PR"),
+            (Some("esc".into()), "back"),
+        ],
+        Mode::LanePick => vec![
+            (Some("type".into()), "to match"),
+            (Some(up_down.into()), "move"),
+            (Some(enter.into()), "move the PR there"),
+            (Some("esc".into()), "close"),
+        ],
+        Mode::Lanes => match app.lanes_edit.as_ref().and_then(|e| e.input.as_ref()) {
+            Some(crate::lanes_app::LanesInput::Delete { .. }) => {
+                vec![(Some("y".into()), "delete"), (Some("n".into()), "keep it"), (Some("esc".into()), "keep it")]
+            }
+            Some(_) => {
+                vec![(Some("type".into()), "the name"), (Some(enter.into()), "save"), (Some("esc".into()), "cancel")]
+            }
+            None => vec![
+                (Some("j/k".into()), "move"),
+                (Some("r".into()), "rename"),
+                (Some("d".into()), "delete"),
+                (Some("K/J".into()), "move up/down"),
+                (Some("n".into()), "new"),
+                (Some("esc".into()), "close"),
+            ],
+        },
         Mode::Model => vec![
             (Some("type".into()), "<provider>/<model>"),
             (Some(enter.into()), "save (empty: the CLI's)"),
@@ -675,6 +711,8 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::CopyUrl), "copy"),
             (hint(Action::Mute), "mute"),
             (hint(Action::Hold), "hold"),
+            (hint(Action::MoveToLane), "lane"),
+            (hint(Action::LaneView), "view"),
             (hint(Action::Fold), "fold"),
             (hint(Action::Info), "info"),
             (hint(Action::Shepherd), "shepherd"),

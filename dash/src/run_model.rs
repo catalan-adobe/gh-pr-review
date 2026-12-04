@@ -87,8 +87,8 @@ impl App {
     /// Whether the dashboard quits now: once asked to (`q`), and not while the model is being saved, which would be
     /// lost (the worker that saves it is not waited for at exit), nor while a shepherd approve or reject is asked for
     /// or runs (the quit would stop it half-way: an issue opened, its comment not posted), nor while the PRs that
-    /// `:mute-stale` mutes are being added to the ignore list (lost the same way), nor while a hold (`H`) is being
-    /// written. A save, a mute or a hold that fails cancels the quit.
+    /// `:mute-stale` mutes are being added to the ignore list (lost the same way), nor while a hold or a lane (`H`, `L`,
+    /// `:lanes`) is being written. A save, a mute or a hold or lane edit that fails cancels the quit.
     pub fn quitting(&self) -> bool {
         self.should_quit
             && self.model_saving.is_none()

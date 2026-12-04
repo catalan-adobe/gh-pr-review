@@ -363,6 +363,110 @@ fn lane_unhold_dialog_80x24() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
+// ── the lane view ──────────────────────────────────────────────────────────
+
+/// `v`: the lanes in the config's order (Proxy, empty, too), then NO LANE; each row its repository before the number.
+/// The cursor on the first lane's header.
+#[test]
+fn lane_view_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "vgg");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// The lane view wide, on widgets#813, with its detail; the header line says the view.
+#[test]
+fn lane_view_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, &format!("{ON_813}v"));
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The end of the lane view: ON HOLD, the held lane Docs first (a sub-header with its note, its PR indented under
+/// it), then the PR held on its own. The cursor on the held lane's header, its detail a hint.
+#[test]
+fn lane_view_held_lane_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "vG[");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// `--ascii` and `NO_COLOR` in the lane view, a lane folded.
+#[test]
+fn lane_view_ascii_no_color_80x24() {
+    let mut app = app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+    press(&mut app, "vggzG");
+    let out = text(&render(&mut app, 80, 24));
+    let data = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
+    let stray: String = out.chars().filter(|c| !c.is_ascii() && !data.contains(*c)).collect();
+    assert!(stray.is_empty(), "non-ASCII output with --ascii: {stray:?}\n{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// The lane view's styles: the view's name in the accent, the headers, the sub-header.
+#[test]
+fn lane_view_styles_dark_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "vG");
+    insta::assert_snapshot!(styles(&render(&mut app, 80, 24)));
+}
+
+/// `i` in the lane view: the repository before the number stays, the info columns give way (80 columns) as by
+/// repository, the title keeps its room; a held lane's indented rows line up.
+#[test]
+fn lane_view_info() {
+    for (w, h) in [(80, 24), (160, 45)] {
+        let mut app = app(&DARK);
+        press(&mut app, "viG");
+        insta::assert_snapshot!(format!("lane_view_info_{w}x{h}"), text(&render(&mut app, w, h)));
+    }
+}
+
+/// `L` on widgets#813: the lanes (its own and the held one say so), "No lane", "New lane…"; then a query.
+#[test]
+fn lane_picker_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, &format!("{ON_813}L"));
+    insta::assert_snapshot!("lane_picker_80x24", text(&render(&mut app, 80, 24)));
+    press(&mut app, "lg");
+    insta::assert_snapshot!("lane_picker_query_80x24", text(&render(&mut app, 80, 24)));
+}
+
+/// `L`, "New lane…": the name, the query to start with.
+#[test]
+fn lane_picker_new_lane_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, &format!("{ON_813}LStorage v2"));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    press(&mut app, "\n");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes`: the lanes in the config's order, each its PRs and whether it is on hold; then a rename's input and a
+/// delete's confirm.
+#[test]
+fn lanes_modal_120x40() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, ":lanes\nj");
+    insta::assert_snapshot!("lanes_modal_120x40", text(&render(&mut app, 120, 40)));
+    press(&mut app, "r v2");
+    insta::assert_snapshot!("lanes_modal_rename_80x24", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\x1bjjd");
+    insta::assert_snapshot!("lanes_modal_delete_80x24", text(&render(&mut app, 80, 24)));
+}
+
+/// `H` on a lane's header: the lane's note.
+#[test]
+fn lane_hold_note_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, "vgg]Hafter the audit");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
 // ── detail tabs and overlays ───────────────────────────────────────────────
 
 #[test]
@@ -743,14 +847,40 @@ fn styles_no_color() {
 #[test]
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
-    // Every tab, a round's review, threads unfolded, help, palette and filter.
+    // Every tab, a round's review, threads unfolded, help, palette and filter; the lane view, its folds and its inputs.
     let paths = [
-        "", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G", "I",
-        "Ij\n", "I\tG",
+        "",
+        "\n1",
+        "\n2",
+        "\n2G\n",
+        "\n3",
+        "\n4\n",
+        "\n5",
+        "?",
+        ":",
+        "/x",
+        "jjjj\n3",
+        "G\n2",
+        "x",
+        "w",
+        "\n3G",
+        "I",
+        "Ij\n",
+        "I\tG",
+        "v",
+        "vG[",
+        "vggzG",
+        "vggH",
+        "L",
+        "Llg",
+        ":lanes\n",
+        ":lanes\nrx",
+        ":lanes\njd",
     ];
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
+            app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
             app.size = (w, h);
             press(&mut app, keys);
             render(&mut app, w, h);

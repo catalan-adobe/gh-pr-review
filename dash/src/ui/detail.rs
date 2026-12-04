@@ -4,6 +4,7 @@ use super::list::link_ref;
 use super::markdown;
 use super::{pad, truncate};
 use crate::app::{App, Freshness, ShowState, Tab};
+use crate::grouping::GroupId;
 use crate::keys::Focus;
 use crate::model::{
     Blocking, Finding, FindingGroup, Label, Pr, RoundRecord, Show, Thread, ThreadState, Who, age, listed_findings,
@@ -28,8 +29,16 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     let t = app.theme.clone();
     let Some(pr) = app.selected_pr().cloned() else {
-        let msg = if app.status.is_none() { "" } else { "No PR selected." };
-        frame.render_widget(Paragraph::new(Span::styled(msg, t.muted())), area);
+        // On a lane's header, what can be done with the lane.
+        let msg = match app.selected_header().map(|h| &h.id) {
+            _ if app.status.is_none() => String::new(),
+            Some(GroupId::Lane(lane)) => {
+                format!("Lane {lane}: H puts it on hold; :lanes renames, deletes or moves it.")
+            }
+            Some(GroupId::HeldLane(lane)) => format!("Lane {lane}, on hold: H takes it off hold."),
+            _ => "No PR selected.".into(),
+        };
+        frame.render_widget(Paragraph::new(Span::styled(msg, t.muted())).wrap(Wrap { trim: false }), area);
         return;
     };
     let focused = app.focus == Focus::Detail;

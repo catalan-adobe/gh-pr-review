@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ───────────────────────────────────────────────────────────────╮
-│                                                                     / filter │
+│                                                     by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ No data. See the error below.                                                │
 │                                                                              │

@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ─────────── model github-copilot/gpt-5.6-sol · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  SHEPHERD DRAFTS 0                                                                                                   │
 │                                                                                                                      │

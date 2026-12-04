@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ NOW 7   HAND 1   WAIT 4   HOLD 2╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮                        / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮        by repository   / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
 │  api  acme                      │ j ↓               Next row                                                               │ipeline around streaming writers │
 │  NOW  #504 Review               │ k ↑               Previous row                                                           │ 5 Shepherd                      │
@@ -26,16 +26,17 @@ expression: "text(&render(&mut app, 160, 45))"
 │  NOW  cli   #91 after the CLI re│                                                                                          │                                 │
 │  WAIT docs #142 Docs: after the │ Views                                                                                    │                                 │
 │                                 │ i                 Show the label, creator, rounds, sparkline and flags on each row       │ll/813                           │
+│                                 │ v                 By repository / by lane                                                │                                 │
 │                                 │ esc               Back, close, clear the filter                                          │                                 │
-│                                 │ /                 Filter the list                                                        │                                 │
-│                                 │ :                 Command palette                                                        │arge exports stop running out of │
+│                                 │ /                 Filter the list                                                        │arge exports stop running out of │
+│                                 │ :                 Command palette                                                        │                                 │
 │                                 │ ?                 Help: every key                                                        │                                 │
 │                                 │ R                 Refresh now                                                            │                                 │
 │                                 │ q                 Quit                                                                   │                                 │
 │                                 │ m                 Set the rounds' model (dash.model)                                     │                                 │
 │                                 │ J                 Jobs: running, queued, finished                                        │                                 │
-│                                 │ I                 Shepherd inbox                                                         │                                 │
-│                                 │                                                                                          │irst.                            │
+│                                 │ I                 Shepherd inbox                                                         │irst.                            │
+│                                 │                                                                                          │                                 │
 │                                 │ Selected PR                                                                              │                                 │
 │                                 │ ⏎                 Open the detail / the round                                            │                                 │
 │                                 │ r                 Run a review round                                                     │                                 │
@@ -43,7 +44,6 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ a                 Ask an agent                                                           │                                 │
 │                                 │ w                 Shell in the review worktree                                           │                                 │
 │                                 │ d                 Delta since the last round                                             │                                 │
-│                                 │ e                 Open the finding in $EDITOR                                            │                                 │
-├─────────────────────────────────│ s                 Run the shepherd                                                       │─────────────────────────────────┤
+├─────────────────────────────────│ e                 Open the finding in $EDITOR                                            │─────────────────────────────────┤
 │ j/k scroll  esc close           ╰──────────────────────────────────────────────────────────────────────────────────────────╯                 gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

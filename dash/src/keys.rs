@@ -21,6 +21,8 @@ pub enum Action {
     Fold,
     /// `i`: the label, creator, rounds, sparkline and flags on each row.
     Info,
+    /// `v`: the repository view or the lane view.
+    LaneView,
     FocusNext,
     FocusPrev,
     TabOverview,
@@ -50,8 +52,12 @@ pub enum Action {
     OpenBrowser,
     CopyUrl,
     Mute,
-    /// `H`: put the PR on hold (a note), or off hold.
+    /// `H`: put the PR on hold (a note), or off hold; on a lane's header, the lane.
     Hold,
+    /// `L`: move the PR to a lane.
+    MoveToLane,
+    /// The palette's `:lanes`: no key.
+    Lanes,
     /// The palette's `:unmute`: no key.
     Unmute,
     /// The palette's `:mute-stale`: no key.
@@ -89,7 +95,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 48] = [
+    pub const ALL: [Action; 51] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -100,6 +106,7 @@ impl Action {
         Action::NextGroup,
         Action::Fold,
         Action::Info,
+        Action::LaneView,
         Action::FocusNext,
         Action::FocusPrev,
         Action::TabOverview,
@@ -128,6 +135,8 @@ impl Action {
         Action::CopyUrl,
         Action::Mute,
         Action::Hold,
+        Action::MoveToLane,
+        Action::Lanes,
         Action::Unmute,
         Action::MuteStale,
         Action::Jobs,
@@ -154,6 +163,7 @@ impl Action {
             NextGroup => "next_group",
             Fold => "fold",
             Info => "info",
+            LaneView => "lane_view",
             FocusNext => "focus_next",
             FocusPrev => "focus_prev",
             TabOverview => "tab_overview",
@@ -182,6 +192,8 @@ impl Action {
             CopyUrl => "copy_url",
             Mute => "mute",
             Hold => "hold",
+            MoveToLane => "move_to_lane",
+            Lanes => "lanes",
             Unmute => "unmute",
             MuteStale => "mute_stale",
             Jobs => "jobs",
@@ -213,6 +225,7 @@ impl Action {
             NextGroup => "Next group",
             Fold => "Fold or unfold the group",
             Info => "Show the label, creator, rounds, sparkline and flags on each row",
+            LaneView => "By repository / by lane",
             FocusNext => "Focus list / detail",
             FocusPrev => "Focus detail / list",
             TabOverview => "Detail: Overview",
@@ -240,7 +253,9 @@ impl Action {
             OpenBrowser => "Open in the browser",
             CopyUrl => "Copy the PR URL",
             Mute => "Mute the PR (the config's ignore list)",
-            Hold => "Put the PR on hold, with a note; or off hold",
+            Hold => "Put the PR or the lane on hold, with a note; or off hold",
+            MoveToLane => "Move the PR to a lane",
+            Lanes => "Lanes: rename, delete, reorder, new",
             Unmute => "Unmute: remove an ignore entry",
             MuteStale => "Mute stale PRs: pick them, then mute them all",
             Jobs => "Jobs: running, queued, finished",
@@ -261,9 +276,9 @@ impl Action {
             | FocusPrev | TabOverview | TabRounds | TabFindings | TabThreads | TabShepherd | PrevTab | NextTab => {
                 Area::Move
             }
-            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs | Info => Area::Views,
+            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs | Info | LaneView => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
-            | CopyUrl | Mute | Hold | Unmute | MuteStale => Area::Pr,
+            | CopyUrl | Mute | Hold | MoveToLane | Lanes | Unmute | MuteStale => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
             StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
@@ -515,6 +530,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("]", NextGroup, Global),
         ("z", Fold, Dashboard),
         ("i", Info, Dashboard),
+        ("v", LaneView, Dashboard),
         ("tab", FocusNext, Global),
         ("shift+tab", FocusPrev, Global),
         ("1", TabOverview, Global),
@@ -544,6 +560,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("y", CopyUrl, Dashboard),
         ("x", Mute, Dashboard),
         ("H", Hold, Dashboard),
+        ("L", MoveToLane, Dashboard),
         ("s", Shepherd, Dashboard),
         ("A", ApproveDraft, Scope::Drafts),
         ("E", EditDraft, Scope::Drafts),
@@ -726,6 +743,8 @@ mod tests {
             ("y", Action::CopyUrl),
             ("x", Action::Mute),
             ("H", Action::Hold),
+            ("L", Action::MoveToLane),
+            ("v", Action::LaneView),
             ("z", Action::Fold),
             ("i", Action::Info),
             ("s", Action::Shepherd),
@@ -739,6 +758,7 @@ mod tests {
         }
         assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
         assert!(map.keys_for(Action::MuteStale).is_empty(), "the palette's :mute-stale has no key");
+        assert!(map.keys_for(Action::Lanes).is_empty(), "the palette's :lanes has no key");
         // One in dash.keys: mute_stale, as the other actions.
         let mut o = BTreeMap::new();
         o.insert("mute_stale".to_string(), KeySpec::One("M".into()));
@@ -775,7 +795,8 @@ mod tests {
     }
 
     /// The drafts' keys, `A`, `E` and `X`: in the list, the detail and the inbox (they act on a draft on screen), not
-    /// in the Jobs view. Every action has a key but `:unmute` and `:mute-stale`; none is a multiplexer prefix.
+    /// in the Jobs view. Every action has a key but `:unmute`, `:mute-stale` and `:lanes`; none is a multiplexer
+    /// prefix.
     #[test]
     fn draft_keys_and_every_action_bound() {
         let map = Keymap::default();
@@ -785,7 +806,7 @@ mod tests {
             }
             assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
         }
-        for a in Action::ALL.into_iter().filter(|a| !matches!(a, Action::Unmute | Action::MuteStale)) {
+        for a in Action::ALL.into_iter().filter(|a| !matches!(a, Action::Unmute | Action::MuteStale | Action::Lanes)) {
             assert!(!map.keys_for(a).is_empty(), "{a:?}");
         }
         for b in map.bindings() {

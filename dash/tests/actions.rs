@@ -11,11 +11,12 @@ use gh_pr_review_dash::actions_app::{self, NeedsWorktree, Tools};
 use gh_pr_review_dash::app::{App, Effect, Mode, WorkerMsg};
 use gh_pr_review_dash::cli::{self, Source};
 use gh_pr_review_dash::config::Config;
+use gh_pr_review_dash::grouping::GroupId;
 use gh_pr_review_dash::handover::{self, Outcome, Screen};
 use gh_pr_review_dash::jobs::{CheckAnswer, Level};
 use gh_pr_review_dash::jobs_app::Dialog;
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::model::{Hold, LoopDecision, Next, Stage};
+use gh_pr_review_dash::model::{Hold, Lane, LoopDecision, Next, Stage};
 use gh_pr_review_dash::theme::{Mode as ThemeMode, Theme};
 use gh_pr_review_dash::turn_reads::{self, TurnReads};
 use gh_pr_review_dash::ui;
@@ -595,7 +596,7 @@ fn a_quit_waits_for_the_hold() {
     std::fs::write(&config, "{}\n").unwrap();
     press(&mut app, "Hlater\nq");
     assert!(app.should_quit && !app.quitting(), "not while the hold is being written");
-    assert_eq!(message(&app), "Saving the hold…: quits once it is saved");
+    assert_eq!(message(&app), "Saving the config…: quits once it is saved");
     run_organize(&mut app);
     assert!(app.quitting());
     assert!(std::fs::read_to_string(&config).unwrap().contains("\"note\": \"later\""));
@@ -803,6 +804,31 @@ fn h_with_fixtures_saves_nothing() {
     assert!(app.quitting(), "nothing to wait for");
 }
 
+/// With `--fixtures`, `L` and `:lanes` don't open (nothing they chose would be saved), and say so; `H` on a lane's
+/// header saves nothing either. No config written, nothing to wait for on quit.
+#[test]
+fn lanes_with_fixtures_save_nothing() {
+    let dir = Dir::new("lanes-fixtures");
+    let mut app = app(&dir);
+    app.fixtures = true;
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, &format!("{ON_813}L"));
+    assert!(app.mode == Mode::Normal && app.lane_pick.is_none());
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    app.message = None;
+    press(&mut app, ":lanes\n");
+    assert!(app.mode == Mode::Normal && app.lanes_edit.is_none());
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    app.message = None;
+    press(&mut app, "vgg]Hlater\n");
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Organize(_))));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    press(&mut app, "q");
+    assert!(app.quitting(), "nothing to wait for");
+}
+
 /// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.
 #[test]
 fn h_with_an_older_cli_says_to_update_it() {
@@ -819,6 +845,242 @@ fn h_with_an_older_cli_says_to_update_it() {
     assert!(app.effects.is_empty() && app.hold_input.is_none());
     assert!(message(&app).contains("update it"), "{}", message(&app));
     assert!(!dir.path("config.json").exists());
+    // L and :lanes too: they would set lanes it does not list.
+    press(&mut app, &format!("{ON_813}L"));
+    assert!(app.mode == Mode::Normal && app.lane_pick.is_none() && app.effects.is_empty());
+    assert!(message(&app).contains("update it"), "{}", message(&app));
+    app.message = None;
+    press(&mut app, ":lanes\n");
+    assert!(app.mode == Mode::Normal && app.lanes_edit.is_none() && app.effects.is_empty());
+    assert!(message(&app).contains("update it"), "{}", message(&app));
+    assert!(!dir.path("config.json").exists());
+}
+
+/// `q` right after `L`'s enter waits for the edit, as after a hold's: the dashboard quits once the lane is written; a
+/// failed edit keeps it open, with the error.
+#[test]
+fn a_quit_waits_for_a_lane_edit() {
+    let dir = Dir::new("lane-quit");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, &format!("{ON_813}Lprox\nq"));
+    assert!(app.should_quit && !app.quitting(), "not while the lane is being written");
+    assert_eq!(message(&app), "Saving the config…: quits once it is saved");
+    run_organize(&mut app);
+    assert!(app.quitting());
+    assert!(std::fs::read_to_string(&config).unwrap().contains(&format!("\"prs\": [\"{KEY_813}\"]")));
+
+    let mut app = self::app(&dir);
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, &format!("{ON_813}Lprox\nq"));
+    assert!(!app.quitting());
+    run_organize(&mut app);
+    assert!(!app.should_quit && !app.quitting(), "a failed edit keeps the dashboard open");
+    assert!(message(&app).starts_with("Could not move widgets#813 to the lane Proxy: "), "{}", message(&app));
+}
+
+fn key_code(app: &mut App, code: KeyCode, n: usize) {
+    for _ in 0..n {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+}
+
+/// A refresh, as far as the lanes go: the status' lanes are the config file's, in its order.
+fn lanes_read(app: &mut App, config: &std::path::Path) {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    let mut status = app.status.clone().unwrap();
+    status.lanes = Some(
+        v["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| Lane { name: l["name"].as_str().unwrap().into(), hold: l.get("hold").map(|_| Hold::default()) })
+            .collect(),
+    );
+    app.set_status(status);
+}
+
+/// `L`, `H` on a lane's header, and `:lanes`: each edit through the worker (`organize::apply`), the config's lanes
+/// rewritten, the rest of the file byte for byte, then a refresh. `L`: a lane matched by its name, "No lane", "New
+/// lane…" (its name, then the move). `H` on a lane's header (the lane view): a note, then the lane on hold; on a held
+/// lane's, off hold. `:lanes`: move up, rename, delete (after a confirm), new.
+#[test]
+fn lanes_through_the_worker() {
+    let dir = Dir::new("lanes");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    let head = "{\n  \"roots\": [\"~/repos\"],\n  \"lanes\": [\n";
+    let tail = "\n  ],\n  \"dash\": {\"refresh_minutes\": 5}\n}\n";
+    let we = |prs: &str| format!(r#"    {{"name": "Widget export", "prs": [{prs}]}}"#);
+    let audit = r#"    {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]}"#;
+    let docs_prs = r#"    {"name": "Docs", "prs": ["github.com/acme/docs#142"]"#;
+    let docs_hold = r#", "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}}"#;
+    let docs = format!("{docs_prs}{docs_hold}");
+    let proxy = |prs: &str| format!(r#"    {{"name": "Proxy", "prs": [{prs}]}}"#);
+    let file = |lanes: &[&str]| format!("{head}{}{tail}", lanes.join(",\n"));
+    let both = r#""github.com/acme/widgets#813", "github.com/acme/widgets#823""#;
+    std::fs::write(&config, file(&[&we(both), audit, &docs, &proxy("")])).unwrap();
+    let k813 = r#""github.com/acme/widgets#813""#;
+    let k823 = r#""github.com/acme/widgets#823""#;
+
+    // L: "prox" matches Proxy; the PR leaves Widget export in the same edit.
+    press(&mut app, &format!("{ON_813}L"));
+    assert_eq!(app.mode, Mode::LanePick);
+    press(&mut app, "prox\n");
+    assert_eq!(app.mode, Mode::Normal);
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, &docs, &proxy(k813)]));
+    assert_eq!(message(&app), format!("{KEY_813}: Widget export → Proxy"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // L, then "No lane": after the four lanes.
+    app.effects.clear();
+    press(&mut app, "L");
+    key_code(&mut app, KeyCode::Down, 4);
+    press(&mut app, "\n");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, &docs, &proxy("")]));
+    assert_eq!(message(&app), format!("{KEY_813}: out of Proxy"));
+
+    // L, "New lane…" (no lane matches the query: it is the second choice), its name the query, then made and moved to.
+    press(&mut app, "LStorage v2");
+    key_code(&mut app, KeyCode::Down, 1);
+    press(&mut app, "\n");
+    assert_eq!(app.lane_pick.as_ref().and_then(|p| p.naming.as_deref()), Some("Storage v2"));
+    press(&mut app, "\n");
+    run_organize(&mut app);
+    let storage = |name: &str| format!(r#"    {{"name": "{name}", "prs": [{k813}]}}"#);
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        file(&[&we(k823), audit, &docs, &proxy(""), &storage("Storage v2")])
+    );
+    assert_eq!(message(&app), format!("Lane made: Storage v2 · {KEY_813} → Storage v2"));
+    lanes_read(&mut app, &config);
+
+    // H on a lane's header, in the lane view: its note, then the lane on hold.
+    app.effects.clear();
+    press(&mut app, "vgg]");
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::Lane("Audit log".into())));
+    press(&mut app, "Hafter the audit\n");
+    run_organize(&mut app);
+    let today = gh_pr_review_dash::organize::today();
+    let audit_held =
+        format!(r#"{}, "hold": {{"note": "after the audit", "since": "{today}"}}}}"#, audit.strip_suffix('}').unwrap());
+    let lanes_now = |audit: &str, docs: &str| file(&[&we(k823), audit, docs, &proxy(""), &storage("Storage v2")]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), lanes_now(&audit_held, &docs));
+    assert_eq!(message(&app), "Lane Audit log on hold (H takes it off hold)");
+    assert_eq!(app.selected_group, Some(GroupId::HeldLane("Audit log".into())), "the cursor follows it to ON HOLD");
+
+    // H on a held lane's header in ON HOLD: off hold, without a question.
+    press(&mut app, "G[");
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::HeldLane("Docs".into())));
+    press(&mut app, "H");
+    assert!(app.dialog.is_none() && app.mode == Mode::Normal);
+    run_organize(&mut app);
+    let docs_free = format!("{docs_prs}}}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), lanes_now(&audit_held, &docs_free));
+    assert_eq!(message(&app), "Lane Docs off hold");
+    lanes_read(&mut app, &config);
+
+    // :lanes: Storage v2 (the fifth) up one, renamed; Proxy deleted after a confirm (n keeps it); a new lane.
+    press(&mut app, ":lanes\n");
+    assert_eq!(app.mode, Mode::Lanes);
+    press(&mut app, "jjjjK");
+    run_organize(&mut app);
+    let moved = file(&[&we(k823), &audit_held, &docs_free, &storage("Storage v2"), &proxy("")]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), moved);
+    assert_eq!(message(&app), "Lane Storage v2 moved to position 4");
+    lanes_read(&mut app, &config);
+    press(&mut app, "r (API)\n");
+    run_organize(&mut app);
+    let renamed = file(&[&we(k823), &audit_held, &docs_free, &storage("Storage v2 (API)"), &proxy("")]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), renamed);
+    assert_eq!(message(&app), "Lane Storage v2 renamed Storage v2 (API)");
+    lanes_read(&mut app, &config);
+    app.effects.clear();
+    press(&mut app, "jdn");
+    assert!(app.effects.is_empty(), "n keeps it");
+    press(&mut app, "dy");
+    run_organize(&mut app);
+    let deleted = file(&[&we(k823), &audit_held, &docs_free, &storage("Storage v2 (API)")]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), deleted);
+    assert_eq!(message(&app), "Lane Proxy deleted (0 PRs in no lane now)");
+    lanes_read(&mut app, &config);
+    press(&mut app, "nLater\n");
+    run_organize(&mut app);
+    let later = r#"    {"name": "Later", "prs": []}"#;
+    let made = file(&[&we(k823), &audit_held, &docs_free, &storage("Storage v2 (API)"), later]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), made);
+    assert_eq!(message(&app), "Lane made: Later");
+    assert_eq!(app.mode, Mode::Lanes, "the list stays open");
+    press(&mut app, "\x1b");
+    assert_eq!(app.mode, Mode::Normal);
+
+    // A lane named twice: refused, the file as it was, no refresh.
+    lanes_read(&mut app, &config);
+    app.effects.clear();
+    press(&mut app, ":lanes\nrx");
+    key_code(&mut app, KeyCode::Backspace, 30);
+    press(&mut app, "later\n");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), made);
+    assert!(message(&app).starts_with("Could not rename the lane Widget export later: "), "{}", message(&app));
+    assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// `L` into a held lane and back out, each followed by the refresh that lists the PRs so: a move reads and lights
+/// nothing. A read PR stays read and an unread one (its NOW stage never opened) stays unread, held and off hold; the
+/// moves write no acknowledgment.
+#[test]
+fn a_lane_move_through_a_held_lane_reads_nothing() {
+    const API_486: &str = "github.com/acme/api#486";
+    let dir = Dir::new("lane-move-reads");
+    std::fs::write(
+        dir.path("config.json"),
+        "{\"lanes\": [{\"name\": \"Docs\", \"prs\": [], \"hold\": {\"note\": \"Q1\", \"since\": \"2026-11-20\"}}]}\n",
+    )
+    .unwrap();
+    let mut app = app(&dir);
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    app.turn_reads.take_changes();
+    assert!(!unread(&app, API_504) && unread(&app, API_486));
+    // As the refresh lists them: in Docs and held through it, or in no lane.
+    let in_docs = |s: &mut gh_pr_review_dash::model::Status, docs: bool| {
+        for key in [API_504, API_486] {
+            let hold = Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) };
+            set_hold(s, key, docs.then_some(hold));
+            s.prs.iter_mut().find(|p| p.key == key).unwrap().lane = docs.then(|| "Docs".to_string());
+        }
+    };
+    let move_both = |app: &mut App, keys: &str| {
+        for key in [API_504, API_486] {
+            app.selected = Some(key.into());
+            press(app, keys);
+            if keys == "L" {
+                // "No lane": after the four lanes.
+                key_code(app, KeyCode::Down, 4);
+                press(app, "\n");
+            }
+            run_organize(app);
+        }
+    };
+
+    move_both(&mut app, "Ldocs\n");
+    assert_eq!(message(&app), format!("{API_486} → Docs"));
+    assert!(app.turn_reads.take_changes().is_none_or(|c| c.is_empty()), "L writes no acknowledgment");
+    refresh_with(&mut app, |s| in_docs(s, true));
+    assert!(app.status.as_ref().unwrap().find(API_504).unwrap().is_held());
+    assert!(!unread(&app, API_504), "read, held");
+    assert!(unread(&app, API_486), "unread, held");
+
+    move_both(&mut app, "L");
+    assert_eq!(message(&app), format!("{API_486}: out of Docs"));
+    assert!(app.turn_reads.take_changes().is_none_or(|c| c.is_empty()), "L writes no acknowledgment");
+    refresh_with(&mut app, |s| in_docs(s, false));
+    assert!(!unread(&app, API_504), "read, off hold");
+    assert!(unread(&app, API_486), "unread, off hold");
 }
 
 /// `:unmute` closed (esc) before the worker answers: the late answer opens nothing.

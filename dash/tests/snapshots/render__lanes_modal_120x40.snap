@@ -1,0 +1,44 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 40))"
+---
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  api  acme            ╭ Lanes ───────────────────────────────────────────────────────────────╮       ●3 NOW  ●2 WAIT │
+│▌ NOW  #504 Review     │ In the config's order, as the lane view lists them.                  │                       │
+│  NOW  #486 Merge      │                                                                      │                       │
+│  NOW  #331 Review agai│   Widget export                                        2 PRs         │                       │
+│  WAIT #512 On noor-a: │ ▌ Audit log                                            2 PRs         │                       │
+│  WAIT #477 Waiting on │   Docs                                                  1 PR on hold │                       │
+│  widgets  acme        │   Proxy                                                no PR         │ NOW  ●1 HAND  ●1 WAIT │
+│  NOW  #823 Run round 3│                                                                      │                       │
+│  HAND #801 Ask kofi-r │ r rename  d delete  K/J move up/down  n new  esc close               │                       │
+│  WAIT #790 On kofi-r: ╰──────────────────────────────────────────────────────────────────────╯                       │
+│  NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers   │
+│  infra  platform  (git.example.com)                                                                           ●1 NOW │
+│  NOW   #57 Review                              Rotate the staging certificates automatically                         │
+│  legacy  acme                                                                                                 ●1 NOW │
+│  NOW   #12 Fix the checks · 5w                 Port the importer to the new SDK                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ acme/api#504  Validate webhook payload signatures                                                                    │
+│ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
+│                                                                                                                      │
+│ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
+│ Approach  Sound ×6                                                                                                   │
+│ Stage     NOW · Review · since 27m                                                                                   │
+│ Turn      yours: review requested                                                                                    │
+│ Next      File the remaining findings as follow-ups: the PR is ready to approve                                      │
+│ Check     stop before round 7: nit-loop in rounds 5 and 6                                                            │
+│                                                                                                                      │
+│ Size      +717 -60 · 11 files · checks success                                                                       │
+│ People    by lena-p · you: reviewer · as mira-work                                                                   │
+│ Worktree  /home/mira/repos/acme/api.reviews/pr-504/504                                                               │
+│ Shepherd  1 draft pending                                                                                            │
+│ Dates     updated 27m ago · opened 3d ago                                                                            │
+│ URL       https://github.com/acme/api/pull/504                                                                       │
+│                                                                                                                      │
+│ Description                                                                                                          │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  r rename  d delete  K/J move up/down  n new  esc close                                     gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
