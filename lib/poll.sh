@@ -26,12 +26,60 @@ poll_header() { # <name>
 	awk -v n="$1" 'index(tolower($0), n ":") == 1 { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }'
 }
 
+# True when the current context sends <source>'s token to <host>: a stored token (stored, or none: -u and the config's
+# list) is its login's on its host; an environment variable's (STATUS_ENV_TOKENS) or gh's own (ambient: the active
+# account) goes to github.com for GH_TOKEN, GITHUB_TOKEN and gh's own, to the host GH_HOST names, or to a host gh stores
+# a login for (gh auth token --hostname, without the environment's tokens, which it would print for any host). So an
+# account the last status run read in another context (GH_HOST and GH_ENTERPRISE_TOKEN changed since) gets no token
+# that is not for its host now. API calls: none.
+poll_context() { # <host: host_key's> <source>
+	local named
+	[[ -n "$2" ]] || return 0
+	case "$STATUS_ENV_TOKENS ambient " in *" $2 "*) ;; *) return 0 ;; esac
+	if [[ "$1" == github.com ]]; then
+		case "$2" in GH_TOKEN | GITHUB_TOKEN | ambient) return 0 ;; esac
+	fi
+	named=$(host_key "${GH_HOST:-github.com}") || named=${GH_HOST:-github.com}
+	[[ "$1" != "$named" ]] || return 0
+	env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+		gh auth token --hostname "$1" >/dev/null 2>&1
+}
+
+# Prints the PIDs of the processes under <pid>, one per line: its children, theirs, and so on.
+poll_descendants() { # <pid>
+	ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '{ up[$1] = $2 }
+		END { seen[root] = 1; more = 1
+			while (more) { more = 0; for (p in up) if (!(p in seen) && (up[p] in seen)) { seen[p] = 1; more = 1 } }
+			for (p in seen) if (p != root) print p }'
+}
+
+# Waits until each of <file>... is there, or <seconds> have passed, in tenths of a second (a deadline in whole seconds
+# would end a short one early); true when all are there.
+poll_wait() { # <seconds> <file>...
+	local ticks=$(($1 * 10)) f all
+	shift
+	while :; do
+		all=true
+		for f in "$@"; do
+			[[ -e "$f" ]] || {
+				all=false
+				break
+			}
+		done
+		[[ "$all" == false && "$ticks" -gt 0 ]] || break
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+	[[ "$all" == true ]]
+}
+
 # Prints one account's answer as one JSON object: {host (as given), user (null for the active account), key ("<host>
 # <login>", host_key's host and the login in lowercase: the account's name in the ETags), ok, changed, etag (the strong
 # ETag to give the next poll, "" when there is none), interval (X-Poll-Interval's seconds, or null), error (or null)}.
 # <etag> is the one the last poll gave, or empty. A 200 whose ETag is another one is a change; a 304, or a 200 with the
 # same ETag, is not; without an ETag given, a 200 is the baseline: no change. A failure keeps <etag>. The account's
-# token is the one status reads it with (status_credential). Runs as a background job, a process of its own (cmd_poll):
+# token is the one status reads it with (status_credential), when the current context sends it to the host
+# (poll_context): else the account is an error, and nothing is sent. Runs as a background job, a process of its own (cmd_poll):
 # the token stays in it. Its files are <folder>/out and <folder>/err. A SIGTERM stops the gh call it waits for, then
 # it exits 143. API calls: one.
 # A function with a { } body: a background job that runs one with a ( ) body is two processes, and its PID is the one
@@ -43,7 +91,15 @@ poll_account() { # <host> <login, empty: the active account> <token source> <eta
 	trap '[[ -z "$POLL_GH" ]] || kill "$POLL_GH" 2>/dev/null; exit 143' TERM
 	host=$(host_key "$given") || host=$given
 	exec </dev/null
-	if [[ -n "$me" ]]; then
+	[[ -n "$me" ]] || source=ambient
+	if ! poll_context "$host" "$source"; then
+		if [[ "$source" == ambient ]]; then
+			error="gh's own token is not for $host now"
+		else
+			error="the token of $source is not for $host now"
+		fi
+		error+=" (GH_HOST, gh's logins): gh pr-review status reads the accounts again"
+	elif [[ -n "$me" ]]; then
 		if cred=$(status_credential "$host" "$me" "$source"); then
 			token=${cred#*$'\n'}
 			export GH_TOKEN="$token" GH_ENTERPRISE_TOKEN="$token"
@@ -113,7 +169,8 @@ poll_accounts() { # <login from -u>
 	local list
 	if [[ -z "$1" ]]; then
 		list=$(config_get .accounts "") || return 1
-		if [[ -z "$list" ]]; then
+		# An empty list is no list, as status reads it.
+		if [[ -z "$list" ]] || jq -e 'type == "array" and length == 0' <<<"$list" >/dev/null 2>&1; then
 			list=$(poll_cached_accounts)
 			if [[ -n "$list" ]]; then
 				printf '%s\n' "$list"
@@ -124,13 +181,32 @@ poll_accounts() { # <login from -u>
 	status_accounts "$1"
 }
 
-# Stops the accounts' polls still running (POLL_JOBS), and waits for them.
+# Stops the jobs still running (POLL_JOBS), each with the processes under it, and waits for them: a SIGTERM, then a
+# second later a SIGKILL to those still there. A job waiting for a command substitution (gh auth token, gh auth status)
+# runs its trap only once that ends: the command's own process is stopped too, so none of them outlives the deadline.
 poll_stop() {
-	local p
+	local p tree="" ticks=10 alive
 	# shellcheck disable=SC2086 # PIDs, one per word, maybe none
 	for p in $POLL_JOBS; do
-		kill -TERM "$p" 2>/dev/null || true
+		tree="$tree $p $(poll_descendants "$p" | tr '\n' ' ')"
 	done
+	# shellcheck disable=SC2086
+	kill -TERM $tree 2>/dev/null || true
+	while [[ "$ticks" -gt 0 ]]; do
+		alive=false
+		# shellcheck disable=SC2086
+		for p in $tree; do
+			if kill -0 "$p" 2>/dev/null; then
+				alive=true
+				break
+			fi
+		done
+		[[ "$alive" == true ]] || break
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+	# shellcheck disable=SC2086
+	[[ "$alive" == false ]] || kill -KILL $tree 2>/dev/null || true
 	# shellcheck disable=SC2086
 	for p in $POLL_JOBS; do
 		wait "$p" 2>/dev/null || true
@@ -141,7 +217,7 @@ poll_stop() {
 # The poll subcommand: the usage says its options.
 cmd_poll() {
 	local since='{}' user="${GH_PR_REVIEW_USER:-}" one=false timeout=$POLL_TIMEOUT accounts h u src key etag i=0 n
-	local answers="" answer end running error
+	local answers="" answer error done_files
 	local usage="Usage: gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
@@ -154,10 +230,11 @@ cmd_poll() {
 			shift 2
 			;;
 		--timeout)
-			[[ $# -ge 2 && "$2" =~ ^[0-9]+$ && "$2" -gt 0 ]] || {
+			# The digits first, then the number in base 10: 08 is eight, not a bad octal number.
+			if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+$ ]] || ((10#$2 == 0)); then
 				echo "Error: --timeout requires a number of seconds, 1 or more" >&2
 				return 1
-			}
+			fi
 			timeout=$((10#$2))
 			shift 2
 			;;
@@ -193,13 +270,28 @@ cmd_poll() {
 		echo "Error: --since must be the etags a poll printed (a JSON object of strings)" >&2
 		return 1
 	}
-	accounts=$(poll_accounts "$user") || return 1
 	# Not local: the traps run after the function has returned (EXIT), or without its locals (Bash 3.2, a signal).
 	POLL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-poll.XXXXXX") || return 1
 	POLL_JOBS=""
 	trap 'rm -rf "$POLL_DIR"' EXIT
 	trap 'poll_stop; exit 130' INT
 	trap 'poll_stop; exit 143' TERM
+	# The accounts, within a deadline of their own: without a cache, gh auth status checks each login with its host.
+	{
+		poll_accounts "$user" >"$POLL_DIR/accounts" 2>"$POLL_DIR/accounts.err"
+		echo "$?" >"$POLL_DIR/accounts.done"
+	} &
+	POLL_JOBS=$!
+	if ! poll_wait "$timeout" "$POLL_DIR/accounts.done"; then
+		poll_stop
+		cat "$POLL_DIR/accounts.err" >&2 2>/dev/null || true
+		echo "Error: could not list the accounts in $timeout s (gh auth status)" >&2
+		return 1
+	fi
+	poll_stop
+	cat "$POLL_DIR/accounts.err" >&2
+	[[ "$(cat "$POLL_DIR/accounts.done")" == 0 ]] || return 1
+	accounts=$(cat "$POLL_DIR/accounts")
 	# Every account at once, each a background job with its own token and folder; done holds its exit status.
 	while IFS=$'\t' read -r h u src; do
 		key="$(host_key "$h" || printf '%s' "$h") $(tr '[:upper:]' '[:lower:]' <<<"$u")"
@@ -215,15 +307,11 @@ cmd_poll() {
 		i=$((i + 1))
 	done <<<"$accounts"
 	n=$i
-	end=$((SECONDS + timeout))
-	while :; do
-		running=0
-		for ((i = 0; i < n; i++)); do
-			[[ -e "$POLL_DIR/$i/done" ]] || running=$((running + 1))
-		done
-		[[ "$running" -gt 0 && "$SECONDS" -lt "$end" ]] || break
-		sleep 0.1
+	done_files=()
+	for ((i = 0; i < n; i++)); do
+		done_files+=("$POLL_DIR/$i/done")
 	done
+	poll_wait "$timeout" ${done_files[@]+"${done_files[@]}"} || true
 	poll_stop
 	# In the accounts' order: each one's stderr, then its answer; one that did not answer in time, or printed nothing,
 	# is an error with the ETag it was given.

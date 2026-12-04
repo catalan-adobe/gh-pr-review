@@ -764,11 +764,17 @@ limit. It prints one line of JSON:
               {"host": "ghe.example.com", "user": "gm", "ok": true, "changed": false, "error": null}]}
 ```
 
-The accounts are `-u`'s, else the config's `accounts` list, else the last `status` run's (its cache's accounts, with
-where each token came from: no call to tell them, and `gh auth token` reads a stored token locally), else the ones `gh
-auth status` lists, as `status` reads them; only the last asks GitHub, to check each login, so an idle poll costs the
-304s alone once `status` has run (the dashboard runs it at start). An account that has not answered within
-`--timeout` seconds (default 20) is stopped and is an error of its own: the others' answers stand.
+The accounts are `-u`'s, else the config's `accounts` list (an empty one is no list), else the last `status` run's
+(its cache's accounts, with where each token came from: no call to tell them, and `gh auth token` reads a stored token
+locally), else the ones `gh auth status` lists, as `status` reads them; only the last asks GitHub, to check each login,
+so an idle poll costs the 304s alone once `status` has run (the dashboard runs it at start). An environment token
+(`GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, …) or gh's own goes to an account's host only where the current context sends it:
+github.com for `GH_TOKEN`, `GITHUB_TOKEN` and gh's own, the host `GH_HOST` names, or a host gh stores a login for. An
+account the last `status` run read in another context (`GH_HOST` and `GH_ENTERPRISE_TOKEN` changed since) is an error
+until `status` reads the accounts again, and gets no token. Listing the accounts (`gh auth status`, without a cache)
+and polling them each have a deadline of `--timeout` seconds (default 20): an account that has not answered by then,
+token lookup included, is stopped, with whatever it started, and is an error of its own; the others' answers stand.
+Accounts that can't be listed in time fail the poll.
 
 `changed` when an account's answer has another ETag than the one `--since` gave it; the first poll (no `--since`, or
 no ETag for the account) only takes the ETags in. `interval` is the longest `X-Poll-Interval` the accounts' answers

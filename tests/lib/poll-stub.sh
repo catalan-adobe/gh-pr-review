@@ -14,7 +14,9 @@
 # has the PIDs that wait). noetag.<login>: a 200 without an ETag. always200.<login>: a 200 even when the ETag
 # matches. fail.<login>: "<code> <message>", an HTTP error (gh prints its message, "gh: <message> (HTTP <code>)", on
 # stderr and exits 1). down.<login>: no answer (gh: "error connecting to <host>"). auth.json is what gh auth status
-# --json hosts prints (default: me on github.com); notoken.<login>: gh auth token fails for that login. Each call is
+# --json hosts prints (default: me on github.com), after authsleep's seconds when there is one; notoken.<login>: gh auth
+# token fails for that login; tokensleep.<login>: it takes that many seconds first; login.<host>: the login gh stores for
+# <host> (gh auth token --hostname <host>, without --user; none: it fails). Each call is
 # logged in calls.log with the token it got: tok-<login>, env-<login>, none, or "other", never another value.
 poll_stub_init() {
 	cat >"$stub/gh" <<'S'
@@ -36,21 +38,31 @@ echo "$(tr '\n' ' ' <<<"$*") token=$token" >>"$stub/calls.log"
 login=${token#tok-}
 login=${login#env-}
 [[ "$token" != none ]] || login=me
+# Sleeps <seconds>, as one process: its PID and the sleep's in pids.log; a TERM stops both, as it stops gh.
+pause() { # <seconds>
+	sleep "$1" &
+	pause=$!
+	trap 'kill "$pause" 2>/dev/null; exit 143' TERM
+	printf '%s\n%s\n' "$$" "$pause" >>"$stub/pids.log"
+	wait "$pause"
+	trap - TERM
+}
 case "$*" in
-*"auth token"*) [[ -e "$stub/notoken.${*: -1}" ]] && exit 1; echo "tok-${*: -1}" ;;
+*"auth token"*"--user"*)
+	[[ ! -e "$stub/tokensleep.${*: -1}" ]] || pause "$(cat "$stub/tokensleep.${*: -1}")"
+	[[ -e "$stub/notoken.${*: -1}" ]] && exit 1
+	echo "tok-${*: -1}" ;;
+*"auth token --hostname "*)
+	# A host's stored login, without --user: login.<host> names it.
+	[[ -e "$stub/login.${*: -1}" ]] || { echo "no oauth token found for ${*: -1}" >&2; exit 1; }
+	echo "tok-$(cat "$stub/login.${*: -1}")" ;;
 "auth status --json hosts")
+	[[ ! -e "$stub/authsleep" ]] || pause "$(cat "$stub/authsleep")"
 	if [[ -e "$stub/auth.json" ]]; then cat "$stub/auth.json"; else
 		echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true, "state": "success"}]}}'
 	fi ;;
 "api --hostname "*" -i "*notifications*)
-	if [[ -e "$stub/sleep.$login" ]]; then
-		sleep "$(cat "$stub/sleep.$login")" &
-		pause=$!
-		trap 'kill "$pause" 2>/dev/null; exit 143' TERM
-		printf '%s\n%s\n' "$$" "$pause" >>"$stub/pids.log"
-		wait "$pause"
-		trap - TERM
-	fi
+	[[ ! -e "$stub/sleep.$login" ]] || pause "$(cat "$stub/sleep.$login")"
 	if [[ -e "$stub/down.$login" ]]; then
 		echo "error connecting to $host" >&2
 		exit 1
@@ -89,7 +101,7 @@ S
 # Clears the stub's test data: every account answers a 200 with ETag e0, then 304s.
 poll_reset() {
 	rm -f "$stub"/etag.* "$stub"/interval.* "$stub"/noetag.* "$stub"/always200.* "$stub"/fail.* "$stub"/down.* \
-		"$stub"/notoken.* "$stub"/sleep.* "$stub/pids.log" "$stub/auth.json" "$stub/config/gh-pr-review/config.json" \
+		"$stub"/notoken.* "$stub"/sleep.* "$stub"/tokensleep.* "$stub"/login.* "$stub/authsleep" "$stub/pids.log" "$stub/auth.json" "$stub/config/gh-pr-review/config.json" \
 		"$stub/state/status-cache.json"
 }
 

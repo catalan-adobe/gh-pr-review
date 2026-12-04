@@ -278,5 +278,88 @@ echo "node:b" >"$stub/etag.me"
 poll --since "$(jq -c .etags <<<"$out")"
 expect "colon: another value is a change" '[[ $rc == 0 && $(jq .changed <<<"$out") == true ]]'
 
+# ── Every phase within the deadline: a token lookup that stalls, and the accounts' discovery ──
+alive_pids() { # the stub's processes from pids.log still running
+	local p n=0
+	while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <"$stub/pids.log"
+	echo "$n"
+}
+poll_reset
+: >"$stub/pids.log"
+poll_cache '[{"host": "github.com", "me": "me", "source": "stored"}, {"host": "github.com", "me": "slow", "source": "stored"}]'
+echo e1 >"$stub/etag.me"
+echo 30 >"$stub/tokensleep.slow"
+start=$SECONDS
+poll --since '{"github.com me": "\"e0\"", "github.com slow": "\"s0\""}' --timeout 1
+took=$((SECONDS - start))
+expect "token lookup stalls: the poll ends at its deadline, not the lookup's 30 s" '[[ $took -lt 5 ]]'
+expect "token lookup stalls: the healthy account's change stands; the other's error, its ETag kept" \
+	'[[ $rc == 1 && $(jq .changed <<<"$out") == true && $(acct me) == "[true,true,null]" &&
+		$(acct slow) == "[false,false,\"no answer in 1 s\"]" && $(jq -r ".etags[\"github.com slow\"]" <<<"$out") == "\"s0\"" ]]'
+poll_reset
+: >"$stub/pids.log"
+echo 30 >"$stub/authsleep"
+start=$SECONDS
+poll --timeout 1
+took=$((SECONDS - start))
+expect "discovery stalls (no cache): the poll fails at its deadline, says why" \
+	'[[ $rc == 1 && -z $out && $took -lt 5 ]] && grep -q "could not list the accounts in 1 s" "$stub/err"'
+sleep 0.5
+expect "discovery stalls: gh auth status is stopped" '[[ $(alive_pids) == 0 ]]'
+
+# ── A short deadline is the whole of it: an answer in 0.4 s is in time for --timeout 1 ──
+poll_reset
+echo 0.4 >"$stub/sleep.me"
+late=0
+for k in 1 2 3 4 5 6; do
+	poll --timeout 1
+	[[ $rc == 0 ]] || late=$((late + 1))
+done
+expect "sub-second: six polls that answer in 0.4 s, none late for --timeout 1" '[[ $late == 0 ]]'
+poll --timeout 08
+expect "--timeout 08: eight seconds, in base 10" '[[ $rc == 0 ]]'
+
+# ── An empty accounts list in the config is no list: the cache's ──
+poll_reset
+poll_cache '[{"host": "github.com", "me": "me", "source": "stored"}]'
+poll_config '{"accounts": []}'
+poll
+expect "accounts []: the cache, no gh auth status" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[].user]" <<<"$out") == "[\"me\"]" ]] && ! grep -q "auth status" "$stub/calls.log"'
+
+# ── An environment or gh's own token goes only where the current context sends it ──
+poll_reset
+poll_cache '[{"host": "old.example.com", "me": "om", "source": "GH_ENTERPRISE_TOKEN"},
+	{"host": "github.com", "me": "me", "source": "stored"}]'
+host=new.example.com GH_ENTERPRISE_TOKEN=env-new poll --since '{"old.example.com om": "\"o1\""}'
+expect "context switch: the cached host GH_HOST no longer names gets no token, and is said" \
+	'[[ $rc == 1 && $(acct om) == "[false,false,\"the token of GH_ENTERPRISE_TOKEN is not for old.example.com now (GH_HOST, gh'\''s logins): gh pr-review status reads the accounts again\"]" ]] &&
+		! grep -q "api --hostname old.example.com" "$stub/calls.log"'
+expect "context switch: its ETag kept, the other account polled" \
+	'[[ $(jq -r ".etags[\"old.example.com om\"]" <<<"$out") == "\"o1\"" && $(acct me) == "[true,false,null]" ]]'
+expect "context switch: the stored-login check runs without the environment tokens" \
+	'grep -q "^auth token --hostname old.example.com  token=none" "$stub/calls.log"'
+host=old.example.com GH_ENTERPRISE_TOKEN=env-om poll
+expect "context: GH_HOST names the host: its token" \
+	'[[ $rc == 0 ]] && grep -q "api --hostname old.example.com .* token=env-om" "$stub/calls.log"'
+echo om >"$stub/login.old.example.com"
+host=new.example.com GH_ENTERPRISE_TOKEN=env-om poll
+expect "context: gh stores a login for the host: its token" \
+	'[[ $rc == 0 ]] && grep -q "api --hostname old.example.com .* token=env-om" "$stub/calls.log"'
+poll_reset
+poll_cache '[{"host": "github.com", "me": "me", "source": "GH_TOKEN"}]'
+host=ghe.example.com GH_TOKEN=env-me poll
+expect "context: GH_TOKEN on github.com, whatever GH_HOST" \
+	'[[ $rc == 0 ]] && grep -q "api --hostname github.com .* token=env-me" "$stub/calls.log" &&
+		! grep -q "auth token --hostname" "$stub/calls.log"'
+poll_cache '[{"host": "ghe.example.com", "me": "x", "source": "ambient"}]'
+poll
+expect "context: gh's own token for a host neither GH_HOST nor gh's logins name: refused" \
+	'[[ $rc == 1 && $(jq -r ".accounts[0].error" <<<"$out") == "gh'\''s own token is not for ghe.example.com now"* ]] &&
+		! grep -q "api --hostname ghe.example.com" "$stub/calls.log"'
+host=ghe.example.com poll
+expect "context: gh's own token for the host GH_HOST names" \
+	'[[ $rc == 0 ]] && grep -q "api --hostname ghe.example.com .* token=none" "$stub/calls.log"'
+
 finished=true
 exit "$fail"
