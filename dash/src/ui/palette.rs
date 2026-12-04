@@ -302,12 +302,12 @@ pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(popup_block(&t, &format!("Lane of {}", r.short()))), popup);
 }
 
-/// `:lanes`: the lanes in the config's order, each with its PRs listed and whether it is on hold; under them, the name
-/// being typed or the delete to confirm.
+/// `:lanes`: the config file's lanes in its order, each with the number of PRs its entry lists and whether it is on
+/// hold; under them, the name being typed or the delete to confirm, or "saving…" while an edit waits for its answer.
 pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
     let t = app.theme.clone();
     let Some(edit) = app.lanes_edit.clone() else { return };
-    let names = edit.order.clone();
+    let lanes = &edit.lanes;
     let w = area.width.saturating_sub(4).min(72);
     let inner_w = w.saturating_sub(4) as usize;
     let mut lines = vec![
@@ -317,25 +317,25 @@ pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
         )),
         Line::raw(""),
     ];
-    if names.is_empty() {
+    if lanes.is_empty() {
         lines.push(Line::from(Span::styled("No lanes yet: n makes one, L moves a PR to one.", t.muted())));
     }
     let max_rows = area.height.saturating_sub(12).max(3) as usize;
-    let sel = edit.selected.min(names.len().saturating_sub(1));
+    let sel = edit.selected.min(lanes.len().saturating_sub(1));
     let offset = sel.saturating_sub(max_rows.saturating_sub(1));
-    let count_w = names.iter().map(|n| width(&prs_text(app.lane_prs(n)))).max().unwrap_or(0);
+    let count_w = lanes.iter().map(|l| width(&prs_text(l.prs))).max().unwrap_or(0);
     let hold = "on hold";
-    for (i, name) in names.iter().enumerate().skip(offset).take(max_rows) {
+    for (i, lane) in lanes.iter().enumerate().skip(offset).take(max_rows) {
         let selected = i == sel;
         let name_w = inner_w.saturating_sub(2 + count_w + 2 + width(hold) + 1);
         lines.push(Line::from(vec![
             if selected { Span::styled(t.bar(), t.accent()) } else { Span::raw(" ") },
             Span::raw(" "),
-            Span::styled(pad(name, name_w, t.ellipsis()), if selected { t.bold() } else { Default::default() }),
+            Span::styled(pad(&lane.name, name_w, t.ellipsis()), if selected { t.bold() } else { Default::default() }),
             Span::raw("  "),
-            Span::styled(format!("{:>count_w$}", prs_text(app.lane_prs(name))), t.muted()),
+            Span::styled(format!("{:>count_w$}", prs_text(lane.prs)), t.muted()),
             Span::raw(" "),
-            Span::styled(if app.lane_held(name) { hold } else { "" }, t.accent()),
+            Span::styled(if lane.held { hold } else { "" }, t.accent()),
         ]));
     }
     lines.push(Line::raw(""));
@@ -347,6 +347,10 @@ pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
         Some(LanesInput::Delete { lane }) => {
             let text = format!("Delete {lane}? Its PRs go to NO LANE. y deletes, n keeps it");
             Line::from(Span::styled(pad(&text, inner_w, t.ellipsis()), t.bad()))
+        }
+        // One edit at a time: its keys wait for the last one's answer.
+        None if !app.organizing.is_empty() => {
+            Line::from(Span::styled(pad(&format!("saving{}", t.ellipsis()), inner_w, t.ellipsis()), t.accent()))
         }
         None => Line::from(Span::styled(
             pad("r rename  d delete  K/J move up/down  n new  esc close", inner_w, t.ellipsis()),

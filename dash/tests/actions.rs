@@ -863,7 +863,7 @@ fn a_quit_waits_for_a_lane_edit() {
     let dir = Dir::new("lane-quit");
     let mut app = app(&dir);
     let config = dir.path("config.json");
-    std::fs::write(&config, "{}\n").unwrap();
+    std::fs::write(&config, "{\"lanes\": [{\"name\": \"Proxy\", \"prs\": []}]}\n").unwrap();
     press(&mut app, &format!("{ON_813}Lprox\nq"));
     assert!(app.should_quit && !app.quitting(), "not while the lane is being written");
     assert_eq!(message(&app), "Saving the config…: quits once it is saved");
@@ -946,42 +946,162 @@ fn lane_order(config: &std::path::Path) -> Vec<String> {
     v["lanes"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap().to_string()).collect()
 }
 
-/// `:lanes`, `J` twice before the status is read again: the same lane moves twice (the second edit starts from the
-/// first's order, not from the status'); the refresh keeps the list as the config has it, the lane still selected. A
-/// failed edit puts the list back as the status has it.
+/// The organize edits asked for and not answered yet: the worker's queue.
+fn organize_ops(app: &App) -> Vec<gh_pr_review_dash::organize::Op> {
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Organize(req) => Some(req.op.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `:lanes`' list: its lanes' names, and the selected one's.
+fn lanes_list(app: &App) -> (Vec<String>, Option<String>) {
+    let edit = app.lanes_edit.as_ref().unwrap();
+    (edit.lanes.iter().map(|l| l.name.clone()).collect(), edit.lanes.get(edit.selected).map(|l| l.name.clone()))
+}
+
+/// `:lanes`, one edit at a time: a second `J` before the first's answer asks for nothing (the list says "saving…"; the
+/// cursor still moves), nor do `L` and `H`. The answer reads the list from the file, the lane still selected where the
+/// file has it, before any status: the next `J` moves the same lane one more.
 #[test]
-fn two_moves_before_the_refresh_move_the_same_lane() {
-    let dir = Dir::new("lanes-two-moves");
+fn lanes_one_edit_at_a_time() {
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lanes-one-at-a-time");
     let mut app = app(&dir);
     let config = dir.path("config.json");
     std::fs::write(&config, FOUR_LANES).unwrap();
-    press(&mut app, ":lanes\nJJ");
-    let selected = |app: &App| app.lanes_edit.as_ref().map(|e| e.order[e.selected].clone());
-    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
-    run_organize(&mut app);
-    assert_eq!(lane_order(&config), ["Audit log", "Docs", "Widget export", "Proxy"]);
-    assert_eq!(message(&app), "Lane Widget export moved to position 3");
-    refresh_from_config(&mut app, &config);
-    let edit = app.lanes_edit.clone().unwrap();
-    assert_eq!(edit.order, ["Audit log", "Docs", "Widget export", "Proxy"]);
-    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
-    // K, J, K: three edits, one reply after them: one up in the end.
-    press(&mut app, "KJK");
+    press(&mut app, ":lanes\nJ");
+    let first = Op::LaneMove { lane: "Widget export".into(), position: 2 };
+    assert_eq!(organize_ops(&app), std::slice::from_ref(&first));
+    // The first write is not made yet: the second key asks for nothing.
+    press(&mut app, "J");
+    assert_eq!(organize_ops(&app), [first], "no second write queued");
+    assert!(TestScreen::new().draw(&mut app).contains("saving…"));
+    press(&mut app, "j");
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"), "the cursor moves");
+    press(&mut app, "dyrx\n");
+    app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert_eq!(organize_ops(&app).len(), 1, "nor a delete, a rename or shift+up");
+    press(&mut app, "\x1b\x1b");
+    assert_eq!(app.mode, Mode::Normal);
+    press(&mut app, &format!("{ON_813}L"));
+    assert!(app.lane_pick.is_none(), "L waits too");
+    press(&mut app, "H");
+    assert!(app.hold_input.is_none(), "H too");
+    assert_eq!(message(&app), "Saving the config…: one edit at a time");
+    assert_eq!(organize_ops(&app).len(), 1);
     run_organize(&mut app);
     assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
-    // The first answer started a refresh, the others asked for one more after it: the list waits for that one.
-    refresh_from_config(&mut app, &config);
-    assert!(app.refreshing);
-    refresh_from_config(&mut app, &config);
-    assert_eq!(app.lanes_edit.as_ref().unwrap().order, ["Audit log", "Widget export", "Docs", "Proxy"]);
-    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
-    // A failed edit: the list as the status has it again.
-    std::fs::write(&config, "{ roots: [] }").unwrap();
+
+    // The answer, no status yet: the list is the file's, the lane selected; J moves it one more.
+    press(&mut app, ":lanes\n");
     press(&mut app, "J");
     run_organize(&mut app);
-    assert!(message(&app).starts_with("Could not move the lane Widget export"), "{}", message(&app));
-    assert_eq!(app.lanes_edit.as_ref().unwrap().order, ["Audit log", "Widget export", "Docs", "Proxy"]);
-    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
+    assert_eq!(lane_order(&config), ["Widget export", "Audit log", "Docs", "Proxy"]);
+    let (names, selected) = lanes_list(&app);
+    assert_eq!(names, ["Widget export", "Audit log", "Docs", "Proxy"]);
+    assert_eq!(selected.as_deref(), Some("Audit log"));
+    press(&mut app, "J");
+    assert_eq!(organize_ops(&app), [Op::LaneMove { lane: "Audit log".into(), position: 3 }]);
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Widget export", "Docs", "Audit log", "Proxy"]);
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"));
+}
+
+/// The list is the file's whatever the status says: a refused rename (the name taken) leaves the list and the cursor
+/// on the lane; a failed refresh changes nothing in it; a held lane renamed keeps its PRs and its hold. Each time, the
+/// next key acts on the lane the list shows selected.
+#[test]
+fn lanes_list_is_the_files() {
+    use gh_pr_review_dash::organize::{LaneEntry, Op};
+    let dir = Dir::new("lanes-the-files");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    press(&mut app, ":lanes\nj");
+    // A refused rename: Audit log to "docs", taken.
+    press(&mut app, "r");
+    key_code(&mut app, KeyCode::Backspace, 20);
+    press(&mut app, "docs\n");
+    run_organize(&mut app);
+    assert!(message(&app).starts_with("Could not rename the lane Audit log docs: "), "{}", message(&app));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), FOUR_LANES);
+    let (names, selected) = lanes_list(&app);
+    assert_eq!(names, ["Widget export", "Audit log", "Docs", "Proxy"]);
+    assert_eq!(selected.as_deref(), Some("Audit log"));
+    press(&mut app, "K");
+    assert_eq!(organize_ops(&app), [Op::LaneMove { lane: "Audit log".into(), position: 1 }]);
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
+
+    // A refresh that fails, then one from before the edit: the list stays the file's.
+    app.on_worker(WorkerMsg::Status { cached: false, result: Err("gh: offline".into()) });
+    assert_eq!(lanes_list(&app), (lane_order(&config), Some("Audit log".into())));
+    let before = app.status.clone().unwrap();
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(before) });
+    assert_eq!(lanes_list(&app), (lane_order(&config), Some("Audit log".into())));
+    press(&mut app, "J");
+    assert_eq!(organize_ops(&app), [Op::LaneMove { lane: "Audit log".into(), position: 2 }]);
+    run_organize(&mut app);
+
+    // Docs, held, renamed: its PR and its hold kept, selected under its new name.
+    press(&mut app, "jr v2\n");
+    run_organize(&mut app);
+    let edit = app.lanes_edit.clone().unwrap();
+    assert_eq!(edit.lanes[edit.selected], LaneEntry { name: "Docs v2".into(), held: true, prs: 1 });
+    let screen = TestScreen::new().draw(&mut app);
+    let row = screen.lines().find(|l| l.contains("Docs v2")).unwrap();
+    assert!(row.contains(" 1 PR on hold"), "{row}");
+    press(&mut app, "K");
+    assert_eq!(organize_ops(&app), [Op::LaneMove { lane: "Docs v2".into(), position: 2 }]);
+}
+
+/// `L`'s lanes are the status', read before a rename: the lane picked, renamed since, is not made again under its old
+/// name; the move is refused, the file as it was. "New lane…" makes it.
+#[test]
+fn l_to_a_lane_renamed_since_is_refused() {
+    let dir = Dir::new("lane-renamed-since");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    let renamed = FOUR_LANES.replace("\"Proxy\"", "\"Proxy v2\"");
+    std::fs::write(&config, &renamed).unwrap();
+    press(&mut app, &format!("{ON_813}Lproxy\n"));
+    run_organize(&mut app);
+    assert_eq!(message(&app), "Could not move widgets#813 to the lane Proxy: no lane Proxy: it was renamed or deleted");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), renamed);
+    // "New lane…" (the query matches Proxy: it is the third choice).
+    press(&mut app, "Lproxy");
+    key_code(&mut app, KeyCode::Down, 2);
+    press(&mut app, "\n\n");
+    run_organize(&mut app);
+    assert_eq!(message(&app), format!("Lane made: proxy · {KEY_813}: Widget export → proxy"));
+}
+
+/// Two renames of the lane under the list's cursor (the lane view), before the status is read again: the cursor
+/// follows the second name too.
+#[test]
+fn two_renames_before_the_refresh_keep_the_cursor() {
+    let dir = Dir::new("lanes-two-renames");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, "vgg]");
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::Lane("Audit log".into())));
+    press(&mut app, ":lanes\njr 2\n");
+    run_organize(&mut app);
+    press(&mut app, "r 3\n");
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Widget export", "Audit log 2 3", "Docs", "Proxy"]);
+    assert_eq!(app.follow, Some(GroupId::Lane("Audit log 2 3".into())));
+    press(&mut app, "\x1b");
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::Lane("Audit log 2 3".into())));
 }
 
 /// `H` on a lane's header while ON HOLD is folded, the lane folded too: the status read after the edit has the lane

@@ -560,6 +560,8 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             Some(_) => {
                 vec![(Some("type".into()), "the name"), (Some(enter.into()), "save"), (Some("esc".into()), "cancel")]
             }
+            // One edit at a time: the others wait for its answer (the list says "saving…").
+            None if !app.organizing.is_empty() => vec![(Some("j/k".into()), "move"), (Some("esc".into()), "close")],
             None => vec![
                 (Some("j/k".into()), "move"),
                 (Some("r".into()), "rename"),

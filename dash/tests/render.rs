@@ -47,6 +47,25 @@ fn app(o: &Opts) -> App {
     app
 }
 
+/// A config with the fixtures' lanes, as `:lanes` reads them (Docs held, Proxy empty), in a folder of `name`'s.
+fn lanes_config(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("gprd-render-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"lanes": [
+  {"name": "Widget export", "prs": ["github.com/acme/widgets#813", "github.com/acme/widgets#823"]},
+  {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]},
+  {"name": "Docs", "prs": ["github.com/acme/docs#142"], "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}},
+  {"name": "Proxy", "prs": []}
+]}
+"#,
+    )
+    .unwrap();
+    path
+}
+
 fn press(app: &mut App, keys: &str) {
     for c in keys.chars() {
         let ev = match c {
@@ -464,12 +483,21 @@ fn lane_picker_new_lane_80x24() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
-/// `:lanes`: the lanes in the config's order, each its PRs and whether it is on hold; then a rename's input and a
-/// delete's confirm.
+/// `:lanes`, `J` waiting for its answer: "saving…" instead of the keys, the list as the file still has it.
+#[test]
+fn lanes_modal_saving_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-saving"));
+    press(&mut app, ":lanes\nJ");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes`: the lanes in the config's order, as the file has them, each the number of PRs it lists and whether it is on
+/// hold; then a rename's input and a delete's confirm.
 #[test]
 fn lanes_modal_120x40() {
     let mut app = app(&DARK);
-    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    app.config_path = Some(lanes_config("lanes-modal"));
     press(&mut app, ":lanes\nj");
     insta::assert_snapshot!("lanes_modal_120x40", text(&render(&mut app, 120, 40)));
     press(&mut app, "r v2");
@@ -867,6 +895,7 @@ fn styles_no_color() {
 #[test]
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
+    let config = lanes_config("never-panics");
     // Every tab, a round's review, threads unfolded, help, palette and filter; the lane view, its folds and its inputs.
     let paths = [
         "",
@@ -900,7 +929,7 @@ fn never_panics_at_any_size_tab_or_mode() {
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
-            app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+            app.config_path = Some(config.clone());
             app.size = (w, h);
             press(&mut app, keys);
             render(&mut app, w, h);

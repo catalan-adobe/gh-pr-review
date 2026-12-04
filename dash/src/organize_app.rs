@@ -14,6 +14,9 @@ use std::path::PathBuf;
 /// What an edit says with `--fixtures`.
 pub(crate) const FIXTURES: &str = "fixtures: holds and lanes aren't saved";
 
+/// What a key that edits says while the last edit is saved.
+pub(crate) const SAVING: &str = "Saving the config…: one edit at a time";
+
 /// What `H` says with an older CLI, which lists no holds.
 const NO_HOLDS: &str = "This gh pr-review lists no holds: update it (gh extension upgrade pr-review), then H holds";
 
@@ -61,6 +64,9 @@ impl App {
             self.warn("No config file (HOME is not set)");
             return;
         }
+        if self.saving() {
+            return;
+        }
         let supported = self.holds_supported();
         let (key, hold) = match (pr, lane) {
             (Some(pr), _) => pr,
@@ -91,6 +97,7 @@ impl App {
     pub(crate) fn hold_note_key(&mut self, ev: crossterm::event::KeyEvent) {
         use crossterm::event::{KeyCode, KeyModifiers};
         let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        let saving = !self.organizing.is_empty();
         let Some(input) = self.hold_input.as_mut() else {
             self.mode = Mode::Normal;
             return;
@@ -100,6 +107,8 @@ impl App {
                 self.mode = Mode::Normal;
                 self.hold_input = None;
             }
+            // The note kept until the last edit is saved.
+            KeyCode::Enter if saving => self.info(SAVING),
             KeyCode::Enter => {
                 self.mode = Mode::Normal;
                 if let Some(HoldInput { target, note }) = self.hold_input.take() {
@@ -130,12 +139,26 @@ impl App {
         self.status.as_ref().is_some_and(|s| s.holds_supported())
     }
 
+    /// Whether an edit waits for its answer: one at a time, so that the edits are made in the order they were asked
+    /// for (each runs in a worker of its own, and the config's lock does not order them). Says so when it does: the key
+    /// that asked for another does nothing.
+    pub(crate) fn saving(&mut self) -> bool {
+        if self.organizing.is_empty() {
+            return false;
+        }
+        self.info(SAVING);
+        true
+    }
+
     /// Asks the worker for the edit; the answer says how it went (`organize_answered`). A quit waits for it
     /// (`organizing`): the worker is not waited for at exit, and the edit would be lost. Not with fixtures: the live
     /// config would change, and the list, read from files, wouldn't show it.
     pub(crate) fn organize(&mut self, op: Op) {
         if self.fixtures {
             self.warn(FIXTURES);
+            return;
+        }
+        if self.saving() {
             return;
         }
         let Some(path) = self.config_path.clone() else { return };
@@ -149,6 +172,7 @@ impl App {
     /// lights nothing (`turn_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen first.
     pub(crate) fn organize_answered(&mut self, id: u64, op: Op, result: Result<Outcome, String>) {
         self.organizing.retain(|i| *i != id);
+        self.reload_lanes_edit(&op, result.is_ok());
         let out = match result {
             Ok(out) => out,
             Err(e) => {
@@ -158,7 +182,7 @@ impl App {
                     Op::Unhold { prs } => format!("take {} off hold", short(prs)),
                     Op::LaneHold { lane, .. } => format!("put the lane {lane} on hold"),
                     Op::LaneUnhold { lane } => format!("take the lane {lane} off hold"),
-                    Op::LaneSet { lane, prs } => format!("move {} to the lane {lane}", short(prs)),
+                    Op::LaneSet { lane, prs, .. } => format!("move {} to the lane {lane}", short(prs)),
                     Op::LaneUnset { prs } => format!("take {} out of its lane", short(prs)),
                     Op::LaneNew { lane } => format!("make the lane {lane}"),
                     Op::LaneRename { lane, to } => format!("rename the lane {lane} {to}"),
@@ -166,8 +190,6 @@ impl App {
                     Op::LaneMove { lane, .. } => format!("move the lane {lane}"),
                 };
                 self.warn(format!("Could not {what}: {e}"));
-                // `:lanes`' order had the edit: as the status has the lanes again.
-                self.sync_lanes_edit();
                 return;
             }
         };
@@ -202,7 +224,8 @@ impl App {
             if self.folded.remove(&from) {
                 self.folded.insert(to.clone());
             }
-            if self.selected_group.as_ref() == Some(&from) {
+            // The header selected, or the one followed already (a second rename before the status read after the first).
+            if self.selected_group.as_ref() == Some(&from) || self.follow.as_ref() == Some(&from) {
                 if matches!(to, GroupId::HeldLane(_)) {
                     self.folded.remove(&GroupId::OnHold);
                 }

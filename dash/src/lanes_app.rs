@@ -1,11 +1,12 @@
 //! The app's side of lanes: `L` moves the selected PR to a lane, picked in a fuzzy list of the lanes, "No lane" (out of
 //! its lane) or "New lane…" (a name, then the move); `:lanes` lists the lanes in the config's order to rename, delete
 //! (its PRs go to NO LANE, after a confirm), move up or down, or make one. Each edit is the one `gh pr-review lane`
-//! makes (`organize::apply`), run in a worker through `App::organize`, and the status is read again after a change.
+//! makes (`organize::apply`), run in a worker through `App::organize`, one at a time, and the status is read again after
+//! a change; `:lanes`' list is read from the config file itself (`organize::lanes`), when it opens and after each answer.
 
 use crate::app::{App, Mode};
 use crate::model::{Lane, Pr};
-use crate::organize::Op;
+use crate::organize::{self, LaneEntry, Op};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::Utf32Str;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -35,42 +36,26 @@ pub enum LanesInput {
     Delete { lane: String },
 }
 
-/// `:lanes`' list: the lanes as its edits leave them, the selected one, and what is asked about it. Its edits are
-/// applied to `order` as they are asked for, so that the next one starts from them (a second `J` moves the same lane one
-/// more), not from a status read before them; `order` is the status' again once every edit is answered and read.
+/// `:lanes`' list: the config's lanes as the file has them (`organize::lanes`), read when it opens and again after each
+/// edit's answer (done or not), the selected one, and what is asked about it. One edit at a time: while one waits for
+/// its answer (`App::saving`), the keys that edit are ignored, and the next edit starts from the file the answer left.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LanesEdit {
-    pub order: Vec<String>,
+    pub lanes: Vec<LaneEntry>,
     pub selected: usize,
     pub input: Option<LanesInput>,
 }
 
 impl LanesEdit {
-    /// The edit `op`, on the lanes' names as the config will have them.
-    fn apply(&mut self, op: &Op) {
-        let at = |order: &[String], lane: &str| order.iter().position(|n| unicase::eq(n.as_str(), lane));
-        match op {
-            Op::LaneMove { lane, position } => {
-                if let Some(i) = at(&self.order, lane) {
-                    let name = self.order.remove(i);
-                    let to = position.saturating_sub(1).min(self.order.len());
-                    self.order.insert(to, name);
-                }
-            }
-            Op::LaneRename { lane, to } => {
-                if let Some(i) = at(&self.order, lane) {
-                    self.order[i] = to.clone();
-                }
-            }
-            Op::LaneDelete { lane } => {
-                if let Some(i) = at(&self.order, lane) {
-                    self.order.remove(i);
-                }
-            }
-            Op::LaneNew { lane } if at(&self.order, lane).is_none() => self.order.push(lane.clone()),
-            _ => {}
-        }
-        self.selected = self.selected.min(self.order.len().saturating_sub(1));
+    fn names(&self) -> Vec<String> {
+        self.lanes.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// The lanes read again: the lane `name` selected (in any case) when it is there, else the same row.
+    fn reload(&mut self, lanes: Vec<LaneEntry>, name: Option<&str>) {
+        let found = name.and_then(|n| lanes.iter().position(|l| unicase::eq(l.name.as_str(), n)));
+        self.selected = found.unwrap_or(self.selected).min(lanes.len().saturating_sub(1));
+        self.lanes = lanes;
     }
 }
 
@@ -138,6 +123,9 @@ impl App {
             self.warn("No config file (HOME is not set)");
             return;
         }
+        if self.saving() {
+            return;
+        }
         // With fixtures, nothing would be saved (`organize`): the picker does not open.
         if self.fixtures {
             self.warn(crate::organize_app::FIXTURES);
@@ -187,9 +175,9 @@ impl App {
             match ev.code {
                 KeyCode::Esc => pick.naming = None,
                 KeyCode::Enter if !name.trim().is_empty() => {
-                    let (lane, prs) = (name.trim().to_string(), vec![pick.key.clone()]);
+                    let (lane, key) = (name.trim().to_string(), pick.key.clone());
                     self.close_lane_pick();
-                    self.organize(Op::LaneSet { lane, prs });
+                    self.move_to_lane(key, Some(lane), true);
                 }
                 _ => {
                     edit_line(name, &ev);
@@ -204,15 +192,15 @@ impl App {
         match ev.code {
             KeyCode::Esc => self.close_lane_pick(),
             KeyCode::Enter => {
-                let prs = vec![pick.key.clone()];
+                let key = pick.key.clone();
                 match choices.get(pick.selected).cloned() {
                     Some(LaneChoice::Lane(lane)) => {
                         self.close_lane_pick();
-                        self.organize(Op::LaneSet { lane, prs });
+                        self.move_to_lane(key, Some(lane), false);
                     }
                     Some(LaneChoice::NoLane) => {
                         self.close_lane_pick();
-                        self.organize(Op::LaneUnset { prs });
+                        self.move_to_lane(key, None, false);
                     }
                     Some(LaneChoice::NewLane) => pick.naming = Some(pick.query.trim().to_string()),
                     None => {}
@@ -224,6 +212,17 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Moves the PR `key` to the lane `lane`, or out of its lane (`None`). Without `create`, the lane must be in the
+    /// config still (a lane picked from a list: renamed or deleted since, the move is refused, not made to a new lane
+    /// of its old name); with it, a missing lane is made ("New lane…"). `L`'s choice, and a row dropped on a lane.
+    pub(crate) fn move_to_lane(&mut self, key: String, lane: Option<String>, create: bool) {
+        let prs = vec![key];
+        self.organize(match lane {
+            Some(lane) => Op::LaneSet { lane, prs, create },
+            None => Op::LaneUnset { prs },
+        });
     }
 
     fn close_lane_pick(&mut self) {
@@ -247,22 +246,31 @@ impl App {
             );
             return;
         }
-        self.lanes_edit = Some(LanesEdit { order: self.lane_names(), ..LanesEdit::default() });
-        self.mode = Mode::Lanes;
+        let Some(path) = self.config_path.clone() else { return };
+        match organize::lanes(&path) {
+            Ok(lanes) => {
+                self.lanes_edit = Some(LanesEdit { lanes, ..LanesEdit::default() });
+                self.mode = Mode::Lanes;
+            }
+            Err(e) => self.warn(format!("Could not read the lanes: {e}")),
+        }
     }
 
     /// `:lanes`' keys: move (j/k), K/J (or shift+↑/↓) move the lane up or down, r or enter renames, d deletes (a
     /// confirm), n makes one, esc closes. A name's input: type, enter saves, esc cancels; the delete's confirm: y or
-    /// enter deletes, n or esc keeps it.
+    /// enter deletes, n or esc keeps it. While an edit is saved, only the moves and esc: the keys that edit do nothing.
     pub(crate) fn lanes_key(&mut self, ev: KeyEvent) {
+        // The list says so ("saving…").
+        let saving = !self.organizing.is_empty();
         let Some(edit) = self.lanes_edit.as_mut() else {
             self.mode = Mode::Normal;
             return;
         };
-        let names = edit.order.clone();
+        let names = edit.names();
         edit.selected = edit.selected.min(names.len().saturating_sub(1));
         let op = match edit.input.as_mut() {
             Some(LanesInput::Delete { lane }) => match ev.code {
+                KeyCode::Char('y') | KeyCode::Enter if saving => None,
                 KeyCode::Char('y') | KeyCode::Enter => Some(Op::LaneDelete { lane: lane.clone() }),
                 KeyCode::Char('n') | KeyCode::Esc => {
                     edit.input = None;
@@ -275,6 +283,7 @@ impl App {
                     edit.input = None;
                     None
                 }
+                KeyCode::Enter if saving => None,
                 KeyCode::Enter if !name.trim().is_empty() => match edit.input.take() {
                     Some(LanesInput::Rename { lane, name }) => Some(Op::LaneRename { lane, to: name.trim().into() }),
                     Some(LanesInput::New { name }) => Some(Op::LaneNew { lane: name.trim().into() }),
@@ -296,18 +305,16 @@ impl App {
                         self.mode = Mode::Normal;
                         return;
                     }
+                    _ if saving && (up || down || cursor_move(&ev, true).is_none()) => None,
                     (KeyCode::Char('n'), _) => {
                         edit.input = Some(LanesInput::New { name: String::new() });
                         None
                     }
-                    // Up: from position `selected + 1` to `selected`; down: to `selected + 2`.
-                    (_, Some(lane)) if up && edit.selected > 0 => {
-                        edit.selected -= 1;
-                        Some(Op::LaneMove { lane, position: edit.selected + 1 })
-                    }
+                    // Up: from position `selected + 1` to `selected`; down: to `selected + 2`. The cursor follows the
+                    // lane once the file has it there (`reload`).
+                    (_, Some(lane)) if up && edit.selected > 0 => Some(Op::LaneMove { lane, position: edit.selected }),
                     (_, Some(lane)) if down && edit.selected + 1 < names.len() => {
-                        edit.selected += 1;
-                        Some(Op::LaneMove { lane, position: edit.selected + 1 })
+                        Some(Op::LaneMove { lane, position: edit.selected + 2 })
                     }
                     _ if up || down => None,
                     (KeyCode::Char('r') | KeyCode::Enter, Some(lane)) => {
@@ -330,25 +337,34 @@ impl App {
         if let Some(op) = op {
             if let Some(edit) = self.lanes_edit.as_mut() {
                 edit.input = None;
-                edit.apply(&op);
             }
             self.organize(op);
         }
     }
 
-    /// `:lanes`' order, the status' again once no edit waits for its answer nor for the status read after it (an edit
-    /// that failed included); the same lane selected.
-    pub(crate) fn sync_lanes_edit(&mut self) {
-        if !self.organizing.is_empty() || self.refreshing {
-            return;
+    /// `:lanes`' list read again from the file after the answer to `op` (`ok`: done), whether or not it changed it: the
+    /// same lane selected, under its new name after a rename it made, or the lane it made. An unreadable file leaves the
+    /// list as it was.
+    pub(crate) fn reload_lanes_edit(&mut self, op: &Op, ok: bool) {
+        let Some(path) = self.config_path.clone() else { return };
+        let Some(edit) = self.lanes_edit.as_ref() else { return };
+        let mut name = edit.lanes.get(edit.selected).map(|l| l.name.clone());
+        match op {
+            Op::LaneRename { lane, to } if ok && name.as_deref().is_some_and(|n| unicase::eq(n, lane.as_str())) => {
+                name = Some(to.clone());
+            }
+            Op::LaneNew { lane } if ok => name = Some(lane.clone()),
+            _ => {}
         }
-        let names = self.lane_names();
-        let Some(edit) = self.lanes_edit.as_mut() else { return };
-        let selected = edit.order.get(edit.selected).cloned();
-        edit.selected = selected
-            .and_then(|s| names.iter().position(|n| *n == s))
-            .unwrap_or(edit.selected)
-            .min(names.len().saturating_sub(1));
-        edit.order = names;
+        match organize::lanes(&path) {
+            Ok(lanes) => {
+                if let Some(edit) = self.lanes_edit.as_mut() {
+                    edit.reload(lanes, name.as_deref());
+                }
+            }
+            // The edit's own error says more.
+            Err(e) if ok => self.warn(format!("Could not read the lanes: {e}")),
+            Err(_) => {}
+        }
     }
 }

@@ -653,7 +653,6 @@ impl App {
                     Err(e) => self.status_error = Some(e),
                 }
                 self.status_answered(ok);
-                self.sync_lanes_edit();
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),

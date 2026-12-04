@@ -27,10 +27,12 @@ pub enum Op {
     Unhold {
         prs: Vec<String>,
     },
-    /// Moves PRs to a lane, made (last) when missing.
+    /// Moves PRs to a lane. A missing lane is made (last) with `create`, refused without: a lane picked from a list
+    /// may have been renamed or deleted since, and the PRs would go to a new lane of its old name.
     LaneSet {
         lane: String,
         prs: Vec<String>,
+        create: bool,
     },
     /// Takes PRs out of their lane.
     LaneUnset {
@@ -85,6 +87,31 @@ pub fn lane_name(name: &str) -> Result<String, String> {
         return Err(format!("a lane's name can't be {name:?}"));
     }
     Ok(name.to_string())
+}
+
+/// A lane as the config has it: its name, whether it is on hold, and the PRs its `prs` lists (open or not).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneEntry {
+    pub name: String,
+    pub held: bool,
+    pub prs: usize,
+}
+
+/// The config's lanes at `path`, in its order, read as `apply` reads them (none when the file is missing): what
+/// `:lanes` lists, the file's truth rather than a status read before the last edit.
+pub fn lanes(path: &Path) -> Result<Vec<LaneEntry>, String> {
+    let target = target(path)?;
+    let Some((_, obj)) = read(path, &target)? else { return Ok(Vec::new()) };
+    let lists = parse(&obj, path)?;
+    Ok(lists
+        .lanes
+        .iter()
+        .map(|l| LaneEntry {
+            name: str_of(l, "name").unwrap_or_default().to_string(),
+            held: l.get("hold").is_some_and(|h| !h.is_null()),
+            prs: prs_of(l).len(),
+        })
+        .collect())
 }
 
 /// The config's holds and lanes, as the file has them.
@@ -324,10 +351,11 @@ fn edit(l: &mut Lists, op: &Op, today: &str) -> Result<(Vec<String>, bool, bool)
                 }
             }
         }
-        Op::LaneSet { lane, prs } => {
+        Op::LaneSet { lane, prs, create } => {
             let name = lane_name(lane)?;
             let i = match l.lane(&name) {
                 Some(i) => i,
+                None if !create => return Err(format!("no lane {name}: it was renamed or deleted")),
                 None => {
                     let mut m = Map::new();
                     m.insert("name".into(), Value::String(name.clone()));
@@ -534,9 +562,11 @@ pub fn parse_args(argv: &[String]) -> Result<(Op, String), String> {
     let op = match op.as_str() {
         "hold" => need(1, "a PR key").map(|()| Op::Hold { prs: args.to_vec(), note }),
         "unhold" => need(1, "a PR key").map(|()| Op::Unhold { prs: args.to_vec() }),
-        "lane-set" => {
-            need(2, "a lane and a PR key").map(|()| Op::LaneSet { lane: args[0].clone(), prs: args[1..].to_vec() })
-        }
+        "lane-set" => need(2, "a lane and a PR key").map(|()| Op::LaneSet {
+            lane: args[0].clone(),
+            prs: args[1..].to_vec(),
+            create: true,
+        }),
         "lane-unset" => need(1, "a PR key").map(|()| Op::LaneUnset { prs: args.to_vec() }),
         "lane-new" => exact(1, "a lane").map(|()| Op::LaneNew { lane: args[0].clone() }),
         "lane-rename" => {
@@ -667,7 +697,7 @@ mod tests {
                 "{{\n  \"hold\": [\n    {{\"pr\": \"{A}\", \"note\": \"after the migration\", \"since\": \"2026-12-04\"}}\n  ]\n}}\n"
             )
         );
-        apply(&p, &Op::LaneSet { lane: "Storage v2".into(), prs: s(&[A, B]) }, "x").unwrap();
+        apply(&p, &Op::LaneSet { lane: "Storage v2".into(), prs: s(&[A, B]), create: true }, "x").unwrap();
         assert_eq!(
             std::fs::read_to_string(&p).unwrap(),
             format!(
@@ -683,7 +713,7 @@ mod tests {
         let before = "{\n    \"roots\": [ \"~/repos\" ],\n    \"ignore\": [\"o/r\"],\n    \"lanes\": [{\"name\": \"Proxy\", \
                       \"prs\": [], \"color\": \"red\"}]\n}\n";
         let p = d.file(Some(before));
-        apply(&p, &Op::LaneSet { lane: "proxy".into(), prs: s(&[A]) }, "x").unwrap();
+        apply(&p, &Op::LaneSet { lane: "proxy".into(), prs: s(&[A]), create: true }, "x").unwrap();
         let after = std::fs::read_to_string(&p).unwrap();
         assert_eq!(
             after,
@@ -700,6 +730,37 @@ mod tests {
             std::fs::read_to_string(&p).unwrap(),
             format!("{{\"roots\": [], \"hold\": [{{\"pr\": \"{A}\", \"since\": \"2026-12-04\"}}]}}")
         );
+    }
+
+    /// A lane picked from a list (`create: false`) must still be there: a lane renamed or deleted since is not made
+    /// again under its old name, and nothing is written.
+    #[test]
+    fn a_lane_set_without_create_needs_the_lane() {
+        let d = Dir::new("set-no-create");
+        let before = "{\"lanes\": [{\"name\": \"Proxy v2\", \"prs\": []}]}\n";
+        let p = d.file(Some(before));
+        let set = |lane: &str, create| apply(&p, &Op::LaneSet { lane: lane.into(), prs: s(&[A]), create }, "x");
+        assert_eq!(set("Proxy", false), Err("no lane Proxy: it was renamed or deleted".into()));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), before);
+        assert!(set("proxy V2", false).unwrap().changed, "an existing lane, in any case");
+        assert_eq!(set("Proxy", true).unwrap().lines, ["Lane made: Proxy", &format!("{A}: Proxy v2 → Proxy")]);
+    }
+
+    /// `lanes`: the config's lanes in its order, each with its hold and the number of its PRs; none without a file; a
+    /// file `apply` would refuse, refused alike.
+    #[test]
+    fn lanes_reads_the_config() {
+        let d = Dir::new("lanes-read");
+        let p = d.file(None);
+        assert_eq!(lanes(&p), Ok(Vec::new()));
+        let p = d.file(Some(&format!(
+            "{{\"lanes\": [{{\"name\": \"B\", \"prs\": [\"{A}\", \"{B}\"], \"hold\": {{\"note\": \"n\"}}}}, \
+             {{\"name\": \"A\"}}, {{\"name\": \"C\", \"prs\": [], \"hold\": null}}]}}"
+        )));
+        let lane = |name: &str, held, prs| LaneEntry { name: name.into(), held, prs };
+        assert_eq!(lanes(&p), Ok(vec![lane("B", true, 2), lane("A", false, 0), lane("C", false, 0)]));
+        let p = d.file(Some("{\"lanes\": [{\"prs\": []}]}"));
+        assert!(lanes(&p).unwrap_err().contains("are not a list of"));
     }
 
     #[test]
@@ -725,7 +786,9 @@ mod tests {
     fn one_lane_per_pr() {
         let d = Dir::new("lanes");
         let p = d.file(Some("{}"));
-        let set = |lane: &str, prs: &[&str]| apply(&p, &Op::LaneSet { lane: lane.into(), prs: s(prs) }, "x").unwrap();
+        let set = |lane: &str, prs: &[&str]| {
+            apply(&p, &Op::LaneSet { lane: lane.into(), prs: s(prs), create: true }, "x").unwrap()
+        };
         set("Storage", &[A, B]);
         let moved = set("Proxy", &[A]);
         assert_eq!(moved.lines, s(&["Lane made: Proxy", &format!("{A}: Storage → Proxy")]));
@@ -745,7 +808,7 @@ mod tests {
         let p = d.file(Some("{}"));
         apply(&p, &Op::LaneNew { lane: "Équipe".into() }, "x").unwrap();
         apply(&p, &Op::LaneHold { lane: "ÉQUIPE".into(), note: None }, "x").unwrap();
-        let out = apply(&p, &Op::LaneSet { lane: "équipe".into(), prs: s(&[A]) }, "x").unwrap();
+        let out = apply(&p, &Op::LaneSet { lane: "équipe".into(), prs: s(&[A]), create: true }, "x").unwrap();
         assert!(out.lines.iter().all(|l| !l.starts_with("Lane made")), "{:?}", out.lines);
         assert_eq!(json(&p)["lanes"].as_array().unwrap().len(), 1);
         assert_eq!(json(&p)["lanes"][0]["name"], "Équipe");
@@ -753,7 +816,7 @@ mod tests {
         apply(&p, &Op::LaneNew { lane: "Straße".into() }, "x").unwrap();
         apply(&p, &Op::LaneHold { lane: "Straße".into(), note: None }, "x").unwrap();
         for (spelling, pr) in [("STRASSE", B), ("STRAẞE", A), ("strasse", B)] {
-            let out = apply(&p, &Op::LaneSet { lane: spelling.into(), prs: s(&[pr]) }, "x").unwrap();
+            let out = apply(&p, &Op::LaneSet { lane: spelling.into(), prs: s(&[pr]), create: true }, "x").unwrap();
             assert!(out.lines.iter().all(|l| !l.starts_with("Lane made")), "{spelling}: {:?}", out.lines);
         }
         assert_eq!(json(&p)["lanes"].as_array().unwrap().len(), 2);
@@ -780,7 +843,7 @@ mod tests {
         let p = d.file(Some(&format!(
             "{{\"lanes\": [{{\"name\": \"x\", \"prs\": [\"{A}\"]}}, {{\"name\": \"y\", \"prs\": [\"{A}\"]}}]}}"
         )));
-        apply(&p, &Op::LaneSet { lane: "z".into(), prs: s(&[A]) }, "x").unwrap();
+        apply(&p, &Op::LaneSet { lane: "z".into(), prs: s(&[A]), create: true }, "x").unwrap();
         assert_eq!(
             json(&p)["lanes"],
             serde_json::json!([{"name": "x", "prs": []}, {"name": "y", "prs": []}, {"name": "z", "prs": [A]}])
@@ -809,7 +872,7 @@ mod tests {
         run(Op::LaneHold { lane: "b".into(), note: Some("Q1".into()) }).unwrap();
         assert_eq!(json(&p)["lanes"][1]["hold"], serde_json::json!({"note": "Q1", "since": "2026-12-04"}));
         assert!(!run(Op::LaneHold { lane: "b".into(), note: None }).unwrap().changed);
-        run(Op::LaneSet { lane: "b".into(), prs: s(&[A]) }).unwrap();
+        run(Op::LaneSet { lane: "b".into(), prs: s(&[A]), create: true }).unwrap();
         let off = run(Op::Unhold { prs: s(&[A]) }).unwrap();
         assert_eq!(off.lines[1], "Still on hold with its lane b: gh pr-review lane unhold \"b\"");
         assert!(run(Op::LaneUnhold { lane: "b".into() }).unwrap().changed);
@@ -848,8 +911,8 @@ mod tests {
         let d = Dir::new("writes");
         let p = d.file(Some("{}"));
         let before = config_edit::writes();
-        apply(&p, &Op::LaneSet { lane: "x".into(), prs: s(&[A, B]) }, "x").unwrap();
-        apply(&p, &Op::LaneSet { lane: "x".into(), prs: s(&[A]) }, "x").unwrap();
+        apply(&p, &Op::LaneSet { lane: "x".into(), prs: s(&[A, B]), create: true }, "x").unwrap();
+        apply(&p, &Op::LaneSet { lane: "x".into(), prs: s(&[A]), create: true }, "x").unwrap();
         assert_eq!(config_edit::writes() - before, 1);
     }
 
@@ -866,7 +929,7 @@ mod tests {
                         let op = if t % 2 == 0 {
                             Op::Hold { prs: vec![key], note: None }
                         } else {
-                            Op::LaneSet { lane: "x".into(), prs: vec![key] }
+                            Op::LaneSet { lane: "x".into(), prs: vec![key], create: true }
                         };
                         apply(&p, &op, "2026-12-04").unwrap();
                     }
@@ -887,7 +950,7 @@ mod tests {
         );
         assert_eq!(
             p(&["lane-set", "--", "--odd name", A]).unwrap().0,
-            Op::LaneSet { lane: "--odd name".into(), prs: s(&[A]) }
+            Op::LaneSet { lane: "--odd name".into(), prs: s(&[A]), create: true }
         );
         assert_eq!(p(&["lane-move", "x", "2"]).unwrap().0, Op::LaneMove { lane: "x".into(), position: 2 });
         for bad in [
