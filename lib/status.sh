@@ -446,18 +446,19 @@ status_cache_ignored() { # <login> <host>
 
 # Prints each account's part of the status, one per line: {account, keyhost, open, prs} (status_account in
 # lib/status.jq) and its source, from the account's data on stdin, one per line (status_account's). Its PRs' hidden
-# state (stale) and loop check are told now, from <stale-days>. API calls: none.
-status_parts() { # <stale-days>
+# state (stale: never a PR <held> names, status_org's held) and loop check are told now, from <stale-days>. API calls:
+# none.
+status_parts() { # <stale-days> [<held: JSON>]
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	# shellcheck disable=SC2016 # $a etc. are jq variables
-	jq -c -L "${LIB_DIR:?}" --argjson days "$1" '
+	jq -c -L "${LIB_DIR:?}" --argjson days "$1" --argjson held "${2:-"{}"}" '
 		include "loop"; include "records"; include "status";
 		. as $a
 		| [$a.prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
 				($p | status_reviews + status_comments + status_thread_comments
 					| any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
-		| status_account(.; $a.roles; $a.host; $a.keyhost; $a.me; $a.failure; $days) + {source: $a.source}'
+		| status_account(.; $a.roles; $a.host; $a.keyhost; $a.me; $a.failure; $days; $held) + {source: $a.source}'
 }
 
 # Prints the accounts status reads, one per line, <host> TAB <login> TAB <token source>: <login from -u> on GH_HOST's
@@ -694,20 +695,23 @@ status_write() { # <file> <content>
 
 # Writes the run's result to the cache (status_cache_file), one file renamed into place, so a reader sees one run's
 # result whole: {short, schema, tool, generated_at, gc_candidates, accounts (each account's data, status_account's)}.
-# short is the line --short prints: ⚑ the PRs whose next move is mine now (merging aside), ✓ my PRs to merge, of the
-# PRs status lists without options (the default stale days too: the parts are worked out again when the run's
-# <stale-days> differ); ✗ when an account failed. It is the first key, alone on the file's first line, which --short
-# reads without the rest (status_short). No token is in the cache: an account's source names where its token came
-# from. A failure is a warning only.
+# short is the line --short prints: ⚑ the PRs whose next move is mine now (merging aside), ✓ my PRs to merge,
+# none on hold, of the PRs status lists without options (the default stale days too: the parts are worked out again
+# when the run's <stale-days> differ); ✗ when an account failed. It is the first key, alone on the file's first line,
+# which --short reads without the rest (status_short). No token is in the cache: an account's source names where its
+# token came from. A failure is a warning only.
 status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore> <stale-days>
-	local file json short parts=$2
+	# <org: status_org's>
+	local file json short parts=$2 held
 	file=$(status_cache_file)
+	held=$(jq -c .held <<<"$7") || held='{}'
 	# shellcheck disable=SC2016 # $gc etc. are jq variables
-	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" <<<"$1"); } ||
-		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
-		status_merge($gc; {all: false, ignore: $ignore, role: null})
-		| [(.prs | map(select(.next.stage == "now" and .next.action != "merge")) | length | select(. > 0) | "⚑\(.)"),
-			(.prs | map(select(.next.action == "merge")) | length | select(. > 0) | "✓\(.)"),
+	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" "$held" <<<"$1"); } ||
+		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" --argjson org "$7" 'include "status";
+		status_merge($gc; {all: false, ignore: $ignore, role: null, org: $org})
+		| (.prs | map(select(.hold == null))) as $prs
+		| [($prs | map(select(.next.stage == "now" and .next.action != "merge")) | length | select(. > 0) | "⚑\(.)"),
+			($prs | map(select(.next.action == "merge")) | length | select(. > 0) | "✓\(.)"),
 			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$parts") ||
 		! json=$(printf '%s' "$1" | jq -j -s --argjson schema "$STATUS_CACHE_SCHEMA" \
 			--arg tool "$(status_cache_tool)" --arg at "$4" --argjson gc "$3" --arg short "$short" \
@@ -737,7 +741,7 @@ status_short() {
 cmd_status() {
 	local as_json=false as_md=false all=false days=$STATUS_STALE_DAYS role=null user="${GH_PR_REVIEW_USER:-}"
 	local given=false refresh=false cached=false
-	local ignore accounts raws="" parts gc file state content="" reuse="" at="" status rc
+	local ignore accounts raws="" parts gc file state content="" reuse="" at="" status rc org
 	local usage="Usage: gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing]"
 	usage+=" [-u <login>] [--refresh | --cached] | --short"
 	if [[ $# -eq 1 && "$1" == --short ]]; then
@@ -831,6 +835,10 @@ cmd_status() {
 			"optional host/): $(config_file)" >&2
 		return 1
 	}
+	# The holds and lanes: held PRs are never stale, and each PR gets its hold and lane (status_org). A PR that two lanes
+	# list is in the first, with a warning.
+	org=$(organize_config) && org=$(jq -c -L "${LIB_DIR:?}" 'include "status"; status_org' <<<"$org") || return 1
+	jq -r '.twice[] | "Warning: \(.) is in more than one of the config'"'"'s lanes: it is in the first"' <<<"$org" >&2
 	file=$(status_cache_file)
 	# The cache is read once: all this run takes from it is one version, whatever another run writes meanwhile.
 	state=none
@@ -880,18 +888,18 @@ cmd_status() {
 		[[ -z "$STATUS_SIGNAL" ]] || kill "-$STATUS_SIGNAL" "$$"
 		[[ "$rc" == 0 ]] || return 1
 	fi
-	parts=$(status_parts "$days" <<<"$raws") || return 1
+	parts=$(status_parts "$days" "$(jq -c .held <<<"$org")" <<<"$raws") || return 1
 	[[ "$cached" == true ]] || gc=$(status_gc "$parts")
 	status=$(jq -s -L "${LIB_DIR:?}" --argjson gc "$gc" --argjson all "$all" --argjson ignore "$ignore" \
-		--argjson role "$role" --arg at "$at" 'include "status";
-		status_merge($gc; {all: $all, ignore: $ignore, role: $role})
+		--argjson role "$role" --arg at "$at" --argjson org "$org" 'include "status";
+		status_merge($gc; {all: $all, ignore: $ignore, role: $role, org: $org})
 		| if $at == "" then . else .generated_at = $at end' <<<"$parts") || return 1
 	# Each PR's pending shepherd proposals (lib/shepherd.sh), read from the state folder at each run.
 	status=$(jq --argjson s "$(shepherd_pending_counts)" \
 		'.prs |= map(.shepherd_pending = ($s[.key | ascii_downcase] // 0))' <<<"$status") || return 1
 	# STATUS_SAVE=false: a read for another command (the shepherd's), which never writes the cache.
 	[[ "$cached" == true || "${STATUS_SAVE:-true}" == false ]] ||
-		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days"
+		status_cache_save "$raws" "$parts" "$gc" "$(jq -r .generated_at <<<"$status")" "$ignore" "$days" "$org"
 	if [[ "$as_json" == true ]]; then
 		printf '%s\n' "$status"
 	else

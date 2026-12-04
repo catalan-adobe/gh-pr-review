@@ -54,6 +54,13 @@ merges cancels none of them. Users get it with their next `gh extension upgrade`
 release is published (a few minutes), `gh pr-review dash` builds that version with cargo when it can, or starts the
 one it had.
 
+### `config-edit`
+
+`gh-pr-review-dash config-edit <op> …` edits the config's `hold` and `lanes`, and is what `gh pr-review hold`, `unhold`
+and `lane` run ([On hold and lanes](../README.md#on-hold-and-lanes)): one implementation (`src/organize.rs`) for them and
+for the dashboard, under the lock the dashboard takes on the file, the rest of the file byte for byte. `config-edit
+--help` lists its ops. It exits 0 done, 1 when the config can't be edited or a lane is missing, 2 on a usage error.
+
 ## Try it on fixtures
 
 The dashboard can read JSON files instead of running the CLI, for development and demos:

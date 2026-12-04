@@ -83,6 +83,11 @@ fn unix_now() -> i64 {
 }
 
 fn main() {
+    // `config-edit`: the config's holds and lanes, for gh pr-review hold, unhold and lane (gh_pr_review_dash::organize).
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "config-edit") {
+        std::process::exit(gh_pr_review_dash::organize::run(&argv[1..]));
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {

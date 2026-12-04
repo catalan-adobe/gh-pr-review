@@ -77,6 +77,43 @@ cmd_dash() { # [--install [--from-source] | gh-pr-review-dash's arguments]
 	dash_exec "$bin" "$@"
 }
 
+# Prints the dashboard's binary for a command that runs it for one task and goes on (config-edit: gh pr-review hold,
+# unhold and lane), rather than starting the dashboard: GH_PR_REVIEW_DASH when set (as is, as cmd_dash takes it), else
+# the managed binary or gh-pr-review-dash on PATH when it is of this checkout's version, else the managed one, installed
+# first (dash_install, its steps on stderr, after a line that says why). A binary of another version may not know the
+# task, so it is not used; without dash/Cargo.toml in this checkout (no version to match), the one found. Fails (1),
+# saying why, when there is none.
+dash_tool_bin() {
+	local managed want bin have
+	if [[ -n "${GH_PR_REVIEW_DASH:-}" ]]; then
+		[[ -f "$GH_PR_REVIEW_DASH" && -x "$GH_PR_REVIEW_DASH" ]] || {
+			echo "Error: GH_PR_REVIEW_DASH is not an executable file: $GH_PR_REVIEW_DASH" >&2
+			return 1
+		}
+		printf '%s\n' "$GH_PR_REVIEW_DASH"
+		return 0
+	fi
+	managed=$(dash_managed_bin)
+	if ! want=$(dash_required_version); then
+		for bin in "$managed" "$(command -v gh-pr-review-dash || true)"; do
+			[[ -n "$bin" && -f "$bin" && -x "$bin" ]] && printf '%s\n' "$bin" && return 0
+		done
+		echo "Error: gh-pr-review-dash is not installed (not in $(dirname "$managed") or on PATH)." >&2
+		return 1
+	fi
+	for bin in "$managed" "$(command -v gh-pr-review-dash || true)"; do
+		[[ -n "$bin" && -f "$bin" && -x "$bin" ]] || continue
+		have=$(dash_bin_version "$bin") || continue
+		[[ "$have" != "$want" ]] || {
+			printf '%s\n' "$bin"
+			return 0
+		}
+	done
+	echo "This edit is made by the dashboard's binary, which is missing or of another version; installing ${want}…" >&2
+	dash_install false >&2 || return 1
+	printf '%s\n' "$managed"
+}
+
 # Runs <bin> in place of this script, with GH_PR_REVIEW_BIN set to this script unless the caller set one.
 dash_exec() { # <bin> [args...]
 	local bin=$1

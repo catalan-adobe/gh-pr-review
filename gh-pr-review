@@ -18,6 +18,9 @@
 #   gh pr-review shepherd inbox [--json] | approve <id> [--revision <rev>] [-y] | edit <id>
 #                         | reject <id> [--reason <text>]
 #   gh pr-review gc [--dry-run] [-u <login>]
+#   gh pr-review hold [--json] | hold <PR>... [--note <text>] | unhold <PR>...   (PRs on hold: listed, never stale)
+#   gh pr-review lane [--json] | lane set <lane> <PR>... | unset <PR>... | new | rename | delete | move | hold | unhold
+#                       (lanes: PRs from any repository grouped as you choose, a PR in one lane at most)
 #   gh pr-review dash [--ascii] [--theme auto|dark|light]   (the terminal dashboard: gh-pr-review-dash, from dash/)
 #   gh pr-review dash --install [--from-source]   (installs or updates it: the release's binary, else cargo)
 #   gh pr-review --doctor
@@ -111,7 +114,7 @@ MODEL="${GH_PR_REVIEW_MODEL:-github-copilot/gpt-5.6-sol}"
 # ── subcommands ─────────────────────────────────────────────────────────────
 # A known first word is a subcommand; anything else is a PR to review.
 case "${1:-}" in
-rounds | status | poll | show | delta | session | shepherd | dash | gc)
+rounds | status | poll | show | delta | session | shepherd | dash | gc | hold | unhold | lane)
 	SUBCOMMAND="$1"
 	shift
 	if declare -F "cmd_${SUBCOMMAND}" >/dev/null; then

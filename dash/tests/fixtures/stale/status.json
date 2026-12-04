@@ -27,6 +27,7 @@
     "ignored": 0
   },
   "gc_candidates": 0,
+  "lanes": [],
   "prs": [
     {
       "key": "github.com/mira-dev/demo-carousel#3",
@@ -68,7 +69,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/scratch#41",
@@ -110,7 +113,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/scratch#42",
@@ -152,7 +157,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/widgets#512",
@@ -194,7 +201,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/legacy#12",
@@ -238,7 +247,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/dotfiles#7",
@@ -280,7 +291,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "git.example.com/platform/infra#88",
@@ -323,7 +336,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/demo-forms#2",
@@ -365,7 +380,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#300",
@@ -407,7 +424,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/scratch#43",
@@ -449,7 +468,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/scratch#44",
@@ -491,7 +512,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/demo-tabs#1",
@@ -533,7 +556,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/demo-tabs#2",
@@ -575,7 +600,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/widgets#540",
@@ -617,7 +644,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/mira-dev/sandbox#9",
@@ -659,7 +688,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#410",
@@ -701,7 +732,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/docs#77",
@@ -743,7 +776,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "git.example.com/platform/infra#61",
@@ -786,7 +821,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/widgets#600",
@@ -828,7 +865,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/skip/x#13",
@@ -872,7 +911,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/widgets#823",
@@ -914,7 +955,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#331",
@@ -956,7 +999,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     }
   ]
 }

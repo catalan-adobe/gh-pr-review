@@ -87,12 +87,14 @@ def shepherd_nudge_mine($now; $opts):
 
 # Why the shepherd looks at a status --json PR (the input): a list of reasons, empty when it does not. $now in seconds;
 # $opts: {nudge_after_days} (shepherd_nudge_after_days when missing). Bots and ignored PRs never; a superseded one not
-# in v1 (its action, pr.close-superseded, comes later); a Stale one never (shepherd_housekeeping lists it).
+# in v1 (its action, pr.close-superseded, comes later); a Stale one never (shepherd_housekeeping lists it); one on hold
+# never (gh pr-review hold: not a priority now).
 def shepherd_why($now; $opts):
   . as $p
   | ($now - (.updated_at | fromdateiso8601)) as $quiet
   | (any(.roles[]; . == "author")) as $mine
-  | if (.author | shepherd_bot) or any(.flags[]?; . == "ignored") or .superseded_by != null or .label == "stale" then []
+  | if (.author | shepherd_bot) or any(.flags[]?; . == "ignored") or .superseded_by != null or .label == "stale"
+    or .hold != null then []
     else [
       (select(.label == "churning") | "churning"),
       (select(.label == "nit-loop") | "nit loop"),
