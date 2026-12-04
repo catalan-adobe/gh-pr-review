@@ -679,7 +679,8 @@ that holds:
 Your own rounds are not activity: a round you posted after your push is not "someone reviewed", it is read by the round
 rules. A round reviewed the head when its `head_sha` is the PR's head commit: a push that lands while a round runs is not
 reviewed by it, though the round posts after it (without either SHA, when it was posted after the last push). `since`
-is never before the PR was opened. On another's PR:
+is never before the PR was opened. On another's PR, "you have not reviewed since the last push" goes by your round's
+head when your latest review is a round (it did not review a push that landed while it ran), else by time:
 
 | Stage | Action | Text | When |
 | --- | --- | --- | --- |
@@ -718,8 +719,8 @@ stderr; the accounts stay `ok`.
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
 (none with the config's `accounts` or `-u`, which use stored tokens only; it checks each login with GitHub); then,
 per account, one search per role, and for the PRs it reads (not those [the cache](#the-cache) still holds): one query
-per 20 PRs (with each review thread's first and last comment authors, and the last 20 review requests' times, for the
-next action), one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
+per 20 PRs (with each review thread's first comment's author and its last 10 comments, and the last 20 review
+requests' times, for the next action), one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
 answer depends on the older ones (whether someone commented on your PR since
 your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
 worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
@@ -926,7 +927,7 @@ Important) of each round:
 - **Two such rounds in a row:** the round stops before any clone or model
   call. In a terminal it asks first; with `-y` (scripts and agents) it exits
   with code 3. The suggested move comes from the history: settle the approach,
-  split the PR, or approve and file the rest as follow-ups.
+  split the PR, or file the rest as follow-ups: the PR is ready to approve.
 - **No new commits** since the last round: nothing to review. In a terminal it
   asks "Run round K anyway?" (a second opinion on the same commit); with `-y` it
   exits with code 5. A round that only judged the approach (a Rethink) leaves
@@ -935,7 +936,8 @@ Important) of each round:
 A stop lifts when a person other than the PR author reviews or comments after
 the last round. The author's own replies do not count, so a fix agent posting
 as the author cannot lift its own stop. Comments without an identified user
-(a deleted account, shown as `ghost`) do not count either. `--force-round` runs a round anyway,
+(a deleted account, shown as `ghost`) do not count either. A reply in a review thread counts as a comment (`status`
+reads the last 10 replies of each of a PR's first 100 threads). `--force-round` runs a round anyway,
 without asking, and the record says so (`forced`).
 
 Rounds are numbered in the order GitHub received them. Just before posting,

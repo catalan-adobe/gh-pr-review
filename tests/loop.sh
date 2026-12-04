@@ -89,7 +89,7 @@ calib() { # name blocking critical ready approach lines files labels warn stop d
 SETTLE="Settle the approach before the next round: answer the approach questions, or rethink"
 SPLIT="Split the PR: each part converges on its own"
 DECIDE="Look at what keeps coming back, and decide it with the author before the next round"
-APPROVE="Approve, and file the remaining findings as follow-ups"
+APPROVE="File the remaining findings as follow-ups: the PR is ready to approve"
 
 calib "skills#813" "9 12 8 10 8 8 8 9 9 7 8 8 null 10" "2 1 2 1 2 2 2 2 4 2 2 3 - 3" "$(rep no 14)" \
 	qqqqqqqqqqqqrq 4476 66 eeCCCCCCCCCC-C 3 5 stop "approach-stuck too-big" "$SETTLE"

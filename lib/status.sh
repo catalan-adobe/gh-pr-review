@@ -50,7 +50,7 @@ STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
     fullDatabaseId state submittedAt authorAssociation body commit { oid } author { __typename login } } }
   reviewThreads(first: 100) { nodes { isResolved isOutdated
     started: comments(first: 1) { nodes { author { __typename login } } }
-    latest: comments(last: 1) { nodes { createdAt author { __typename login } } } } }
+    latest: comments(last: 10) { nodes { createdAt body author { __typename login } } } } }
   comments(last: 100) { pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } } }
 } } }'
 
@@ -75,7 +75,7 @@ STATUS_OLDER='include "loop"; include "records"; include "status";
 			and (any($comments[]; (.user | status_other($me)) and .created_at > $push) | not)) | $push),
 		(select($p.records != [] and $round != ""
 			and ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; false)).decision == "stop"
-			and (any(status_reviews[], $comments[]; lifts_stop($round; $login)) | not)) | $round)]
+			and (any(status_reviews[], $comments[], status_thread_comments[]; lifts_stop($round; $login)) | not)) | $round)]
 	| min as $since
 	| $p.node.comments.pageInfo
 	| select($since != null and .hasPreviousPage == true and ($comments[0].created_at // "") > $since)
@@ -455,7 +455,8 @@ status_parts() { # <stale-days>
 		. as $a
 		| [$a.prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
-				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
+				($p | status_reviews + status_comments + status_thread_comments
+					| any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
 		| status_account(.; $a.roles; $a.host; $a.keyhost; $a.me; $a.failure; $days) + {source: $a.source}'
 }
 

@@ -30,6 +30,11 @@ def status_round:
 # The PR's reviews (not pending) and comments, in GitHub's REST shape: what lifts_stop and the turn read.
 def status_reviews: [.reviews[] | select(.state != "PENDING")];
 def status_comments: [.node.comments.nodes[]? | {created_at: .createdAt, body, user: (.author | status_user)}];
+# The replies in the PR's review threads that status reads (the last 10 of each of the first 100 threads), as comments:
+# what lifts a loop-check stop with the reviews and comments, as the rounds check counts the PR's inline comments.
+def status_thread_comments:
+  [.node.reviewThreads.nodes[]?.latest.nodes[]?
+    | {created_at: .createdAt, body: (.body // ""), user: (.author | status_user)}];
 def status_author: .node.author | status_user | .login // "ghost";
 def status_size: {lines: (.additions + .deletions), files: .changedFiles};
 
@@ -76,7 +81,7 @@ def status_turn:
 # thread without its comments' authors (a cache of older code) waits on no one.
 def status_waiting_threads($me; $mine):
   [.[] | select((.isResolved or .isOutdated) | not)
-    | (.latest.nodes[0]? // null) as $last
+    | (.latest.nodes[-1]? // null) as $last
     | select($last != null and ($last.author | status_user | status_other($me)))
     | select($mine or ((.started.nodes[0]?.author | status_user | .login // "") == $me))
     | $last.createdAt // ""];
@@ -143,9 +148,10 @@ def status_next:
         else "Fix \(status_plural($round.counts.open_blocking; "finding")) (round \($round.round))" end);
         $round.posted_at)
     elif $round != null and (covers($round) | not) and ($ready | not) then
-      if $f.loop.decision == "stop" then
-        status_step("now"; "loop-stop"; $f.loop.suggestion // "The loop check stops round \($round.round + 1)"; $f.push)
-      else status_step("now"; "round"; "Run round \($round.round + 1)"; $f.push) end
+      ([$f.push, $round.posted_at // ""] | max) as $since
+      | if $f.loop.decision == "stop" then
+        status_step("now"; "loop-stop"; $f.loop.suggestion // "The loop check stops round \($round.round + 1)"; $since)
+      else status_step("now"; "round"; "Run round \($round.round + 1)"; $since) end
     elif $f.people_waiting != [] then
       status_step("wait"; "review"; "Waiting on \($f.people_waiting | join(", "))"; $asked // $f.push)
     elif $f.draft and $ready then
@@ -153,8 +159,10 @@ def status_next:
     elif $f.draft then status_step("now"; "draft"; "Finish the draft"; $f.push)
     else status_step("hand"; "find-reviewer"; "Find a reviewer"; [$round.posted_at // "", $f.push] | max) end
   else
-    (($f.my.submitted_at // "") > $f.push) as $reviewed
-    | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
+    ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
+    # My latest review is my round: it reviewed the head when it covers it, whenever it posted (a push while it ran).
+    | (if $myround != null and $f.my != null and $myround.review_id == $f.my.id then covers($myround)
+      else ($f.my.submitted_at // "") > $f.push end) as $reviewed
     | ($myround != null and ($myround.counts.open_blocking // 0) > 0 and label_of($myround) != "ready") as $blocked
     | (($f.requests[$f.me] // "") > ($f.my.submitted_at // "")) as $asked_again
     | if $f.requested and (($reviewed | not) or $asked_again) then

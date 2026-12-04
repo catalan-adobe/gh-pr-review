@@ -87,7 +87,8 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(14; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 0; "no")]}}),
 	pr(15; {reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]}}),
 	pr(16; {isDraft: true}),
-	pr(17; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 1; "no") + {state: "CHANGES_REQUESTED"}]}}),
+	pr(17; bob + {roles: ["reviewed"],
+		reviews: {nodes: [round(24; 1; "no") + {state: "CHANGES_REQUESTED", commit: {oid: "head17"}}]}}),
 	pr(18; {reviews: {nodes: [rv("copilot"; "COMMENTED"; 24) + {author: {__typename: "Bot", login: "copilot"}}]}}),
 	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
 	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}}),
@@ -279,7 +280,8 @@ expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") !
 
 # ── The next action: review threads, review requests, bots, rethinks and my own rounds ──
 # A round reviewed the PR's head when its review's commit is the head (head<N>): round()'s is c<hours>, another commit,
-# unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran).
+# unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran), and #75 the
+# same on another's PR, by me.
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -320,10 +322,14 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(72; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
 		timelineItems: {nodes: [asked("me"; 30)]}}),
 	pr(73; {isDraft: true, reviewDecision: "APPROVED", reviews: {nodes: [rv("bob"; "APPROVED"; 20)]}}),
-	pr(74; {createdAt: ago(10)})]'
+	pr(74; {createdAt: ago(10)}),
+	pr(75; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(76; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
+		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
+		reviewThreads: {nodes: [thread("me"; who("carol"); 35) + {isResolved: true}]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 25 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 27 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -352,7 +358,13 @@ done <<'T'
 72~wait others: Waiting on others
 73~hand mark-ready: Mark ready for review
 74~hand find-reviewer: Find a reviewer
+75~now review-again: Review again
+76~now round: Run round 5
 T
+expect "next: a reply in a review thread since the last round lifts the stop, as the rounds check counts it" \
+	'[[ $(field 76 .loop_check.decision) == "\"warn\"" ]]'
+expect "next since: a head the last round did not review, from that round when it posted after the push" \
+	'[[ $(field 68 ".next.since" | jq -r .) == $(since 68 ".reviews.nodes[0].submittedAt") ]]'
 expect "next: the loop check stops #67's next round, as its own decision says" \
 	'[[ $(field 67 .loop_check.decision) == "\"stop\"" ]]'
 expect "next since: never before the PR was opened (#74's last commit is older)" \
@@ -366,7 +378,7 @@ expect "next: the turn is unchanged (my own round after my push is still my turn
 	'[[ $(turn 63) == "me: round 1 after your last push" ]]'
 expect "next: the query asks for the threads' authors and the review requests' times" \
 	'[[ $(grep -c "timelineItems(itemTypes: \[REVIEW_REQUESTED_EVENT\]" "$root/lib/status.sh") == 1 &&
-		$(grep -c "latest: comments(last: 1)" "$root/lib/status.sh") == 1 ]]'
+		$(grep -c "latest: comments(last: 10)" "$root/lib/status.sh") == 1 ]]'
 
 # ── Superseded and restarts: B supersedes A, an older open PR by the same author in the same repo, when they have the
 # same title (trimmed, any case) or B's description says it replaces, supersedes or restarts A (#N or A's URL) ──

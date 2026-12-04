@@ -897,9 +897,9 @@
         "reason": "review requested"
       },
       "next": {
-        "stage": "now",
-        "action": "review",
-        "text": "Review",
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
         "since": "2026-11-25T09:12:00Z"
       },
       "label": "new",

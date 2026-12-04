@@ -611,7 +611,7 @@
         ],
         "decision": "stop",
         "reason": "nit-loop in rounds 5 and 6",
-        "suggestion": "Approve, and file the remaining findings as follow-ups"
+        "suggestion": "File the remaining findings as follow-ups: the PR is ready to approve"
       }
     },
     {

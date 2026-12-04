@@ -131,7 +131,11 @@ fn status_json_reads_as_the_dashboard_expects() {
     assert_eq!(turn(16), (Who::Author, Label::Converging));
     assert_eq!(turn(17), (Who::Author, Label::NitLoop));
     assert_eq!(
-        pr(&s, 17).loop_check.as_ref().and_then(|c| c.suggestion.as_deref()).map(|s| s.starts_with("Approve")),
+        pr(&s, 17)
+            .loop_check
+            .as_ref()
+            .and_then(|c| c.suggestion.as_deref())
+            .map(|s| s.starts_with("File the remaining findings")),
         Some(true)
     );
     assert_eq!(pr(&s, 18).label, Label::InReview);
