@@ -5,9 +5,8 @@
 
 use crate::app::{App, Effect, Mode};
 use crate::jobs_app::Dialog;
-use crate::model::{Hold, Pr, PrRef};
+use crate::model::{Hold, PrRef};
 use crate::organize::{self, Op, Outcome};
-use crate::turn_reads;
 use std::path::PathBuf;
 
 /// `H`'s input: the PR to put on hold, and the note typed so far.
@@ -106,8 +105,8 @@ impl App {
         self.effects.push(Effect::Organize(OrganizeRequest { id, path, op, today: organize::today() }));
     }
 
-    /// The worker's answer to the edit `id`: what changed, then a refresh. The PRs whose hold changed keep their unread
-    /// state (`keep_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen first.
+    /// The worker's answer to the edit `id`: what changed, then a refresh. A hold reads nothing and lights nothing
+    /// (`turn_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen first.
     pub(crate) fn organize_answered(&mut self, id: u64, op: Op, result: Result<Outcome, String>) {
         self.organizing.retain(|i| *i != id);
         let out = match result {
@@ -129,7 +128,6 @@ impl App {
             self.info(text);
             return;
         }
-        self.keep_reads(&op);
         let undo = match &op {
             Op::Hold { .. } => " (H takes it off hold)",
             Op::Unhold { .. } => " (H puts it back)",
@@ -138,42 +136,6 @@ impl App {
         self.info(format!("{text}{undo}"));
         self.refresh_after_config();
     }
-
-    /// Your own `H` lights no dot and hides none (`turn_reads` keeps a PR's held and turn acknowledgments apart, so a
-    /// hold changes neither): a read PR put on hold has the event it shows held read; a held PR taken off hold while its
-    /// held event is unread stays unread, its turn's acknowledgment dropped (a new request on the same commit leaves
-    /// the turn's event as it was read before).
-    fn keep_reads(&mut self, op: &Op) {
-        let Some(status) = &self.status else { return };
-        let mut held_read = Vec::new();
-        let mut unread_off = Vec::new();
-        for pr in &status.prs {
-            let unread = self.turn_reads.unread(pr);
-            match op {
-                Op::Hold { prs, note } if listed(prs, pr) && !pr.is_held() && !unread => {
-                    let hold = Hold { note: note.clone(), since: Some(organize::today()), lane: None };
-                    held_read.push(Pr { hold: Some(hold), ..pr.clone() });
-                }
-                Op::Unhold { prs } if listed(prs, pr) && unread => unread_off.push(pr.clone()),
-                Op::LaneUnhold { lane } if unread && pr.hold.as_ref().and_then(|h| h.lane.as_ref()) == Some(lane) => {
-                    unread_off.push(pr.clone())
-                }
-                _ => {}
-            }
-        }
-        for pr in &held_read {
-            if let Some(event) = turn_reads::event(pr) {
-                self.turn_reads.mark(pr, &event);
-            }
-        }
-        for pr in &unread_off {
-            self.turn_reads.forget_turn(pr);
-        }
-    }
-}
-
-fn listed(prs: &[String], pr: &Pr) -> bool {
-    prs.iter().any(|k| k.eq_ignore_ascii_case(&pr.key))
 }
 
 fn short(prs: &[String]) -> String {

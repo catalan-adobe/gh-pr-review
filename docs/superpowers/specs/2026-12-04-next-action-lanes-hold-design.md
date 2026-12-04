@@ -275,13 +275,14 @@ Each edit runs in a worker, as `x` does, and refreshes after a change.
 
 ### Activity on a held PR
 
-A held PR stays held. When its stage becomes NOW with a new event (a new `next.since`), its row is marked unread, as
-"Your turn" rows are today (`turn_reads.rs`), until I look at it. The two acknowledgments are kept side by side, per
-PR: the turn's (`turn.event`), kept while the PR is held, and the held one (`now <next.since>`), dropped when it is no
-longer held. So a hold neither reads nor lights anything: a read PR held, then taken off hold unchanged, is still read;
-a new turn is unread. My own `H` lights no dot (a read PR put on hold has its held event read), and a held PR taken off
-hold while its held event is unread stays unread (its turn's acknowledgment is dropped: a second request on the same
-commit keeps the turn's key).
+A held PR stays held. One rule marks a row unread, held or not (`turn_reads.rs`): a NOW stage whose next action (or
+its since) changed since I last opened it. The acknowledgment is one token per PR, `"<next.action> <next.since>"`
+(the action alone when `since` is `null`: a change of action is news, the same one again is not); opening the detail
+acknowledges the current token. Holding doesn't change `next`, so putting a PR on hold or taking it off reads nothing
+and lights nothing, whether through `H`, the CLI or a lane; a second request on the same commit is a new since, so a
+new token, unread, held or not. A refresh forgets a token when the stage leaves NOW. With an older CLI (no `next`), the
+token is the turn's event (`turn.event`), as before. Tokens saved before (by `turn.event`) mismatch once: one dot per
+PR, until opened.
 
 ### Mouse (last phase)
 

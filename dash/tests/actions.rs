@@ -609,15 +609,15 @@ fn a_quit_waits_for_the_hold() {
     assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
 }
 
-/// The acknowledgments `dash-turns-seen.json` would hold: my turn's event of each PR `(key, event)`, as read.
-fn saved_reads(app: &App, read: &[(&str, &str)]) -> TurnReads {
+/// The acknowledgments `dash-turns-seen.json` would hold after the PRs `keys` were opened as they are listed now.
+fn saved_reads(app: &App, keys: &[&str]) -> TurnReads {
     let status = app.status.as_ref().unwrap();
-    let seen = read
+    let seen = keys
         .iter()
-        .map(|(key, event)| {
+        .map(|key| {
             let pr = status.find(key).unwrap();
             let account = pr.account.as_deref().unwrap_or("").to_ascii_lowercase();
-            (format!("{} {account}", key.to_ascii_lowercase()), event.to_string())
+            (format!("{} {account}", key.to_ascii_lowercase()), turn_reads::event(pr).unwrap())
         })
         .collect();
     TurnReads::new(Some(seen))
@@ -635,94 +635,118 @@ fn set_hold(status: &mut gh_pr_review_dash::model::Status, key: &str, hold: Opti
     status.prs.iter_mut().find(|p| p.key == key).unwrap().hold = hold;
 }
 
-/// A read PR put on hold, then off hold, through `H` and the refreshes: never unread, its turn unchanged. Its stage
-/// began before the hold (no held event: nothing to show while held), or today (a held event: your own `H` lights no
-/// dot).
-#[test]
-fn a_read_pr_held_and_resumed_stays_read() {
-    let today = gh_pr_review_dash::organize::today();
-    for since in ["2026-11-26T08:47:00Z".to_string(), format!("{today}T00:00:00Z")] {
-        let dir = Dir::new("hold-reads");
-        let mut app = app(&dir);
-        std::fs::write(dir.path("config.json"), "{}\n").unwrap();
-        let key = "github.com/acme/api#504";
-        refresh_with(&mut app, |s| {
-            let pr = s.prs.iter_mut().find(|p| p.key == key).unwrap();
-            pr.turn.event = Some("review requested on abc".into());
-            pr.next.as_mut().unwrap().since = Some(since.clone());
-        });
-        app.turn_reads = saved_reads(&app, &[(key, "review requested on abc")]);
-        refresh_with(&mut app, |_| {});
-        let unread = |app: &App| app.turn_reads.unread(app.status.as_ref().unwrap().find(key).unwrap());
-        assert!(!unread(&app));
-
-        press(&mut app, "H\n");
-        run_organize(&mut app);
-        let held = Hold { note: None, since: Some(today.clone()), lane: None };
-        refresh_with(&mut app, |s| set_hold(s, key, Some(held)));
-        assert!(!unread(&app), "{since}: held, nothing new");
-        assert_eq!(app.selected.as_deref(), Some(key));
-        press(&mut app, "H");
-        run_organize(&mut app);
-        refresh_with(&mut app, |s| set_hold(s, key, None));
-        assert!(!unread(&app), "{since}: off hold, the same turn, read before");
-        // A new turn is news.
-        refresh_with(&mut app, |s| s.prs.iter_mut().find(|p| p.key == key).unwrap().turn.event = Some("again".into()));
-        assert!(unread(&app), "{since}");
-    }
+/// The PR asked for again (on the same commit: its turn's event unchanged): a new since for its NOW stage.
+fn ask_again(status: &mut gh_pr_review_dash::model::Status, key: &str, since: &str) {
+    let pr = status.prs.iter_mut().find(|p| p.key == key).unwrap();
+    pr.next = Some(Next {
+        stage: Stage::Now,
+        action: Some("review".into()),
+        text: "Review again".into(),
+        since: Some(since.into()),
+    });
 }
 
-/// A lane off hold, through `H` on one of its PRs: another whose held event is unread (a second review request on the
-/// same commit: its turn's event unchanged, read before) stays unread; one whose held event was read stays read.
+fn unread(app: &App, key: &str) -> bool {
+    app.turn_reads.unread(app.status.as_ref().unwrap().find(key).unwrap())
+}
+
+const API_504: &str = "github.com/acme/api#504";
+
+/// A read PR put on hold, then off hold, through `H` and the refreshes: never unread, its next action unchanged. Then
+/// asked again while held: unread.
 #[test]
-fn a_lane_off_hold_keeps_what_was_unread() {
+fn a_read_pr_held_and_resumed_stays_read() {
+    let dir = Dir::new("hold-reads");
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{}\n").unwrap();
+    let today = gh_pr_review_dash::organize::today();
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    assert!(!unread(&app, API_504));
+
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    let held = Hold { note: None, since: Some(today.clone()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held.clone())));
+    assert!(!unread(&app, API_504), "held, nothing new");
+    assert_eq!(app.selected.as_deref(), Some(API_504));
+    press(&mut app, "H");
+    run_organize(&mut app);
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504), "off hold, nothing new");
+
+    refresh_with(&mut app, |s| {
+        set_hold(s, API_504, Some(held));
+        ask_again(s, API_504, &format!("{today}T09:00:00Z"));
+    });
+    assert!(unread(&app, API_504), "asked again while held");
+}
+
+/// A PR asked again while held, opened then, and taken off hold: read.
+#[test]
+fn opened_while_held_stays_read_off_hold() {
+    let dir = Dir::new("hold-opened");
+    let mut app = app(&dir);
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    let held = Hold { note: None, since: Some("2026-11-20".into()), lane: None };
+    refresh_with(&mut app, |s| {
+        set_hold(s, API_504, Some(held));
+        ask_again(s, API_504, "2026-11-26T08:00:00Z");
+    });
+    assert!(unread(&app, API_504));
+    let opened = app.status.as_ref().unwrap().find(API_504).unwrap().clone();
+    app.turn_reads.mark(&opened, &turn_reads::event(&opened).unwrap());
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504));
+}
+
+/// A lane taken off hold outside the dashboard (`gh pr-review lane unhold`), seen by a refresh: its PR asked again on
+/// the same commit while held, never opened, stays unread; the one opened stays read.
+#[test]
+fn a_lane_resumed_elsewhere_keeps_what_was_unread() {
     let dir = Dir::new("lane-reads");
     let mut app = app(&dir);
-    std::fs::write(
-        dir.path("config.json"),
-        "{\"lanes\": [{\"name\": \"Docs\", \"prs\": [], \"hold\": {\"note\": \"Q1\", \"since\": \"2026-11-20\"}}]}",
-    )
-    .unwrap();
-    let (asked_again, read) = ("github.com/acme/docs#142", "github.com/acme/api#477");
+    let (asked_again, read) = ("github.com/acme/docs#142", API_504);
     let lane = || Some(Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) });
-    let turn = |key: &str| format!("review requested of {key} on abc");
-    // Both read as they were before the hold: their turn's event (the request, on the head abc).
     refresh_with(&mut app, |s| {
-        for pr in s.prs.iter_mut().filter(|p| [asked_again, read].contains(&p.key.as_str())) {
-            pr.turn.who = gh_pr_review_dash::model::Who::Me;
-            pr.turn.event = Some(turn(&pr.key));
-        }
+        set_hold(s, asked_again, lane());
+        set_hold(s, read, lane());
+        ask_again(s, asked_again, "2026-11-20T08:00:00Z");
     });
-    app.turn_reads = saved_reads(&app, &[(asked_again, &turn(asked_again)), (read, &turn(read))]);
-    // Held through their lane; then each is asked again, on the same head: NOW since the 26th, its turn unchanged.
+    app.turn_reads = saved_reads(&app, &[asked_again, read]);
     refresh_with(&mut app, |s| {
-        for pr in s.prs.iter_mut().filter(|p| [asked_again, read].contains(&p.key.as_str())) {
-            pr.hold = lane();
-            pr.next = Some(Next {
-                stage: Stage::Now,
-                text: "Review again".into(),
-                since: Some("2026-11-26T08:00:00Z".into()),
-                ..Next::default()
-            });
-        }
+        ask_again(s, asked_again, "2026-11-26T08:00:00Z");
+        ask_again(s, read, "2026-11-26T09:00:00Z");
     });
-    let pr = |app: &App, key: &str| app.status.as_ref().unwrap().find(key).unwrap().clone();
-    let opened = pr(&app, read);
+    let opened = app.status.as_ref().unwrap().find(read).unwrap().clone();
     app.turn_reads.mark(&opened, &turn_reads::event(&opened).unwrap());
-    assert!(app.turn_reads.unread(&pr(&app, asked_again)) && !app.turn_reads.unread(&pr(&app, read)));
-
-    app.selected = Some(read.to_string());
-    press(&mut app, "H");
-    assert!(matches!(&app.dialog, Some(Dialog::LaneUnhold { lane, .. }) if lane == "Docs"));
-    press(&mut app, "\n");
-    run_organize(&mut app);
-    assert_eq!(message(&app), "Lane Docs off hold");
+    assert!(unread(&app, asked_again) && !unread(&app, read));
     refresh_with(&mut app, |s| {
         set_hold(s, asked_again, None);
         set_hold(s, read, None);
     });
-    assert!(app.turn_reads.unread(&pr(&app, asked_again)), "asked again while held, never opened: still unread");
-    assert!(!app.turn_reads.unread(&pr(&app, read)), "read before, read after");
+    assert!(unread(&app, asked_again), "asked again while held, never opened: still unread");
+    assert!(!unread(&app, read), "opened while held: read");
+}
+
+/// `H` on a read PR while a refresh is on its way: its answer (from before the hold), then the one after the edit.
+/// No dot at any point.
+#[test]
+fn a_refresh_in_flight_over_h_lights_nothing() {
+    let dir = Dir::new("hold-race");
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{}\n").unwrap();
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    let before = app.status.clone().unwrap();
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    assert!(!unread(&app, API_504));
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(before) });
+    assert!(!unread(&app, API_504), "the older answer");
+    let held = Hold { note: None, since: Some(gh_pr_review_dash::organize::today()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held)));
+    assert!(!unread(&app, API_504), "the answer after the edit");
 }
 
 /// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.

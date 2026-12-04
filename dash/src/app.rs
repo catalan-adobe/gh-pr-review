@@ -1660,6 +1660,14 @@ mod tests {
         }
     }
 
+    /// The PR's turn: a review asked of me at `since`.
+    fn asked(status: &mut Status, key: &str, since: &str) {
+        let pr = status.prs.iter_mut().find(|p| p.key == key).unwrap();
+        let text = "Review".into();
+        let stage = crate::model::Stage::Now;
+        pr.next = Some(crate::model::Next { stage, action: Some("review".into()), text, since: Some(since.into()) });
+    }
+
     fn refreshed(app: &mut App) {
         let status = app.status.clone().unwrap();
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
@@ -1670,8 +1678,7 @@ mod tests {
         let mut app = app();
         let pr_key = app.selected.clone().unwrap();
         let mut status = app.status.clone().unwrap();
-        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
-        pr.turn.event = Some("review".into());
+        asked(&mut status, &pr_key, "2026-11-26T08:00:00Z");
         app.turn_reads = TurnReads::new(Some(Default::default()));
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status.clone()) });
         let unread = |app: &App| app.turn_reads.unread(app.status.as_ref().unwrap().find(&pr_key).unwrap());
@@ -1689,8 +1696,7 @@ mod tests {
         app.set_show(&pr_key, Ok(show_of(&pr_key, "now visible")));
         assert!(!unread(&app));
 
-        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
-        pr.turn.event = Some("another review".into());
+        asked(&mut status, &pr_key, "2026-11-27T08:00:00Z");
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
         assert!(unread(&app));
         app.set_show(&pr_key, Ok(show_of(&pr_key, "unsolicited refresh while detail has focus")));
@@ -1704,14 +1710,13 @@ mod tests {
         let mut app = app();
         let pr_key = app.selected.clone().unwrap();
         let mut status = app.status.clone().unwrap();
-        let pr = status.prs.iter_mut().find(|p| p.key == pr_key).unwrap();
-        pr.turn.event = Some("cached".into());
+        asked(&mut status, &pr_key, "2026-11-26T08:00:00Z");
         app.turn_reads = TurnReads::new(Some(Default::default()));
         app.set_status(status.clone());
         app.set_show(&pr_key, Ok(show_of(&pr_key, "cached")));
         app.handle_key(code(KeyCode::Enter));
         assert!(app.turn_reads.take_changes().is_none());
-        status.prs.iter_mut().find(|p| p.key == pr_key).unwrap().turn.event = Some("new".into());
+        asked(&mut status, &pr_key, "2026-11-27T08:00:00Z");
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
         app.set_show(&pr_key, Ok(show_of(&pr_key, "fresh")));
         assert!(app.turn_reads.unread(app.selected_pr().unwrap()));

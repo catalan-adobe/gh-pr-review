@@ -286,7 +286,7 @@ directly.
 | `e` | The selected finding in `$EDITOR` (else `vi`) at its file and line, in the review worktree: `$EDITOR +<line> <file>` (the file's real path), through `sh -c` (an `$EDITOR` with options works). vi, vim, nvim, nano, emacs and micro take `+N`; for another editor (`code -g file:line`), set `$EDITOR` to a script that turns `+N file` into its form. From the Findings tab only (`3`, then `tab` and `j`/`k` select a finding; `enter` opens it too); a finding without a file, or whose path leaves the worktree (absolute, or with `..`), is not opened, nor one that is not a regular file beneath the worktree's real path once symlinks are resolved (a file or a folder on the way that is a symlink out of it): the editor would write elsewhere. |
 | `o` | The PR in the browser: `open` (macOS) or `xdg-open`, away from the terminal. |
 | `y` | Copies the PR's URL: OSC 52 to the terminal, and the first of `pbcopy`, `wl-copy`, `xclip -selection clipboard` on `PATH`. A toast says `Copied <url>`. |
-| `H` | Puts the PR on hold: a one-line input for a note (optional; `enter` holds it, `esc` cancels), then the same edit as `gh pr-review hold <key> [--note <text>]` ([On hold and lanes](../README.md#on-hold-and-lanes)) on the config's `hold`, under the config's lock, the rest of the file byte for byte, then a refresh: it moves to ON HOLD. On a PR held by itself, `H` takes it off hold at once (`gh pr-review unhold`). On a PR held through its lane, a dialog says so, with the lane's note, and offers to take the lane off hold (`gh pr-review lane unhold`): every PR of the lane leaves ON HOLD, but one held on its own. A worker edits the file, as for `x`; the message line says what changed; a failed edit changes nothing. A `q` meanwhile waits for the edit to be written; when it fails, the dashboard stays open, with the error. A hold doesn't change what is read: a read PR stays read on hold and off it, unless something new happened; an unread one stays unread. |
+| `H` | Puts the PR on hold: a one-line input for a note (optional; `enter` holds it, `esc` cancels), then the same edit as `gh pr-review hold <key> [--note <text>]` ([On hold and lanes](../README.md#on-hold-and-lanes)) on the config's `hold`, under the config's lock, the rest of the file byte for byte, then a refresh: it moves to ON HOLD. On a PR held by itself, `H` takes it off hold at once (`gh pr-review unhold`). On a PR held through its lane, a dialog says so, with the lane's note, and offers to take the lane off hold (`gh pr-review lane unhold`): every PR of the lane leaves ON HOLD, but one held on its own. A worker edits the file, as for `x`; the message line says what changed; a failed edit changes nothing. A `q` meanwhile waits for the edit to be written; when it fails, the dashboard stays open, with the error. A hold doesn't change what is read (the unread dot follows the next action, held or not). |
 | `x` | Mutes the PR, after a confirm: adds its key (`host/owner/repo#N`, an entry the CLI's `ignore` takes) to the `ignore` list of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`, then refreshes: `status` hides it from then on (`--all` lists it). A worker reads and writes the file, not the key: a slow or unavailable disk does not stop the screen; the refresh follows an edit that changed the list only. |
 | `:unmute` | In the palette: lists the `ignore` entries (a worker reads them, behind a dialog that Cancel closes: an answer after that opens nothing); `enter` removes the selected one (in the worker too), then refreshes. |
 | `:mute-stale` | In the palette: mutes stale PRs in bulk (see below). |
@@ -420,17 +420,20 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   superseded PR, `draft`, and the title. In ON HOLD a row has its repository before `#N`, and the hold's note instead
   of the next action: for a PR held through its lane, the lane's name and its note; without a note, the next action,
   gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
-  `i` shows, before the title, the loop label (symbol and name; the symbol only below 72 columns), `@creator` (the
-  PR's author on GitHub), the rounds, a
+  `i` shows, before the title, the loop label (symbol and name), `@creator` (the PR's author on GitHub), the rounds, a
   sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
-  value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way.
-- **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: on a PR not on
-  hold, your turn (`turn.who` is you) with an event you haven't opened yet; on a held PR, its stage became NOW with a
-  new `next.since`, on or after the day it was put on hold (it stays held). Enter clears it when the detail loads;
+  value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way. They
+  share the row with the flags and the start of the title, which keep their room: as space runs short, the sparkline
+  and the next action shrink, the label keeps its symbol only, then the creator is cut, then it goes. In ON HOLD the
+  repository is cut before the note.
+- **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: a NOW stage whose
+  next action (`next.action`) or its since (`next.since`) changed since you last opened it, held or not; holding
+  doesn't change it (an older CLI, without `next`: your turn, `turn.who` you, with an event you haven't opened yet). Enter clears it when the detail loads;
   focusing the detail or picking one of its tabs while focused also clears it. Moving through the list does not. The
   first fresh list is the baseline, so existing turns don't all light up; later turns (e.g. another push on a
   requested review or another review on your PR) bring the dot back. Title edits don't, nor `H` itself. The dashboard
-  remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder.
+  remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder. (Turns opened with
+  dashboard 0.6 were remembered by `turn.event`: each such PR shows the dot once more, until opened.)
 - **An older CLI** without `next`: the stage comes from the turn (yours or ready to merge: NOW; else WAIT) and the
   next action from its reason, with no age. Without `lanes` it knows no holds: `H` writes none and says to update it.
 - **Detail tabs:** 1 Overview (the loop, the stage with the next action and since when, the hold and the lane, the
@@ -605,8 +608,8 @@ Each PR:
 | `checks` | the last commit's check state in lowercase: `success`, `failure`, `error`, `pending`, `expected`; or `null` | Size line, colored |
 | `size` | `{additions, deletions, files}`, each a number or `null` (a field GitHub answered with an error) | Size line, `?` for `null` |
 | `created_at`, `updated_at` | RFC 3339 | Dates; the order inside a stage and of the repositories |
-| `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; the unread dot (`event`); without `next` (an older CLI), the stage and the next action |
-| `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; Stage line; `/` |
+| `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; without `next` (an older CLI), the unread dot (`event`), the stage and the next action |
+| `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; the unread dot (a NOW stage's `action` and `since`); Stage line; `/` |
 | `hold` | `null`, or `{note, since, lane}`: `lane` the lane's name when it is held through its lane (`note` and `since` the lane's) | ON HOLD and its rows' notes; `H`; Hold line |
 | `lane` | the lane's name, or `null` | Lane line; `/` |
 | `label` | `ready`, `early`, `converging`, `nit-loop`, `churning`, `unknown`, `new`, `in-review`, `stale` (`--all` only) | the label: the loop label of `lib/loop.jq` for a PR with rounds. A superseded PR keeps its own |

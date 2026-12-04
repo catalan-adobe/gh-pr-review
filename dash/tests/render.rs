@@ -264,6 +264,22 @@ fn repository_view_info_160x45() {
     insta::assert_snapshot!(out);
 }
 
+/// `i`, with a long repository on hold: it gives way to its note, cut to its start, the note's start kept.
+#[test]
+fn repository_view_info_long_held_repository_160x45() {
+    let mut app = app(&DARK);
+    let mut status = app.status.clone().unwrap();
+    let pr = status.prs.iter_mut().find(|p| p.key == "github.com/acme/cli#91").unwrap();
+    pr.key = "github.com/acme/design-systems#91".into();
+    pr.url = "https://github.com/acme/design-systems/pull/91".into();
+    app.set_status(status);
+    press(&mut app, &format!("i{ON_813}"));
+    let out = text(&render(&mut app, 160, 45));
+    let row = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default()).find(|row| row.contains("#91 ")).unwrap();
+    assert!(row.contains("design…") && row.contains("#91 after"), "{row}\n{out}");
+    insta::assert_snapshot!(out);
+}
+
 /// The age after the next action is the stage's, when the CLI tells when it began (`next.since`), for a draft or a
 /// stage older than a week; none when `since` is `null`, nor with an older CLI (no `next`), whatever `updated_at`.
 #[test]
