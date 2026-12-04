@@ -977,3 +977,35 @@ fn clearing_says_which_jobs_could_not_be_cleared() {
     l.until(&mut app, "cleared", |a| message(a) == "Cleared 1 finished job");
     assert!(app.jobs.jobs.is_empty() && store.records().is_empty());
 }
+
+/// `dash.watch_notifications`, through the CLI: the first poll goes with the first refresh, without ETags; the next one
+/// gives the ETags it answered, and an answer that says changed reads the status again.
+#[test]
+fn a_poll_that_says_changed_reads_the_status_again() {
+    let fake = Fake::new("poll");
+    let answer = |changed: bool, etag: &str| {
+        format!(
+            r#"{{"schema":1,"changed":{changed},"interval":60,"etags":{{"github.com me":"\"{etag}\""}},
+            "accounts":[{{"host":"github.com","user":"me","ok":true,"changed":{changed},"error":null}}]}}"#
+        )
+    };
+    fake.set("poll.json", &answer(false, "e0"));
+    let l = Loop::new(&fake);
+    let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
+    app.now = unix_now();
+    app.cli = Some(fake.argv());
+    app.start();
+    l.started(&mut app);
+    l.until(&mut app, "the first poll answered", |a| a.poll.in_flight.is_none() && a.poll.next.is_some());
+    assert_eq!(fake.read("polls"), "poll --since {}\n");
+    assert!(!fake.read("calls").contains("poll"), "polls are not in calls");
+    let refreshes = || fake.read("calls").lines().filter(|l| *l == "status --json").count();
+    assert_eq!(refreshes(), 1);
+
+    fake.set("poll.json", &answer(true, "e1"));
+    app.poll.next = Some(Instant::now());
+    l.until(&mut app, "a refresh after the change", |a| !a.refreshing && refreshes() == 2);
+    assert_eq!(fake.read("polls").lines().nth(1), Some(r#"poll --since {"github.com me":"\"e0\""}"#));
+    assert_eq!(app.poll.etags["github.com me"], "\"e1\"");
+    assert!(app.poll.follow_up.is_some(), "and one more a minute later");
+}

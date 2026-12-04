@@ -23,6 +23,7 @@ pub mod keys;
 pub mod launcher;
 pub mod model;
 pub mod mute_stale;
+pub mod poll_app;
 pub mod run_model;
 pub mod sys;
 pub mod theme;

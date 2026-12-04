@@ -159,6 +159,8 @@ pub enum Effect {
     LoadInitial,
     /// `status --json`.
     Refresh,
+    /// `poll --since <etags>`: whether GitHub's notifications changed.
+    Poll(crate::poll_app::PollRequest),
     /// `show <PR> --json`, as the account that listed the PR.
     LoadShow(ShowRequest),
     /// `<PR> --check --json`, before a job.
@@ -208,6 +210,11 @@ pub struct ShowRequest {
 pub enum WorkerMsg {
     /// A local acknowledgment could not be saved.
     TurnReadsError(String),
+    /// The answer to the poll `id`; `None`: nothing to poll (fixtures).
+    Poll {
+        id: u64,
+        result: Result<Option<crate::model::Poll>, String>,
+    },
     Status {
         cached: bool,
         result: Result<Status, String>,
@@ -398,6 +405,8 @@ pub struct App {
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
     pub turn_reads: TurnReads,
+    /// `dash.watch_notifications`: the polls of GitHub's notifications, and the refreshes they start.
+    pub poll: crate::poll_app::PollState,
     /// The turn explicitly opened while its detail is loading. Selection changes drop this intent.
     open_turn: Option<(Option<String>, String)>,
     selected_at: Option<Instant>,
@@ -472,6 +481,7 @@ impl App {
             model_saving: None,
             inbox: InboxState::default(),
             turn_reads: TurnReads::default(),
+            poll: crate::poll_app::PollState::default(),
             open_turn: None,
             selected_at: None,
             next_refresh: None,
@@ -487,6 +497,8 @@ impl App {
         self.read_inbox();
         self.effects.push(Effect::LoadInitial);
         self.effects.push(Effect::DefaultModel);
+        // The first poll takes in the notifications' ETags, with the first refresh: what comes after either changes.
+        self.request_poll();
         // A `dash.model` saved before `<provider>/<model>` was asked for: it still runs the rounds; said once.
         if let Some(m) = self.config.model.as_deref().filter(|m| !crate::config::valid_model(m)) {
             self.warn(format!("dash.model {m} is not <provider>/<model>; m changes it"));
@@ -572,6 +584,7 @@ impl App {
     pub fn on_worker(&mut self, msg: WorkerMsg) {
         match msg {
             WorkerMsg::TurnReadsError(e) => self.warn(format!("Could not remember read turns: {e}")),
+            WorkerMsg::Poll { id, result } => self.poll_answered(id, result, Instant::now()),
             WorkerMsg::Status { cached: true, result } => {
                 // A missing or bad cache is not an error yet: the full refresh follows.
                 if let Ok(status) = result
@@ -653,6 +666,7 @@ impl App {
         if !self.refreshing && self.next_refresh.is_some_and(|t| now >= t) {
             self.refresh();
         }
+        self.poll_tick(now);
         self.request_show(now, Duration::from_millis(150));
     }
 

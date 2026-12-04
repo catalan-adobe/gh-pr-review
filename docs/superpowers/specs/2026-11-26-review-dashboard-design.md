@@ -24,6 +24,9 @@ good.
 - Long jobs (a review round takes 5 to 10 minutes) run in the background. The dashboard stays usable, shows their
   progress and live log, and says when they end.
 - It paints from cache at once and refreshes in the background. It never blocks on the network.
+- It refreshes when GitHub's notifications change, not only on a timer: `gh pr-review poll` asks each account's
+  notifications with the last ETag every minute (a 304 costs nothing), and a change reads the status again
+  (`dash.watch_notifications`, on by default).
 - Later, optionally: launch jobs and agents in herdr panes, or any multiplexer through a command template.
 
 Success test:
@@ -354,6 +357,7 @@ The dashboard reads the `dash` section of the shared config file
 ```json
 "dash": {
   "refresh_minutes": 5,
+  "watch_notifications": true,
   "max_jobs": 3,
   "notify": "toast",
   "agent": { "command": "pi \"Read {brief}, then answer its question.\"" },

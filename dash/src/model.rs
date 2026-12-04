@@ -5,6 +5,7 @@
 //! CLI with additive changes still works. A different `schema` major version is refused.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// The schema major version this dashboard reads.
@@ -75,6 +76,30 @@ pub fn parse_show(text: &str) -> Result<Show, DataError> {
 pub fn parse_inbox(text: &str) -> Result<Inbox, DataError> {
     check_schema(text)?;
     serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
+}
+
+/// Parses `poll`: whether GitHub's notifications changed since the last poll.
+pub fn parse_poll(text: &str) -> Result<Poll, DataError> {
+    check_schema(text)?;
+    serde_json::from_str(text).map_err(|e| DataError::Parse(e.to_string()))
+}
+
+/// `gh pr-review poll [--since <etags>]`: one conditional call per account on GitHub's notifications.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Poll {
+    pub schema: serde_json::Value,
+    /// An account's notifications changed since the ETags given: the list may have too.
+    #[serde(default)]
+    pub changed: bool,
+    /// The seconds GitHub asks to wait before the next poll (its `X-Poll-Interval`).
+    #[serde(default)]
+    pub interval: Option<u64>,
+    /// `"<host> <login>"` → the ETag to give the next poll (`--since`): opaque here.
+    #[serde(default, deserialize_with = "nullable")]
+    pub etags: BTreeMap<String, String>,
+    /// Each account polled: `ok: false` with its error when it could not be.
+    #[serde(default, deserialize_with = "nullable")]
+    pub accounts: Vec<Account>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

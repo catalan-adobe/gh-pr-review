@@ -96,7 +96,16 @@ gh-pr-review-dash [--fixtures <dir>] [--ascii] [--theme auto|dark|light]
 | `SHELL`, `EDITOR`, `PAGER` | What `w`, `e` and `d` run (default `/bin/sh`, `vi`, `less -R`) |
 
 On start it paints `status --json --cached` at once (the last run's result; nothing when there is none yet), then runs
-`status --json` in the background. It refreshes again every `dash.refresh_minutes` and on `R`. A PR's detail comes from
+`status --json` in the background. It refreshes again every `dash.refresh_minutes` and on `R`, and, with
+`dash.watch_notifications` (on by default), when GitHub's notifications change: it runs `gh pr-review poll` at start
+and then as often as GitHub asks (`X-Poll-Interval`, a minute; never more often), each time with the ETags of the last
+answer, and GitHub answers 304, which costs nothing, while nothing changed. A change (a review request, a mention, a
+review or comment on your PR or on a thread you commented on) starts a refresh, or one more after the one running, and
+another a minute later, for a PR that GitHub's search finds only once it has indexed the change (a new review
+request). A poll that fails is said on the message line, and the next one waits `dash.refresh_minutes` (a minute at
+least); an account that fails is said, and the others are still watched. Each is said once, until it changes (another
+account fails, or all of them) or a poll succeeds. Your own pushes and rounds make no notification:
+the refresh after a job and the periodic one cover them. A PR's detail comes from
 `show <PR-URL> --json -u <account>` once the selection rests on it, one `show` at a time (the PR selected when one ends
 is the next), as the account that listed the PR (without `-u` when gh stores no login for it: an environment token's,
 which the active account uses). A refresh keeps each detail on screen, and the reader's place in it, while it is read
@@ -494,6 +503,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | --- | --- | --- |
 | `refresh_minutes` | `5` | Minutes between background refreshes |
 | `max_jobs` | `3` | Jobs running at once; more wait in a queue |
+| `watch_notifications` | `true` | Poll GitHub's notifications (`gh pr-review poll`, a 304 while nothing changed) and refresh when one comes, between the refreshes of `refresh_minutes`; `false`: those only (see [Usage](#usage)) |
 | `notify` | `toast` | A job's end: `toast` only, `bell` (the terminal bell too) or `desktop` (an OSC 9 desktop notification too, for terminals that support it) |
 | `model` | — | `--model` for jobs: `<provider>/<model>` (no spaces; the model may hold `/`), which `m` asks for. A model ID saved before (a bare `gpt-5`) still loads and is passed as it is, with a warning at start on the message line (`dash.model gpt-5 is not <provider>/<model>; m changes it`), and `m` shows it as not a model until it is edited; empty or starting with `-` is a config error. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own, as `gh pr-review --default-model` prints it). `m` sets it from the dashboard (see [Jobs](#jobs)) |
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
@@ -513,20 +523,21 @@ by default: the palette's `:unmute` and `:mute-stale`), `jobs`, `stop_job`, `cle
 
 ## The JSON it reads
 
-`gh pr-review status --json`, `gh pr-review show <PR> --json` and `gh pr-review shepherd inbox --json` are in
-`gh pr-review`: the main README describes them in [Status](../README.md#status), [One PR as JSON](../README.md#one-pr-as-json)
-and [Shepherd](../README.md#shepherd). This is what the dashboard reads of them, field by field, as `src/model.rs`
+`gh pr-review status --json`, `gh pr-review show <PR> --json`, `gh pr-review shepherd inbox --json` and `gh pr-review
+poll` are in `gh pr-review`: the main README describes them in [Status](../README.md#status), [One PR as
+JSON](../README.md#one-pr-as-json), [Shepherd](../README.md#shepherd) and [Polling for
+changes](../README.md#polling-for-changes). This is what the dashboard reads of them, field by field, as `src/model.rs`
 defines it. `tests/contract.rs` checks it against the CLI of the same
 checkout (see [Development](#development)).
 
-Rules for the three commands:
+Rules for the four commands:
 
 - `"schema": 1` at the top. Another major version (`2`, `"2.0"`) is refused with a message that names both.
 - Unknown fields are ignored. An unknown label, turn, status or state reads as a neutral value (`Other`), so
   additive changes do not break the dashboard. `null` reads as empty or absent.
 - A count can be `null`: unknown. The dashboard shows it as `?` and never as 0.
-- `status` exits 1 when an account failed, and still prints the JSON, the account with its error: the dashboard reads
-  it. `show` and `shepherd inbox` print nothing when they fail.
+- `status` and `poll` exit 1 when an account failed, and still print the JSON, the account with its error: the
+  dashboard reads it. `show` and `shepherd inbox` print nothing when they fail.
 
 ### `status --json`
 
@@ -636,6 +647,21 @@ keeps the drafts read before, with the error in the inbox. `{schema, generated_a
 | `issue_title` | text, or `null` | `issue.follow-ups`: the Issue line |
 | `md_path` | the text it posts, exactly; `null` for `none` | read by the worker that read the inbox (1 MB at most): the draft's text |
 | `json_path` | the proposal's file | not used |
+
+### `poll`
+
+`gh pr-review poll --since <etags>`, 60 s at most, at start (`--since {}`) and then at GitHub's interval (see
+[Usage](#usage)). `{schema, changed, interval, etags, accounts[]}`:
+
+| Field | Type | The dashboard |
+| --- | --- | --- |
+| `changed` | bool | `true`: a refresh, and another a minute later |
+| `interval` | seconds, or `null` | the wait before the next poll, a minute at least |
+| `etags` | `"<host> <login>"` → ETag | kept as it is, and given back as the next poll's `--since` |
+| `accounts` | `{host, user, ok, changed, error}` | an account with `ok: false` is said once on the message line; all of them: the poll failed |
+
+A CLI from before `poll` reads it as a PR and refuses `--since`: the dashboard says to upgrade gh-pr-review, and keeps
+its periodic refresh.
 
 ## Development
 

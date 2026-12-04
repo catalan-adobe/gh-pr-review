@@ -70,6 +70,7 @@ gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
+gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json] | approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
@@ -82,7 +83,8 @@ gh pr-review --default-model
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
 last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
-turn each one is (see [Status](#status)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
+turn each one is (see [Status](#status)); `poll` says whether GitHub's notifications changed since the last poll, which
+the dashboard reads the status again on (see [Polling for changes](#polling-for-changes)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
 reject (see [Shepherd](#shepherd)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (see [The dashboard's binary](#the-dashboards-binary)). `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
@@ -740,6 +742,54 @@ tmux, on the right of the status line, read again every minute:
 set -g status-interval 60
 set -g status-right '#(s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review; [ -x "$s" ] && "$s" status --short) %H:%M'
 ```
+
+### Polling for changes
+
+```
+gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
+```
+
+Whether anything happened on your PRs since the last poll, without reading them: one call per account, all at once,
+to GitHub's notifications, the ones the account takes part in (`participating=true`): a
+review request, a mention, a review or a comment on its PR or on a thread it commented on, read or not, the newest one
+(`notifications?all=true&participating=true&per_page=1`). New activity on such a thread makes it the newest, so the
+answer's ETag changes; the CI runs of watched repositories don't count. `--since` gives the ETags the last poll printed
+(`If-None-Match`): while nothing changed GitHub answers `304 Not Modified`, which does not count against the rate
+limit. It prints one line of JSON:
+
+```json
+{"schema": 1, "changed": true, "interval": 60,
+ "etags": {"github.com me": "\"94df…\"", "ghe.example.com gm": "\"0be1…\""},
+ "accounts": [{"host": "github.com", "user": "me", "ok": true, "changed": true, "error": null},
+              {"host": "ghe.example.com", "user": "gm", "ok": true, "changed": false, "error": null}]}
+```
+
+The accounts are `-u`'s, else the config's `accounts` list (an empty one is no list), else the last `status` run's
+(its cache's accounts, with where each token came from: no call to tell them, and `gh auth token` reads a stored token
+locally), else the ones `gh auth status` lists, as `status` reads them; only the last asks GitHub, to check each login,
+so an idle poll costs the 304s alone once `status` has run (the dashboard runs it at start). An environment token
+(`GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, …) or gh's own goes to an account's host only where the current context sends it:
+github.com for `GH_TOKEN`, `GITHUB_TOKEN` and gh's own, the host `GH_HOST` names, or a host the current gh config
+has a login for (`gh config get --host <host> user`: a token the keyring keeps from another `GH_CONFIG_DIR` does not
+count). An account the last `status` run read in another context (`GH_CONFIG_DIR`, `GH_HOST` and `GH_ENTERPRISE_TOKEN`
+changed since) is an error until `status` reads the accounts again, and gets no token. Listing the accounts (`gh auth status`, without a cache)
+and polling them each have a deadline of `--timeout` seconds (default 20): an account that has not answered by then,
+token lookup included, is stopped, with whatever it started (which `ps` tells; without it, the poll alone is stopped,
+with a warning), and is an error of its own; the others' answers stand. Accounts that can't be listed in time fail the
+poll; a listing that fails (a bad `accounts` in the config) says why at once.
+
+`changed` when an account's answer has another ETag than the one `--since` gave it; the first poll (no `--since`, or
+no ETag for the account) only takes the ETags in. `interval` is the longest `X-Poll-Interval` the accounts' answers
+gave (seconds GitHub asks to wait before the next poll; 60 when none did). `etags` is the next poll's `--since`, by
+`<host> <login>` (the host as `status` keys it, the login in lowercase; an empty login for the active account when gh
+lists none). An account that fails (an expired token, a fine-grained token, which can't read notifications, no answer)
+has `ok: false` and gh's words in `error`, keeps the ETag it was given, and makes the exit status 1; the others are
+read. An account `--since` has an ETag for and this run does not read (no longer in the config, the cache or `gh auth
+status`: logged out, or a login that could not be read) keeps its ETag, and is listed with `ok: false` and the error
+`not among the accounts read now`, exit 1, unless `-u` names the one account the run reads. It takes no lock and writes
+nothing. Your own actions (a push, a round you post) make no notification: the
+dashboard reads the status again after its own jobs, and every `dash.refresh_minutes` anyway. JSON is its only
+output: the dashboard runs it (see [dash/README.md](dash/README.md#usage)).
 
 ## Round 2 and later
 
