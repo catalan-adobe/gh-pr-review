@@ -252,8 +252,10 @@ impl App {
     /// it pointed at is not where it was.
     fn list_moved(&mut self) -> bool {
         let Some(drag) = self.mouse.drag.as_ref() else { return false };
-        let now = self.mouse.list.as_ref().map(|(area, _)| *area);
-        if now == drag.list {
+        // Its top and width: its height changes as the message line comes and goes (an info's 5 s, a poll's error),
+        // which moves no line; a resize's is `resize`'s.
+        let place = |r: Option<Rect>| r.map(|r| (r.x, r.y, r.width));
+        if place(self.mouse.list.as_ref().map(|(area, _)| *area)) == place(drag.list) {
             return false;
         }
         self.mouse.cancel();

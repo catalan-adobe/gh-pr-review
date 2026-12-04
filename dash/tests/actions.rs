@@ -1123,7 +1123,7 @@ fn draw_at(app: &mut App, w: u16, h: u16) -> String {
 
 /// A terminal resize and the release in one batch, no frame between: the resize ends the drag first (the event loop's
 /// `App::resize`), and says so. A resize of the height only, drawn, then the release where the pointer stayed: the
-/// list's height changed, the drag is cancelled too.
+/// resize event cancelled it too.
 #[test]
 fn a_resize_before_the_release_cancels_the_drag() {
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -1139,6 +1139,7 @@ fn a_resize_before_the_release_cancels_the_drag() {
         app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), proxy));
         draw_at(&mut app, 160, 45);
         if drawn {
+            app.resize(160, 40);
             let frame = draw_at(&mut app, 160, 40);
             assert_eq!(line_of(&frame, "Proxy "), proxy, "the same line: only the height changed");
         } else {
@@ -1148,6 +1149,43 @@ fn a_resize_before_the_release_cancels_the_drag() {
         assert!(organize_ops(&app).is_empty(), "drawn: {drawn}: {:?}", app.effects);
         assert!(app.mouse.drag.is_none());
         assert_eq!(message(&app), "The list moved: drag again", "drawn: {drawn}");
+    }
+}
+
+/// The message line coming (an info) or going (its time up) during a drag changes the list's height, not its lines: the
+/// drag goes on, and drops on the target drawn under the pointer.
+#[test]
+fn a_message_line_during_a_drag_does_not_cancel_it() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::organize::Op;
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    for comes in [true, false] {
+        let dir = Dir::new("lane-drag-message");
+        let mut app = app(&dir);
+        press(&mut app, "v");
+        app.message = None;
+        if !comes {
+            app.info("Refreshed");
+        }
+        let frame = draw_at(&mut app, 160, 45);
+        app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+        let frame = draw_at(&mut app, 160, 45);
+        let proxy = line_of(&frame, "Proxy ");
+        app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), proxy));
+        let before = app.mouse.list.as_ref().unwrap().0;
+        if comes {
+            app.info("Refreshed");
+        } else {
+            app.tick(Instant::now() + Duration::from_secs(60));
+            assert!(app.message.is_none(), "its time up");
+        }
+        let frame = draw_at(&mut app, 160, 45);
+        let after = app.mouse.list.as_ref().unwrap().0;
+        assert_ne!(before.height, after.height, "comes: {comes}: the list's height changed");
+        assert_eq!(line_of(&frame, "Proxy "), proxy);
+        app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), proxy));
+        let prs = vec![KEY_813.to_string()];
+        assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }], "comes: {comes}");
     }
 }
 
