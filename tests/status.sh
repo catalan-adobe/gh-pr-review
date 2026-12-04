@@ -282,7 +282,8 @@ expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") !
 # A round reviewed the PR's head when its review's commit is the head (head<N>): round()'s is c<hours>, another commit,
 # unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran), and #75 the
 # same on another's PR, by me; #77 too, after my approval of the head; #78's stop may be lifted by thread replies
-# status did not read (more than its last 10).
+# status did not read (more than its last 10), #81's by threads it did not read (more than 100); #79 asks me again
+# after my review of the head and before my round on an older head posted; #80's change request stood at the push.
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -333,10 +334,18 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(78; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
 		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
 		reviewThreads: {nodes: [thread("me"; who("me"); 35) + {isResolved: true}
-			| .latest.pageInfo = {hasPreviousPage: true}]}})]'
+			| .latest.pageInfo = {hasPreviousPage: true}]}}),
+	pr(79; bob + {roles: ["reviewer", "reviewed"], timelineItems: {nodes: [asked("me"; 20)]},
+		reviews: {nodes: [rv("me"; "COMMENTED"; 30) + {commit: {oid: "head79"}},
+			round(10; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(80; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60),
+		round(24; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(81; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
+		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
+		reviewThreads: {pageInfo: {hasNextPage: true}, nodes: []}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 29 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 32 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -369,7 +378,12 @@ done <<'T'
 76~now round: Run round 5
 77~wait author-merge: bob to merge
 78~now round: Run round 5 (the loop check may stop it: --check says)
+79~now review: Review again
+80~now review-again: Review again
+81~now round: Run round 5 (the loop check may stop it: --check says)
 T
+expect "next since: a change request that stood at the push, from the push, though a round on an older head posted later" \
+	'[[ $(field 80 ".next.since" | jq -r .) == $(since 80 ".commits.nodes[0].commit.committedDate") ]]'
 expect "next since: a reviewer's round that left blockers on an older head, from when it posted" \
 	'[[ $(field 75 ".next.since" | jq -r .) == $(since 75 ".reviews.nodes[0].submittedAt") ]]'
 expect "next: a reply in a review thread since the last round lifts the stop, as the rounds check counts it" \

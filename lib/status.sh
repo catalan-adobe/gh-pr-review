@@ -48,7 +48,7 @@ STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
   } } }
   reviews(first: 100) { totalCount nodes {
     fullDatabaseId state submittedAt authorAssociation body commit { oid } author { __typename login } } }
-  reviewThreads(first: 100) { nodes { isResolved isOutdated
+  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved isOutdated
     started: comments(first: 1) { nodes { author { __typename login } } }
     latest: comments(last: 10) { pageInfo { hasPreviousPage } nodes { createdAt body author { __typename login } } } } }
   comments(last: 100) { pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } } }

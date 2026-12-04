@@ -103,12 +103,13 @@ def status_step($stage; $action; $text; $since):
 # change request that stands while they are not requested again; the last round reviewed the head and left open
 # blockers and is not Ready (or skipped the code review: the approach needs a rethink); a head the last round did not
 # review, the label not Ready: the next round, or the loop check's suggestion when it stops it; reviewers requested; a
-# draft; else find a reviewer. When a stop may be lifted by thread replies status did not read (threads_cut), the
+# draft; else find a reviewer. When a stop may be lifted by threads or replies status did not read (threads_cut), the
 # round, with a word that the loop check may stop it. My own rounds are not activity: their findings count through the
 # round rules. A round reviewed the head when its head_sha is the PR's head (a round posts after a push that came while
 # it ran, and still reviewed the commit before it); without either, when it was posted after the last push. On
 # another's PR: my review requested and not given since the push (a review of mine on the head commit is one), or
-# requested again since my last review; my change request standing, or my round's open blockers, and a push since;
+# requested again since my last review of the head; my change request standing, or my round's open blockers, and a push
+# since (since the push when the obligation stood then, else since the round);
 # review threads waiting on me; then waiting on the author (my change request or my round's blockers), the author's
 # merge (approved), the reviewers requested, or others. since: when the PR entered the stage, as the data tells it (the
 # push, the round, the review, the request), or null; status_pr keeps it from before the PR's creation.
@@ -162,21 +163,29 @@ def status_next:
     elif $f.draft then status_step("now"; "draft"; "Finish the draft"; $f.push)
     else status_step("hand"; "find-reviewer"; "Find a reviewer"; [$round.posted_at // "", $f.push] | max) end
   else
-    ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
-    # A review of mine on the head commit reviewed it. Else my latest review: my round reviewed the head when it covers
-    # it, whenever it posted (a push while it ran); another, when it came after the push.
-    | (any($f.reviews[]; (.user.login // "") == $f.me and (.commit_id | type) == "string" and .commit_id == $f.head_oid)
-      or if $myround != null and $f.my != null and $myround.review_id == $f.my.id then covers($myround)
-      else ($f.my.submitted_at // "") > $f.push end) as $reviewed
-    | ($myround != null and ($myround.counts.open_blocking // 0) > 0 and label_of($myround) != "ready") as $blocked
-    | (($f.requests[$f.me] // "") > ($f.my.submitted_at // "")) as $asked_again
+    ($f.rounds | map(select((.reviewer // "") == $f.me))) as $myrounds
+    | ($myrounds | last) as $myround
+    | def blocks($r): $r != null and ($r.counts.open_blocking // 0) > 0 and label_of($r) != "ready";
+    # A review of mine reviewed the head when it is on the head commit; else, when my round posted it, when the round
+    # covers the head, whenever it posted (a push while it ran); else when it came after the push. $covered: the last.
+    def on_head($r): if ($r.commit_id | type) == "string" and $r.commit_id == $f.head_oid then true
+      else ($myrounds | map(select(.review_id == $r.id)) | last) as $mr
+        | if $mr != null then covers($mr) else ($r.submitted_at // "") > $f.push end end;
+    ([$f.reviews[] | select((.user.login // "") == $f.me) | select(on_head(.)) | .submitted_at // ""] | max) as $covered
+    | ($covered != null) as $reviewed
+    | blocks($myround) as $blocked
+    # Requested again since the last review of mine that reviewed the head (a round on an older commit is no answer).
+    | (($f.requests[$f.me] // "") > ($covered // $f.my.submitted_at // "")) as $asked_again
     | if $f.requested and (($reviewed | not) or $asked_again) then
       status_step("now"; "review"; (if $f.my == null then "Review" else "Review again" end);
         $f.requests[$f.me] // $f.push)
     elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
-      # Since the push, or since my round that left the blockers when it posted later (it ran while the push came).
-      status_step("now"; "review-again"; "Review again";
-        [$f.push, (if $blocked then $myround.posted_at // "" else "" end)] | max)
+      # Since the push when it already asked for another review (my change request standing, or my last round before
+      # the push left blockers); else since my round that left the blockers, posted later (it ran while the push came).
+      ($f.opinion.state == "CHANGES_REQUESTED"
+        or blocks($myrounds | map(select((.posted_at // "") <= $f.push)) | last)) as $due
+      | status_step("now"; "review-again"; "Review again";
+        if $due then $f.push else [$f.push, $myround.posted_at // ""] | max end)
     elif $f.threads != [] then
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $f.opinion.state == "CHANGES_REQUESTED" then
@@ -247,10 +256,11 @@ def status_pr($keyhost; $me; $time; $stale):
         as $e ({}; if (.[$e.name] // "") < $e.at then .[$e.name] = $e.at else . end)),
       threads: ([$n.reviewThreads.nodes[]?] | status_waiting_threads($me; $login == $me)),
       reviews: $reviews, comments: $comments, author: $login, head_oid: $n.headRefOid, loop: $loop,
-      # A thread whose replies status read only in part (its last 10), the first of them after the last round: the
-      # replies before may lift a loop-check stop, which status can't tell.
-      threads_cut: any($n.reviewThreads.nodes[]?.latest; .pageInfo.hasPreviousPage == true
-        and (.nodes[0].createdAt // "") > ($records[-1].posted_at // ""))}) as $facts
+      # Threads status did not read (past the first 100), or a thread whose replies it read only in part (its last 10),
+      # the first of them after the last round: those replies may lift a loop-check stop, which status can't tell.
+      threads_cut: ($n.reviewThreads.pageInfo.hasNextPage == true
+        or any($n.reviewThreads.nodes[]?.latest; .pageInfo.hasPreviousPage == true
+          and (.nodes[0].createdAt // "") > ($records[-1].posted_at // "")))}) as $facts
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
     account: $me,
