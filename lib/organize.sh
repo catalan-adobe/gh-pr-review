@@ -197,7 +197,7 @@ cmd_lane() {
 	-h | --help)
 		echo "$usage"
 		echo "Lanes group PRs from any repository, a PR in one lane at most (set moves it), in your order: the"
-		echo "config's lanes, which status --json gives each PR (lane) and the dashboard groups by. A PR: its URL, its"
+		echo "config's lanes, which status --json gives each PR (lane) and status lists. A PR: its URL, its"
 		echo "key (host/owner/repo#N) or a number in a clone; a lane: its name, in any case. hold puts every PR of"
 		echo "the lane on hold, and those added later. Without arguments: the lanes and their PRs."
 		return 0

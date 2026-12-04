@@ -499,5 +499,5 @@ def status_md:
   | (select($s.prs != []) | (status_header | row), (status_header | map("---") | row),
     ($s.prs[] | . as $p | status_cells($time) | map(esc) | .[1] = "[\(.[1])](\($p.url))"
       | .[-1] += ($p | status_notes($s.prs)
-        | if length > 0 then "<br>↳ " + (join(" · ") | esc | gsub("\r?\n"; "<br>")) else "" end) | row)),
+        | if length > 0 then "<br>↳ " + (join(" · ") | esc | gsub("\r\n|[\r\n]"; "<br>")) else "" end) | row)),
   ($s | status_footer);

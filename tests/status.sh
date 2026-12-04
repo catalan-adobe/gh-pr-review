@@ -1017,18 +1017,25 @@ expect "hold: the table says hold, and the hold and the lane on the ↳ line" \
 		$(notes 5) == " ↳ on hold with its lane: Q1 · lane Storage" && $(notes 4) == " ↳ lane Proxy" ]]'
 warm=1 status --short
 expect "hold: --short leaves the held PRs out" '[[ $rc == 0 && -z "$out" ]]'
-config '{"hold": [{"pr": "github.com/o/r#1", "note": "after the migration\nand the | storage"}]}'
-status
-expect "hold: a note's line breaks are spaces on the ↳ line" '[[ $(notes 1) == " ↳ on hold: after the migration and the | storage" ]]'
-status --md
-expect "hold: a note's line breaks are <br> in --md, inside its row" \
-	'[[ $(grep -c "o/r#1\]" <<<"$out") == 1 && $(grep "o/r#1\]" <<<"$out") == *"after the migration<br>and the \\| storage |" ]]'
+for eol in '\n' '\r\n' '\r'; do
+	config "{\"hold\": [{\"pr\": \"github.com/o/r#1\", \"note\": \"after the migration${eol}and the | storage\"}]}"
+	status
+	expect "hold: a note's line breaks ($eol) are spaces on the ↳ line" \
+		'[[ $(notes 1) == " ↳ on hold: after the migration and the | storage" ]]'
+	status --md
+	expect "hold: a note's line breaks ($eol) are <br> in --md, inside its row" \
+		'[[ $(grep -c "o/r#1\]" <<<"$out") == 1 && $(grep "o/r#1\]" <<<"$out") == *"after the migration<br>and the \\| storage |" &&
+			$out != *$'"'"'\r'"'"'* ]]'
+done
 # A held lane of thousands of PRs, with long notes: more than one argument can be (128 KiB on Linux, 1 MiB in all on
-# macOS); status reads its holds from a file.
+# macOS); status reads its holds from a file. #1 and #2 both have findings to fix: #2 is in the lane.
+setup '[pr(1; {reviews: {nodes: [round(24; 2; "no") + on(1)]}}), pr(2; {reviews: {nodes: [round(24; 2; "no") + on(2)]}})]'
 jq -n '{lanes: [{name: "Big", prs: [range(6000) | "github.com/o/r#\(. + 1000)"] + ["github.com/o/r#2"],
 	hold: {note: ([range(200) | "x"] | add)}}]}' >"$stub/config/gh-pr-review/config.json"
 status --json
 expect "hold: a held lane of 6000 PRs" '[[ $rc == 0 && $(field 2 .hold.lane) == "\"Big\"" ]]'
+warm=1 status --short
+expect "hold: --short counts the PR not held, from the cache written with the big lane" '[[ $rc == 0 && $out == "⚑1" ]]'
 config '{"hold": [{"pr": "github.com/o/r#1"}], "lanes": [{"name": "x", "prs": "github.com/o/r#3"}]}'
 status --json
 expect "hold: lanes of another shape are refused, with the file" \
