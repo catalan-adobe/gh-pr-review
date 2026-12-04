@@ -435,34 +435,44 @@ fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
     let left = Line::from(spans);
+    // The counts' width, their trailing spaces left out.
+    let counts_w = left.width() - left.spans.last().map_or(0, |s| s.content.len() - s.content.trim_end().len());
     frame.render_widget(Paragraph::new(left), area);
 
     let filter_hint = app.keymap.hint(Action::Filter, t.ascii).unwrap_or_else(|| "/".into());
-    // The view (`v`), then the filter.
+    // The view (`v`), then the filter, three columns after the counts. Short of room, the view goes first, then the
+    // query keeps its end (where it is typed).
+    let room = (area.width as usize).saturating_sub(counts_w + 3);
     let view = match app.grouping {
         Grouping::Repository => Span::styled(app.grouping.title(), t.muted()),
         Grouping::Lane => Span::styled(app.grouping.title(), t.accent()),
     };
-    let mut right = match app.mode {
-        Mode::Filter => Line::from(vec![
-            Span::styled(format!("{filter_hint} "), t.accent()),
-            Span::styled(app.filter.clone(), t.bold()),
-            Span::styled(t.sym("▏", "_"), t.accent()),
-            Span::raw(" "),
-        ]),
-        _ if !app.filter.is_empty() => Line::from(vec![
-            Span::styled(format!("{filter_hint} "), t.accent()),
-            Span::styled(app.filter.clone(), t.bold()),
-            Span::styled("  esc clears ", t.muted()),
-        ]),
-        _ => Line::from(Span::styled(format!("{filter_hint} filter "), t.muted())),
+    let (before, after) = match app.mode {
+        Mode::Filter => (format!("{filter_hint} "), vec![Span::styled(t.sym("▏", "_"), t.accent()), Span::raw(" ")]),
+        _ if !app.filter.is_empty() => (format!("{filter_hint} "), vec![Span::styled("  esc clears ", t.muted())]),
+        _ => (format!("{filter_hint} filter "), Vec::new()),
     };
-    right.spans.splice(0..0, [view, Span::raw("   ")]);
-    let w = right.width() as u16;
-    if w + 30 < area.width {
-        let r = Rect::new(area.right() - w, area.y, w, 1);
-        frame.render_widget(Paragraph::new(right), r);
+    let filtering = app.mode == Mode::Filter || !app.filter.is_empty();
+    let query = if filtering { app.filter.as_str() } else { "" };
+    let fixed = width(&before) + after.iter().map(Span::width).sum::<usize>();
+    let full = width(view.content.as_ref()) + 3 + fixed + width(query);
+    let mut spans = Vec::new();
+    if full <= room {
+        spans.extend([view, Span::raw("   ")]);
     }
+    if fixed > room {
+        return;
+    }
+    let query = if full <= room { query.to_string() } else { palette::tail(query, room - fixed, t.ellipsis()) };
+    spans.push(Span::styled(before, if filtering { t.accent() } else { t.muted() }));
+    if !query.is_empty() {
+        spans.push(Span::styled(query, t.bold()));
+    }
+    spans.extend(after);
+    let right = Line::from(spans);
+    let w = right.width() as u16;
+    let r = Rect::new(area.right() - w, area.y, w, 1);
+    frame.render_widget(Paragraph::new(right), r);
 }
 
 /// The error or info line above the footer.

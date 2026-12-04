@@ -166,6 +166,8 @@ impl App {
                     Op::LaneMove { lane, .. } => format!("move the lane {lane}"),
                 };
                 self.warn(format!("Could not {what}: {e}"));
+                // `:lanes`' order had the edit: as the status has the lanes again.
+                self.sync_lanes_edit();
                 return;
             }
         };
@@ -184,7 +186,8 @@ impl App {
         self.refresh_after_config();
     }
 
-    /// A lane renamed, held or taken off hold keeps its fold, and the cursor on its header (in ON HOLD once held).
+    /// A lane renamed, held or taken off hold keeps its fold, and the cursor on its header (`follow`: found in the rows
+    /// the next status gives; in ON HOLD once held, which unfolds to show it).
     fn follow_lane(&mut self, op: &Op) {
         let moves = match op {
             Op::LaneRename { lane, to } => vec![
@@ -200,7 +203,10 @@ impl App {
                 self.folded.insert(to.clone());
             }
             if self.selected_group.as_ref() == Some(&from) {
-                self.selected_group = Some(to);
+                if matches!(to, GroupId::HeldLane(_)) {
+                    self.folded.remove(&GroupId::OnHold);
+                }
+                self.follow = Some(to);
             }
         }
     }

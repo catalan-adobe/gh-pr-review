@@ -901,6 +901,124 @@ fn lanes_read(app: &mut App, config: &std::path::Path) {
     app.set_status(status);
 }
 
+/// The refresh after an edit, through the refresh handler: the status as the CLI lists it from the config file, its
+/// lanes in order, each PR in the first lane that has it, held through its lane when the lane is held.
+fn refresh_from_config(app: &mut App, config: &std::path::Path) {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    let lanes = v["lanes"].as_array().cloned().unwrap_or_default();
+    let hold_of = |l: &serde_json::Value| {
+        l.get("hold").map(|h| Hold {
+            note: h["note"].as_str().map(String::from),
+            since: h["since"].as_str().map(String::from),
+            lane: None,
+        })
+    };
+    let mut status = app.status.clone().unwrap();
+    status.lanes =
+        Some(lanes.iter().map(|l| Lane { name: l["name"].as_str().unwrap().into(), hold: hold_of(l) }).collect());
+    for pr in &mut status.prs {
+        let lane = lanes.iter().find(|l| {
+            l["prs"]
+                .as_array()
+                .is_some_and(|prs| prs.iter().any(|k| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case(&pr.key))))
+        });
+        pr.lane = lane.map(|l| l["name"].as_str().unwrap().to_string());
+        // A hold of its own stands (cli#91's in the fixtures); else its lane's, when held.
+        if pr.hold.as_ref().is_none_or(|h| h.lane.is_some()) {
+            pr.hold = lane.and_then(|l| hold_of(l).map(|h| Hold { lane: pr.lane.clone(), ..h }));
+        }
+    }
+    app.effects.clear();
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+}
+
+/// The four lanes of the fixtures, as a config file has them: Widget export, Audit log, Docs (held), Proxy (empty).
+const FOUR_LANES: &str = r#"{"lanes": [
+  {"name": "Widget export", "prs": ["github.com/acme/widgets#813", "github.com/acme/widgets#823"]},
+  {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]},
+  {"name": "Docs", "prs": ["github.com/acme/docs#142"], "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}},
+  {"name": "Proxy", "prs": []}
+]}
+"#;
+
+fn lane_order(config: &std::path::Path) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    v["lanes"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// `:lanes`, `J` twice before the status is read again: the same lane moves twice (the second edit starts from the
+/// first's order, not from the status'); the refresh keeps the list as the config has it, the lane still selected. A
+/// failed edit puts the list back as the status has it.
+#[test]
+fn two_moves_before_the_refresh_move_the_same_lane() {
+    let dir = Dir::new("lanes-two-moves");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    press(&mut app, ":lanes\nJJ");
+    let selected = |app: &App| app.lanes_edit.as_ref().map(|e| e.order[e.selected].clone());
+    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Audit log", "Docs", "Widget export", "Proxy"]);
+    assert_eq!(message(&app), "Lane Widget export moved to position 3");
+    refresh_from_config(&mut app, &config);
+    let edit = app.lanes_edit.clone().unwrap();
+    assert_eq!(edit.order, ["Audit log", "Docs", "Widget export", "Proxy"]);
+    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
+    // K, J, K: three edits, one reply after them: one up in the end.
+    press(&mut app, "KJK");
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
+    // The first answer started a refresh, the others asked for one more after it: the list waits for that one.
+    refresh_from_config(&mut app, &config);
+    assert!(app.refreshing);
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.lanes_edit.as_ref().unwrap().order, ["Audit log", "Widget export", "Docs", "Proxy"]);
+    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
+    // A failed edit: the list as the status has it again.
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "J");
+    run_organize(&mut app);
+    assert!(message(&app).starts_with("Could not move the lane Widget export"), "{}", message(&app));
+    assert_eq!(app.lanes_edit.as_ref().unwrap().order, ["Audit log", "Widget export", "Docs", "Proxy"]);
+    assert_eq!(selected(&app).as_deref(), Some("Widget export"));
+}
+
+/// `H` on a lane's header while ON HOLD is folded, the lane folded too: the status read after the edit has the lane
+/// in ON HOLD, which unfolds to show it, folded as it was, the cursor on it; `H` there takes it off hold, and the
+/// cursor follows it back. Until the status comes, the cursor stays on its header.
+#[test]
+fn a_held_lane_keeps_the_cursor_through_the_refresh() {
+    let dir = Dir::new("lanes-follow");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, "vGz");
+    assert_eq!(app.selected_group, Some(GroupId::OnHold));
+    press(&mut app, "gg]z");
+    let header = |app: &App| app.selected_header().map(|h| (h.id.clone(), h.folded));
+    assert_eq!(header(&app), Some((GroupId::Lane("Audit log".into()), true)));
+    press(&mut app, "Hlater\n");
+    run_organize(&mut app);
+    assert!(std::fs::read_to_string(&config).unwrap().contains(r#""name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"], "hold": {"note": "later""#));
+    assert_eq!(header(&app), Some((GroupId::Lane("Audit log".into()), true)), "until the status comes");
+    refresh_from_config(&mut app, &config);
+    assert_eq!(header(&app), Some((GroupId::HeldLane("Audit log".into()), true)));
+    assert!(!app.folded.contains(&GroupId::OnHold), "ON HOLD unfolded to show it");
+    press(&mut app, "H");
+    run_organize(&mut app);
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("later"));
+    refresh_from_config(&mut app, &config);
+    assert_eq!(header(&app), Some((GroupId::Lane("Audit log".into()), true)));
+    // A cursor moved meanwhile goes where it was moved.
+    press(&mut app, "Hlater\n");
+    run_organize(&mut app);
+    press(&mut app, "gg");
+    refresh_from_config(&mut app, &config);
+    assert_eq!(header(&app), Some((GroupId::Lane("Widget export".into()), false)));
+}
+
 /// `L`, `H` on a lane's header, and `:lanes`: each edit through the worker (`organize::apply`), the config's lanes
 /// rewritten, the rest of the file byte for byte, then a refresh. `L`: a lane matched by its name, "No lane", "New
 /// lane…" (its name, then the move). `H` on a lane's header (the lane view): a note, then the lane on hold; on a held
@@ -970,7 +1088,9 @@ fn lanes_through_the_worker() {
     let lanes_now = |audit: &str, docs: &str| file(&[&we(k823), audit, docs, &proxy(""), &storage("Storage v2")]);
     assert_eq!(std::fs::read_to_string(&config).unwrap(), lanes_now(&audit_held, &docs));
     assert_eq!(message(&app), "Lane Audit log on hold (H takes it off hold)");
-    assert_eq!(app.selected_group, Some(GroupId::HeldLane("Audit log".into())), "the cursor follows it to ON HOLD");
+    assert_eq!(app.follow, Some(GroupId::HeldLane("Audit log".into())), "the cursor follows it to ON HOLD");
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::HeldLane("Audit log".into())));
 
     // H on a held lane's header in ON HOLD: off hold, without a question.
     press(&mut app, "G[");

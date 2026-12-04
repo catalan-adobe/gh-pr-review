@@ -422,6 +422,26 @@ fn lane_view_info() {
     }
 }
 
+/// At 60 columns, a filter being typed keeps its query and caret on the counts line, three columns after the counts:
+/// the view's name goes first, then the query keeps its end.
+#[test]
+fn the_filter_wins_over_the_view_name_when_narrow() {
+    let line = |app: &mut App| text(&render(app, 60, 20)).lines().nth(1).unwrap().to_string();
+    let mut app = app(&DARK);
+    assert!(line(&mut app).contains("/ filter"), "{}", line(&mut app));
+    press(&mut app, "/'cli");
+    let l = line(&mut app);
+    assert!(l.contains("/ 'cli▏"), "{l}");
+    press(&mut app, "abcdefghijklmnopqrstuvwxyz");
+    let l = line(&mut app);
+    assert!(l.contains("/ …") && l.contains("vwxyz▏") && !l.contains("by repository"), "{l}");
+    assert!(l.contains("HOLD 0   "), "three columns after the counts: {l}");
+    // Kept (enter): the end of the query, and esc's hint.
+    press(&mut app, "\n");
+    let l = line(&mut app);
+    assert!(l.contains("vwxyz  esc clears"), "{l}");
+}
+
 /// `L` on widgets#813: the lanes (its own and the held one say so), "No lane", "New lane…"; then a query.
 #[test]
 fn lane_picker_80x24() {

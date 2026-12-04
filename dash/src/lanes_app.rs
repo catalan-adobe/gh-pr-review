@@ -35,11 +35,43 @@ pub enum LanesInput {
     Delete { lane: String },
 }
 
-/// `:lanes`' list: the selected lane, and what is asked about it.
+/// `:lanes`' list: the lanes as its edits leave them, the selected one, and what is asked about it. Its edits are
+/// applied to `order` as they are asked for, so that the next one starts from them (a second `J` moves the same lane one
+/// more), not from a status read before them; `order` is the status' again once every edit is answered and read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LanesEdit {
+    pub order: Vec<String>,
     pub selected: usize,
     pub input: Option<LanesInput>,
+}
+
+impl LanesEdit {
+    /// The edit `op`, on the lanes' names as the config will have them.
+    fn apply(&mut self, op: &Op) {
+        let at = |order: &[String], lane: &str| order.iter().position(|n| unicase::eq(n.as_str(), lane));
+        match op {
+            Op::LaneMove { lane, position } => {
+                if let Some(i) = at(&self.order, lane) {
+                    let name = self.order.remove(i);
+                    let to = position.saturating_sub(1).min(self.order.len());
+                    self.order.insert(to, name);
+                }
+            }
+            Op::LaneRename { lane, to } => {
+                if let Some(i) = at(&self.order, lane) {
+                    self.order[i] = to.clone();
+                }
+            }
+            Op::LaneDelete { lane } => {
+                if let Some(i) = at(&self.order, lane) {
+                    self.order.remove(i);
+                }
+            }
+            Op::LaneNew { lane } if at(&self.order, lane).is_none() => self.order.push(lane.clone()),
+            _ => {}
+        }
+        self.selected = self.selected.min(self.order.len().saturating_sub(1));
+    }
 }
 
 /// The keys of a one-line input: type, backspace, ctrl+u clears. Whether it took the key.
@@ -215,7 +247,7 @@ impl App {
             );
             return;
         }
-        self.lanes_edit = Some(LanesEdit::default());
+        self.lanes_edit = Some(LanesEdit { order: self.lane_names(), ..LanesEdit::default() });
         self.mode = Mode::Lanes;
     }
 
@@ -223,11 +255,11 @@ impl App {
     /// confirm), n makes one, esc closes. A name's input: type, enter saves, esc cancels; the delete's confirm: y or
     /// enter deletes, n or esc keeps it.
     pub(crate) fn lanes_key(&mut self, ev: KeyEvent) {
-        let names = self.lane_names();
         let Some(edit) = self.lanes_edit.as_mut() else {
             self.mode = Mode::Normal;
             return;
         };
+        let names = edit.order.clone();
         edit.selected = edit.selected.min(names.len().saturating_sub(1));
         let op = match edit.input.as_mut() {
             Some(LanesInput::Delete { lane }) => match ev.code {
@@ -298,8 +330,25 @@ impl App {
         if let Some(op) = op {
             if let Some(edit) = self.lanes_edit.as_mut() {
                 edit.input = None;
+                edit.apply(&op);
             }
             self.organize(op);
         }
+    }
+
+    /// `:lanes`' order, the status' again once no edit waits for its answer nor for the status read after it (an edit
+    /// that failed included); the same lane selected.
+    pub(crate) fn sync_lanes_edit(&mut self) {
+        if !self.organizing.is_empty() || self.refreshing {
+            return;
+        }
+        let names = self.lane_names();
+        let Some(edit) = self.lanes_edit.as_mut() else { return };
+        let selected = edit.order.get(edit.selected).cloned();
+        edit.selected = selected
+            .and_then(|s| names.iter().position(|n| *n == s))
+            .unwrap_or(edit.selected)
+            .min(names.len().saturating_sub(1));
+        edit.order = names;
     }
 }

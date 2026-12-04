@@ -307,7 +307,7 @@ pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
 pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
     let t = app.theme.clone();
     let Some(edit) = app.lanes_edit.clone() else { return };
-    let names = app.lane_names();
+    let names = edit.order.clone();
     let w = area.width.saturating_sub(4).min(72);
     let inner_w = w.saturating_sub(4) as usize;
     let mut lines = vec![
@@ -360,7 +360,7 @@ pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// The end of `input` in `room` columns: an ellipsis first when it is longer.
-fn tail(input: &str, room: usize, ell: &str) -> String {
+pub(super) fn tail(input: &str, room: usize, ell: &str) -> String {
     if width(input) <= room {
         return input.to_string();
     }
