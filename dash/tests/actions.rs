@@ -609,34 +609,107 @@ fn a_quit_waits_for_the_hold() {
     assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
 }
 
-/// A lane off hold keeps each of its PRs' unread state: one whose held activity was read has its turn read too; one
-/// whose held activity is unread stays unread; one that showed nothing held (a WAIT) shows its turn unread.
+/// The acknowledgments `dash-turns-seen.json` would hold: my turn's event of each PR `(key, event)`, as read.
+fn saved_reads(app: &App, read: &[(&str, &str)]) -> TurnReads {
+    let status = app.status.as_ref().unwrap();
+    let seen = read
+        .iter()
+        .map(|(key, event)| {
+            let pr = status.find(key).unwrap();
+            let account = pr.account.as_deref().unwrap_or("").to_ascii_lowercase();
+            (format!("{} {account}", key.to_ascii_lowercase()), event.to_string())
+        })
+        .collect();
+    TurnReads::new(Some(seen))
+}
+
+/// The status as a refresh reads it after `edit` (the CLI's answer), through the refresh handler.
+fn refresh_with(app: &mut App, edit: impl FnOnce(&mut gh_pr_review_dash::model::Status)) {
+    let mut status = app.status.clone().unwrap();
+    edit(&mut status);
+    app.effects.clear();
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+}
+
+fn set_hold(status: &mut gh_pr_review_dash::model::Status, key: &str, hold: Option<Hold>) {
+    status.prs.iter_mut().find(|p| p.key == key).unwrap().hold = hold;
+}
+
+/// A read PR put on hold, then off hold, through `H` and the refreshes: never unread, its turn unchanged. Its stage
+/// began before the hold (no held event: nothing to show while held), or today (a held event: your own `H` lights no
+/// dot).
+#[test]
+fn a_read_pr_held_and_resumed_stays_read() {
+    let today = gh_pr_review_dash::organize::today();
+    for since in ["2026-11-26T08:47:00Z".to_string(), format!("{today}T00:00:00Z")] {
+        let dir = Dir::new("hold-reads");
+        let mut app = app(&dir);
+        std::fs::write(dir.path("config.json"), "{}\n").unwrap();
+        let key = "github.com/acme/api#504";
+        refresh_with(&mut app, |s| {
+            let pr = s.prs.iter_mut().find(|p| p.key == key).unwrap();
+            pr.turn.event = Some("review requested on abc".into());
+            pr.next.as_mut().unwrap().since = Some(since.clone());
+        });
+        app.turn_reads = saved_reads(&app, &[(key, "review requested on abc")]);
+        refresh_with(&mut app, |_| {});
+        let unread = |app: &App| app.turn_reads.unread(app.status.as_ref().unwrap().find(key).unwrap());
+        assert!(!unread(&app));
+
+        press(&mut app, "H\n");
+        run_organize(&mut app);
+        let held = Hold { note: None, since: Some(today.clone()), lane: None };
+        refresh_with(&mut app, |s| set_hold(s, key, Some(held)));
+        assert!(!unread(&app), "{since}: held, nothing new");
+        assert_eq!(app.selected.as_deref(), Some(key));
+        press(&mut app, "H");
+        run_organize(&mut app);
+        refresh_with(&mut app, |s| set_hold(s, key, None));
+        assert!(!unread(&app), "{since}: off hold, the same turn, read before");
+        // A new turn is news.
+        refresh_with(&mut app, |s| s.prs.iter_mut().find(|p| p.key == key).unwrap().turn.event = Some("again".into()));
+        assert!(unread(&app), "{since}");
+    }
+}
+
+/// A lane off hold, through `H` on one of its PRs: another whose held event is unread (a second review request on the
+/// same commit: its turn's event unchanged, read before) stays unread; one whose held event was read stays read.
 #[test]
 fn a_lane_off_hold_keeps_what_was_unread() {
     let dir = Dir::new("lane-reads");
     let mut app = app(&dir);
-    let config = dir.path("config.json");
     std::fs::write(
-        &config,
+        dir.path("config.json"),
         "{\"lanes\": [{\"name\": \"Docs\", \"prs\": [], \"hold\": {\"note\": \"Q1\", \"since\": \"2026-11-20\"}}]}",
     )
     .unwrap();
-    let (read, unread, waiting) = ("github.com/acme/docs#142", "github.com/acme/api#477", "github.com/acme/cli#88");
-    let mut status = app.status.clone().unwrap();
-    for pr in status.prs.iter_mut().filter(|p| [read, unread, waiting].contains(&p.key.as_str())) {
-        pr.hold = Some(Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) });
-        let stage = if pr.key == waiting { Stage::Wait } else { Stage::Now };
-        pr.next = Some(Next { stage, text: "x".into(), since: Some("2026-11-26T08:00:00Z".into()), ..Next::default() });
-        pr.turn.who = gh_pr_review_dash::model::Who::Me;
-        pr.turn.event = Some(format!("turn of {}", pr.key));
-    }
-    app.turn_reads = TurnReads::new(Some(Default::default()));
-    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    let (asked_again, read) = ("github.com/acme/docs#142", "github.com/acme/api#477");
+    let lane = || Some(Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) });
+    let turn = |key: &str| format!("review requested of {key} on abc");
+    // Both read as they were before the hold: their turn's event (the request, on the head abc).
+    refresh_with(&mut app, |s| {
+        for pr in s.prs.iter_mut().filter(|p| [asked_again, read].contains(&p.key.as_str())) {
+            pr.turn.who = gh_pr_review_dash::model::Who::Me;
+            pr.turn.event = Some(turn(&pr.key));
+        }
+    });
+    app.turn_reads = saved_reads(&app, &[(asked_again, &turn(asked_again)), (read, &turn(read))]);
+    // Held through their lane; then each is asked again, on the same head: NOW since the 26th, its turn unchanged.
+    refresh_with(&mut app, |s| {
+        for pr in s.prs.iter_mut().filter(|p| [asked_again, read].contains(&p.key.as_str())) {
+            pr.hold = lane();
+            pr.next = Some(Next {
+                stage: Stage::Now,
+                text: "Review again".into(),
+                since: Some("2026-11-26T08:00:00Z".into()),
+                ..Next::default()
+            });
+        }
+    });
     let pr = |app: &App, key: &str| app.status.as_ref().unwrap().find(key).unwrap().clone();
-    let held_read = pr(&app, read);
-    app.turn_reads.mark(&held_read, &turn_reads::event(&held_read).unwrap());
-    assert!(!app.turn_reads.unread(&pr(&app, read)) && app.turn_reads.unread(&pr(&app, unread)));
-    assert!(!app.turn_reads.unread(&pr(&app, waiting)), "a held WAIT shows nothing");
+    let opened = pr(&app, read);
+    app.turn_reads.mark(&opened, &turn_reads::event(&opened).unwrap());
+    assert!(app.turn_reads.unread(&pr(&app, asked_again)) && !app.turn_reads.unread(&pr(&app, read)));
 
     app.selected = Some(read.to_string());
     press(&mut app, "H");
@@ -644,11 +717,12 @@ fn a_lane_off_hold_keeps_what_was_unread() {
     press(&mut app, "\n");
     run_organize(&mut app);
     assert_eq!(message(&app), "Lane Docs off hold");
-    // As the refresh will list them: off hold, each with its turn's event.
-    let off = |key: &str| gh_pr_review_dash::model::Pr { hold: None, ..pr(&app, key) };
-    assert!(!app.turn_reads.unread(&off(read)), "read before, read after");
-    assert!(app.turn_reads.unread(&off(unread)), "never opened: still unread");
-    assert!(app.turn_reads.unread(&off(waiting)), "nothing showed while held: its turn was never opened");
+    refresh_with(&mut app, |s| {
+        set_hold(s, asked_again, None);
+        set_hold(s, read, None);
+    });
+    assert!(app.turn_reads.unread(&pr(&app, asked_again)), "asked again while held, never opened: still unread");
+    assert!(!app.turn_reads.unread(&pr(&app, read)), "read before, read after");
 }
 
 /// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.

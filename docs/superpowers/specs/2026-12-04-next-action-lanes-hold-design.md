@@ -276,7 +276,12 @@ Each edit runs in a worker, as `x` does, and refreshes after a change.
 ### Activity on a held PR
 
 A held PR stays held. When its stage becomes NOW with a new event (a new `next.since`), its row is marked unread, as
-"Your turn" rows are today (`turn_reads.rs`), until I look at it.
+"Your turn" rows are today (`turn_reads.rs`), until I look at it. The two acknowledgments are kept side by side, per
+PR: the turn's (`turn.event`), kept while the PR is held, and the held one (`now <next.since>`), dropped when it is no
+longer held. So a hold neither reads nor lights anything: a read PR held, then taken off hold unchanged, is still read;
+a new turn is unread. My own `H` lights no dot (a read PR put on hold has its held event read), and a held PR taken off
+hold while its held event is unread stays unread (its turn's acknowledgment is dropped: a second request on the same
+commit keeps the turn's key).
 
 ### Mouse (last phase)
 

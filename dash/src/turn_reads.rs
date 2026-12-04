@@ -1,5 +1,7 @@
-//! Local acknowledgments for the actionable event behind a PR's row: my turn's (`turn.event`) on a PR not on hold; on a
-//! held PR, its stage becoming NOW with a new `next.since`, after it was put on hold.
+//! Local acknowledgments for the actionable event behind a PR's row. Two per PR, side by side, independent: my turn's
+//! (`turn.event`), and its held one (its stage becoming NOW with a new `next.since`, after it was put on hold). The dot
+//! shows the one that applies: the held one on a held PR, my turn's on the others. A hold reads and drops neither: an
+//! unchanged turn is as read after a hold as before it.
 
 use crate::config_edit;
 use crate::model::{Pr, Stage, Status};
@@ -21,15 +23,32 @@ fn key(pr: &Pr) -> String {
     format!("{} {}", pr.key.to_ascii_lowercase(), pr.account.as_deref().unwrap_or("").to_ascii_lowercase())
 }
 
-/// The event the dot marks unread until it is opened, if any. A held PR stays held: its activity shows when its stage
-/// becomes NOW, from the day it was put on hold on (`now <since>`).
-pub fn event(pr: &Pr) -> Option<String> {
-    let Some(hold) = &pr.hold else {
-        return pr.my_turn().then(|| pr.turn.event.clone()).flatten();
-    };
+/// Where the held event's acknowledgment is kept: next to my turn's.
+fn held_key(pr: &Pr) -> String {
+    format!("{} held", key(pr))
+}
+
+/// My turn's event, held or not.
+pub fn turn_event(pr: &Pr) -> Option<String> {
+    pr.my_turn().then(|| pr.turn.event.clone()).flatten()
+}
+
+/// A held PR's event: its stage became NOW, on or after the day it was put on hold (`now <since>`).
+pub fn held_event(pr: &Pr) -> Option<String> {
+    let hold = pr.hold.as_ref()?;
     let since = pr.since().filter(|_| pr.stage() == Stage::Now)?;
     let held = hold.since.as_deref().unwrap_or_default();
     (since.get(..10).unwrap_or(since) >= held.get(..10).unwrap_or(held)).then(|| format!("now {since}"))
+}
+
+/// The event the dot marks unread until it is opened, if any: the held one on a held PR, my turn's on the others.
+pub fn event(pr: &Pr) -> Option<String> {
+    if pr.is_held() { held_event(pr) } else { turn_event(pr) }
+}
+
+/// Where the acknowledgment of `event(pr)` is kept.
+fn slot(pr: &Pr) -> String {
+    if pr.is_held() { held_key(pr) } else { key(pr) }
 }
 
 impl TurnReads {
@@ -43,41 +62,61 @@ impl TurnReads {
         }
         if self.seen.is_none() {
             // An older CLI can't identify these turns. Baseline them on the first refresh after it is upgraded.
-            if status.prs.iter().any(|pr| !pr.is_held() && pr.my_turn() && pr.turn.event.is_none()) {
+            if status.prs.iter().any(|pr| pr.my_turn() && pr.turn.event.is_none()) {
                 return;
             }
             self.seen = Some(Seen::new());
             self.changes = Some(Changes::new());
             for pr in &status.prs {
-                if let Some(event) = event(pr) {
-                    self.mark(pr, &event);
+                for (slot, event) in [(key(pr), turn_event(pr)), (held_key(pr), held_event(pr))] {
+                    if let Some(event) = event {
+                        self.acknowledge(slot, &event);
+                    }
                 }
             }
-        } else if let Some(seen) = self.seen.as_mut() {
-            // Forget an acknowledgment when the turn passes. The same request/check can come back later.
-            // Don't forget absent PRs: a partial refresh, temporary filter or mute can hide them.
+        } else {
+            // Forget an acknowledgment when its event passes: the turn (not while the PR is held: it comes back as it
+            // was), the held activity. The same request/check can come back later. Don't forget absent PRs: a partial
+            // refresh, temporary filter or mute can hide them.
             for pr in &status.prs {
-                if event(pr).is_none() {
-                    let key = key(pr);
-                    if seen.remove(&key).is_some() {
-                        self.changes.get_or_insert_default().insert(key, None);
-                    }
+                if !pr.is_held() && turn_event(pr).is_none() {
+                    self.forget(key(pr));
+                }
+                if held_event(pr).is_none() {
+                    self.forget(held_key(pr));
                 }
             }
         }
     }
 
     pub fn unread(&self, pr: &Pr) -> bool {
-        self.seen.as_ref().zip(event(pr)).is_some_and(|(seen, event)| seen.get(&key(pr)).is_none_or(|s| *s != event))
+        self.seen.as_ref().zip(event(pr)).is_some_and(|(seen, event)| seen.get(&slot(pr)).is_none_or(|s| *s != event))
     }
 
+    /// Acknowledges `event`, the one the dot marks on `pr` (`event(pr)`).
     pub fn mark(&mut self, pr: &Pr, event: &str) {
-        if let Some(seen) = self.seen.as_mut() {
-            let key = key(pr);
-            if seen.get(&key).is_none_or(|s| s != event) {
-                seen.insert(key.clone(), event.into());
-                self.changes.get_or_insert_default().insert(key, Some(event.into()));
-            }
+        self.acknowledge(slot(pr), event);
+    }
+
+    /// Drops my turn's acknowledgment: its event is unread again, unchanged or not.
+    pub fn forget_turn(&mut self, pr: &Pr) {
+        self.forget(key(pr));
+    }
+
+    fn acknowledge(&mut self, slot: String, event: &str) {
+        if let Some(seen) = self.seen.as_mut()
+            && seen.get(&slot).is_none_or(|s| s != event)
+        {
+            seen.insert(slot.clone(), event.into());
+            self.changes.get_or_insert_default().insert(slot, Some(event.into()));
+        }
+    }
+
+    fn forget(&mut self, slot: String) {
+        if let Some(seen) = self.seen.as_mut()
+            && seen.remove(&slot).is_some()
+        {
+            self.changes.get_or_insert_default().insert(slot, None);
         }
     }
 
@@ -194,6 +233,29 @@ mod tests {
         let again = held("now", "2026-11-27T10:00:00Z", "2026-11-24");
         reads.observe(&again);
         assert!(reads.unread(&again.prs[0]));
+    }
+
+    /// The two acknowledgments are kept apart: a held PR keeps its turn's (it comes back read when the hold ends,
+    /// unchanged), and a PR off hold drops its held one.
+    #[test]
+    fn a_hold_keeps_the_turns_acknowledgment() {
+        let mut reads = TurnReads::new(Some(Seen::new()));
+        let turn = status("me", "review 1", "title");
+        reads.observe(&turn);
+        reads.mark(&turn.prs[0], "review 1");
+        let held = held("now", "2026-11-26T10:00:00Z", "2026-11-24");
+        reads.observe(&held);
+        assert!(reads.unread(&held.prs[0]), "the held event is its own");
+        reads.mark(&held.prs[0], &event(&held.prs[0]).unwrap());
+        assert_eq!(
+            reads.seen.as_ref().unwrap().keys().collect::<Vec<_>>(),
+            ["github.com/o/r#1 alice", "github.com/o/r#1 alice held"]
+        );
+        reads.observe(&turn);
+        assert!(!reads.unread(&turn.prs[0]), "off hold: the turn read before");
+        assert_eq!(reads.seen.as_ref().unwrap().len(), 1, "the held acknowledgment dropped off hold");
+        reads.forget_turn(&turn.prs[0]);
+        assert!(reads.unread(&turn.prs[0]));
     }
 
     #[test]

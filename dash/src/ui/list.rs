@@ -21,6 +21,8 @@ use ratatui::widgets::Paragraph;
 const SPARK_WIDTH: usize = 12;
 const LABEL_WIDTH: usize = 10;
 const STAGE_WIDTH: usize = 4;
+/// The start of the title a row keeps with `i`.
+const TITLE_MIN: usize = 10;
 
 /// A short name for a flag, so three fit in a row.
 pub fn flag_short(flag: &str) -> &str {
@@ -134,21 +136,71 @@ fn widths(app: &App, total: usize) -> Widths {
         })
         .max();
     let max_rounds = prs.iter().map(|pr| pr.rounds.len()).max().unwrap_or(0);
-    Widths {
-        number,
-        held_repo,
-        unread: prs.iter().any(|pr| app.turn_reads.unread(pr)),
-        // The title keeps the rest, at least three fifths of the row.
-        next: next.unwrap_or(0).min((total * 2 / 5).max(12)),
-        info: app.show_info.then(|| Info {
+    let unread = prs.iter().any(|pr| app.turn_reads.unread(pr));
+    // The title keeps the rest, at least three fifths of the row.
+    let mut next = next.unwrap_or(0).min((total * 2 / 5).max(12));
+    let info = app.show_info.then(|| {
+        let mut info = Info {
             // Narrow lists keep the symbol and drop the label name.
             label: if total < 72 { 0 } else { LABEL_WIDTH },
             // A long login shouldn't crowd out the rest of the row.
             author: prs.iter().map(|pr| width(&pr.author) + 1).max().unwrap_or(1).min(name_limit),
             rounds: max_rounds.to_string().len().max(2),
             spark: max_rounds.clamp(2, SPARK_WIDTH),
-        }),
+        };
+        // The marks before the title and its start keep their room on the row.
+        let flags = prs.iter().map(|pr| marks_width(app, pr)).max().unwrap_or(0);
+        let before = 2 + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
+        fit_info(&mut info, &mut next, total.saturating_sub(before + flags + TITLE_MIN));
+        info
+    });
+    Widths { number, held_repo, unread, next, info }
+}
+
+/// With `i`, the next action and the columns after it share `room`: the sparkline shrinks first, then the next action
+/// and the label keeps its symbol only, then the next action again, then the creator, then the next action to its least,
+/// then the creator goes.
+fn fit_info(info: &mut Info, next: &mut usize, room: usize) {
+    let cell = |w: usize| if w > 0 { w + 1 } else { 0 };
+    let used = next.saturating_add(1) + 2 + cell(info.label) + cell(info.author) + info.rounds + 1 + info.spark + 1;
+    let mut over = used.saturating_sub(room);
+    let shrink = |w: &mut usize, min: usize, over: &mut usize| {
+        let cut = w.saturating_sub(min).min(*over);
+        *w -= cut;
+        *over -= cut;
+    };
+    shrink(&mut info.spark, 6, &mut over);
+    shrink(next, 16, &mut over);
+    if over > 0 && info.label > 0 {
+        over = over.saturating_sub(info.label + 1);
+        info.label = 0;
     }
+    shrink(next, 12, &mut over);
+    shrink(&mut info.author, 8, &mut over);
+    shrink(next, 10, &mut over);
+    if over > 0 && info.author > 0 {
+        over = over.saturating_sub(info.author + 1);
+        info.author = 0;
+    }
+    shrink(&mut info.spark, 2, &mut over);
+}
+
+/// The width of the marks a row shows with `i` before its title: shepherd drafts, flags, its replacement, draft.
+fn marks_width(app: &App, pr: &Pr) -> usize {
+    let shepherd = match pr.shepherd_pending {
+        0 => 0,
+        1 => 2,
+        n => n.to_string().len() + 2,
+    };
+    let flags = flags_text(app, pr).map_or(0, |f| width(&f));
+    let next = pr.superseded_by.as_ref().map_or(0, |next| width(&link_ref(&pr.pr_ref(), next)) + 3);
+    shepherd + flags + next + if pr.draft { 6 } else { 0 }
+}
+
+/// The flags as a row shows them with `i` (`⚑stuck,big `), if any.
+fn flags_text(app: &App, pr: &Pr) -> Option<String> {
+    let flags: Vec<&str> = pr.flags.iter().map(|f| flag_short(f)).collect();
+    (!flags.is_empty()).then(|| format!("{}{} ", app.theme.flag(), flags.join(",")))
 }
 
 /// A group's header: its name (a repository's owner, and its host when it is not github.com), and on the right its
@@ -290,9 +342,11 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
             spans.push(Span::styled(pad(pr.label.name(), info.label, t.ellipsis()), label_style));
             spans.push(Span::raw(" "));
         }
-        let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
-        spans.push(Span::styled(pad(&creator, info.author, t.ellipsis()), t.muted()));
-        spans.push(Span::raw(" "));
+        if info.author > 0 {
+            let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
+            spans.push(Span::styled(pad(&creator, info.author, t.ellipsis()), t.muted()));
+            spans.push(Span::raw(" "));
+        }
         let rounds = if pr.rounds.is_empty() { String::new() } else { pr.rounds.len().to_string() };
         spans.push(Span::styled(format!("{rounds:>width$}", width = info.rounds), t.muted()));
         spans.push(Span::raw(" "));
@@ -324,9 +378,8 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         let n = if pr.shepherd_pending > 1 { pr.shepherd_pending.to_string() } else { String::new() };
         push(&mut spans, format!("{}{n} ", t.sym("✎", "%")), t.accent(), &mut room);
     }
-    if w.info.is_some() && !pr.flags.is_empty() {
-        let flags: Vec<&str> = pr.flags.iter().map(|f| flag_short(f)).collect();
-        push(&mut spans, format!("{}{} ", t.flag(), flags.join(",")), t.warn(), &mut room);
+    if let Some(flags) = w.info.as_ref().and_then(|_| flags_text(app, pr)) {
+        push(&mut spans, flags, t.warn(), &mut room);
     }
     if let Some(next) = &pr.superseded_by {
         push(&mut spans, format!("{} {} ", t.arrow(), link_ref(&r, next)), Style::new(), &mut room);
@@ -347,6 +400,27 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `i` and little room, the sparkline and the next action give way first, the creator last.
+    #[test]
+    fn info_columns_shrink_in_turn() {
+        let wide = || Info { label: LABEL_WIDTH, author: 10, rounds: 2, spark: SPARK_WIDTH };
+        let used = |info: &Info, next: usize| {
+            let cell = |w: usize| if w > 0 { w + 1 } else { 0 };
+            next + 1 + 2 + cell(info.label) + cell(info.author) + info.rounds + 1 + info.spark + 1
+        };
+        let (mut info, mut next) = (wide(), 30);
+        fit_info(&mut info, &mut next, 200);
+        assert_eq!((next, info.spark, info.label, info.author), (30, SPARK_WIDTH, LABEL_WIDTH, 10), "room enough");
+        for room in [60, 40, 35, 30, 20] {
+            let (mut info, mut next) = (wide(), 30);
+            fit_info(&mut info, &mut next, room);
+            assert!(used(&info, next) <= room || (next, info.author, info.spark) == (10, 0, 2), "{room}");
+            if info.author < 10 {
+                assert!(next <= 12 && info.label == 0, "{room}: the creator shrinks after the rest");
+            }
+        }
+    }
 
     #[test]
     fn links_are_short_inside_a_repo() {

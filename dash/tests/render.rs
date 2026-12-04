@@ -246,13 +246,21 @@ fn repository_view_end_80x24() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
-/// `i`: the label, creator, rounds, sparkline and flags on each row.
+/// `i`: the label, creator, rounds, sparkline and flags on each row, within the list pane with the start of the title.
 #[test]
 fn repository_view_info_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("i{ON_813}"));
     let out = text(&render(&mut app, 160, 45));
-    assert!(out.lines().any(|l| l.contains("#813") && l.contains("@mira-dev")), "{out}");
+    // The list pane, left of the detail: each row keeps its creator, its flags and the start of its title.
+    let list = |number: &str| {
+        let mut rows = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default());
+        rows.find(|row| row.contains(number)).unwrap_or_else(|| panic!("{number}\n{out}")).to_string()
+    };
+    let row = list("#813 ");
+    assert!(row.contains("@mira-dev") && row.contains("stuck,big") && row.contains("Rework"), "{row}");
+    let row = list("#823 ");
+    assert!(row.contains("@mira-dev") && row.contains("⚑big Streaming"), "{row}");
     insta::assert_snapshot!(out);
 }
 

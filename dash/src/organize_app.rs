@@ -139,32 +139,35 @@ impl App {
         self.refresh_after_config();
     }
 
-    /// Keeps the unread state of each PR the edit touched: the event its new hold makes it show (`now <since>` held,
-    /// its turn's not) is marked read only when the one it showed before was read. An unread PR stays unread, and one
-    /// that showed none gets nothing marked: what it shows now was never opened.
+    /// Your own `H` lights no dot and hides none (`turn_reads` keeps a PR's held and turn acknowledgments apart, so a
+    /// hold changes neither): a read PR put on hold has the event it shows held read; a held PR taken off hold while its
+    /// held event is unread stays unread, its turn's acknowledgment dropped (a new request on the same commit leaves
+    /// the turn's event as it was read before).
     fn keep_reads(&mut self, op: &Op) {
         let Some(status) = &self.status else { return };
-        let today = organize::today();
-        let changed: Vec<Pr> = status
-            .prs
-            .iter()
-            .filter_map(|pr| {
-                let hold = match op {
-                    Op::Hold { prs, note } if listed(prs, pr) => {
-                        Some(Hold { note: note.clone(), since: Some(today.clone()), lane: None })
-                    }
-                    Op::Unhold { prs } if listed(prs, pr) => None,
-                    Op::LaneUnhold { lane } if pr.hold.as_ref().and_then(|h| h.lane.as_ref()) == Some(lane) => None,
-                    _ => return None,
-                };
-                let was_read = turn_reads::event(pr).is_some() && !self.turn_reads.unread(pr);
-                was_read.then(|| Pr { hold, ..pr.clone() })
-            })
-            .collect();
-        for pr in &changed {
+        let mut held_read = Vec::new();
+        let mut unread_off = Vec::new();
+        for pr in &status.prs {
+            let unread = self.turn_reads.unread(pr);
+            match op {
+                Op::Hold { prs, note } if listed(prs, pr) && !pr.is_held() && !unread => {
+                    let hold = Hold { note: note.clone(), since: Some(organize::today()), lane: None };
+                    held_read.push(Pr { hold: Some(hold), ..pr.clone() });
+                }
+                Op::Unhold { prs } if listed(prs, pr) && unread => unread_off.push(pr.clone()),
+                Op::LaneUnhold { lane } if unread && pr.hold.as_ref().and_then(|h| h.lane.as_ref()) == Some(lane) => {
+                    unread_off.push(pr.clone())
+                }
+                _ => {}
+            }
+        }
+        for pr in &held_read {
             if let Some(event) = turn_reads::event(pr) {
                 self.turn_reads.mark(pr, &event);
             }
+        }
+        for pr in &unread_off {
+            self.turn_reads.forget_turn(pr);
         }
     }
 }
