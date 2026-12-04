@@ -70,7 +70,7 @@ gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
 gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
-gh pr-review poll [--since <etags>] [-u <login>]
+gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json] | approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
@@ -746,11 +746,11 @@ set -g status-right '#(s=~/.local/share/gh/extensions/gh-pr-review/gh-pr-review;
 ### Polling for changes
 
 ```
-gh pr-review poll [--since <etags>] [-u <login>]
+gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
 ```
 
-Whether anything happened on your PRs since the last poll, without reading them: one call per account (the accounts
-`status` reads, `-u` one), to GitHub's notifications, the ones the account takes part in (`participating=true`): a
+Whether anything happened on your PRs since the last poll, without reading them: one call per account, all at once,
+to GitHub's notifications, the ones the account takes part in (`participating=true`): a
 review request, a mention, a review or a comment on its PR or on a thread it commented on, read or not, the newest one
 (`notifications?all=true&participating=true&per_page=1`). New activity on such a thread makes it the newest, so the
 answer's ETag changes; the CI runs of watched repositories don't count. `--since` gives the ETags the last poll printed
@@ -764,13 +764,22 @@ limit. It prints one line of JSON:
               {"host": "ghe.example.com", "user": "gm", "ok": true, "changed": false, "error": null}]}
 ```
 
+The accounts are `-u`'s, else the config's `accounts` list, else the last `status` run's (its cache's accounts, with
+where each token came from: no call to tell them, and `gh auth token` reads a stored token locally), else the ones `gh
+auth status` lists, as `status` reads them; only the last asks GitHub, to check each login, so an idle poll costs the
+304s alone once `status` has run (the dashboard runs it at start). An account that has not answered within
+`--timeout` seconds (default 20) is stopped and is an error of its own: the others' answers stand.
+
 `changed` when an account's answer has another ETag than the one `--since` gave it; the first poll (no `--since`, or
 no ETag for the account) only takes the ETags in. `interval` is the longest `X-Poll-Interval` the accounts' answers
 gave (seconds GitHub asks to wait before the next poll; 60 when none did). `etags` is the next poll's `--since`, by
 `<host> <login>` (the host as `status` keys it, the login in lowercase; an empty login for the active account when gh
 lists none). An account that fails (an expired token, a fine-grained token, which can't read notifications, no answer)
 has `ok: false` and gh's words in `error`, keeps the ETag it was given, and makes the exit status 1; the others are
-read. It takes no lock and writes nothing. Your own actions (a push, a round you post) make no notification: the
+read. An account `--since` has an ETag for and this run does not read (no longer in the config, the cache or `gh auth
+status`: logged out, or a login that could not be read) keeps its ETag, and is listed with `ok: false` and the error
+`not among the accounts read now`, exit 1, unless `-u` names the one account the run reads. It takes no lock and writes
+nothing. Your own actions (a push, a round you post) make no notification: the
 dashboard reads the status again after its own jobs, and every `dash.refresh_minutes` anyway. JSON is its only
 output: the dashboard runs it (see [dash/README.md](dash/README.md#usage)).
 

@@ -102,8 +102,9 @@ and then as often as GitHub asks (`X-Poll-Interval`, a minute; never more often)
 answer, and GitHub answers 304, which costs nothing, while nothing changed. A change (a review request, a mention, a
 review or comment on your PR or on a thread you commented on) starts a refresh, or one more after the one running, and
 another a minute later, for a PR that GitHub's search finds only once it has indexed the change (a new review
-request). A poll that fails is said once on the message line, and the next one waits `dash.refresh_minutes`; an
-account that fails is said once, and the others are still watched. Your own pushes and rounds make no notification:
+request). A poll that fails is said on the message line, and the next one waits `dash.refresh_minutes` (a minute at
+least); an account that fails is said, and the others are still watched. Each is said once, until it changes (another
+account fails, or all of them) or a poll succeeds. Your own pushes and rounds make no notification:
 the refresh after a job and the periodic one cover them. A PR's detail comes from
 `show <PR-URL> --json -u <account>` once the selection rests on it, one `show` at a time (the PR selected when one ends
 is the next), as the account that listed the PR (without `-u` when gh stores no login for it: an environment token's,

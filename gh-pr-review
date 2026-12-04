@@ -11,7 +11,7 @@
 #   gh pr-review status [--json | --md] [--all] [--stale-days <n>] [--mine | --reviewing] [-u <login>]
 #                       [--refresh | --cached]
 #   gh pr-review status --short
-#   gh pr-review poll [--since <etags>] [-u <login>]
+#   gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
 #                       (whether GitHub's notifications changed since the last poll: the dashboard's refresh trigger)
 #   gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 #                       (drafts the next move for stuck PRs; nothing is posted before you approve it)

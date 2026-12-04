@@ -6,7 +6,8 @@
 //! nothing, while nothing changed. A change (a review request, a mention, a review or comment on a PR of mine or a
 //! thread I commented on) starts a refresh, or one more after the one running, and another a minute later: a PR that a
 //! new review request makes mine is found by a search, which GitHub indexes a little later. A poll that fails waits
-//! `dash.refresh_minutes`, said once until one succeeds: the periodic refresh goes on as before.
+//! `dash.refresh_minutes` (a minute at least), said once until that changes or a poll succeeds: the periodic refresh
+//! goes on as before.
 
 use crate::app::{App, Effect};
 use crate::model::Poll;
@@ -39,7 +40,7 @@ pub struct PollState {
     pub follow_up: Option<Instant>,
     /// Nothing to poll (fixtures): no more polls.
     pub unavailable: bool,
-    /// What the poll could not do, said once until a poll succeeds.
+    /// What the polls can't do, said once until it changes or a poll succeeds.
     pub failing: Option<String>,
 }
 
@@ -112,10 +113,8 @@ impl App {
         }
         if failed.is_empty() {
             self.poll.failing = None;
-        } else if self.poll.failing.is_none() {
-            let text = format!("Not watching the notifications of {}", failed.join("; "));
-            self.warn(text.clone());
-            self.poll.failing = Some(text);
+        } else {
+            self.poll_failing(format!("Not watching the notifications of {}", failed.join("; ")));
         }
         let interval = Duration::from_secs(poll.interval.unwrap_or(0)).max(MIN_INTERVAL);
         self.poll.next = Some(now + interval);
@@ -125,12 +124,18 @@ impl App {
         }
     }
 
-    /// A poll that failed: the next one waits `dash.refresh_minutes`; said once until a poll succeeds.
+    /// A poll that failed: the next one waits `dash.refresh_minutes`, a minute at least.
     fn poll_failed(&mut self, error: String, now: Instant) {
         let minutes = self.config.refresh_minutes.max(0.1);
-        self.poll.next = Some(now + Duration::from_secs_f64(minutes * 60.0));
-        if self.poll.failing.is_none() {
-            let text = format!("Not watching GitHub notifications: {error}; the list refreshes every {minutes} min");
+        self.poll.next = Some(now + Duration::from_secs_f64(minutes * 60.0).max(MIN_INTERVAL));
+        self.poll_failing(format!(
+            "Not watching GitHub notifications: {error}; the list refreshes every {minutes} min"
+        ));
+    }
+
+    /// Says what the polls can't do: once, until it changes (another account fails, or all of them) or a poll succeeds.
+    fn poll_failing(&mut self, text: String) {
+        if self.poll.failing.as_deref() != Some(text.as_str()) {
             self.warn(text.clone());
             self.poll.failing = Some(text);
         }
@@ -301,8 +306,8 @@ mod tests {
         assert!(polls(&app).len() == 1, "only the first poll yet");
         app.poll_tick(now + Duration::from_secs(300));
         assert_eq!(polls(&app).len(), 2);
-        app.poll_answered(2, Err("again".into()), now + Duration::from_secs(301));
-        assert!(app.message.is_none(), "said once");
+        app.poll_answered(2, Err("poll: exited with code 1: gh: down".into()), now + Duration::from_secs(301));
+        assert!(app.message.is_none(), "the same failure: said once");
         // A poll that succeeds ends it; the next failure is said again.
         app.poll_tick(now + Duration::from_secs(601));
         app.poll_answered(3, Ok(Some(answer(false, Some(60), "\"e0\""))), now + Duration::from_secs(602));
@@ -343,6 +348,46 @@ mod tests {
         app.poll_tick(now + Duration::from_secs(121));
         app.poll_answered(3, Ok(Some(some)), now + Duration::from_secs(122));
         assert!(app.message.is_none(), "said once");
+    }
+
+    /// A different failure is said, even while another one stands: one account failing, then all of them.
+    #[test]
+    fn a_new_failure_is_said_while_another_stands() {
+        let mut one = answer(false, Some(60), "\"e0\"");
+        one.accounts = vec![account("me", None), account("pat", Some("Resource not accessible (HTTP 403)"))];
+        let (mut app, now) = started(one.clone());
+        assert!(app.message.as_ref().unwrap().text.starts_with("Not watching the notifications of pat@github.com"));
+        app.message = None;
+        let mut all = one.clone();
+        all.accounts[0] = account("me", Some("Bad credentials (HTTP 401)"));
+        app.poll_tick(now + Duration::from_secs(60));
+        app.poll_answered(2, Ok(Some(all.clone())), now + Duration::from_secs(61));
+        let said = app.message.as_ref().map(|m| m.text.clone()).unwrap_or_default();
+        assert!(said.starts_with("Not watching GitHub notifications: me@github.com (Bad credentials"), "{said}");
+        // The same again: not said again.
+        app.message = None;
+        app.poll_tick(now + Duration::from_secs(3600));
+        app.poll_answered(3, Ok(Some(all)), now + Duration::from_secs(3601));
+        assert!(app.message.is_none());
+        // Back to one account failing: a change, said.
+        app.poll_tick(now + Duration::from_secs(7200));
+        app.poll_answered(4, Ok(Some(one)), now + Duration::from_secs(7201));
+        assert!(app.message.as_ref().is_some_and(|m| m.text.starts_with("Not watching the notifications of pat")));
+    }
+
+    /// A failed poll waits `dash.refresh_minutes`, but never less than a minute.
+    #[test]
+    fn a_failed_poll_waits_a_minute_at_least() {
+        let mut app = app();
+        app.config.refresh_minutes = 0.1;
+        app.start();
+        let now = Instant::now();
+        app.poll_answered(1, Err("down".into()), now);
+        assert_eq!(app.poll.next, Some(now + MIN_INTERVAL));
+        app.config.refresh_minutes = 2.0;
+        app.poll_tick(now + MIN_INTERVAL);
+        app.poll_answered(2, Err("down".into()), now + MIN_INTERVAL);
+        assert_eq!(app.poll.next, Some(now + MIN_INTERVAL + Duration::from_secs(120)));
     }
 
     #[test]
