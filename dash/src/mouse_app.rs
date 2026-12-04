@@ -36,22 +36,25 @@ pub enum DropTarget {
 }
 
 /// What a line of the list showed when it was drawn: a PR (its key, and the group it was shown in), a group's header,
-/// or the drag's marker. By what it is, not its row: a refresh may rebuild the rows before the next frame, and a press
-/// or a drop is on what was seen.
+/// or the drag's marker (the target it showed). By what it is, not its row: a refresh may rebuild the rows before the
+/// next frame, and a press or a drop is on what was seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
     Pr(String, GroupId),
     Header(GroupId),
-    Marker,
+    Marker(Option<DropTarget>),
+    /// A row whose PR is gone: nothing.
+    Blank,
 }
 
-/// A PR being dragged: its key, where it would go now (`None`: nowhere, its own lane, or off the list), and where the
-/// pointer was when that was found.
+/// A PR being dragged: its key, where it would go now (`None`: nowhere, its own lane, or off the list), where the
+/// pointer was when that was found, and where the list was drawn when it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drag {
     pub key: String,
     pub target: Option<DropTarget>,
     at: (u16, u16),
+    list: Option<Rect>,
 }
 
 /// The left button down on a line: the screen row, and the PR's key on a PR's row.
@@ -118,14 +121,14 @@ impl App {
     /// What the lines `lines` of the list show, as the mouse finds them (`MouseState::list`).
     pub fn list_hits(&self, lines: &[ListLine]) -> Vec<Hit> {
         let hit = |line: &ListLine| match line {
-            ListLine::Marker => Hit::Marker,
+            ListLine::Marker => Hit::Marker(self.mouse.drag.as_ref().and_then(|d| d.target.clone())),
             ListLine::Row(r) => match self.rows.get(*r) {
                 Some(ListRow::Header(h)) => Hit::Header(h.id.clone()),
                 Some(ListRow::Pr(i)) => match self.pr(*i) {
                     Some(pr) => Hit::Pr(pr.key.clone(), GroupId::of(pr, self.grouping)),
-                    None => Hit::Marker,
+                    None => Hit::Blank,
                 },
-                None => Hit::Marker,
+                None => Hit::Blank,
             },
         };
         lines.iter().map(hit).collect()
@@ -194,9 +197,11 @@ impl App {
         let row = match &hit {
             Hit::Pr(key, _) => self.row_of_key(key),
             Hit::Header(id) => self.row_of_group(id),
-            Hit::Marker => None,
+            Hit::Marker(_) | Hit::Blank => None,
         };
         let Some(row) = row.filter(|r| self.is_selectable(*r)) else { return };
+        // As a key's move: the cursor is where it was put, not on a lane an edit asked it to follow.
+        self.follow = None;
         self.select_row(Some(row));
         // The list's pane, whatever the layout was when the focus left it (`tab` would open the detail when narrow).
         self.focus = Focus::List;
@@ -219,18 +224,36 @@ impl App {
                 self.mouse.cancel();
                 return;
             }
-            self.mouse.drag = Some(Drag { key, target: None, at: (x, y) });
+            let list = self.mouse.list.as_ref().map(|(area, _)| *area);
+            self.mouse.drag = Some(Drag { key, target: None, at: (x, y), list });
+        }
+        if self.list_moved() {
+            return;
         }
         self.retarget(x, y);
     }
 
-    /// The drag's target under the pointer at `x`, `y`, in the last frame drawn. The marker is the target's: it stays.
+    /// Whether the list was drawn elsewhere since the drag started (a resize): the drag is cancelled, and says so; what
+    /// it pointed at is not where it was.
+    fn list_moved(&mut self) -> bool {
+        let Some(drag) = self.mouse.drag.as_ref() else { return false };
+        let now = self.mouse.list.as_ref().map(|(area, _)| *area);
+        let place = |r: Option<Rect>| r.map(|r| (r.x, r.y, r.width));
+        if place(now) == place(drag.list) {
+            return false;
+        }
+        self.mouse.cancel();
+        self.info("The list moved: drag again");
+        true
+    }
+
+    /// The drag's target under the pointer at `x`, `y`, in the last frame drawn: the marker's, the one it showed.
     fn retarget(&mut self, x: u16, y: u16) {
         let Some(key) = self.mouse.drag.as_ref().map(|d| d.key.clone()) else { return };
         let target = match self.mouse.list_line(x, y).cloned() {
-            Some(Hit::Marker) => self.mouse.drag.as_ref().and_then(|d| d.target.clone()),
+            Some(Hit::Marker(target)) => target,
             Some(Hit::Pr(_, group) | Hit::Header(group)) => self.drop_target(group, &key),
-            None => None,
+            Some(Hit::Blank) | None => None,
         };
         if let Some(drag) = self.mouse.drag.as_mut() {
             drag.target = target;
@@ -240,8 +263,14 @@ impl App {
 
     /// The button up: a drag drops its PR on its target. Where the last move left the pointer, the target it showed
     /// stays: the frame drawn since moved the marker, not the pointer, and what is under it now is not what was seen.
+    /// Elsewhere (off the list too), what the last frame showed there.
     fn mouse_up(&mut self, x: u16, y: u16) {
-        if self.mouse.drag.as_ref().is_some_and(|d| d.at != (x, y)) {
+        if self.list_moved() {
+            self.mouse.press = None;
+            return;
+        }
+        let in_list = self.mouse.list.as_ref().is_some_and(|(area, _)| area.contains((x, y).into()));
+        if self.mouse.drag.as_ref().is_some_and(|d| d.at != (x, y) || !in_list) {
             self.retarget(x, y);
         }
         let drag = self.mouse.drag.take();
@@ -347,7 +376,7 @@ mod tests {
         let state = MouseState { list: Some((Rect::new(1, 3, 40, 3), lines)), ..MouseState::default() };
         assert_eq!(state.list_line(1, 2), None, "above");
         assert_eq!(state.list_line(1, 3), Some(&Hit::Header(GroupId::NoLane)));
-        assert_eq!(state.list_line(10, 4), Some(&Hit::Marker));
+        assert_eq!(state.list_line(10, 4), Some(&Hit::Marker(None)));
         assert_eq!(r504, none + 1);
         assert_eq!(state.list_line(40, 5), Some(&Hit::Pr("github.com/acme/api#504".into(), GroupId::NoLane)));
         assert_eq!(state.list_line(41, 5), None, "right of it");

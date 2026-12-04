@@ -1057,6 +1057,96 @@ fn a_refresh_before_the_release_does_not_redirect_the_drop() {
     assert_eq!(op, Some(Op::LaneSet { lane: "Audit log".into(), prs, create: false }));
 }
 
+/// Released on the marker under Proxy's header after a move onto NO LANE's (no frame between): the drop is on the
+/// target the marker showed, Proxy, not on the drag's latest (NO LANE).
+#[test]
+fn a_drop_on_the_marker_is_on_the_target_it_showed() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lane-drag-marker");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    press(&mut app, "v");
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "Proxy ")));
+    let frame = screen.draw(&mut app);
+    let marker = line_of(&frame, "move widgets#813 here");
+    assert_eq!(line_of(&frame, "NO LANE"), marker + 1);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), marker + 1));
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), marker));
+    let prs = vec![KEY_813.to_string()];
+    assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }]);
+}
+
+/// A resize during a drag (wide to stacked): the release, where the last move left the pointer, is now over the
+/// detail; the drag is cancelled, and says so, not dropped on the held lane Docs it showed before.
+#[test]
+fn a_resize_cancels_a_drag() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let dir = Dir::new("lane-drag-resize");
+    let mut app = app(&dir);
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let draw = |app: &mut App, w: u16, h: u16| {
+        app.size = (w, h);
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| ui::draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect::<String>()
+    };
+    press(&mut app, "v");
+    let frame = draw(&mut app, 160, 45);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = draw(&mut app, 160, 45);
+    let docs = line_of(&frame, "Docs: after the Q1 freeze");
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), docs));
+    assert!(app.mouse.drag.as_ref().is_some_and(|d| d.target.is_some()));
+    draw(&mut app, 160, 45);
+    let frame = draw(&mut app, 120, 40);
+    assert!(!frame.lines().nth(docs as usize).unwrap().contains("Docs"), "the detail there now");
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), docs));
+    assert!(organize_ops(&app).is_empty(), "{:?}", app.effects);
+    assert!(app.mouse.drag.is_none());
+    assert_eq!(message(&app), "The list moved: drag again");
+}
+
+/// A click after an edit that the cursor follows (a lane put on hold: its header in ON HOLD once the status comes): the
+/// cursor stays on the PR clicked, as after a key's move.
+#[test]
+fn a_click_ends_the_follow_of_an_edit() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let dir = Dir::new("lane-click-follow");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, "vgg]");
+    assert_eq!(app.selected_group, Some(GroupId::Lane("Audit log".into())));
+    press(&mut app, "Hlater\n");
+    run_organize(&mut app);
+    let frame = screen.draw(&mut app);
+    let y = line_of(&frame, "api     #504");
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 10,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    });
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: 10,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"));
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"), "not on the held lane's header");
+    assert_eq!(app.selected_group, None);
+}
+
 /// An older CLI (no `lanes`, no PR's `lane` nor `hold`): every PR is in NO LANE, so a drop there would be its own
 /// lane's, and say nothing. The drag is refused as it starts, with the hint to update the CLI.
 #[test]

@@ -450,7 +450,7 @@ fn the_mouse_in_the_lane_view() {
     // is the screen's fourth, widgets#813 the sixth, Proxy's header the tenth. Pressed on #813, dragged to Proxy (the
     // footer names it), released there (1-based columns and rows).
     type_then(&mut f, b"v", ON, "by lane");
-    type_then(&mut f, b"\x1b[<0;11;6M\x1b[<32;11;8M\x1b[<32;11;10M", "", "release move widgets#813 to Proxy");
+    type_then(&mut f, b"\x1b[<0;11;6M\x1b[<32;11;10M", "", "release move widgets#813 to Proxy");
     f.master.write_all(b"\x1b[<0;11;10mq").unwrap();
     let saved = f.quit_with_config();
     let prs =

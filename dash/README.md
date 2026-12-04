@@ -436,7 +436,7 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   (`gh pr-review lane set` or `unset`), through the worker, a `q` meanwhile waiting for it, refused as `L` is with
   `--fixtures` or an older CLI (as the drag starts, with the reason), an edit not saved yet, or a lane renamed or
   deleted since the list was read. The drop is on what the last frame showed under the pointer: a refresh meanwhile
-  does not redirect it, nor does the marker moving when the pointer did not. While it is dragged, its row starts with `≡` (`=` with `--ascii`), a line under the
+  does not redirect it, nor does the marker moving when the pointer did not; a resize cancels it ("drag again"). While it is dragged, its row starts with `≡` (`=` with `--ascii`), a line under the
   target's header says `↳ move widgets#823 here`, and the footer what releasing does; `esc` (or any key) cancels it.
   A held lane's header or rows move it into the held lane, which holds it (as `L` does). Dropped on ON HOLD's header or
   a PR held on its own, it says to drop it on a lane or NO LANE (`H` holds a PR); on its own lane, or off the list,
