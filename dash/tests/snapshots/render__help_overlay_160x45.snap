@@ -25,7 +25,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  ON HOLD                        │ l →               Next detail tab                                                        │ews/pr-813/813                   │
 │  NOW  cli   #91 after the CLI re│                                                                                          │                                 │
 │  WAIT docs #142 Docs: after the │ Views                                                                                    │                                 │
-│                                 │ i                 Show the label, sparkline, rounds and flags on each row                │ll/813                           │
+│                                 │ i                 Show the label, creator, rounds, sparkline and flags on each row       │ll/813                           │
 │                                 │ esc               Back, close, clear the filter                                          │                                 │
 │                                 │ /                 Filter the list                                                        │                                 │
 │                                 │ :                 Command palette                                                        │arge exports stop running out of │

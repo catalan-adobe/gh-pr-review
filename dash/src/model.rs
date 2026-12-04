@@ -116,14 +116,20 @@ pub struct Status {
     pub gc_candidates: Option<u32>,
     #[serde(default, deserialize_with = "nullable")]
     pub prs: Vec<Pr>,
-    /// The config's lanes, in its order, empty ones too. Older CLIs don't emit it.
-    #[serde(default, deserialize_with = "nullable")]
-    pub lanes: Vec<Lane>,
+    /// The config's lanes, in its order, empty ones too. `None` from an older CLI, which knows no holds.
+    #[serde(default)]
+    pub lanes: Option<Vec<Lane>>,
 }
 
 impl Status {
     pub fn find(&self, key: &str) -> Option<&Pr> {
         self.prs.iter().find(|p| p.key == key)
+    }
+
+    /// Whether the CLI reads the config's holds: it prints `lanes` (empty without any) and each PR's `hold`. An older
+    /// one does not: a hold put there would neither show nor be undone here.
+    pub fn holds_supported(&self) -> bool {
+        self.lanes.is_some() || self.prs.iter().any(Pr::is_held)
     }
 }
 
@@ -1331,9 +1337,13 @@ mod tests {
         assert_eq!((b.stage(), b.verb()), (Stage::Now, "approved"));
         assert_eq!((c.stage(), c.verb()), (Stage::Wait, "yours to fix"));
         assert_eq!(d.stage(), Stage::Wait);
-        assert_eq!(s.lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Docs", "Proxy"]);
-        assert_eq!(s.lanes[0].hold.as_ref().and_then(|h| h.note.as_deref()), Some("Q1"));
-        assert!(parse_status(r#"{"schema":1,"lanes":null}"#).unwrap().lanes.is_empty());
+        let lanes = s.lanes.as_deref().unwrap();
+        assert_eq!(lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Docs", "Proxy"]);
+        assert_eq!(lanes[0].hold.as_ref().and_then(|h| h.note.as_deref()), Some("Q1"));
+        assert!(s.holds_supported());
+        // An older CLI prints no lanes: it knows no holds.
+        assert!(!parse_status(r#"{"schema":1,"prs":[{"key":"h/o/r#1"}]}"#).unwrap().holds_supported());
+        assert!(parse_status(r#"{"schema":1,"lanes":[]}"#).unwrap().holds_supported());
     }
 
     #[test]

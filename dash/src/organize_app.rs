@@ -45,7 +45,12 @@ impl App {
             self.warn("No config file (HOME is not set)");
             return;
         }
+        let supported = self.status.as_ref().is_some_and(|s| s.holds_supported());
         match hold {
+            // An older CLI lists no holds: a hold written now would neither show nor be undone here.
+            None if !supported => {
+                self.warn("This gh pr-review lists no holds: update it (gh extension upgrade pr-review), then H holds")
+            }
             None => {
                 self.hold_input = Some(HoldInput { key, note: String::new() });
                 self.mode = Mode::Hold;
@@ -91,20 +96,24 @@ impl App {
         self.organize(Op::LaneUnhold { lane });
     }
 
-    /// Asks the worker for the edit; the answer says how it went (`organize_answered`).
+    /// Asks the worker for the edit; the answer says how it went (`organize_answered`). A quit waits for it
+    /// (`organizing`): the worker is not waited for at exit, and the edit would be lost.
     fn organize(&mut self, op: Op) {
         let Some(path) = self.config_path.clone() else { return };
         let id = self.next_check_id;
         self.next_check_id += 1;
+        self.organizing.push(id);
         self.effects.push(Effect::Organize(OrganizeRequest { id, path, op, today: organize::today() }));
     }
 
-    /// The worker's answer: what changed, then a refresh. The PRs whose hold changed keep their unread state: the
-    /// event a hold makes them show (or hides) is not news.
-    pub(crate) fn organize_answered(&mut self, op: Op, result: Result<Outcome, String>) {
+    /// The worker's answer to the edit `id`: what changed, then a refresh. The PRs whose hold changed keep their unread
+    /// state (`keep_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen first.
+    pub(crate) fn organize_answered(&mut self, id: u64, op: Op, result: Result<Outcome, String>) {
+        self.organizing.retain(|i| *i != id);
         let out = match result {
             Ok(out) => out,
             Err(e) => {
+                self.should_quit = false;
                 let what = match &op {
                     Op::Hold { prs, .. } => format!("put {} on hold", short(prs)),
                     Op::Unhold { prs } => format!("take {} off hold", short(prs)),
@@ -130,7 +139,9 @@ impl App {
         self.refresh_after_config();
     }
 
-    /// Marks read the event each PR the edit touched shows once its hold changed.
+    /// Keeps the unread state of each PR the edit touched: the event its new hold makes it show (`now <since>` held,
+    /// its turn's not) is marked read only when the one it showed before was read. An unread PR stays unread, and one
+    /// that showed none gets nothing marked: what it shows now was never opened.
     fn keep_reads(&mut self, op: &Op) {
         let Some(status) = &self.status else { return };
         let today = organize::today();
@@ -146,7 +157,8 @@ impl App {
                     Op::LaneUnhold { lane } if pr.hold.as_ref().and_then(|h| h.lane.as_ref()) == Some(lane) => None,
                     _ => return None,
                 };
-                Some(Pr { hold, ..pr.clone() })
+                let was_read = turn_reads::event(pr).is_some() && !self.turn_reads.unread(pr);
+                was_read.then(|| Pr { hold, ..pr.clone() })
             })
             .collect();
         for pr in &changed {

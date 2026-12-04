@@ -335,7 +335,7 @@ pub struct App {
     pub folded: HashSet<GroupId>,
     /// The PRs listed, per stage and on hold: the header's counts.
     pub counts: Counts,
-    /// `i`: the label, sparkline, rounds and flags on each row.
+    /// `i`: the label, creator, rounds, sparkline and flags on each row.
     pub show_info: bool,
     pub selected: Option<String>,
     /// The folded group whose header the cursor is on (then no PR is selected).
@@ -419,6 +419,8 @@ pub struct App {
     pub model_saving: Option<u64>,
     /// `H`'s note, while it is typed.
     pub hold_input: Option<crate::organize_app::HoldInput>,
+    /// The hold edits asked for and not answered yet, by request id: a quit waits for them.
+    pub organizing: Vec<u64>,
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
     pub turn_reads: TurnReads,
@@ -502,6 +504,7 @@ impl App {
             model_input: String::new(),
             model_saving: None,
             hold_input: None,
+            organizing: Vec::new(),
             inbox: InboxState::default(),
             turn_reads: TurnReads::default(),
             poll: crate::poll_app::PollState::default(),
@@ -641,7 +644,7 @@ impl App {
             WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
             WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             WorkerMsg::Stale { id, answer } => self.stale_answered(id, answer),
-            WorkerMsg::Organize { op, result, .. } => self.organize_answered(op, result),
+            WorkerMsg::Organize { id, op, result } => self.organize_answered(id, op, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -897,7 +900,7 @@ impl App {
         }
     }
 
-    /// `i`: the label, sparkline, rounds and flags on each row, or not.
+    /// `i`: the label, creator, rounds, sparkline and flags on each row, or not.
     fn toggle_info(&mut self) {
         self.show_info = !self.show_info;
     }

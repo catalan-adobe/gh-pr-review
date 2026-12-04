@@ -226,8 +226,8 @@ finds none installs it first, as `dash` does. The dashboard itself keeps calling
 ```
 
 - One header per repository: its name, owner (and host when not github.com), and a count per stage.
-- Repositories are ordered by their most urgent row (a NOW first, then HAND, then WAIT), then by the most recent
-  update. Rows in a repository: NOW, HAND, WAIT, then the most recent update first.
+- Repositories are ordered by their most urgent row (a NOW first, then HAND, then WAIT), then by their most recent
+  update (of any of their PRs, not only the most urgent one). Rows in a repository: NOW, HAND, WAIT, then the most recent update first.
 - The stage cell is colored and carries its name (NOW, HAND, WAIT), so `NO_COLOR` and `--ascii` keep the meaning.
   The verb replaces the turn's reason. The label, sparkline, rounds and flags move behind a toggle (`i`) and stay in
   the detail; the row is for "what next".
@@ -267,7 +267,7 @@ finds none installs it first, as `dash` does. The dashboard itself keeps calling
 | `H` | Put the selected PR on hold, with an optional one-line note; on a held PR, take it off hold. On a lane's header (lane view): the same for the lane. On a PR held through its lane: says so, and offers to take the lane off hold |
 | `L` | Move the selected PR to a lane: a fuzzy picker of the lanes, "No lane" and "New lane…" |
 | `:lanes` | Rename, delete and reorder lanes (deleting a lane sends its PRs to NO LANE) |
-| `i` | Show or hide the label, sparkline, rounds and flags on each row |
+| `i` | Show or hide the label, creator, sparkline, rounds and flags on each row |
 
 `/` also matches the stage, the verb and the lane's name.
 

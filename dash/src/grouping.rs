@@ -1,8 +1,9 @@
 //! The list's groups: the PRs listed, grouped and ordered as the list shows them.
 //!
 //! By repository, the default view: one group per repository, the most urgent first (a NOW row, then HAND, then WAIT),
-//! then the one updated last. The held PRs are in none of them: they are in ON HOLD, last. Rows are ordered the same
-//! way in every group: NOW, HAND, WAIT, a superseded PR last, then the most recently updated first. A second grouping
+//! then the one with the latest update (of any of its PRs). The held PRs are in none of them: they are in ON HOLD,
+//! last. Rows are ordered the same way in every group: NOW, HAND, WAIT, a superseded PR last, then the most recently
+//! updated first. A second grouping
 //! (by lane) only needs its own `GroupId`s and their order: the rows, the counts and the folds are the same.
 
 use crate::model::{Pr, PrRef, Stage, Status, parse_time};
@@ -94,11 +95,22 @@ pub enum ListRow {
     Pr(usize),
 }
 
+fn updated(pr: &Pr) -> i64 {
+    pr.updated_at.as_deref().and_then(parse_time).unwrap_or(0)
+}
+
 /// A row's place in its group: NOW, HAND, WAIT, a superseded PR last; then the most recently updated first; then the
 /// key, so that the order never depends on the input's.
 fn row_order(pr: &Pr) -> (bool, Stage, i64, &str) {
-    let updated = pr.updated_at.as_deref().and_then(parse_time).unwrap_or(0);
-    (pr.is_superseded(), pr.stage(), -updated, pr.key.as_str())
+    (pr.is_superseded(), pr.stage(), -updated(pr), pr.key.as_str())
+}
+
+/// A group's place: ON HOLD last; then its most urgent row (a superseded PR's stage only when they all are); then its
+/// latest update, of any of its rows, the latest first.
+fn group_order(id: &GroupId, members: &[&Pr]) -> (bool, (bool, Stage), i64) {
+    let urgent = members.iter().map(|pr| (pr.is_superseded(), pr.stage())).min().unwrap_or((true, Stage::Wait));
+    let latest = members.iter().map(|pr| updated(pr)).max().unwrap_or(0);
+    (*id == GroupId::OnHold, urgent, -latest)
 }
 
 /// The list's rows: the PRs `listed` (indexes into `status.prs`) grouped by `grouping`, a header before each group, and
@@ -115,10 +127,9 @@ pub fn rows(status: &Status, listed: &[usize], grouping: Grouping, folded: &Hash
     for (_, members) in &mut groups {
         members.sort_by(|a, b| row_order(&prs[*a]).cmp(&row_order(&prs[*b])));
     }
-    // A group is as urgent as its first row; ON HOLD is last.
-    groups.sort_by(|(a, ra), (b, rb)| {
-        let rank = |id: &GroupId, rows: &[usize]| (*id == GroupId::OnHold, row_order(&prs[rows[0]]));
-        rank(a, ra).cmp(&rank(b, rb)).then_with(|| a.cmp(b))
+    groups.sort_by_cached_key(|(id, rows)| {
+        let members: Vec<&Pr> = rows.iter().map(|i| &prs[*i]).collect();
+        (group_order(id, &members), id.clone())
     });
     let mut rows = Vec::with_capacity(listed.len() + groups.len());
     for (id, members) in groups {
@@ -170,7 +181,7 @@ mod tests {
         (0..status.prs.len()).collect()
     }
 
-    /// Repositories by their most urgent row, then their last update; rows NOW, HAND, WAIT, then the last updated
+    /// Repositories by their most urgent row, then their latest update; rows NOW, HAND, WAIT, then the last updated
     /// first, a superseded PR last; held PRs in ON HOLD, last, by the same order.
     #[test]
     fn repositories_by_urgency_and_rows_by_stage() {
@@ -190,14 +201,15 @@ mod tests {
         assert_eq!(
             shown(&s, &rows),
             [
-                // Two repositories with a NOW: the one updated last first; the same name on two hosts, two groups.
-                "## web@ghe.example.com 1/0/0/0",
-                "web#6",
+                // Two repositories with a NOW: the one updated last first (web#5, a WAIT, on day 8); the same name on
+                // two hosts, two groups.
                 "## web@github.com 2/0/1/0",
                 "web#3",
                 "web#5",
                 // Superseded: last in its repository, whatever its stage.
                 "web#4",
+                "## web@ghe.example.com 1/0/0/0",
+                "web#6",
                 "## api@github.com 0/2/1/0",
                 "api#10",
                 "api#2",
@@ -209,6 +221,19 @@ mod tests {
                 "web#9",
             ]
         );
+    }
+
+    /// A repository's place is its most urgent stage, then its latest update, of any of its rows: A (NOW on Monday, a
+    /// WAIT on Friday) before B (NOW on Thursday), though B's NOW is the later one.
+    #[test]
+    fn repositories_by_their_latest_update_not_their_first_rows() {
+        let s = status(&[
+            ("github.com/o/a#1", "now", "1", ""),
+            ("github.com/o/a#2", "wait", "5", ""),
+            ("github.com/o/b#3", "now", "4", ""),
+        ]);
+        let rows = rows(&s, &all(&s), Grouping::Repository, &HashSet::new());
+        assert_eq!(shown(&s, &rows), ["## a@github.com 1/0/1/0", "a#1", "a#2", "## b@github.com 1/0/0/0", "b#3"]);
     }
 
     /// A folded group keeps its header and counts, and lists no rows; a filtered-out PR is in no count.

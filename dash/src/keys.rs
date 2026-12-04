@@ -19,7 +19,7 @@ pub enum Action {
     NextGroup,
     /// `z`: fold or unfold the group under the cursor.
     Fold,
-    /// `i`: the label, sparkline, rounds and flags on each row.
+    /// `i`: the label, creator, rounds, sparkline and flags on each row.
     Info,
     FocusNext,
     FocusPrev,
@@ -212,7 +212,7 @@ impl Action {
             PrevGroup => "Previous group",
             NextGroup => "Next group",
             Fold => "Fold or unfold the group",
-            Info => "Show the label, sparkline, rounds and flags on each row",
+            Info => "Show the label, creator, rounds, sparkline and flags on each row",
             FocusNext => "Focus list / detail",
             FocusPrev => "Focus detail / list",
             TabOverview => "Detail: Overview",

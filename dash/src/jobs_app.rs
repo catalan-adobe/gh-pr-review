@@ -839,6 +839,8 @@ impl App {
                 self.theme.ellipsis()
             );
             self.info(text);
+        } else if !self.organizing.is_empty() {
+            self.info(format!("Saving the hold{}: quits once it is saved", self.theme.ellipsis()));
         } else if let Some((_, op)) = &self.inbox.busy {
             let what =
                 if matches!(op, crate::inbox_app::ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };

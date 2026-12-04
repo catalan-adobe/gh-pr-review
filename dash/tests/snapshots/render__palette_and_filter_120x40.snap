@@ -15,7 +15,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │  NOW  #823 Run round 3    │   Detail: Shepherd                                         5 │                           │
 │  HAND #801 Ask kofi-r to r│   Previous detail tab                                      h │                           │
 │  ON HOLD                  │   Next detail tab                                          l │                         1 │
-│  WAIT docs #142 Docs: afte│   Show the label, sparkline, rounds and flags on each row  i │                           │
+│  WAIT docs #142 Docs: afte│   Show the label, creator, rounds, sparkline and flags on… i │                           │
 │                           │   Back, close, clear the filter                          esc │                           │
 │                           ╰──────────────────────────────────────────────────────────────╯                           │
 │                                                                                                                      │

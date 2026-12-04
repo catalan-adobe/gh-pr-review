@@ -246,12 +246,41 @@ fn repository_view_end_80x24() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
-/// `i`: the label, rounds, sparkline and flags on each row.
+/// `i`: the label, creator, rounds, sparkline and flags on each row.
 #[test]
 fn repository_view_info_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("i{ON_813}"));
-    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    let out = text(&render(&mut app, 160, 45));
+    assert!(out.lines().any(|l| l.contains("#813") && l.contains("@mira-dev")), "{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// The age after the next action is the stage's, when the CLI tells when it began (`next.since`), for a draft or a
+/// stage older than a week; none when `since` is `null`, nor with an older CLI (no `next`), whatever `updated_at`.
+#[test]
+fn the_stage_age_only_from_next_since() {
+    let row = |since: Option<&str>, next: bool| {
+        let mut app = app(&DARK);
+        let status = app.status.as_mut().unwrap();
+        let pr = status.prs.iter_mut().find(|p| p.key == "github.com/acme/cli#88").unwrap();
+        pr.updated_at = Some("2026-10-01T09:12:00Z".into());
+        match (next, &mut pr.next) {
+            (true, Some(n)) => n.since = since.map(String::from),
+            _ => pr.next = None,
+        }
+        // Only it on screen.
+        app.filter = "88".into();
+        app.rebuild();
+        let out = text(&render(&mut app, 120, 40));
+        out.lines().find(|l| l.contains("#88 ")).unwrap().to_string()
+    };
+    assert!(row(Some("2026-10-01T09:12:00Z"), true).contains("Waiting on others · 8w"));
+    assert!(!row(Some("2026-11-25T09:12:00Z"), true).contains(" · "), "a recent stage");
+    let unknown = row(None, true);
+    assert!(unknown.contains("Waiting on others") && !unknown.contains(" · "), "{unknown}");
+    let old_cli = row(None, false);
+    assert!(old_cli.contains("you commented in round 2") && !old_cli.contains(" · "), "{old_cli}");
 }
 
 /// Two groups folded (`z`): their headers keep their counts; the cursor on the second's.

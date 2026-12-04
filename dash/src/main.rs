@@ -306,8 +306,8 @@ fn run(
             let _ = writer.send(change);
         }
         // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs, nor while
-        // :mute-stale's PRs are being added to the ignore list: the loop goes on (its effect dispatched) until the worker
-        // answers.
+        // :mute-stale's PRs are being added to the ignore list, nor while a hold is being written: the loop goes on (its
+        // effect dispatched) until the worker answers.
         if app.quitting() {
             break;
         }

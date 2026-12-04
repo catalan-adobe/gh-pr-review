@@ -1,9 +1,9 @@
 //! The PR list: a header per group (a repository, ON HOLD), then a row per PR, for what to do next: its stage, its
 //! number and its next action, then its title.
 //!
-//! `▌ NOW  #823 • Run round 3 · 9d   ✎ → #823 Title`; with `i`, the label, rounds, sparkline and flags before the
-//! title: `▌ NOW  #813   Run round 15   ● Churning  14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`. On ON HOLD's rows, the
-//! repository before the number, and the hold's note for the next action.
+//! `▌ NOW  #823 • Run round 3 · 9d   ✎ → #823 Title`; with `i`, the label, creator, rounds, sparkline and flags before
+//! the title: `▌ NOW  #813   Run round 15   ● Churning  @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`. On ON
+//! HOLD's rows, the repository before the number, and the hold's note for the next action.
 
 use super::sparkline::{Trend, sparkline, trend};
 use super::{pad, truncate, width};
@@ -51,8 +51,16 @@ struct Widths {
     unread: bool,
     /// The next action's column (on ON HOLD's rows: the repository, then the hold's note).
     next: usize,
-    /// With `i`: the label (0 when narrow), the rounds and the sparkline.
-    info: Option<(usize, usize, usize)>,
+    /// With `i`: the label, `@creator`, rounds and sparkline columns.
+    info: Option<Info>,
+}
+
+struct Info {
+    /// 0 when narrow: the symbol only.
+    label: usize,
+    author: usize,
+    rounds: usize,
+    spark: usize,
 }
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -132,10 +140,13 @@ fn widths(app: &App, total: usize) -> Widths {
         unread: prs.iter().any(|pr| app.turn_reads.unread(pr)),
         // The title keeps the rest, at least three fifths of the row.
         next: next.unwrap_or(0).min((total * 2 / 5).max(12)),
-        info: app.show_info.then(|| {
+        info: app.show_info.then(|| Info {
             // Narrow lists keep the symbol and drop the label name.
-            let label = if total < 72 { 0 } else { LABEL_WIDTH };
-            (label, max_rounds.to_string().len().max(2), max_rounds.clamp(2, SPARK_WIDTH))
+            label: if total < 72 { 0 } else { LABEL_WIDTH },
+            // A long login shouldn't crowd out the rest of the row.
+            author: prs.iter().map(|pr| width(&pr.author) + 1).max().unwrap_or(1).min(name_limit),
+            rounds: max_rounds.to_string().len().max(2),
+            spark: max_rounds.clamp(2, SPARK_WIDTH),
         }),
     }
 }
@@ -184,8 +195,9 @@ fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usi
     Line::from(spans)
 }
 
-/// The next action's cell: the verb, and the age of a draft's stage or of one older than a week, dimmed. On ON HOLD's
-/// rows, the hold's note instead: a lane's name and its note for a PR held through its lane, the verb without a note.
+/// The next action's cell: the verb, and the age of a draft's stage or of one older than a week, dimmed: only when the
+/// CLI tells when the stage began (`next.since`; not `null`, nor an older CLI's missing `next`). On ON HOLD's rows, the
+/// hold's note instead: a lane's name and its note for a PR held through its lane, the verb without a note.
 fn next_cell(app: &App, pr: &Pr) -> Vec<(String, Style)> {
     let t = &app.theme;
     let verb = if pr.verb().is_empty() { t.sym("—", "-").to_string() } else { pr.verb().to_string() };
@@ -201,7 +213,7 @@ fn next_cell(app: &App, pr: &Pr) -> Vec<(String, Style)> {
         Some(_) => vec![(verb, t.muted())],
         None => {
             let mut v = vec![(verb, Style::new())];
-            let since = pr.since().or(pr.updated_at.as_deref()).and_then(parse_time);
+            let since = pr.since().and_then(parse_time);
             if let Some(secs) = since.map(|s| app.now - s).filter(|secs| pr.draft || *secs > QUIET) {
                 v.push((format!(" {} {}", t.dot(), age(secs)), t.muted().add_modifier(Modifier::DIM)));
             }
@@ -270,16 +282,19 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
     let used: usize = next.iter().map(Span::width).sum();
     spans.extend(next);
     spans.push(Span::raw(" ".repeat(next_w.saturating_sub(used) + 1)));
-    if let Some((label_w, rounds_w, spark_w)) = w.info {
+    if let Some(info) = &w.info {
         let label_style = t.label(pr.label);
         spans.push(Span::styled(t.label_symbol(pr.label), label_style));
         spans.push(Span::raw(" "));
-        if label_w > 0 {
-            spans.push(Span::styled(pad(pr.label.name(), label_w, t.ellipsis()), label_style));
+        if info.label > 0 {
+            spans.push(Span::styled(pad(pr.label.name(), info.label, t.ellipsis()), label_style));
             spans.push(Span::raw(" "));
         }
+        let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
+        spans.push(Span::styled(pad(&creator, info.author, t.ellipsis()), t.muted()));
+        spans.push(Span::raw(" "));
         let rounds = if pr.rounds.is_empty() { String::new() } else { pr.rounds.len().to_string() };
-        spans.push(Span::styled(format!("{rounds:>width$}", width = rounds_w), t.muted()));
+        spans.push(Span::styled(format!("{rounds:>width$}", width = info.rounds), t.muted()));
         spans.push(Span::raw(" "));
         let series = pr.blocking_series();
         let spark_style = match trend(&series) {
@@ -287,7 +302,7 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
             Trend::NotDown => t.bad(),
             Trend::Unknown => t.muted(),
         };
-        spans.push(Span::styled(pad(&sparkline(&series, spark_w, t.ascii), spark_w, ""), spark_style));
+        spans.push(Span::styled(pad(&sparkline(&series, info.spark, t.ascii), info.spark, ""), spark_style));
         spans.push(Span::raw(" "));
     }
 

@@ -15,8 +15,9 @@ use gh_pr_review_dash::handover::{self, Outcome, Screen};
 use gh_pr_review_dash::jobs::{CheckAnswer, Level};
 use gh_pr_review_dash::jobs_app::Dialog;
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::model::{Hold, LoopDecision};
+use gh_pr_review_dash::model::{Hold, LoopDecision, Next, Stage};
 use gh_pr_review_dash::theme::{Mode as ThemeMode, Theme};
+use gh_pr_review_dash::turn_reads::{self, TurnReads};
 use gh_pr_review_dash::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -582,6 +583,90 @@ fn hold_and_unhold() {
     assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
     assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// `q` right after a hold's enter waits for the edit: the dashboard quits once it is written; when it fails, it stays,
+/// with the error.
+#[test]
+fn a_quit_waits_for_the_hold() {
+    let dir = Dir::new("hold-quit");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "Hlater\nq");
+    assert!(app.should_quit && !app.quitting(), "not while the hold is being written");
+    assert_eq!(message(&app), "Saving the hold…: quits once it is saved");
+    run_organize(&mut app);
+    assert!(app.quitting());
+    assert!(std::fs::read_to_string(&config).unwrap().contains("\"note\": \"later\""));
+
+    let mut app = self::app(&dir);
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "Hlater\nq");
+    assert!(!app.quitting());
+    run_organize(&mut app);
+    assert!(!app.should_quit && !app.quitting(), "a failed hold keeps the dashboard open");
+    assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
+}
+
+/// A lane off hold keeps each of its PRs' unread state: one whose held activity was read has its turn read too; one
+/// whose held activity is unread stays unread; one that showed nothing held (a WAIT) shows its turn unread.
+#[test]
+fn a_lane_off_hold_keeps_what_was_unread() {
+    let dir = Dir::new("lane-reads");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(
+        &config,
+        "{\"lanes\": [{\"name\": \"Docs\", \"prs\": [], \"hold\": {\"note\": \"Q1\", \"since\": \"2026-11-20\"}}]}",
+    )
+    .unwrap();
+    let (read, unread, waiting) = ("github.com/acme/docs#142", "github.com/acme/api#477", "github.com/acme/cli#88");
+    let mut status = app.status.clone().unwrap();
+    for pr in status.prs.iter_mut().filter(|p| [read, unread, waiting].contains(&p.key.as_str())) {
+        pr.hold = Some(Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) });
+        let stage = if pr.key == waiting { Stage::Wait } else { Stage::Now };
+        pr.next = Some(Next { stage, text: "x".into(), since: Some("2026-11-26T08:00:00Z".into()), ..Next::default() });
+        pr.turn.who = gh_pr_review_dash::model::Who::Me;
+        pr.turn.event = Some(format!("turn of {}", pr.key));
+    }
+    app.turn_reads = TurnReads::new(Some(Default::default()));
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    let pr = |app: &App, key: &str| app.status.as_ref().unwrap().find(key).unwrap().clone();
+    let held_read = pr(&app, read);
+    app.turn_reads.mark(&held_read, &turn_reads::event(&held_read).unwrap());
+    assert!(!app.turn_reads.unread(&pr(&app, read)) && app.turn_reads.unread(&pr(&app, unread)));
+    assert!(!app.turn_reads.unread(&pr(&app, waiting)), "a held WAIT shows nothing");
+
+    app.selected = Some(read.to_string());
+    press(&mut app, "H");
+    assert!(matches!(&app.dialog, Some(Dialog::LaneUnhold { lane, .. }) if lane == "Docs"));
+    press(&mut app, "\n");
+    run_organize(&mut app);
+    assert_eq!(message(&app), "Lane Docs off hold");
+    // As the refresh will list them: off hold, each with its turn's event.
+    let off = |key: &str| gh_pr_review_dash::model::Pr { hold: None, ..pr(&app, key) };
+    assert!(!app.turn_reads.unread(&off(read)), "read before, read after");
+    assert!(app.turn_reads.unread(&off(unread)), "never opened: still unread");
+    assert!(app.turn_reads.unread(&off(waiting)), "nothing showed while held: its turn was never opened");
+}
+
+/// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.
+#[test]
+fn h_with_an_older_cli_says_to_update_it() {
+    let dir = Dir::new("hold-old-cli");
+    let mut app = app(&dir);
+    let mut status = app.status.clone().unwrap();
+    status.lanes = None;
+    for pr in &mut status.prs {
+        pr.hold = None;
+    }
+    app.set_status(status);
+    press(&mut app, "H");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.effects.is_empty() && app.hold_input.is_none());
+    assert!(message(&app).contains("update it"), "{}", message(&app));
+    assert!(!dir.path("config.json").exists());
 }
 
 /// `:unmute` closed (esc) before the worker answers: the late answer opens nothing.

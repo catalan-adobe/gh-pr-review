@@ -73,6 +73,8 @@ fn status_json_reads_as_the_dashboard_expects() {
     let Some(dir) = samples() else { return };
     let s = status(dir, "status.json");
     assert!(s.generated_at.as_deref().and_then(gh_pr_review_dash::model::parse_time).is_some());
+    // It prints the lanes (none here): the dashboard's H writes holds it will list.
+    assert!(s.holds_supported());
 
     // Three accounts; the one that failed (status exits 1) has its error, the others none.
     let accounts: Vec<_> = s.accounts.iter().map(|a| (a.host.as_str(), a.user.as_deref(), a.ok)).collect();

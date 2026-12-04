@@ -1,7 +1,7 @@
 //! The dashboard in a pseudo-terminal, end to end: `w` hands the terminal to a fake `$SHELL` (in the review worktree,
 //! in cooked mode: it reads a line typed there), the dashboard comes back and draws again, saying how the shell ended;
 //! ctrl+c while the shell runs ends the shell and not the dashboard; `q` quits with status 0. `m`, a model, enter and
-//! `q` typed at once: the model is saved before the dashboard quits.
+//! `q` typed at once: the model is saved before the dashboard quits; `H`, a note, enter and `q`: the hold is.
 #![cfg(unix)]
 
 use std::ffi::{CStr, c_char, c_ulong};
@@ -296,10 +296,18 @@ exit 4
     assert_eq!(wait_file(&d.join("rc")).trim(), "0", "the dashboard's exit status");
 }
 
-/// `m`, a model, enter and `q` in one write (one batch of events): the dashboard saves `dash.model`, then quits.
-#[test]
-fn q_right_after_enter_saves_the_model_first() {
-    let dir = Dir(std::env::temp_dir().join(format!("gh-pr-review-dash-pty-model-{}", std::process::id())));
+/// The dashboard on the fixtures in a pseudo-terminal of 120×40, its config and state in a folder of its own: the
+/// folder, the child, the master (to type into) and what it wrote.
+struct Fixtures {
+    _dir: Dir,
+    home: PathBuf,
+    child: std::process::Child,
+    master: File,
+    out: Arc<Mutex<Vec<u8>>>,
+}
+
+fn start_on_fixtures(name: &str) -> Fixtures {
+    let dir = Dir(std::env::temp_dir().join(format!("gh-pr-review-dash-pty-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir.0);
     std::fs::create_dir_all(&dir.0).unwrap();
     let d = dir.0.canonicalize().unwrap();
@@ -327,7 +335,7 @@ fn q_right_after_enter_saves_the_model_first() {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().unwrap();
+    let child = cmd.spawn().unwrap();
     drop(cmd);
     let out = Arc::new(Mutex::new(Vec::new()));
     let mut reader = master.try_clone().unwrap();
@@ -341,22 +349,48 @@ fn q_right_after_enter_saves_the_model_first() {
             sink.lock().unwrap().extend_from_slice(&buf[..n]);
         }
     });
-    let mut master = master;
-    wait_for(&out, "Run round 15");
-    master.write_all(b"m").unwrap();
-    wait_for(&out, "Model of the rounds");
-    master.write_all(b"a/b\rq").unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(s) = child.try_wait().unwrap() {
-            break s;
-        }
-        assert!(Instant::now() < until, "the dashboard did not quit");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert!(status.success(), "{status:?}");
-    let config = d.join("config/gh-pr-review/config.json");
-    let text = std::fs::read_to_string(&config).unwrap_or_else(|e| panic!("{}: {e}", config.display()));
-    let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(saved["dash"]["model"], "a/b", "{text}");
+    Fixtures { _dir: dir, home: d, child, master, out }
+}
+
+impl Fixtures {
+    /// Waits up to 10 s for the dashboard to quit, with status 0; then its config file's JSON.
+    fn quit_with_config(&mut self) -> serde_json::Value {
+        let until = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(Instant::now() < until, "the dashboard did not quit");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{status:?}");
+        let config = self.home.join("config/gh-pr-review/config.json");
+        let text = std::fs::read_to_string(&config).unwrap_or_else(|e| panic!("{}: {e}", config.display()));
+        serde_json::from_str(&text).unwrap()
+    }
+}
+
+/// `m`, a model, enter and `q` in one write (one batch of events): the dashboard saves `dash.model`, then quits.
+#[test]
+fn q_right_after_enter_saves_the_model_first() {
+    let mut f = start_on_fixtures("model");
+    wait_for(&f.out, "Run round 15");
+    f.master.write_all(b"m").unwrap();
+    wait_for(&f.out, "Model of the rounds");
+    f.master.write_all(b"a/b\rq").unwrap();
+    let saved = f.quit_with_config();
+    assert_eq!(saved["dash"]["model"], "a/b", "{saved}");
+}
+
+/// `H`, a note, enter and `q` in one write: the dashboard writes the hold, then quits.
+#[test]
+fn q_right_after_enter_writes_the_hold_first() {
+    let mut f = start_on_fixtures("hold");
+    wait_for(&f.out, "Run round 15");
+    f.master.write_all(b"H").unwrap();
+    wait_for(&f.out, "Optional: a note, why it waits");
+    f.master.write_all(b"later\rq").unwrap();
+    let saved = f.quit_with_config();
+    assert_eq!(saved["hold"][0]["pr"], "github.com/acme/api#504", "{saved}");
+    assert_eq!(saved["hold"][0]["note"], "later", "{saved}");
 }
