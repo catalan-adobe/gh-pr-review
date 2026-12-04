@@ -10,7 +10,8 @@
 # GITHUB_TOKEN, for github.com; GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for another host. Its test data,
 # per login: etag.<login> the notifications' ETag now (default e0): a 200 sends it weak (W/"<etag>"), a 304 strong
 # ("<etag>"), as github.com does; If-None-Match matches it in either form. interval.<login>: X-Poll-Interval (default
-# 60; "none": no such header). noetag.<login>: a 200 without an ETag. always200.<login>: a 200 even when the ETag
+# 60; "none": no such header). sleep.<login>: seconds the call waits first (a TERM stops it, as it stops gh; pids.log
+# has the PIDs that wait). noetag.<login>: a 200 without an ETag. always200.<login>: a 200 even when the ETag
 # matches. fail.<login>: "<code> <message>", an HTTP error (gh prints its message, "gh: <message> (HTTP <code>)", on
 # stderr and exits 1). down.<login>: no answer (gh: "error connecting to <host>"). auth.json is what gh auth status
 # --json hosts prints (default: me on github.com); notoken.<login>: gh auth token fails for that login. Each call is
@@ -42,6 +43,14 @@ case "$*" in
 		echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true, "state": "success"}]}}'
 	fi ;;
 "api --hostname "*" -i "*notifications*)
+	if [[ -e "$stub/sleep.$login" ]]; then
+		sleep "$(cat "$stub/sleep.$login")" &
+		pause=$!
+		trap 'kill "$pause" 2>/dev/null; exit 143' TERM
+		printf '%s\n%s\n' "$$" "$pause" >>"$stub/pids.log"
+		wait "$pause"
+		trap - TERM
+	fi
 	if [[ -e "$stub/down.$login" ]]; then
 		echo "error connecting to $host" >&2
 		exit 1
@@ -80,13 +89,22 @@ S
 # Clears the stub's test data: every account answers a 200 with ETag e0, then 304s.
 poll_reset() {
 	rm -f "$stub"/etag.* "$stub"/interval.* "$stub"/noetag.* "$stub"/always200.* "$stub"/fail.* "$stub"/down.* \
-		"$stub"/notoken.* "$stub/auth.json" "$stub/config/gh-pr-review/config.json"
+		"$stub"/notoken.* "$stub"/sleep.* "$stub/pids.log" "$stub/auth.json" "$stub/config/gh-pr-review/config.json" \
+		"$stub/state/status-cache.json"
 }
 
 poll() { # args → out, rc; stderr in $stub/err, the calls in $stub/calls.log. $host: GH_HOST.
 	: >"$stub/calls.log"
 	out=$(PATH="$stub:$PATH" GH_HOST="${host:-}" GH_PR_REVIEW_USER='' GH_PR_REVIEW_STATE="$stub/state" \
 		XDG_CONFIG_HOME="$stub/config" bash "$root/gh-pr-review" poll "$@" 2>"$stub/err") && rc=0 || rc=$?
+}
+
+# Writes a status cache (status_cache_save's shape) whose accounts are <accounts>, a JSON list of {host, me, source}.
+poll_cache() { # <accounts>
+	mkdir -p "$stub/state"
+	jq -n -c --argjson a "$1" '{short: "", schema: 1, tool: "other", generated_at: "2026-12-04T09:00:00Z",
+		gc_candidates: null, accounts: [$a[] | {host, keyhost: .host, me, source, failure: "", roles: [], prs: []}]}' \
+		>"$stub/state/status-cache.json"
 }
 
 poll_config() { # JSON: the config file

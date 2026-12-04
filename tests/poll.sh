@@ -184,5 +184,99 @@ rm -rf "$stub/state"
 poll
 expect "read-only: no state folder made" '[[ $rc == 0 && ! -e "$stub/state" ]]'
 
+# ── The accounts: the last status run's, from its cache, without gh auth status's network checks ──
+poll_reset
+poll_cache '[{"host": "github.com", "me": "me", "source": "stored"},
+	{"host": "ghe.example.com", "me": "gm", "source": "stored"}, {"host": "github.com", "me": "amb", "source": "ambient"}]'
+poll
+expect "cache: its accounts, in its order; the active one without a login" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[] | [.host, .user]]" <<<"$out") == "[[\"github.com\",\"me\"],[\"ghe.example.com\",\"gm\"],[\"github.com\",null]]" ]]'
+expect "cache: no gh auth status; the stored tokens read locally; one notifications call each, nothing else" \
+	'! grep -q "auth status" "$stub/calls.log" && [[ $(calls) == 3 && $(wc -l <"$stub/calls.log") -eq 5 ]] &&
+		grep -q "notifications.* token=tok-gm" "$stub/calls.log" && grep -q "notifications.* token=none" "$stub/calls.log"'
+etags=$(jq -c .etags <<<"$out")
+poll --since "$etags"
+expect "cache: a second, unchanged poll: the same calls, all 304s" \
+	'[[ $rc == 0 && $(jq .changed <<<"$out") == false && $(wc -l <"$stub/calls.log") -eq 5 ]] &&
+		! grep -q "auth status" "$stub/calls.log"'
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true, "tokenSource": "GH_TOKEN"}]}}' \
+	>"$stub/auth.json"
+poll_cache '[{"host": "github.com", "me": "me", "source": "GH_TOKEN"}]'
+GH_TOKEN=env-me poll
+expect "cache: an environment token where status found it" \
+	'[[ $rc == 0 ]] && grep -q "notifications.* token=env-me" "$stub/calls.log" && ! grep -q "auth status" "$stub/calls.log"'
+rm "$stub/auth.json"
+poll_config '{"accounts": [{"user": "cfg"}]}'
+poll
+expect "cache: the config's accounts come first" '[[ $(jq -c "[.accounts[].user]" <<<"$out") == "[\"cfg\"]" ]]'
+rm "$stub/config/gh-pr-review/config.json"
+poll -u solo
+expect "cache: -u comes first" '[[ $(jq -c "[.accounts[].user]" <<<"$out") == "[\"solo\"]" ]]'
+echo '{"schema": 2, "accounts": []}' >"$stub/state/status-cache.json"
+poll
+expect "cache of another schema: gh auth status" '[[ $rc == 0 ]] && grep -q "auth status" "$stub/calls.log"'
+echo 'not json' >"$stub/state/status-cache.json"
+poll
+expect "corrupt cache: gh auth status" '[[ $rc == 0 ]] && grep -q "auth status" "$stub/calls.log"'
+poll_cache '[]'
+poll
+expect "a cache without accounts: gh auth status" '[[ $rc == 0 ]] && grep -q "auth status" "$stub/calls.log"'
+
+# ── Each account on its own, at once, within --timeout ──
+poll_reset
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "slow"}]}}' \
+	>"$stub/auth.json"
+poll
+etags=$(jq -c .etags <<<"$out")
+echo e1 >"$stub/etag.me"
+echo 30 >"$stub/sleep.slow"
+: >"$stub/pids.log"
+start=$SECONDS
+poll --since "$etags" --timeout 2
+took=$((SECONDS - start))
+expect "timeout: the answered account's change stands" \
+	'[[ $rc == 1 && $(jq .changed <<<"$out") == true && $(acct me) == "[true,true,null]" ]]'
+expect "timeout: the account that did not answer: its error, its ETag kept" \
+	'[[ $(acct slow) == "[false,false,\"no answer in 2 s\"]" &&
+		$(jq -r ".etags[\"github.com slow\"]" <<<"$out") == "\"e0\"" ]]'
+expect "timeout: within the deadline, not the call's 30 s" '[[ $took -lt 8 ]]'
+sleep 0.5
+alive=0
+while read -r p; do kill -0 "$p" 2>/dev/null && alive=$((alive + 1)); done <"$stub/pids.log"
+expect "timeout: the call is stopped, nothing left running" '[[ $alive == 0 ]]'
+rm "$stub/sleep.slow"
+echo 2 >"$stub/sleep.me"
+echo 2 >"$stub/sleep.slow"
+start=$SECONDS
+poll --timeout 10
+took=$((SECONDS - start))
+expect "at once: two accounts that take 2 s each take about 2 s" '[[ $rc == 0 && $took -lt 4 ]]'
+poll --timeout 0
+expect "--timeout: a number of seconds, 1 or more" '[[ $rc == 1 && -z $out ]] && grep -q "timeout" "$stub/err"'
+poll --timeout x
+expect "--timeout: not a number, refused" '[[ $rc == 1 && -z $out ]]'
+
+# ── An account the last poll had and this one does not read: said, its ETag kept ──
+poll_reset
+poll --since '{"github.com me": "\"e0\"", "github.com gone": "\"g1\""}'
+expect "gone: its error, its ETag kept, exit 1" \
+	'[[ $rc == 1 && $(jq -c "[.accounts[] | select(.user == \"gone\") | .ok]" <<<"$out") == "[false]" &&
+		$(jq -r ".accounts[] | select(.user == \"gone\") | .error" <<<"$out") == "not among the accounts read now"* &&
+		$(jq -r ".etags[\"github.com gone\"]" <<<"$out") == "\"g1\"" ]]'
+expect "gone: never polled" '! grep -q "token=tok-gone" "$stub/calls.log" && [[ $(calls) == 1 ]]'
+poll -u me --since '{"github.com me": "\"e0\"", "github.com other": "\"o1\""}'
+expect "gone with -u: the others are not this run's: kept, not an error" \
+	'[[ $rc == 0 && $(jq -r ".etags[\"github.com other\"]" <<<"$out") == "\"o1\"" &&
+		$(jq -c "[.accounts[].user]" <<<"$out") == "[\"me\"]" ]]'
+
+# ── An ETag is opaque: one with a colon is whole ──
+poll_reset
+echo "node:a" >"$stub/etag.me"
+poll
+expect "colon: the ETag whole" '[[ $(jq -r ".etags[\"github.com me\"]" <<<"$out") == "\"node:a\"" ]]'
+echo "node:b" >"$stub/etag.me"
+poll --since "$(jq -c .etags <<<"$out")"
+expect "colon: another value is a change" '[[ $rc == 0 && $(jq .changed <<<"$out") == true ]]'
+
 finished=true
 exit "$fail"
