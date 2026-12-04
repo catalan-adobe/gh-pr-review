@@ -15,8 +15,10 @@
 # matches. fail.<login>: "<code> <message>", an HTTP error (gh prints its message, "gh: <message> (HTTP <code>)", on
 # stderr and exits 1). down.<login>: no answer (gh: "error connecting to <host>"). auth.json is what gh auth status
 # --json hosts prints (default: me on github.com), after authsleep's seconds when there is one; notoken.<login>: gh auth
-# token fails for that login; tokensleep.<login>: it takes that many seconds first; login.<host>: the login gh stores for
-# <host> (gh auth token --hostname <host>, without --user; none: it fails). Each call is
+# token fails for that login; tokensleep.<login>: it takes that many seconds first; login.<host>: the login the current
+# gh config has for <host> (gh config get --host <host> user; gh auth token --hostname <host>, without --user);
+# keyring.<host>: only the keyring has a token for <host> (gh auth token --hostname finds it, the config lists no
+# login). Each call is
 # logged in calls.log with the token it got: tok-<login>, env-<login>, none, or "other", never another value.
 poll_stub_init() {
 	cat >"$stub/gh" <<'S'
@@ -53,9 +55,14 @@ case "$*" in
 	[[ -e "$stub/notoken.${*: -1}" ]] && exit 1
 	echo "tok-${*: -1}" ;;
 *"auth token --hostname "*)
-	# A host's stored login, without --user: login.<host> names it.
-	[[ -e "$stub/login.${*: -1}" ]] || { echo "no oauth token found for ${*: -1}" >&2; exit 1; }
-	echo "tok-$(cat "$stub/login.${*: -1}")" ;;
+	# A host's token, without --user: the current config's login (login.<host>), or one the keyring keeps for the host
+	# alone (keyring.<host>: from another gh config, sharing the keyring).
+	if [[ -e "$stub/login.${*: -1}" ]]; then echo "tok-$(cat "$stub/login.${*: -1}")"
+	elif [[ -e "$stub/keyring.${*: -1}" ]]; then echo "tok-keyring"
+	else echo "no oauth token found for ${*: -1}" >&2; exit 1; fi ;;
+"config get --host "*" user")
+	# The login the current config (hosts.yml) has for the host: login.<host>, else nothing.
+	[[ ! -e "$stub/login.$4" ]] || cat "$stub/login.$4" ;;
 "auth status --json hosts")
 	[[ ! -e "$stub/authsleep" ]] || pause "$(cat "$stub/authsleep")"
 	if [[ -e "$stub/auth.json" ]]; then cat "$stub/auth.json"; else
@@ -101,7 +108,7 @@ S
 # Clears the stub's test data: every account answers a 200 with ETag e0, then 304s.
 poll_reset() {
 	rm -f "$stub"/etag.* "$stub"/interval.* "$stub"/noetag.* "$stub"/always200.* "$stub"/fail.* "$stub"/down.* \
-		"$stub"/notoken.* "$stub"/sleep.* "$stub"/tokensleep.* "$stub"/login.* "$stub/authsleep" "$stub/pids.log" "$stub/auth.json" "$stub/config/gh-pr-review/config.json" \
+		"$stub"/notoken.* "$stub"/sleep.* "$stub"/tokensleep.* "$stub"/login.* "$stub"/keyring.* "$stub/authsleep" "$stub/pids.log" "$stub/auth.json" "$stub/config/gh-pr-review/config.json" \
 		"$stub/state/status-cache.json"
 }
 

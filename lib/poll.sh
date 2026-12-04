@@ -28,10 +28,11 @@ poll_header() { # <name>
 
 # True when the current context sends <source>'s token to <host>: a stored token (stored, or none: -u and the config's
 # list) is its login's on its host; an environment variable's (STATUS_ENV_TOKENS) or gh's own (ambient: the active
-# account) goes to github.com for GH_TOKEN, GITHUB_TOKEN and gh's own, to the host GH_HOST names, or to a host gh stores
-# a login for (gh auth token --hostname, without the environment's tokens, which it would print for any host). So an
-# account the last status run read in another context (GH_HOST and GH_ENTERPRISE_TOKEN changed since) gets no token
-# that is not for its host now. API calls: none.
+# account) goes to github.com for GH_TOKEN, GITHUB_TOKEN and gh's own, to the host GH_HOST names, or to a host the
+# current gh config has a login for: gh config get reads it in that config (hosts.yml), with no token, as host_bound
+# does. Not gh auth token: it finds a token the keyring keeps for the host from another gh config (GH_CONFIG_DIR). So an
+# account the last status run read in another context (GH_CONFIG_DIR, GH_HOST and GH_ENTERPRISE_TOKEN changed since)
+# gets no token that is not for its host now. API calls: none.
 poll_context() { # <host: host_key's> <source>
 	local named
 	[[ -n "$2" ]] || return 0
@@ -41,8 +42,7 @@ poll_context() { # <host: host_key's> <source>
 	fi
 	named=$(host_key "${GH_HOST:-github.com}") || named=${GH_HOST:-github.com}
 	[[ "$1" != "$named" ]] || return 0
-	env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
-		gh auth token --hostname "$1" >/dev/null 2>&1
+	[[ -n "$(gh config get --host "$1" user 2>/dev/null)" ]]
 }
 
 # Prints the PIDs of the processes under <pid>, one per line: its children, theirs, and so on.
@@ -181,42 +181,55 @@ poll_accounts() { # <login from -u>
 	status_accounts "$1"
 }
 
-# Stops the jobs still running (POLL_JOBS), each with the processes under it, and waits for them: a SIGTERM, then a
-# second later a SIGKILL to those still there. A job waiting for a command substitution (gh auth token, gh auth status)
-# runs its trap only once that ends: the command's own process is stopped too, so none of them outlives the deadline.
+# Waits for the jobs (POLL_PIDS), and stops those that have not written their done file (POLL_DONES) first, each with
+# the processes under it: a SIGTERM, then a second later a SIGKILL to those still there. A job waiting for a command
+# substitution (gh auth token, gh auth status) runs its trap only once that ends: the command's own process is stopped
+# too, so none of them outlives the deadline. Telling those processes takes ps, for a late job only; when it can't, the
+# job alone is stopped, with a warning: what it started ends on its own.
 poll_stop() {
-	local p tree="" ticks=10 alive
-	# shellcheck disable=SC2086 # PIDs, one per word, maybe none
-	for p in $POLL_JOBS; do
-		tree="$tree $p $(poll_descendants "$p" | tr '\n' ' ')"
+	local i p kids tree="" ticks=10 alive=false scan=true late=()
+	for ((i = 0; i < ${#POLL_PIDS[@]}; i++)); do
+		[[ -e "${POLL_DONES[i]}" ]] || late+=("${POLL_PIDS[i]}")
 	done
-	# shellcheck disable=SC2086
-	kill -TERM $tree 2>/dev/null || true
-	while [[ "$ticks" -gt 0 ]]; do
-		alive=false
-		# shellcheck disable=SC2086
-		for p in $tree; do
-			if kill -0 "$p" 2>/dev/null; then
-				alive=true
-				break
+	if [[ ${#late[@]} -gt 0 ]]; then
+		for p in "${late[@]}"; do
+			if kids=$(poll_descendants "$p"); then
+				tree="$tree $p $(tr '\n' ' ' <<<"$kids")"
+			else
+				tree="$tree $p"
+				scan=false
 			fi
 		done
-		[[ "$alive" == true ]] || break
-		sleep 0.1
-		ticks=$((ticks - 1))
-	done
-	# shellcheck disable=SC2086
-	[[ "$alive" == false ]] || kill -KILL $tree 2>/dev/null || true
-	# shellcheck disable=SC2086
-	for p in $POLL_JOBS; do
+		[[ "$scan" == true ]] || echo "Warning: could not list the processes under the polls that ran out of time" \
+			"(ps): the polls are stopped, what they started ends on its own" >&2
+		# shellcheck disable=SC2086 # PIDs, one per word
+		kill -TERM $tree 2>/dev/null || true
+		while [[ "$ticks" -gt 0 ]]; do
+			alive=false
+			# shellcheck disable=SC2086
+			for p in $tree; do
+				if kill -0 "$p" 2>/dev/null; then
+					alive=true
+					break
+				fi
+			done
+			[[ "$alive" == true ]] || break
+			sleep 0.1
+			ticks=$((ticks - 1))
+		done
+		# shellcheck disable=SC2086
+		[[ "$alive" == false ]] || kill -KILL $tree 2>/dev/null || true
+	fi
+	for p in ${POLL_PIDS[@]+"${POLL_PIDS[@]}"}; do
 		wait "$p" 2>/dev/null || true
 	done
-	POLL_JOBS=""
+	POLL_PIDS=()
+	POLL_DONES=()
 }
 
 # The poll subcommand: the usage says its options.
 cmd_poll() {
-	local since='{}' user="${GH_PR_REVIEW_USER:-}" one=false timeout=$POLL_TIMEOUT accounts h u src key etag i=0 n
+	local since='{}' user="${GH_PR_REVIEW_USER:-}" one=false timeout=$POLL_TIMEOUT accounts h u src key etag i=0 n rc
 	local answers="" answer error done_files
 	local usage="Usage: gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]"
 	while [[ $# -gt 0 ]]; do
@@ -272,16 +285,20 @@ cmd_poll() {
 	}
 	# Not local: the traps run after the function has returned (EXIT), or without its locals (Bash 3.2, a signal).
 	POLL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-review-poll.XXXXXX") || return 1
-	POLL_JOBS=""
+	POLL_PIDS=()
+	POLL_DONES=()
 	trap 'rm -rf "$POLL_DIR"' EXIT
 	trap 'poll_stop; exit 130' INT
 	trap 'poll_stop; exit 143' TERM
 	# The accounts, within a deadline of their own: without a cache, gh auth status checks each login with its host.
+	# Its status is written whatever it is: an error is said at once, not taken for a timeout.
 	{
-		poll_accounts "$user" >"$POLL_DIR/accounts" 2>"$POLL_DIR/accounts.err"
-		echo "$?" >"$POLL_DIR/accounts.done"
+		rc=0
+		poll_accounts "$user" >"$POLL_DIR/accounts" 2>"$POLL_DIR/accounts.err" || rc=$?
+		echo "$rc" >"$POLL_DIR/accounts.done"
 	} &
-	POLL_JOBS=$!
+	POLL_PIDS=($!)
+	POLL_DONES=("$POLL_DIR/accounts.done")
 	if ! poll_wait "$timeout" "$POLL_DIR/accounts.done"; then
 		poll_stop
 		cat "$POLL_DIR/accounts.err" >&2 2>/dev/null || true
@@ -300,10 +317,12 @@ cmd_poll() {
 		jq -n -c --arg h "$h" --arg u "$u" --arg k "$key" --arg e "$etag" \
 			'{host: $h, user: (if $u == "" then null else $u end), key: $k, etag: $e}' >"$POLL_DIR/$i/account"
 		{
-			poll_account "$h" "$u" "$src" "$etag" "$POLL_DIR/$i" >"$POLL_DIR/$i/answer" 2>"$POLL_DIR/$i/stderr"
-			echo "$?" >"$POLL_DIR/$i/done"
+			rc=0
+			poll_account "$h" "$u" "$src" "$etag" "$POLL_DIR/$i" >"$POLL_DIR/$i/answer" 2>"$POLL_DIR/$i/stderr" || rc=$?
+			echo "$rc" >"$POLL_DIR/$i/done"
 		} &
-		POLL_JOBS="$POLL_JOBS $!"
+		POLL_PIDS+=($!)
+		POLL_DONES+=("$POLL_DIR/$i/done")
 		i=$((i + 1))
 	done <<<"$accounts"
 	n=$i

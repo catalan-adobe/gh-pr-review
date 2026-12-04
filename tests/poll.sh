@@ -337,8 +337,9 @@ expect "context switch: the cached host GH_HOST no longer names gets no token, a
 		! grep -q "api --hostname old.example.com" "$stub/calls.log"'
 expect "context switch: its ETag kept, the other account polled" \
 	'[[ $(jq -r ".etags[\"old.example.com om\"]" <<<"$out") == "\"o1\"" && $(acct me) == "[true,false,null]" ]]'
-expect "context switch: the stored-login check runs without the environment tokens" \
-	'grep -q "^auth token --hostname old.example.com  token=none" "$stub/calls.log"'
+expect "context switch: the login is looked up in gh's config, no token read for it" \
+	'grep -q "^config get --host old.example.com user " "$stub/calls.log" &&
+		! grep -q "^auth token --hostname old.example.com " "$stub/calls.log"'
 host=old.example.com GH_ENTERPRISE_TOKEN=env-om poll
 expect "context: GH_HOST names the host: its token" \
 	'[[ $rc == 0 ]] && grep -q "api --hostname old.example.com .* token=env-om" "$stub/calls.log"'
@@ -360,6 +361,44 @@ expect "context: gh's own token for a host neither GH_HOST nor gh's logins name:
 host=ghe.example.com poll
 expect "context: gh's own token for the host GH_HOST names" \
 	'[[ $rc == 0 ]] && grep -q "api --hostname ghe.example.com .* token=none" "$stub/calls.log"'
+
+# ── A token the keyring keeps for a host the current gh config has no login for is not the context's ──
+poll_reset
+poll_cache '[{"host": "old.example.com", "me": "om", "source": "GH_ENTERPRISE_TOKEN"}]'
+touch "$stub/keyring.old.example.com"
+host=new.example.com GH_ENTERPRISE_TOKEN=env-new poll
+expect "keyring only: no login in the current config, so no token goes to the host" \
+	'[[ $rc == 1 && $(acct om) == "[false,false,\"the token of GH_ENTERPRISE_TOKEN is not for old.example.com now (GH_HOST, gh'\''s logins): gh pr-review status reads the accounts again\"]" ]] &&
+		! grep -q "api --hostname old.example.com" "$stub/calls.log"'
+
+# ── A discovery that fails says why, at once ──
+poll_reset
+poll_config '{"accounts": "me"}'
+start=$SECONDS
+poll --timeout 5
+took=$((SECONDS - start))
+expect "bad config: its own error, not a timeout, without waiting" \
+	'[[ $rc == 1 && -z $out && $took -lt 3 ]] && grep -q "accounts must be a list" "$stub/err" &&
+		! grep -q "could not list the accounts in" "$stub/err"'
+
+# ── A process table is needed only to stop a poll that ran out of time ──
+poll_reset
+mkdir -p "$stub/nops"
+printf '#!/bin/sh\nexit 1\n' >"$stub/nops/ps"
+chmod +x "$stub/nops/ps"
+PATH="$stub/nops:$PATH" poll -u healthy
+expect "no ps: a poll whose accounts all answer needs none" \
+	'[[ $rc == 0 && $(jq -c "[.accounts[] | [.user, .ok]]" <<<"$out") == "[[\"healthy\",true]]" ]] && [[ ! -s "$stub/err" ]]'
+echo 30 >"$stub/sleep.slow"
+echo e1 >"$stub/etag.me"
+echo '{"hosts": {"github.com": [{"host": "github.com", "login": "me", "active": true}, {"host": "github.com", "login": "slow"}]}}' \
+	>"$stub/auth.json"
+start=$SECONDS
+PATH="$stub/nops:$PATH" poll --since '{"github.com me": "\"e0\""}' --timeout 1
+took=$((SECONDS - start))
+expect "no ps: a poll that ran out of time is stopped all the same, with a warning; the others stand" \
+	'[[ $rc == 1 && $took -lt 5 && $(acct me) == "[true,true,null]" && $(acct slow) == "[false,false,\"no answer in 1 s\"]" ]] &&
+		grep -q "Warning: could not list the processes" "$stub/err"'
 
 finished=true
 exit "$fail"
