@@ -78,7 +78,7 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(5; {reviewDecision: "APPROVED", reviews: {nodes: [round(24; 2; "no"), rv("bob"; "APPROVED"; 20)]}}),
 	pr(6; bob + {roles: ["reviewer"]}),
 	pr(7; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 60)]}}),
-	pr(8; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 24)]}}),
+	pr(8; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 24) + on(8)]}}),
 	pr(9; {reviews: {nodes: [rv("carol"; "COMMENTED"; 24)]}}),
 	pr(10; {reviews: {nodes: [rv("carol"; "COMMENTED"; 60)]}}),
 	pr(11; {comments: {nodes: [{createdAt: ago(24), body: "hm", author: {__typename: "User", login: "carol"}}]}}),
@@ -90,16 +90,16 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(17; bob + {roles: ["reviewed"],
 		reviews: {nodes: [round(24; 1; "no") + {state: "CHANGES_REQUESTED", commit: {oid: "head17"}}]}}),
 	pr(18; {reviews: {nodes: [rv("copilot"; "COMMENTED"; 24) + {author: {__typename: "Bot", login: "copilot"}}]}}),
-	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
+	pr(19; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "APPROVED"; 24) + on(19)]}}),
 	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}}),
 	pr(21; bob + {roles: ["reviewed"],
-		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24)]}}),
+		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24) + on(21)]}}),
 	pr(22; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "APPROVED"; 24)]}}),
 	pr(23; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "DISMISSED"; 30), rv("me"; "COMMENTED"; 24)]}}),
 	pr(24; bob + {roles: ["reviewed"],
-		reviews: {nodes: [round(30; 1; "no") + {state: "CHANGES_REQUESTED"}, rv("me"; "COMMENTED"; 24)]}}),
+		reviews: {nodes: [round(30; 1; "no") + {state: "CHANGES_REQUESTED"}, rv("me"; "COMMENTED"; 24) + on(24)]}}),
 	pr(25; bob + {roles: ["reviewed"],
-		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24)]}}),
+		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24) + on(25)]}}),
 	pr(26; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
 		reviews: {nodes: [rv("me"; "APPROVED"; 24) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})}]}}),
@@ -283,7 +283,9 @@ expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") !
 # unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran), and #75 the
 # same on another's PR, by me; #77 too, after my approval of the head; #78's stop may be lifted by thread replies
 # status did not read (more than its last 10), #81's by threads it did not read (more than 100); #79 asks me again
-# after my review of the head and before my round on an older head posted; #80's change request stood at the push.
+# after my review of the head and before my round on an older head posted; #80's change request stood at the push;
+# #82's review of mine came after the push, on the older head (a page open from before it); #83's round made the change
+# request after the push.
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -321,7 +323,7 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(70; {reviews: {nodes: [round(60; 2; "no") + {commit: {oid: "head70"}}]}}),
 	pr(71; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
 		timelineItems: {nodes: [asked("me"; 10)]}}),
-	pr(72; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+	pr(72; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24) + on(72)]},
 		timelineItems: {nodes: [asked("me"; 30)]}}),
 	pr(73; {isDraft: true, reviewDecision: "APPROVED", reviews: {nodes: [rv("bob"; "APPROVED"; 20)]}}),
 	pr(74; {createdAt: ago(10)}),
@@ -342,10 +344,14 @@ setup 'def who($l): {__typename: "User", login: $l};
 		round(24; 2; "no") + {commit: {oid: "older"}}]}}),
 	pr(81; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
 		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
-		reviewThreads: {pageInfo: {hasNextPage: true}, nodes: []}})]'
+		reviewThreads: {pageInfo: {hasNextPage: true}, nodes: []}}),
+	pr(82; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 20) + {commit: {oid: "older"}},
+		round(10; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(83; bob + {roles: ["reviewed"],
+		reviews: {nodes: [round(24; 2; "no") + {state: "CHANGES_REQUESTED", commit: {oid: "older"}}]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 32 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 34 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -381,7 +387,11 @@ done <<'T'
 79~now review: Review again
 80~now review-again: Review again
 81~now round: Run round 5 (the loop check may stop it: --check says)
+82~now review-again: Review again
+83~now review-again: Review again
 T
+expect "next since: a change request my round made after the push, from the round" \
+	'[[ $(field 83 ".next.since" | jq -r .) == $(since 83 ".reviews.nodes[0].submittedAt") ]]'
 expect "next since: a change request that stood at the push, from the push, though a round on an older head posted later" \
 	'[[ $(field 80 ".next.since" | jq -r .) == $(since 80 ".commits.nodes[0].commit.committedDate") ]]'
 expect "next since: a reviewer's round that left blockers on an older head, from when it posted" \

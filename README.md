@@ -681,12 +681,13 @@ rules. A round reviewed the head when its `head_sha` is the PR's head commit: a 
 reviewed by it, though the round posts after it (without either SHA, when it was posted after the last push). `since`
 is never before the PR was opened. When a reply in a review thread that `status` did not read (it reads a thread's
 last 10) may have lifted the loop check's stop, it says `Run round N (the loop check may stop it: --check says)`. On
-another's PR, you reviewed the head when a review of yours is on its commit; else, when your latest review is a round,
-when that round reviewed the head (not a push that landed while it ran); else when it came after the last push:
+another's PR, you reviewed the head when a review of yours is on its commit (a review on another commit did not, though
+it came after the push); without the commit, when the review is a round of yours, when that round reviewed the head
+(not a push that landed while it ran); else when it came after the last push:
 
 | Stage | Action | Text | When |
 | --- | --- | --- | --- |
-| `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push, or it was requested again after your last review |
+| `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push, or it was requested again after your last review of the current head |
 | `now` | `review-again` | Review again | you have not reviewed since the last push, and your change request stands, or your last round left open blockers and is not Ready |
 | `now` | `threads` | Answer N threads | review threads you started wait on you |
 | `wait` | `author` | On \<author>: you asked for changes | your change request stands |

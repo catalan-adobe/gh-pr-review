@@ -166,9 +166,11 @@ def status_next:
     ($f.rounds | map(select((.reviewer // "") == $f.me))) as $myrounds
     | ($myrounds | last) as $myround
     | def blocks($r): $r != null and ($r.counts.open_blocking // 0) > 0 and label_of($r) != "ready";
-    # A review of mine reviewed the head when it is on the head commit; else, when my round posted it, when the round
-    # covers the head, whenever it posted (a push while it ran); else when it came after the push. $covered: the last.
-    def on_head($r): if ($r.commit_id | type) == "string" and $r.commit_id == $f.head_oid then true
+    # A review of mine reviewed the head when it is on the head commit (both known); without them, when my round posted
+    # it, when the round covers the head, whenever it posted (a push while it ran); else when it came after the push.
+    # $covered: the last.
+    def on_head($r): if ($r.commit_id | type) == "string" and ($f.head_oid | type) == "string" then
+        $r.commit_id == $f.head_oid
       else ($myrounds | map(select(.review_id == $r.id)) | last) as $mr
         | if $mr != null then covers($mr) else ($r.submitted_at // "") > $f.push end end;
     ([$f.reviews[] | select((.user.login // "") == $f.me) | select(on_head(.)) | .submitted_at // ""] | max) as $covered
@@ -180,9 +182,12 @@ def status_next:
       status_step("now"; "review"; (if $f.my == null then "Review" else "Review again" end);
         $f.requests[$f.me] // $f.push)
     elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
-      # Since the push when it already asked for another review (my change request standing, or my last round before
-      # the push left blockers); else since my round that left the blockers, posted later (it ran while the push came).
-      ($f.opinion.state == "CHANGES_REQUESTED"
+      # Since the push when it already asked for another review then (my change request standing at the push, or my
+      # last round before it left blockers); else since my round that left the blockers, posted later (it ran while
+      # the push came).
+      (([$f.reviews[] | select((.user.login // "") == $f.me and (.submitted_at // "") <= $f.push
+          and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+        | sort_by(.submitted_at // "") | last | .state?) == "CHANGES_REQUESTED"
         or blocks($myrounds | map(select((.posted_at // "") <= $f.push)) | last)) as $due
       | status_step("now"; "review-again"; "Review again";
         if $due then $f.push else [$f.push, $myround.posted_at // ""] | max end)
