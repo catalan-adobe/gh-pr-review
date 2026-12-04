@@ -679,8 +679,10 @@ that holds:
 Your own rounds are not activity: a round you posted after your push is not "someone reviewed", it is read by the round
 rules. A round reviewed the head when its `head_sha` is the PR's head commit: a push that lands while a round runs is not
 reviewed by it, though the round posts after it (without either SHA, when it was posted after the last push). `since`
-is never before the PR was opened. On another's PR, "you have not reviewed since the last push" goes by your round's
-head when your latest review is a round (it did not review a push that landed while it ran), else by time:
+is never before the PR was opened. When a reply in a review thread that `status` did not read (it reads a thread's
+last 10) may have lifted the loop check's stop, it says `Run round N (the loop check may stop it: --check says)`. On
+another's PR, you reviewed the head when a review of yours is on its commit; else, when your latest review is a round,
+when that round reviewed the head (not a push that landed while it ran); else when it came after the last push:
 
 | Stage | Action | Text | When |
 | --- | --- | --- | --- |

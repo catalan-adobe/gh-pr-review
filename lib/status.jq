@@ -103,11 +103,12 @@ def status_step($stage; $action; $text; $since):
 # change request that stands while they are not requested again; the last round reviewed the head and left open
 # blockers and is not Ready (or skipped the code review: the approach needs a rethink); a head the last round did not
 # review, the label not Ready: the next round, or the loop check's suggestion when it stops it; reviewers requested; a
-# draft; else find a reviewer. My own rounds are not activity: their findings count through the round rules. A round
-# reviewed the head when its head_sha is the PR's head (a round posts after a push that came while it ran, and still
-# reviewed the commit before it); without either, when it was posted after the last push. On another's PR: my review
-# requested and not given since the push, or requested again since my last review; my change request standing, or my
-# round's open blockers, and a push since; review threads waiting on me; then waiting on the author (my change request
+# draft; else find a reviewer. When a stop may be lifted by thread replies status did not read (threads_cut), the
+# round, with a word that the loop check may stop it. My own rounds are not activity: their findings count through the
+# round rules. A round reviewed the head when its head_sha is the PR's head (a round posts after a push that came while
+# it ran, and still reviewed the commit before it); without either, when it was posted after the last push. On
+# another's PR: my review requested and not given since the push (a review of mine on the head commit is one), or
+# requested again since my last review; my change request standing, or my round's open blockers, and a push since; review threads waiting on me; then waiting on the author (my change request
 # or my round's blockers), the author's merge (approved), the reviewers requested, or others. since: when the PR
 # entered the stage, as the data tells it (the push, the round, the review, the request), or null; status_pr keeps it
 # from before the PR's creation.
@@ -149,7 +150,9 @@ def status_next:
         $round.posted_at)
     elif $round != null and (covers($round) | not) and ($ready | not) then
       ([$f.push, $round.posted_at // ""] | max) as $since
-      | if $f.loop.decision == "stop" then
+      | if $f.loop.decision == "stop" and $f.threads_cut then
+        status_step("now"; "round"; "Run round \($round.round + 1) (the loop check may stop it: --check says)"; $since)
+      elif $f.loop.decision == "stop" then
         status_step("now"; "loop-stop"; $f.loop.suggestion // "The loop check stops round \($round.round + 1)"; $since)
       else status_step("now"; "round"; "Run round \($round.round + 1)"; $since) end
     elif $f.people_waiting != [] then
@@ -160,8 +163,10 @@ def status_next:
     else status_step("hand"; "find-reviewer"; "Find a reviewer"; [$round.posted_at // "", $f.push] | max) end
   else
     ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
-    # My latest review is my round: it reviewed the head when it covers it, whenever it posted (a push while it ran).
-    | (if $myround != null and $f.my != null and $myround.review_id == $f.my.id then covers($myround)
+    # A review of mine on the head commit reviewed it. Else my latest review: my round reviewed the head when it covers
+    # it, whenever it posted (a push while it ran); another, when it came after the push.
+    | (any($f.reviews[]; (.user.login // "") == $f.me and (.commit_id | type) == "string" and .commit_id == $f.head_oid)
+      or if $myround != null and $f.my != null and $myround.review_id == $f.my.id then covers($myround)
       else ($f.my.submitted_at // "") > $f.push end) as $reviewed
     | ($myround != null and ($myround.counts.open_blocking // 0) > 0 and label_of($myround) != "ready") as $blocked
     | (($f.requests[$f.me] // "") > ($f.my.submitted_at // "")) as $asked_again
@@ -169,7 +174,9 @@ def status_next:
       status_step("now"; "review"; (if $f.my == null then "Review" else "Review again" end);
         $f.requests[$f.me] // $f.push)
     elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
-      status_step("now"; "review-again"; "Review again"; $f.push)
+      # Since the push, or since my round that left the blockers when it posted later (it ran while the push came).
+      status_step("now"; "review-again"; "Review again";
+        [$f.push, (if $blocked then $myround.posted_at // "" else "" end)] | max)
     elif $f.threads != [] then
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $f.opinion.state == "CHANGES_REQUESTED" then
@@ -239,7 +246,11 @@ def status_pr($keyhost; $me; $time; $stale):
         | {name: (.requestedReviewer | .login // .slug // ""), at: (.createdAt // "")} | select(.name != ""))
         as $e ({}; if (.[$e.name] // "") < $e.at then .[$e.name] = $e.at else . end)),
       threads: ([$n.reviewThreads.nodes[]?] | status_waiting_threads($me; $login == $me)),
-      reviews: $reviews, comments: $comments, author: $login, head_oid: $n.headRefOid, loop: $loop}) as $facts
+      reviews: $reviews, comments: $comments, author: $login, head_oid: $n.headRefOid, loop: $loop,
+      # A thread whose replies status read only in part (its last 10), the first of them after the last round: the
+      # replies before may lift a loop-check stop, which status can't tell.
+      threads_cut: any($n.reviewThreads.nodes[]?.latest; .pageInfo.hasPreviousPage == true
+        and (.nodes[0].createdAt // "") > ($records[-1].posted_at // ""))}) as $facts
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
     account: $me,

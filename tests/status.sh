@@ -281,7 +281,8 @@ expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") !
 # ── The next action: review threads, review requests, bots, rethinks and my own rounds ──
 # A round reviewed the PR's head when its review's commit is the head (head<N>): round()'s is c<hours>, another commit,
 # unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran), and #75 the
-# same on another's PR, by me.
+# same on another's PR, by me; #77 too, after my approval of the head; #78's stop may be lifted by thread replies
+# status did not read (more than its last 10).
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -326,10 +327,16 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(75; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}}]}}),
 	pr(76; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
 		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
-		reviewThreads: {nodes: [thread("me"; who("carol"); 35) + {isResolved: true}]}})]'
+		reviewThreads: {nodes: [thread("me"; who("carol"); 35) + {isResolved: true}]}}),
+	pr(77; bob + {roles: ["reviewed"], reviewDecision: "APPROVED",
+		reviews: {nodes: [rv("me"; "APPROVED"; 30) + {commit: {oid: "head77"}}, round(24; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(78; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
+		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]},
+		reviewThreads: {nodes: [thread("me"; who("me"); 35) + {isResolved: true}
+			| .latest.pageInfo = {hasPreviousPage: true}]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 27 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 29 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -360,7 +367,11 @@ done <<'T'
 74~hand find-reviewer: Find a reviewer
 75~now review-again: Review again
 76~now round: Run round 5
+77~wait author-merge: bob to merge
+78~now round: Run round 5 (the loop check may stop it: --check says)
 T
+expect "next since: a reviewer's round that left blockers on an older head, from when it posted" \
+	'[[ $(field 75 ".next.since" | jq -r .) == $(since 75 ".reviews.nodes[0].submittedAt") ]]'
 expect "next: a reply in a review thread since the last round lifts the stop, as the rounds check counts it" \
 	'[[ $(field 76 .loop_check.decision) == "\"warn\"" ]]'
 expect "next since: a head the last round did not review, from that round when it posted after the push" \
