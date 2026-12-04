@@ -451,9 +451,11 @@ status_cache_ignored() { # <login> <host>
 status_parts() { # <stale-days> [<held: JSON>]
 	# Each PR's loop check, as rounds gives it: a review or comment since the last round lifts a stop (lifted_since).
 	# shellcheck disable=SC2016 # $a etc. are jq variables
-	jq -c -L "${LIB_DIR:?}" --argjson days "$1" --argjson held "${2:-"{}"}" '
+	# The held map comes in a file: a held lane of many PRs would pass the length of one argument.
+	jq -c -L "${LIB_DIR:?}" --argjson days "$1" --slurpfile helds <(printf '%s\n' "${2:-"{}"}") '
 		include "loop"; include "records"; include "status";
-		. as $a
+		$helds[0] as $held
+		| . as $a
 		| [$a.prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
 				($p | status_reviews + status_comments + status_thread_comments
@@ -707,8 +709,8 @@ status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc
 	held=$(jq -c .held <<<"$7") || held='{}'
 	# shellcheck disable=SC2016 # $gc etc. are jq variables
 	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" "$held" <<<"$1"); } ||
-		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" --argjson org "$7" 'include "status";
-		status_merge($gc; {all: false, ignore: $ignore, role: null, org: $org})
+		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" --slurpfile orgs <(printf '%s\n' "$7") \
+			'include "status"; $orgs[0] as $org | status_merge($gc; {all: false, ignore: $ignore, role: null, org: $org})
 		| (.prs | map(select(.hold == null))) as $prs
 		| [($prs | map(select(.next.stage == "now" and .next.action != "merge")) | length | select(. > 0) | "⚑\(.)"),
 			($prs | map(select(.next.action == "merge")) | length | select(. > 0) | "✓\(.)"),
@@ -891,8 +893,8 @@ cmd_status() {
 	parts=$(status_parts "$days" "$(jq -c .held <<<"$org")" <<<"$raws") || return 1
 	[[ "$cached" == true ]] || gc=$(status_gc "$parts")
 	status=$(jq -s -L "${LIB_DIR:?}" --argjson gc "$gc" --argjson all "$all" --argjson ignore "$ignore" \
-		--argjson role "$role" --arg at "$at" --argjson org "$org" 'include "status";
-		status_merge($gc; {all: $all, ignore: $ignore, role: $role, org: $org})
+		--argjson role "$role" --arg at "$at" --slurpfile orgs <(printf '%s\n' "$org") 'include "status";
+		$orgs[0] as $org | status_merge($gc; {all: $all, ignore: $ignore, role: $role, org: $org})
 		| if $at == "" then . else .generated_at = $at end' <<<"$parts") || return 1
 	# Each PR's pending shepherd proposals (lib/shepherd.sh), read from the state folder at each run.
 	status=$(jq --argjson s "$(shepherd_pending_counts)" \

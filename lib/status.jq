@@ -469,7 +469,8 @@ def status_footer:
       + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
   | select(length > 0) | "\n" + join(" · "));
 
-# The table for a person: one row per PR (status_cells, a title cut at 60 characters), its notes on a ↳ line below it,
+# The table for a person: one row per PR (status_cells, a title cut at 60 characters), its notes on a ↳ line below it
+# (a note's line breaks as spaces),
 # then status_footer.
 def status_table:
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
@@ -481,15 +482,15 @@ def status_table:
   | (range(0; $rows | length) as $i
     | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
     (select($i > 0) | $s.prs[$i - 1] | status_notes($s.prs) | select(length > 0)
-      | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
+      | ("" | pad($w[0] + 2)) + "↳ " + (join(" · ") | gsub("\\s*[\r\n]+\\s*"; " ")))),
   ($s | status_footer);
 
 # The table in Markdown, for a note or a chat message: the same rows (whole titles), each key a link to its PR, the
 # notes in the title's cell after a <br>, then status_footer. A cell's text escapes with a backslash each character
 # Markdown reads inline (\ ` * _ [ ] < > ! | ~ &, and a # at its start: GitHub and Obsidian drop the backslash before
 # any ASCII punctuation), so a title shows as it is (*literal* is not emphasis, [x](y) not a link) and can't break the
-# table. The notes escape too (a next action names logins and teams); the key's link and the <br>↳ before the notes
-# are the renderer's own.
+# table. The notes escape too (a next action names logins and teams), a note's line breaks as <br>; the key's link and
+# the <br>↳ before the notes are the renderer's own.
 def status_md:
   def esc: gsub("(?<c>[\\\\`*_\\[\\]<>!|~&])"; "\\\(.c)") | if startswith("#") then "\\" + . else . end;
   def row: "| " + join(" | ") + " |";
@@ -497,5 +498,6 @@ def status_md:
   | . as $s
   | (select($s.prs != []) | (status_header | row), (status_header | map("---") | row),
     ($s.prs[] | . as $p | status_cells($time) | map(esc) | .[1] = "[\(.[1])](\($p.url))"
-      | .[-1] += ($p | status_notes($s.prs) | if length > 0 then "<br>↳ " + (join(" · ") | esc) else "" end) | row)),
+      | .[-1] += ($p | status_notes($s.prs)
+        | if length > 0 then "<br>↳ " + (join(" · ") | esc | gsub("\r?\n"; "<br>")) else "" end) | row)),
   ($s | status_footer);

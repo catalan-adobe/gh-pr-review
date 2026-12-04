@@ -98,15 +98,10 @@ fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// Two lane names are the same lane: in any case, any script's letters (`Équipe` is `équipe`, `Straße` is `STRASSE`).
+/// Two lane names are the same lane: in any case, any script's letters, by Unicode's full case folding (`Équipe` is
+/// `équipe`, `Straße` is `STRASSE` and `STRAẞE`).
 fn same_name(a: &str, b: &str) -> bool {
-    a == b || fold(a) == fold(b)
-}
-
-/// A lane name's letters in one case: lowercase after uppercase, which folds what lowercase alone keeps apart (`ß` is
-/// `ss`, as `STRASSE` lowercases).
-fn fold(s: &str) -> String {
-    s.to_uppercase().to_lowercase()
+    unicase::eq(a, b)
 }
 
 fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -757,10 +752,13 @@ mod tests {
         assert_eq!(json(&p)["lanes"][0]["prs"], serde_json::json!([A]));
         apply(&p, &Op::LaneNew { lane: "Straße".into() }, "x").unwrap();
         apply(&p, &Op::LaneHold { lane: "Straße".into(), note: None }, "x").unwrap();
-        let out = apply(&p, &Op::LaneSet { lane: "STRASSE".into(), prs: s(&[B]) }, "x").unwrap();
-        assert!(out.lines.iter().all(|l| !l.starts_with("Lane made")), "{:?}", out.lines);
+        for (spelling, pr) in [("STRASSE", B), ("STRAẞE", A), ("strasse", B)] {
+            let out = apply(&p, &Op::LaneSet { lane: spelling.into(), prs: s(&[pr]) }, "x").unwrap();
+            assert!(out.lines.iter().all(|l| !l.starts_with("Lane made")), "{spelling}: {:?}", out.lines);
+        }
         assert_eq!(json(&p)["lanes"].as_array().unwrap().len(), 2);
-        assert_eq!(json(&p)["lanes"][1]["prs"], serde_json::json!([B]));
+        assert_eq!(json(&p)["lanes"][1]["name"], "Straße");
+        assert_eq!(json(&p)["lanes"][1]["prs"], serde_json::json!([B, A]));
         assert!(json(&p)["lanes"][1]["hold"].is_object());
     }
 
