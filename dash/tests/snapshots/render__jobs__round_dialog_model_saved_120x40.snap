@@ -3,22 +3,22 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                                                         │
-│  ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook payload signatures                          │
-│▌ ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export writers, take two                        │
-│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers to the public API                       │
-│  ◇ New        infra    #57 @pat-l                     Rotate the staging certificates automatically                  │
-│  WAITING ON AUTHOR 3                                                                                                 │
-│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into a shared package                        │
-│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
-│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
-│  READY TO MERGE 1                                                                                                    │
-│  ✓ Ready  ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
-│  OTHERS 6 │ PR       acme/widgets#823  Streaming export writers, take two                                │           │
-│  ○ Converg│ As       ana on github.com                                                                   │           │
-│  ◇ New    │ Model    github-copilot/claude-sonnet-5 (dashboard default)  m changes it                    │           │
+│  api  acme                                                                                           ●3 NOW  ●2 WAIT │
+│  NOW  #504 Review                              ✎ Validate webhook payload signatures                                 │
+│  NOW  #486 Merge                               Cache tenant lookups per request                                      │
+│  NOW  #331 Review again                        Add rate-limit headers to the public API                              │
+│  WAIT #512 On noor-a: 1 open finding (round 7) Paginate the audit log endpoint                                       │
+│  WAIT #477 Waiting on noor-a                   Remove the legacy v1 auth middleware                                  │
+│  widgets  acme                                                                              ●2 NOW  ●1 HAND  ●1 WAIT │
+│▌ NOW  #823 Run round 3                         Streaming export writers, take two                                    │
+│  HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                                │
+│  WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                               │
+│  NOW  #813╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮ writers   │
+│  infra  pl│ PR       acme/widgets#823  Streaming export writers, take two                                │    ●1 NOW │
+│  NOW   #57│ As       ana on github.com                                                                   │           │
+│  legacy  a│ Model    github-copilot/claude-sonnet-5 (dashboard default)  m changes it                    │    ●1 NOW │
 ├───────────│ Loop     Early · blocking 9 7                                                                │───────────┤
 │ acme/widge│ Check    run                                                                                 │           │
 │ 1 Overview│                                                                                              │           │
@@ -26,9 +26,11 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Loop      │ Posts the review it writes; p previews it without posting.                                   │           │
 │ Flags     │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --model                    │           │
 │ Approach  │ github-copilot/claude-sonnet-5                                                               │           │
-│ Turn      │                                                                                              │           │
-│ Restart   │  Start    Cancel                                                                             │           │
-│           ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Stage     │                                                                                              │           │
+│ Lane      │  Start    Cancel                                                                             │           │
+│ Turn      ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Restart   of #813 (14 rounds, Churning)                                                                              │
+│                                                                                                                      │
 │ Size      +2,939 -215 · 62 files · checks success                                                                    │
 │ People    by mira-dev · you: author · as mira-dev                                                                    │
 │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                                                           │
@@ -36,8 +38,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ URL       https://github.com/acme/widgets/pull/823                                                                   │
 │                                                                                                                      │
 │ Description                                                                                                          │
-│ Restart of #813. Lands the StreamWriter trait and the CSV writer only; retries stay in the job runner.               │
-│                                                                                                                      │
 │ Rounds run with github-copilot/claude-sonnet-5 (dashboard default), saved as dash.model                              │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  m model  esc cancel                                                       gc: 3 worktrees │

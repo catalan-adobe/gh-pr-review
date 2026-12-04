@@ -17,6 +17,10 @@ pub enum Action {
     HalfPageUp,
     PrevGroup,
     NextGroup,
+    /// `z`: fold or unfold the group under the cursor.
+    Fold,
+    /// `i`: the label, sparkline, rounds and flags on each row.
+    Info,
     FocusNext,
     FocusPrev,
     TabOverview,
@@ -46,6 +50,8 @@ pub enum Action {
     OpenBrowser,
     CopyUrl,
     Mute,
+    /// `H`: put the PR on hold (a note), or off hold.
+    Hold,
     /// The palette's `:unmute`: no key.
     Unmute,
     /// The palette's `:mute-stale`: no key.
@@ -83,7 +89,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 45] = [
+    pub const ALL: [Action; 48] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -92,6 +98,8 @@ impl Action {
         Action::HalfPageUp,
         Action::PrevGroup,
         Action::NextGroup,
+        Action::Fold,
+        Action::Info,
         Action::FocusNext,
         Action::FocusPrev,
         Action::TabOverview,
@@ -119,6 +127,7 @@ impl Action {
         Action::OpenBrowser,
         Action::CopyUrl,
         Action::Mute,
+        Action::Hold,
         Action::Unmute,
         Action::MuteStale,
         Action::Jobs,
@@ -143,6 +152,8 @@ impl Action {
             HalfPageUp => "half_page_up",
             PrevGroup => "prev_group",
             NextGroup => "next_group",
+            Fold => "fold",
+            Info => "info",
             FocusNext => "focus_next",
             FocusPrev => "focus_prev",
             TabOverview => "tab_overview",
@@ -170,6 +181,7 @@ impl Action {
             OpenBrowser => "open_browser",
             CopyUrl => "copy_url",
             Mute => "mute",
+            Hold => "hold",
             Unmute => "unmute",
             MuteStale => "mute_stale",
             Jobs => "jobs",
@@ -199,6 +211,8 @@ impl Action {
             HalfPageUp => "Half a page up",
             PrevGroup => "Previous group",
             NextGroup => "Next group",
+            Fold => "Fold or unfold the group",
+            Info => "Show the label, sparkline, rounds and flags on each row",
             FocusNext => "Focus list / detail",
             FocusPrev => "Focus detail / list",
             TabOverview => "Detail: Overview",
@@ -226,6 +240,7 @@ impl Action {
             OpenBrowser => "Open in the browser",
             CopyUrl => "Copy the PR URL",
             Mute => "Mute the PR (the config's ignore list)",
+            Hold => "Put the PR on hold, with a note; or off hold",
             Unmute => "Unmute: remove an ignore entry",
             MuteStale => "Mute stale PRs: pick them, then mute them all",
             Jobs => "Jobs: running, queued, finished",
@@ -242,13 +257,13 @@ impl Action {
     pub fn area(self) -> Area {
         use Action::*;
         match self {
-            MoveDown | MoveUp | First | Last | HalfPageDown | HalfPageUp | PrevGroup | NextGroup | FocusNext
+            MoveDown | MoveUp | First | Last | HalfPageDown | HalfPageUp | PrevGroup | NextGroup | Fold | FocusNext
             | FocusPrev | TabOverview | TabRounds | TabFindings | TabThreads | TabShepherd | PrevTab | NextTab => {
                 Area::Move
             }
-            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs => Area::Views,
+            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs | Info => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
-            | CopyUrl | Mute | Unmute | MuteStale => Area::Pr,
+            | CopyUrl | Mute | Hold | Unmute | MuteStale => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
             StopJob | ClearJobs | FollowLog => Area::Jobs,
         }
@@ -498,6 +513,8 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("pageup", HalfPageUp, Global),
         ("[", PrevGroup, Global),
         ("]", NextGroup, Global),
+        ("z", Fold, Dashboard),
+        ("i", Info, Dashboard),
         ("tab", FocusNext, Global),
         ("shift+tab", FocusPrev, Global),
         ("1", TabOverview, Global),
@@ -526,6 +543,7 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("o", OpenBrowser, Dashboard),
         ("y", CopyUrl, Dashboard),
         ("x", Mute, Dashboard),
+        ("H", Hold, Dashboard),
         ("s", Shepherd, Dashboard),
         ("A", ApproveDraft, Scope::Drafts),
         ("E", EditDraft, Scope::Drafts),
@@ -707,6 +725,9 @@ mod tests {
             ("o", Action::OpenBrowser),
             ("y", Action::CopyUrl),
             ("x", Action::Mute),
+            ("H", Action::Hold),
+            ("z", Action::Fold),
+            ("i", Action::Info),
             ("s", Action::Shepherd),
         ];
         for (k, action) in keys {

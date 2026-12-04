@@ -230,8 +230,8 @@ exit 4
         wait_file(&d.join(format!("stty.{n}"))).split_whitespace().map(String::from).collect()
     };
 
-    wait_for(&out, "widgets #813 @mira-dev");
-    send(b"Gkw");
+    wait_for(&out, "Run round 15");
+    send(b"]jjjw");
     wait_for(&out, "the next round or preview of this PR resets it");
     send(b"\r");
     assert_eq!(wait_file(&d.join("cwd.1")).trim(), d.join("worktree").display().to_string());
@@ -342,7 +342,7 @@ fn q_right_after_enter_saves_the_model_first() {
         }
     });
     let mut master = master;
-    wait_for(&out, "Your turn");
+    wait_for(&out, "Run round 15");
     master.write_all(b"m").unwrap();
     wait_for(&out, "Model of the rounds");
     master.write_all(b"a/b\rq").unwrap();

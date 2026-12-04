@@ -1,10 +1,9 @@
 ---
 source: tests/render.rs
-assertion_line: 356
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  SHEPHERD DRAFTS 2╭ Reject api-504-261125T160500 ────────────────────────────────────────────────╮                   │
 │  widgets#813  comm│ > after the release▏                                                         │lat; the restart … │

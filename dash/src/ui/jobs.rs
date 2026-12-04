@@ -315,6 +315,32 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             ];
             (format!(" Mute {} ", r.short()), v)
         }
+        Dialog::LaneUnhold { key, lane, note, .. } => {
+            let r = PrRef::parse(key);
+            let mut v = vec![
+                Line::from(vec![
+                    Span::styled(r.full(), t.bold()),
+                    Span::raw(" is on hold with its lane "),
+                    Span::styled(lane.clone(), t.accent()),
+                    Span::raw(match note.as_deref().filter(|n| !n.is_empty()) {
+                        Some(n) => format!(": {n}"),
+                        None => ".".into(),
+                    }),
+                ]),
+                Line::raw(""),
+                Line::from(vec![
+                    Span::raw("Take the lane "),
+                    Span::styled(lane.clone(), t.bold()),
+                    Span::raw(" off hold?"),
+                ]),
+            ];
+            v.push(Line::from(Span::styled(
+                "Every PR of the lane leaves ON HOLD at the refresh; one held on its own stays held. The lane can be \
+                 put back on hold with gh pr-review lane hold.",
+                t.muted(),
+            )));
+            (format!(" Hold of {} ", r.short()), v)
+        }
         Dialog::MuteStale { keys, path, .. } => {
             let mut v = vec![
                 Line::from(vec![

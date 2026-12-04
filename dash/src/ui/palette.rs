@@ -1,5 +1,6 @@
-//! The `:` command palette: every action by name, fuzzy-matched; `:unmute`'s list of the ignore entries; and
-//! `:mute-stale`'s checklist of the stale PRs.
+//! The `:` command palette: every action by name, fuzzy-matched; `:unmute`'s list of the ignore entries;
+//! `:mute-stale`'s checklist of the stale PRs; and the one-line inputs of `m` (the rounds' model) and `H` (a hold's
+//! note).
 
 use super::{Lines, pad, width};
 use crate::app::App;
@@ -104,21 +105,7 @@ pub fn render_model(frame: &mut Frame, app: &mut App, area: Rect) {
     // The end of the input shows when it is longer than the line.
     let input = &app.model_input;
     let room = inner_w.saturating_sub(3);
-    let shown: String = if width(input) > room {
-        let mut tail: Vec<char> = Vec::new();
-        let mut used = width(t.ellipsis());
-        for c in input.chars().rev() {
-            let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-            if used + cw > room {
-                break;
-            }
-            used += cw;
-            tail.push(c);
-        }
-        format!("{}{}", t.ellipsis(), tail.into_iter().rev().collect::<String>())
-    } else {
-        input.clone()
-    };
+    let shown = tail(input, room, t.ellipsis());
     let (status, style) = match crate::run_model::input_model(input) {
         None => ("Empty: rounds use gh pr-review's default (dash.model removed)".to_string(), t.muted()),
         Some(Ok(m)) if app.config.model.as_deref() == Some(m.as_str()) => ("Unchanged".to_string(), t.muted()),
@@ -150,6 +137,77 @@ pub fn render_model(frame: &mut Frame, app: &mut App, area: Rect) {
         .padding(ratatui::widgets::Padding::horizontal(1));
     frame.render_widget(Clear, popup);
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// `H`: the hold's note, one line, and the PR it holds.
+pub fn render_hold(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let Some(input) = &app.hold_input else { return };
+    let w = area.width.saturating_sub(4).min(72);
+    let inner_w = w.saturating_sub(4) as usize;
+    let r = PrRef::parse(&input.key);
+    let pr = app.status.as_ref().and_then(|s| s.find(&input.key));
+    let lines = vec![
+        Line::from(vec![
+            Span::styled("> ", t.accent().add_modifier(Modifier::BOLD)),
+            Span::styled(tail(&input.note, inner_w.saturating_sub(3), t.ellipsis()), t.bold()),
+            Span::styled(t.sym("▏", "_"), t.accent()),
+        ]),
+        Line::from(Span::styled(
+            pad(
+                if input.note.trim().is_empty() {
+                    "Optional: a note, why it waits"
+                } else {
+                    "enter puts it on hold, with this note"
+                },
+                inner_w,
+                t.ellipsis(),
+            ),
+            t.muted(),
+        )),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(r.full(), t.bold()),
+            Span::raw("  "),
+            Span::raw(super::truncate(
+                pr.map_or("", |p| p.title.as_str()),
+                inner_w.saturating_sub(width(&r.full()) + 2),
+                t.ellipsis(),
+            )),
+        ]),
+        Line::from(Span::styled(
+            pad("It moves to ON HOLD and is never hidden as stale. H takes it off.", inner_w, t.ellipsis()),
+            t.muted(),
+        )),
+    ];
+    let h = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_set(Lines::for_theme(&t).border_set())
+        .border_style(t.accent())
+        .title(Line::from(Span::styled(format!(" Hold {} ", r.short()), t.accent().add_modifier(Modifier::BOLD))))
+        .padding(ratatui::widgets::Padding::horizontal(1));
+    frame.render_widget(Clear, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// The end of `input` in `room` columns: an ellipsis first when it is longer.
+fn tail(input: &str, room: usize, ell: &str) -> String {
+    if width(input) <= room {
+        return input.to_string();
+    }
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = width(ell);
+    for c in input.chars().rev() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used + cw > room {
+            break;
+        }
+        used += cw;
+        kept.push(c);
+    }
+    format!("{ell}{}", kept.into_iter().rev().collect::<String>())
 }
 
 /// `:mute-stale`: the stale PRs in two groups, each with a box to check; the cursor's row in view (the list scrolls).

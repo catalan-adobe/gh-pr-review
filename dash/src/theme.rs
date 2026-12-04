@@ -1,9 +1,9 @@
-//! Colors and symbols. One accent color, a color and a symbol per label, so meaning never
-//! depends on color alone. `NO_COLOR` strips every color after drawing (see `ui::strip_colors`);
+//! Colors and symbols. One accent color, a color and a symbol per label, a color per stage (whose cell says its name),
+//! so meaning never depends on color alone. `NO_COLOR` strips every color after drawing (see `ui::strip_colors`);
 //! `--ascii` swaps the Unicode symbols for ASCII ones.
 
 use crate::config::{ThemeConfig, ThemeMode};
-use crate::model::{Label, Severity};
+use crate::model::{Label, Severity, Stage};
 use ratatui::style::{Color, Modifier, Style};
 use std::str::FromStr;
 
@@ -24,23 +24,29 @@ pub struct Theme {
     cyan: Color,
     yellow: Color,
     red: Color,
+    magenta: Color,
     gray: Color,
 }
 
 impl Theme {
     pub fn new(mode: Mode, accent: &str, color: bool, ascii: bool) -> Theme {
-        let (green, cyan, yellow, red, gray) = match mode {
-            Mode::Dark => (Color::Green, Color::Cyan, Color::Yellow, Color::Red, Color::DarkGray),
+        let (green, cyan, yellow, red, magenta, gray) = match mode {
+            Mode::Dark => (Color::Green, Color::Cyan, Color::Yellow, Color::Red, Color::Magenta, Color::DarkGray),
             // Darker variants that stay readable on a light background.
-            Mode::Light => {
-                (Color::Indexed(28), Color::Indexed(30), Color::Indexed(130), Color::Indexed(160), Color::Indexed(244))
-            }
+            Mode::Light => (
+                Color::Indexed(28),
+                Color::Indexed(30),
+                Color::Indexed(130),
+                Color::Indexed(160),
+                Color::Indexed(127),
+                Color::Indexed(244),
+            ),
         };
         let accent = match (mode, accent.trim().to_ascii_lowercase().as_str()) {
             (Mode::Light, "cyan") => cyan,
             (_, name) => Color::from_str(name).unwrap_or(cyan),
         };
-        Theme { mode, accent, color, ascii, green, cyan, yellow, red, gray }
+        Theme { mode, accent, color, ascii, green, cyan, yellow, red, magenta, gray }
     }
 
     /// Resolves the config and the environment: `auto` reads `COLORFGBG` and falls back to dark.
@@ -84,6 +90,16 @@ impl Theme {
             Label::Churning => Style::new().fg(self.red),
             Label::Stale | Label::Superseded => self.dim(),
             Label::New | Label::InReview | Label::Unknown | Label::Other => Style::new(),
+        }
+    }
+
+    /// The stage cell: NOW bold yellow, HAND bold magenta (my move too, a hand-off), WAIT gray. Bold keeps my moves
+    /// apart without color.
+    pub fn stage(&self, stage: Stage) -> Style {
+        match stage {
+            Stage::Now => Style::new().fg(self.yellow).add_modifier(Modifier::BOLD),
+            Stage::Hand => Style::new().fg(self.magenta).add_modifier(Modifier::BOLD),
+            Stage::Wait => self.muted(),
         }
     }
 
@@ -182,6 +198,17 @@ mod tests {
         assert_eq!(Theme::new(Mode::Dark, "magenta", true, false).accent, Color::Magenta);
         assert_eq!(Theme::new(Mode::Dark, "#ff8800", true, false).accent, Color::Rgb(255, 136, 0));
         assert_eq!(Theme::new(Mode::Dark, "nonsense", true, false).accent, Color::Cyan);
+    }
+
+    #[test]
+    fn every_stage_has_its_own_color_in_both_modes() {
+        use std::collections::HashSet;
+        for mode in [Mode::Dark, Mode::Light] {
+            let t = Theme::new(mode, "cyan", true, false);
+            let colors: HashSet<_> = Stage::ALL.iter().map(|s| t.stage(*s).fg).collect();
+            assert_eq!(colors.len(), 3, "{mode:?}");
+            assert!(t.stage(Stage::Now).add_modifier.contains(Modifier::BOLD));
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@ use gh_pr_review_dash::handover::{self, Outcome, Screen};
 use gh_pr_review_dash::jobs::{CheckAnswer, Level};
 use gh_pr_review_dash::jobs_app::Dialog;
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::model::LoopDecision;
+use gh_pr_review_dash::model::{Hold, LoopDecision};
 use gh_pr_review_dash::theme::{Mode as ThemeMode, Theme};
 use gh_pr_review_dash::ui;
 use ratatui::Terminal;
@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 
 const KEY_813: &str = "github.com/acme/widgets#813";
 const URL_813: &str = "https://github.com/acme/widgets/pull/813";
-/// Selects widgets#813: the last but one row.
-const ON_813: &str = "Gk";
+/// Selects widgets#813: the last row of the second group (widgets: NOW, HAND, WAIT, then it, superseded).
+const ON_813: &str = "]jjj";
 
 /// A folder for a test's files, removed at the end. Its name has a space and a quote, as a user's paths may.
 struct Dir(PathBuf);
@@ -229,8 +229,8 @@ fn ask_an_agent() {
             && frame.lines().any(|line| line
                 .split_whitespace()
                 .collect::<Vec<_>>()
-                .windows(3)
-                .any(|w| w == ["widgets", "#813", "@mira-dev"])),
+                .windows(4)
+                .any(|w| w == ["#813", "Run", "round", "15"])),
         "the dashboard is drawn again:\n{frame}"
     );
     assert!(frame.contains("it exited with code 3"), "{frame}");
@@ -382,7 +382,8 @@ fn the_delta_in_the_pager() {
     // Without a round, nothing to ask.
     press(&mut app, "gg");
     let mut app2 = self::app(&dir);
-    press(&mut app2, "jjjd");
+    // infra#57: the third group's first row.
+    press(&mut app2, "]]d");
     assert!(app2.effects.is_empty() && message(&app2).ends_with("has no round yet: no delta"));
 }
 
@@ -493,6 +494,92 @@ fn mute_and_unmute() {
     press(&mut app, "x\n");
     run_ignore(&mut app);
     assert!(message(&app).contains("is not valid JSON"), "{}", message(&app));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
+    assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// Runs the app's hold edits as the worker does, and feeds it the answers; the other effects stay.
+fn run_organize(app: &mut App) {
+    let effects = std::mem::take(&mut app.effects);
+    for effect in effects {
+        match effect {
+            Effect::Organize(req) => {
+                let result = gh_pr_review_dash::organize_app::organize_work(&req);
+                app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result });
+            }
+            other => app.effects.push(other),
+        }
+    }
+}
+
+/// `H`: a note's input, then the PR in the config's `hold` (the rest of the file byte for byte) and a refresh; on the
+/// held PR, off hold; on a PR held through its lane, a confirm, then the lane off hold. The worker edits the file, not
+/// the key.
+#[test]
+fn hold_and_unhold() {
+    let dir = Dir::new("hold");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    let head = "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"],\n  \"lanes\": [\n    {\"name\": \"Docs\", \
+                \"prs\": [\"github.com/acme/docs#142\"]";
+    let lane_hold = ", \"hold\": {\"note\": \"after the Q1 freeze\", \"since\": \"2026-11-20\"}";
+    let before = format!("{head}{lane_hold}}}\n  ]\n}}\n");
+    std::fs::write(&config, &before).unwrap();
+
+    // esc: nothing asked.
+    press(&mut app, &format!("{ON_813}H"));
+    assert_eq!(app.mode, Mode::Hold);
+    press(&mut app, "later\x1b");
+    assert!(app.mode == Mode::Normal && app.hold_input.is_none() && app.effects.is_empty());
+    press(&mut app, "Hafter the migration\n");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(matches!(app.effects.last(), Some(Effect::Organize(_))));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before, "the key only asks the worker");
+    run_organize(&mut app);
+    let today = gh_pr_review_dash::organize::today();
+    let held = format!(
+        "{head}{lane_hold}}}\n  ],\n  \"hold\": [\n    {{\"pr\": \"{KEY_813}\", \"note\": \"after the migration\", \
+         \"since\": \"{today}\"}}\n  ]\n}}\n"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), held);
+    assert_eq!(message(&app), format!("On hold: {KEY_813} (H takes it off hold)"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // The refresh lists it held, in ON HOLD: H takes it off hold, without a question.
+    app.effects.clear();
+    let mut status = app.status.clone().unwrap();
+    status.prs.iter_mut().find(|p| p.key == KEY_813).unwrap().hold =
+        Some(Hold { note: Some("after the migration".into()), since: Some(today.clone()), lane: None });
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    assert_eq!(app.selected.as_deref(), Some(KEY_813), "the selection follows it to ON HOLD");
+    press(&mut app, "H");
+    assert!(app.dialog.is_none() && app.mode == Mode::Normal);
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), format!("{head}{lane_hold}}}\n  ],\n  \"hold\": []\n}}\n"));
+    assert_eq!(message(&app), format!("Off hold: {KEY_813} (H puts it back)"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // docs#142, held through its lane: a confirm, then the lane off hold.
+    app.on_worker(WorkerMsg::Status { cached: false, result: fixtures().status(false) });
+    app.effects.clear();
+    press(&mut app, "G");
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/docs#142"));
+    press(&mut app, "H");
+    assert!(matches!(&app.dialog, Some(Dialog::LaneUnhold { lane, .. }) if lane == "Docs"));
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none() && app.effects.is_empty());
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), format!("{head}}}\n  ],\n  \"hold\": []\n}}\n"));
+    assert_eq!(message(&app), "Lane Docs off hold");
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // A config that is not JSON: refused, left as it is, and no refresh.
+    app.effects.clear();
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "ggH\n");
+    run_organize(&mut app);
+    assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
     assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
 }

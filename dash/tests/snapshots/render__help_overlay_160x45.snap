@@ -3,27 +3,29 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author ╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮                        / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮                        / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
-│  YOUR TURN 4                    │ j ↓               Next row                                                               │ipeline around streaming writers │
-│  ◆ Nit loop   api     #504 @lena│ k ↑               Previous row                                                           │ 5 Shepherd                      │
-│  ◐ Early      widgets #823 @mira│ gg home           First row                                                              │                                 │
-│  ◐ Early      api     #331 @jona│ G end             Last row                                                               │9 → 10                           │
-│  ◇ New        infra    #57 @pat-│ ctrl+d pgdn       Half a page down                                                       │                                 │
-│  WAITING ON AUTHOR 3            │ ctrl+u pgup       Half a page up                                                         │ionable                          │
-│  ● Churning   widgets #790 @kofi│ [                 Previous group                                                         │                                 │
-│  ○ Converging api     #512 @noor│ ]                 Next group                                                             │t round: answer the approach     │
-│  ? Unknown    cli      #88 @sam-│ tab               Focus list / detail                                                    │                                 │
-│  READY TO MERGE 1               │ shift+tab         Focus detail / list                                                    │rounds 12 and 14                 │
-│  ✓ Ready      api     #486 @mira│ 1                 Detail: Overview                                                       │                                 │
-│  OTHERS 6                       │ 2                 Detail: Rounds                                                         │                                 │
-│  ○ Converging api     #477 @jona│ 3                 Detail: Findings                                                       │ccess                            │
-│  ◇ New        cli      #91 @mira│ 4                 Detail: Threads                                                        │a-dev                            │
-│  ◇ New        docs    #142 @lena│ 5                 Detail: Shepherd                                                       │                                 │
-│  ◌ In review  widgets #801 @mira│ h ←               Previous detail tab                                                    │ews/pr-813/813                   │
-│▌ ● Churning   widgets #813 @mira│ l →               Next detail tab                                                        │                                 │
-│  … Stale      legacy   #12 @mira│                                                                                          │                                 │
-│                                 │ Views                                                                                    │ll/813                           │
+│  api  acme                      │ j ↓               Next row                                                               │ipeline around streaming writers │
+│  NOW  #504 Review               │ k ↑               Previous row                                                           │ 5 Shepherd                      │
+│  NOW  #486 Merge                │ gg home           First row                                                              │                                 │
+│  NOW  #331 Review again         │ G end             Last row                                                               │9 → 10                           │
+│  WAIT #512 On noor-a: 1 open fin│ ctrl+d pgdn       Half a page down                                                       │                                 │
+│  WAIT #477 Waiting on noor-a    │ ctrl+u pgup       Half a page up                                                         │ionable                          │
+│  widgets  acme                  │ [                 Previous group                                                         │                                 │
+│  NOW  #823 Run round 3          │ ]                 Next group                                                             │                                 │
+│  HAND #801 Ask kofi-r to review │ z                 Fold or unfold the group                                               │                                 │
+│  WAIT #790 On kofi-r: you asked │ tab               Focus list / detail                                                    │t round: answer the approach     │
+│▌ NOW  #813 Run round 15         │ shift+tab         Focus detail / list                                                    │                                 │
+│  infra  platform  (git.example.c│ 1                 Detail: Overview                                                       │rounds 12 and 14                 │
+│  NOW   #57 Review               │ 2                 Detail: Rounds                                                         │                                 │
+│  legacy  acme                   │ 3                 Detail: Findings                                                       │                                 │
+│  NOW   #12 Fix the checks · 5w  │ 4                 Detail: Threads                                                        │ccess                            │
+│  cli  acme                      │ 5                 Detail: Shepherd                                                       │a-dev                            │
+│  WAIT  #88 Waiting on others    │ h ←               Previous detail tab                                                    │                                 │
+│  ON HOLD                        │ l →               Next detail tab                                                        │ews/pr-813/813                   │
+│  NOW  cli   #91 after the CLI re│                                                                                          │                                 │
+│  WAIT docs #142 Docs: after the │ Views                                                                                    │                                 │
+│                                 │ i                 Show the label, sparkline, rounds and flags on each row                │ll/813                           │
 │                                 │ esc               Back, close, clear the filter                                          │                                 │
 │                                 │ /                 Filter the list                                                        │                                 │
 │                                 │ :                 Command palette                                                        │arge exports stop running out of │
@@ -42,8 +44,6 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                 │ w                 Shell in the review worktree                                           │                                 │
 │                                 │ d                 Delta since the last round                                             │                                 │
 │                                 │ e                 Open the finding in $EDITOR                                            │                                 │
-│                                 │ s                 Run the shepherd                                                       │                                 │
-│                                 │ o                 Open in the browser                                                    │                                 │
-├─────────────────────────────────│ y                 Copy the PR URL                                                        │─────────────────────────────────┤
+├─────────────────────────────────│ s                 Run the shepherd                                                       │─────────────────────────────────┤
 │ j/k scroll  esc close           ╰──────────────────────────────────────────────────────────────────────────────────────────╯                 gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

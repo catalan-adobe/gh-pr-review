@@ -1208,9 +1208,9 @@
         "reason": "waiting on kofi-r"
       },
       "next": {
-        "stage": "wait",
-        "action": "review",
-        "text": "Waiting on kofi-r",
+        "stage": "hand",
+        "action": "ask-again",
+        "text": "Ask kofi-r to review again",
         "since": "2026-11-25T09:12:00Z"
       },
       "label": "in-review",

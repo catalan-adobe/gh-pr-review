@@ -3,23 +3,23 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4          ╭ Model of the rounds ─────────────────────────────────────────────────╮                       │
-│  ◆ Nit loop   api     │ > github-copilot/claude-sonnet-5▏                                    │                       │
-│▌ ◐ Early      widgets │ enter saves it in dash.model                                         │                       │
-│  ◐ Early      api     │                                                                      │                       │
-│  ◇ New        infra   │ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │cally                  │
-│  WAITING ON AUTHOR 3  │ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │                       │
-│  ● Churning   widgets ╰──────────────────────────────────────────────────────────────────────╯                       │
-│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
-│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
-│  READY TO MERGE 1                                                                                                    │
-│  ✓ Ready  ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
-│  OTHERS 6 │ PR       acme/widgets#823  Streaming export writers, take two                                │           │
-│  ○ Converg│ As       ana on github.com                                                                   │           │
-│  ◇ New    │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │           │
-│  ◇ New    │ Loop     Early · blocking 9 7                                                                │           │
+│  api  acme            ╭ Model of the rounds ─────────────────────────────────────────────────╮       ●3 NOW  ●2 WAIT │
+│  NOW  #504 Review     │ > github-copilot/claude-sonnet-5▏                                    │                       │
+│  NOW  #486 Merge      │ enter saves it in dash.model                                         │                       │
+│  NOW  #331 Review agai│                                                                      │                       │
+│  WAIT #512 On noor-a: │ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │                       │
+│  WAIT #477 Waiting on │ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │                       │
+│  widgets  acme        ╰──────────────────────────────────────────────────────────────────────╯ NOW  ●1 HAND  ●1 WAIT │
+│▌ NOW  #823 Run round 3                         Streaming export writers, take two                                    │
+│  HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                                │
+│  WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                               │
+│  NOW  #813╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮ writers   │
+│  infra  pl│ PR       acme/widgets#823  Streaming export writers, take two                                │    ●1 NOW │
+│  NOW   #57│ As       ana on github.com                                                                   │           │
+│  legacy  a│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │    ●1 NOW │
+│  NOW   #12│ Loop     Early · blocking 9 7                                                                │           │
 ├───────────│ Check    run                                                                                 │───────────┤
 │ acme/widge│                                                                                              │           │
 │ 1 Overview│ It runs in the background and posts its review on the PR.                                    │           │
@@ -27,7 +27,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Loop      │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
 │ Flags     │                                                                                              │           │
 │ Approach  │  Start    Cancel                                                                             │           │
-│ Turn      ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Stage     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Lane      Widget export                                                                                              │
+│ Turn      yours: 2 commits since round 2                                                                             │
 │ Restart   of #813 (14 rounds, Churning)                                                                              │
 │                                                                                                                      │
 │ Size      +2,939 -215 · 62 files · checks success                                                                    │
@@ -37,8 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ URL       https://github.com/acme/widgets/pull/823                                                                   │
 │                                                                                                                      │
 │ Description                                                                                                          │
-│ Restart of #813. Lands the StreamWriter trait and the CSV writer only; retries stay in the job runner.               │
-│                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ type <provider>/<model>  ⏎ save (empty: the CLI's)  esc cancel                                       gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

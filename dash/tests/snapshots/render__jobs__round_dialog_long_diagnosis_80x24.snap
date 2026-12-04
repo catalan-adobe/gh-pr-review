@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 627
 expression: out
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -16,13 +15,13 @@ expression: out
 │ │ rounds 12 and 14: blocking findings do not go down. Churning in rounds   │ │
 │ │ 12 and 14: blocking findings do not go down. Churning in rounds 12 and   │ │
 │ │ 14: blocking findings do not go down.                                    │ │
-│ │ Next     Settle the approach before the next round: answer the approach  │ │
+│▌│ Next     Settle the approach before the next round: answer the approach  │ │
 │ │ questions. Settle the approach before the next round: answer the         │ │
 │ │ approach questions. Settle the approach before the next round: answer    │ │
 │ │ the approach questions. Settle the approach before the next round:       │ │
 │ │ answer the approach questions. Settle the approach before the next       │ │
 │ │ round: answer the approach questions. Settle the approach before the     │ │
-│▌│ next round: answer the approach questions.                               │ │
+│ │ next round: answer the approach questions.                               │ │
 │ │ ↓ more below: j or ↓ scrolls                                             │ │
 ├─│  Start    Cancel                                                         │─┤
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │

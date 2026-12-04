@@ -559,6 +559,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = source.shepherd(&req.op);
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result }));
         }
+        Effect::Organize(req) => {
+            let result = crate::organize_app::organize_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Organize { id: req.id, op: req.op, result }));
+        }
         Effect::DefaultModel => {
             let result = source.default_model();
             let _ = tx.send(crate::Event::Worker(WorkerMsg::DefaultModel(result)));

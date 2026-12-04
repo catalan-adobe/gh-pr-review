@@ -1,8 +1,10 @@
 # gh-pr-review-dash
 
 A terminal dashboard for [`gh pr-review`](../README.md). One screen lists every PR that involves you, grouped by
-whose turn it is, with its loop label and a sparkline of blocking findings per round. A detail pane shows a PR's
-overview, rounds (with each review rendered as Markdown), findings, threads and shepherd drafts.
+repository, each row with what to do next: its stage (NOW, HAND, WAIT) and the CLI's next action ("Fix 4 findings
+(round 2)", "Find a reviewer"); the PRs you put on hold wait in ON HOLD, last. `i` adds each PR's loop label and a
+sparkline of blocking findings per round. A detail pane shows a PR's overview, rounds (with each review rendered as
+Markdown), findings, threads and shepherd drafts.
 
 It is a thin client: it reads `gh pr-review status --json` and `gh pr-review show <PR> --json` and computes nothing
 about reviews itself. The design is in
@@ -14,7 +16,8 @@ review worktree, `d` pages the delta since the last round, `e` opens a finding i
 its URL, and `x` mutes it, `:mute-stale` the stale PRs you pick (see [Actions on a PR](#actions-on-a-pr)); `m` sets the
 rounds' model. D3 adds the shepherd:
 `s` runs it on a PR, `I` shows its drafts, and `A`, `E` and `X` approve, edit and reject one (see
-[The shepherd's drafts](#the-shepherds-drafts)). It runs on Unix (macOS, Linux).
+[The shepherd's drafts](#the-shepherds-drafts)). The repository view, with `H` (on hold), `z` (fold a group) and `i`,
+is in [Screen](#screen). It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -283,6 +286,7 @@ directly.
 | `e` | The selected finding in `$EDITOR` (else `vi`) at its file and line, in the review worktree: `$EDITOR +<line> <file>` (the file's real path), through `sh -c` (an `$EDITOR` with options works). vi, vim, nvim, nano, emacs and micro take `+N`; for another editor (`code -g file:line`), set `$EDITOR` to a script that turns `+N file` into its form. From the Findings tab only (`3`, then `tab` and `j`/`k` select a finding; `enter` opens it too); a finding without a file, or whose path leaves the worktree (absolute, or with `..`), is not opened, nor one that is not a regular file beneath the worktree's real path once symlinks are resolved (a file or a folder on the way that is a symlink out of it): the editor would write elsewhere. |
 | `o` | The PR in the browser: `open` (macOS) or `xdg-open`, away from the terminal. |
 | `y` | Copies the PR's URL: OSC 52 to the terminal, and the first of `pbcopy`, `wl-copy`, `xclip -selection clipboard` on `PATH`. A toast says `Copied <url>`. |
+| `H` | Puts the PR on hold: a one-line input for a note (optional; `enter` holds it, `esc` cancels), then the same edit as `gh pr-review hold <key> [--note <text>]` ([On hold and lanes](../README.md#on-hold-and-lanes)) on the config's `hold`, under the config's lock, the rest of the file byte for byte, then a refresh: it moves to ON HOLD. On a PR held by itself, `H` takes it off hold at once (`gh pr-review unhold`). On a PR held through its lane, a dialog says so, with the lane's note, and offers to take the lane off hold (`gh pr-review lane unhold`): every PR of the lane leaves ON HOLD, but one held on its own. A worker edits the file, as for `x`; the message line says what changed; a failed edit changes nothing. |
 | `x` | Mutes the PR, after a confirm: adds its key (`host/owner/repo#N`, an entry the CLI's `ignore` takes) to the `ignore` list of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`, then refreshes: `status` hides it from then on (`--all` lists it). A worker reads and writes the file, not the key: a slow or unavailable disk does not stop the screen; the refresh follows an edit that changed the list only. |
 | `:unmute` | In the palette: lists the `ignore` entries (a worker reads them, behind a dialog that Cancel closes: an answer after that opens nothing); `enter` removes the selected one (in the worker too), then refreshes. |
 | `:mute-stale` | In the palette: mutes stale PRs in bulk (see below). |
@@ -397,21 +401,38 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 
 - **Header:** the rounds' model (see [Jobs](#jobs); left out first when the line is short), the shepherd's drafts
   waiting (`✎ 2 drafts`, when there are any; left out next), accounts (a red `✗` on one that failed), when the data
-  was generated, the running and queued jobs, a refresh in progress, the count per group, and the filter.
-- **List:** groups Your turn, Waiting on author, Ready to merge, Others, by the PR's turn; a superseded PR is in
-  Others whatever its turn, as `status` lists it. Inside a group: Churning, Nit loop, Converging, Early, Unknown,
-  Ready, New, In review, then superseded PRs (whatever their own label), stale ones and the rest, most recently
-  updated first. A row: label symbol and name, separate repository, `#N` and `@creator` (GitHub login) columns,
-  rounds, a sparkline of blocking findings per round (a gap for
-  a Rethink round, `?` for an unknown count; green when the last value is lower than the first, red when not), flags
-  (`⚑big,stuck`), `⟳` while a job runs on it (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s
-  `shepherd_pending`; `✎2` for two), `→ #N` for a superseded PR, and the title. Superseded and stale rows are dim.
-  An accent-colored `•` (`*` in ASCII) by `#N` means it's your turn and you haven't opened that turn yet. Enter
-  clears it when the detail loads; focusing the detail or picking one of its tabs while focused also clears it.
-  Moving through the list does not. The first fresh list is the baseline, so existing turns don't all light up;
-  later turns (e.g. another push on a requested review or another review on your PR) bring the dot back. Title edits
-  don't. The dashboard remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder.
-- **Detail tabs:** 1 Overview, 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
+  was generated, the running and queued jobs, a refresh in progress, the PRs listed (the filter's, folded or not) per
+  stage, `NOW 7   HAND 1   WAIT 4   HOLD 2` (a held PR counts as HOLD only), and the filter.
+- **List, by repository:** a group per repository, its header the repository's name, its owner, its host when it is
+  not github.com, and on the right its PRs per stage (`●3 NOW  ●2 WAIT`). The repositories with a NOW row first, then
+  HAND, then WAIT, then the one updated last; inside a group, NOW, HAND, WAIT, then the most recently updated first, a
+  superseded PR last whatever its stage. The PRs on hold (`hold` in `status --json`: by themselves, or through their
+  lane) are in none of these: they are in **ON HOLD**, last, its header with how many. `z` folds the group under the
+  cursor (its header keeps its counts, and starts with `▸`; the cursor rests on it, its PRs are not selectable) and
+  unfolds it; the folds last for the session, over refreshes and filters. `[` and `]` go to the previous and next
+  group.
+- **A row** is for what to do next: the stage cell, colored and saying its name (`NOW` bold yellow: my move now;
+  `HAND` bold magenta: my move, a hand-off, as finding a reviewer or asking one again; `WAIT` gray: someone else's), so
+  `NO_COLOR` and `--ascii` keep the meaning; `#N`; the next action (`next.text`), with, dimmed after it, the age of
+  the stage (`· 3w`, from `next.since`) of a draft or of a stage older than a week; then `⟳` while a job runs on it
+  (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s `shepherd_pending`; `✎2` for two), `→ #N` for a
+  superseded PR, `draft`, and the title. In ON HOLD a row has its repository before `#N`, and the hold's note instead
+  of the next action: for a PR held through its lane, the lane's name and its note; without a note, the next action,
+  gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
+  `i` shows, before the title, the loop label (symbol and name; the symbol only below 72 columns), the rounds, a
+  sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
+  value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way.
+- **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: on a PR not on
+  hold, your turn (`turn.who` is you) with an event you haven't opened yet; on a held PR, its stage became NOW with a
+  new `next.since`, on or after the day it was put on hold (it stays held). Enter clears it when the detail loads;
+  focusing the detail or picking one of its tabs while focused also clears it. Moving through the list does not. The
+  first fresh list is the baseline, so existing turns don't all light up; later turns (e.g. another push on a
+  requested review or another review on your PR) bring the dot back. Title edits don't, nor `H` itself. The dashboard
+  remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder.
+- **An older CLI** without `next`: the stage comes from the turn (yours or ready to merge: NOW; else WAIT) and the
+  next action from its reason.
+- **Detail tabs:** 1 Overview (the loop, the stage with the next action and since when, the hold and the lane, the
+  turn, the loop check…), 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
   Open, New, Regressed, Later, Fixed, Declined, with a cursor that `j`/`k` move in the detail, for `e` and Enter; a
   dropped list says so), 4 Threads (open, outdated, then resolved
@@ -436,6 +457,12 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | Stale | `…` | `z` | dim |
 | Superseded | `↷` | `>` | dim |
 
+| Stage | Means | Color |
+| --- | --- | --- |
+| `NOW` | My move, now: fix the checks, merge, answer, fix findings, run a round, review | yellow, bold |
+| `HAND` | My move, a hand-off: find a reviewer, ask one again, mark ready | magenta, bold |
+| `WAIT` | Someone else's move | gray |
+
 ## Keys
 
 `?` shows the live keymap, `:` lists every action by name.
@@ -445,13 +472,15 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `j` `k` `↓` `↑` | Next and previous row (in the detail: scroll, or the next round in Rounds, the next finding in Findings) |
 | `gg` `G` | First and last row |
 | `ctrl+d` `ctrl+u` | Half a page down and up |
-| `[` `]` | Previous and next group |
+| `[` `]` | Previous and next group (a folded one: its header) |
+| `z` | Fold or unfold the group under the cursor (for the session) |
+| `i` | Show or hide the label, rounds, sparkline and flags on each row |
 | `tab` `shift+tab` | Focus list ↔ detail |
 | `1`–`5` | Detail tab |
 | `h` `l` `←` `→` | Previous and next tab, in the detail |
 | `enter` | Open the detail; in Rounds, the round's review; in Findings, the finding in `$EDITOR`; in Threads, fold resolved threads |
 | `esc` | Back, close, clear the filter |
-| `/` | Filter: fuzzy, over repo and number, title, author and label. Each word must match one field. fzf syntax works: `'exact`, `^prefix`, `!not` |
+| `/` | Filter: fuzzy, over repo and number, title, author, label, stage (`now`, `hand`, `wait`), next action and lane. Each word must match one field. fzf syntax works: `'exact`, `^prefix`, `!not` |
 | `:` | Command palette |
 | `?` | Help |
 | `R` | Refresh now |
@@ -464,6 +493,7 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `o` | The PR in the browser |
 | `y` | Copy the PR's URL |
 | `x` | Mute the PR (the config's `ignore` list; `:unmute` in the palette undoes) |
+| `H` | Put the PR on hold, with an optional one-line note; on a held PR, take it off hold; on a PR held through its lane, a confirm to take the lane off hold (see [Actions on a PR](#actions-on-a-pr)) |
 | `s` | Run the shepherd on the PR, as a job (see [The shepherd's drafts](#the-shepherds-drafts)) |
 | `I` | The shepherd's inbox (again, or `esc`: back) |
 | `A` | Approve the draft on screen (the inbox's, or the Shepherd tab's): a confirm with its exact text first |
@@ -524,7 +554,7 @@ Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `
 Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`, `next_group`,
 `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
-`ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `unmute` and `mute_stale` (no key
+`fold`, `info`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `hold`, `unmute` and `mute_stale` (no key
 by default: the palette's `:unmute` and `:mute-stale`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
 `inbox`, `approve_draft`, `edit_draft`, `reject_draft`.
 
@@ -560,6 +590,7 @@ they are counted in `hidden`. `:mute-stale` runs `status --json --cached --all` 
 | `hidden` | `{bots, stale, ignored}`, numbers (0 with `--all`) | "N PRs hidden" when the list is empty |
 | `gc_candidates` | number, or `null` when it can't be told | footer: `gc: 3 worktrees`, `gc: ? worktrees` when `null` (never 0), nothing when 0 |
 | `prs[]` | objects, below | the list |
+| `lanes[]` | `{name, hold}` in the config's order, `hold` `{note, since}` or `null`; missing from an older CLI | read, for the lane view to come |
 
 Each PR:
 
@@ -571,13 +602,16 @@ Each PR:
 | `draft` | bool | `draft` mark |
 | `checks` | the last commit's check state in lowercase: `success`, `failure`, `error`, `pending`, `expected`; or `null` | Size line, colored |
 | `size` | `{additions, deletions, files}`, each a number or `null` (a field GitHub answered with an error) | Size line, `?` for `null` |
-| `created_at`, `updated_at` | RFC 3339 | Dates; the order inside a label |
-| `turn` | `{who: me \| author \| merge \| others, reason}` | the group; Turn line |
+| `created_at`, `updated_at` | RFC 3339 | Dates; the order inside a stage and of the repositories |
+| `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; the unread dot (`event`); without `next` (an older CLI), the stage and the next action |
+| `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; Stage line; `/` |
+| `hold` | `null`, or `{note, since, lane}`: `lane` the lane's name when it is held through its lane (`note` and `since` the lane's) | ON HOLD and its rows' notes; `H`; Hold line |
+| `lane` | the lane's name, or `null` | Lane line; `/` |
 | `label` | `ready`, `early`, `converging`, `nit-loop`, `churning`, `unknown`, `new`, `in-review`, `stale` (`--all` only) | the label: the loop label of `lib/loop.jq` for a PR with rounds. A superseded PR keeps its own |
 | `flags` | `approach-stuck`, `too-big`, `ignored` (`--all` only), any string | flags |
 | `rounds[]` | one per round, oldest first, below | the sparkline; the Rounds tab until `show` loads |
 | `threads` | `{open, outdated_unresolved, resolved}` | Threads line |
-| `superseded_by`, `restart_of` | a PR key or `null` | `→ #N`, a dim row in Others; Replaced and Restart lines |
+| `superseded_by`, `restart_of` | a PR key or `null` | `→ #N`, a dim row, last in its repository; Replaced and Restart lines |
 | `worktree` | path or `null` | Worktree line |
 | `shepherd_pending` | number: the PR's pending shepherd drafts | `✎` on its row; Shepherd line |
 | `loop_check` | the object `gh pr-review <PR> --check --json` prints, or `null` without rounds | Check line (when not `run`); Next line: its `suggestion`, none when it is `null` |

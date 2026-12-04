@@ -88,6 +88,8 @@ pub enum Choice {
     Open,
     /// Approve the shepherd's draft: `shepherd approve <id> -y`, which posts it.
     Approve,
+    /// Take a PR's lane off hold.
+    LaneUnhold,
     Cancel,
 }
 
@@ -141,6 +143,13 @@ pub enum Dialog {
         key: String,
         need: crate::actions_app::NeedsWorktree,
         path: String,
+        selected: usize,
+    },
+    /// `H` on a PR held through its lane: take the lane off hold (`note`: the lane's).
+    LaneUnhold {
+        key: String,
+        lane: String,
+        note: Option<String>,
         selected: usize,
     },
     /// `A`: the shepherd's draft, its target, account and exact text, before it is posted.
@@ -233,6 +242,7 @@ impl Dialog {
             Dialog::Mute { .. } => vec![("Mute", Choice::Mute), ("Cancel", Choice::Cancel)],
             Dialog::MuteStale { .. } => vec![("Mute", Choice::MuteAll), ("Cancel", Choice::Cancel)],
             Dialog::Session { need, .. } => vec![(need.open(), Choice::Open), ("Cancel", Choice::Cancel)],
+            Dialog::LaneUnhold { .. } => vec![("Lane off hold", Choice::LaneUnhold), ("Cancel", Choice::Cancel)],
             // A text that could not be read can't be approved here: what it posts would not be on screen.
             Dialog::Approve { draft, .. } if !draft.approvable() => vec![("Close", Choice::Cancel)],
             Dialog::Approve { .. } => vec![("Approve", Choice::Approve), ("Cancel", Choice::Cancel)],
@@ -248,6 +258,7 @@ impl Dialog {
             | Dialog::Mute { selected, .. }
             | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
+            | Dialog::LaneUnhold { selected, .. }
             | Dialog::Approve { selected, .. } => *selected,
         }
     }
@@ -261,6 +272,7 @@ impl Dialog {
             | Dialog::Mute { selected, .. }
             | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
+            | Dialog::LaneUnhold { selected, .. }
             | Dialog::Approve { selected, .. } => *selected = i,
         }
     }
@@ -782,6 +794,7 @@ impl App {
             (Choice::Mute, Dialog::Mute { key, .. }) => self.mute(&key),
             (Choice::MuteAll, Dialog::MuteStale { keys, .. }) => self.mute_all(keys),
             (Choice::Open, Dialog::Session { key, need, .. }) => self.open_session(&key, need),
+            (Choice::LaneUnhold, Dialog::LaneUnhold { lane, .. }) => self.unhold_lane(lane),
             // Bound to what the dialog showed: the CLI posts only while the draft's revision is this one.
             (Choice::Approve, Dialog::Approve { draft, .. }) => {
                 let revision = draft.revision.clone().unwrap_or_default();

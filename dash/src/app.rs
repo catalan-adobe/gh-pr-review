@@ -9,19 +9,20 @@ use crate::actions_app::{
     BriefRequest, DeltaRequest, Detached, Handover, IgnoreAnswer, IgnoreOp, IgnoreRequest, Tools,
 };
 use crate::config::Config;
+use crate::grouping::{self, Counts, GroupId, Grouping};
 use crate::inbox_app::{InboxState, ShepherdOp, ShepherdRequest};
 use crate::jobs::JobKind;
 use crate::jobs::{CheckAnswer, JobList};
 use crate::jobs_app::{Dialog, DialogView, JobsCtx, LogView, ToastMsg};
 use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
-use crate::model::{Group, Pr, Show, Status, parse_time};
+use crate::model::{Pr, Show, Status};
 use crate::run_model::ModelRequest;
 use crate::theme::Theme;
 use crate::turn_reads::{self, TurnReads};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -90,6 +91,8 @@ pub enum Mode {
     Model,
     /// `X`: the one-line reason for rejecting a shepherd draft.
     Reject,
+    /// `H`: the one-line note of a hold.
+    Hold,
 }
 
 /// What fills the body: the list and the detail, the Jobs view, a job's log, or the shepherd's inbox.
@@ -101,12 +104,7 @@ pub enum View {
     Inbox,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListRow {
-    Header(Group, usize),
-    /// An index into `status.prs`.
-    Pr(usize),
-}
+pub use crate::grouping::ListRow;
 
 /// The selected PR's detail, as the detail pane shows it.
 #[derive(Debug, Clone)]
@@ -183,6 +181,8 @@ pub enum Effect {
     Inbox(u64),
     /// `A`, `X`: `shepherd approve` or `reject`.
     Shepherd(ShepherdRequest),
+    /// `H`: the config's holds, edited.
+    Organize(crate::organize_app::OrganizeRequest),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -278,6 +278,12 @@ pub enum WorkerMsg {
         op: ShepherdOp,
         result: Result<String, crate::cli::ShepherdFailure>,
     },
+    /// The answer to the hold edit `id`.
+    Organize {
+        id: u64,
+        op: crate::organize::Op,
+        result: Result<crate::organize::Outcome, String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -324,7 +330,16 @@ pub struct App {
     in_flight: Option<Pending>,
     next_show_id: u64,
     pub rows: Vec<ListRow>,
+    /// How the list is grouped, and the groups folded (`z`), for the session.
+    pub grouping: Grouping,
+    pub folded: HashSet<GroupId>,
+    /// The PRs listed, per stage and on hold: the header's counts.
+    pub counts: Counts,
+    /// `i`: the label, sparkline, rounds and flags on each row.
+    pub show_info: bool,
     pub selected: Option<String>,
+    /// The folded group whose header the cursor is on (then no PR is selected).
+    pub selected_group: Option<GroupId>,
     pub list_offset: usize,
     pub list_height: usize,
     pub focus: Focus,
@@ -402,6 +417,8 @@ pub struct App {
     /// `m`'s input, and the save under way (its request's id).
     pub model_input: String,
     pub model_saving: Option<u64>,
+    /// `H`'s note, while it is typed.
+    pub hold_input: Option<crate::organize_app::HoldInput>,
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
     pub turn_reads: TurnReads,
@@ -429,7 +446,12 @@ impl App {
             in_flight: None,
             next_show_id: 1,
             rows: Vec::new(),
+            grouping: Grouping::default(),
+            folded: HashSet::new(),
+            counts: Counts::default(),
+            show_info: false,
             selected: None,
+            selected_group: None,
             list_offset: 0,
             list_height: 10,
             focus: Focus::List,
@@ -479,6 +501,7 @@ impl App {
             cli_model: None,
             model_input: String::new(),
             model_saving: None,
+            hold_input: None,
             inbox: InboxState::default(),
             turn_reads: TurnReads::default(),
             poll: crate::poll_app::PollState::default(),
@@ -559,7 +582,7 @@ impl App {
         self.open_turn = self
             .selected_pr()
             .filter(|pr| self.turn_reads.unread(pr))
-            .and_then(|pr| turn_reads::event(pr).map(|event| (pr.account.clone(), event.to_owned())));
+            .and_then(|pr| turn_reads::event(pr).map(|event| (pr.account.clone(), event)));
         self.acknowledge_open_turn();
     }
 
@@ -574,7 +597,7 @@ impl App {
             && matches!(self.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh)))
             && let Some(pr) = self.status.as_ref().and_then(|s| s.find(self.selected.as_deref()?))
         {
-            if &pr.account == account && turn_reads::event(pr) == Some(event) {
+            if &pr.account == account && turn_reads::event(pr).as_ref() == Some(event) {
                 self.turn_reads.mark(pr, event);
             }
             self.open_turn = None;
@@ -618,6 +641,7 @@ impl App {
             WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
             WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             WorkerMsg::Stale { id, answer } => self.stale_answered(id, answer),
+            WorkerMsg::Organize { op, result, .. } => self.organize_answered(op, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -725,15 +749,21 @@ impl App {
     // ── list ────────────────────────────────────────────────────────────────
 
     /// Whether a PR matches the fuzzy filter. Every word of the query must match inside one
-    /// field (repo and number, title, author or label), so letters spread over several fields
+    /// field (repo and number, title, author, label, stage, next action or lane), so letters spread over several fields
     /// do not count.
     pub fn matches(matcher: &mut Matcher, pattern: &Pattern, pr: &Pr) -> bool {
         let r = pr.pr_ref();
-        let fields = [format!("{}/{}#{}", r.owner, r.repo, r.number), pr.title.clone(), pr.author.clone()];
-        let label = pr.label.name();
+        let fields = [
+            format!("{}/{}#{}", r.owner, r.repo, r.number),
+            pr.title.clone(),
+            pr.author.clone(),
+            pr.verb().to_string(),
+            pr.lane.clone().unwrap_or_default(),
+        ];
+        let names = [pr.label.name(), pr.stage().name()];
         let mut buf = Vec::new();
         pattern.atoms.iter().all(|atom| {
-            let mut hits = fields.iter().map(String::as_str).chain([label]);
+            let mut hits = fields.iter().map(String::as_str).chain(names);
             // A negative atom (`!word`) scores when its field does not hold the word: then it
             // must hold for every field, not for one.
             if atom.negative {
@@ -748,51 +778,20 @@ impl App {
     pub fn rebuild(&mut self) {
         let Some(status) = &self.status else {
             self.rows.clear();
+            self.counts = Counts::default();
             return;
         };
         let pattern = Pattern::parse(self.filter.trim(), CaseMatching::Ignore, Normalization::Smart);
         let filtering = !self.filter.trim().is_empty();
-        let mut items: Vec<(Group, u8, i64, &str, usize)> = Vec::new();
-        for (i, pr) in status.prs.iter().enumerate() {
-            if filtering && !Self::matches(&mut self.matcher, &pattern, pr) {
-                continue;
-            }
-            let updated = pr.updated_at.as_deref().and_then(parse_time).unwrap_or(0);
-            items.push((pr.group(), pr.rank(), -updated, pr.key.as_str(), i));
-        }
-        items.sort();
-        let mut rows = Vec::with_capacity(items.len() + 4);
-        for g in Group::ALL {
-            let in_group: Vec<usize> = items.iter().filter(|it| it.0 == g).map(|it| it.4).collect();
-            if in_group.is_empty() {
-                continue;
-            }
-            rows.push(ListRow::Header(g, in_group.len()));
-            rows.extend(in_group.into_iter().map(ListRow::Pr));
-        }
-        self.rows = rows;
-        let still_there = self.selected.as_deref().is_some_and(|k| self.row_of_key(k).is_some());
-        if !still_there {
-            let first = self.pr_rows().first().copied();
+        let listed: Vec<usize> = (0..status.prs.len())
+            .filter(|i| !filtering || Self::matches(&mut self.matcher, &pattern, &status.prs[*i]))
+            .collect();
+        self.counts = Counts::of(&status.prs, &listed);
+        self.rows = grouping::rows(status, &listed, self.grouping, &self.folded);
+        if self.selected_row().is_none() {
+            let first = self.selectable_rows().first().copied();
             self.select_row(first);
         }
-    }
-
-    pub fn group_counts(&self) -> Vec<(Group, usize)> {
-        Group::ALL
-            .iter()
-            .map(|g| {
-                let n = self
-                    .rows
-                    .iter()
-                    .find_map(|r| match r {
-                        ListRow::Header(h, n) if h == g => Some(*n),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                (*g, n)
-            })
-            .collect()
     }
 
     fn row_key(&self, row: usize) -> Option<&str> {
@@ -806,15 +805,34 @@ impl App {
         (0..self.rows.len()).find(|r| self.row_key(*r) == Some(key))
     }
 
-    pub fn selected_row(&self) -> Option<usize> {
-        self.row_of_key(self.selected.as_deref()?)
+    /// The header of the group `id`.
+    fn row_of_group(&self, id: &GroupId) -> Option<usize> {
+        self.rows.iter().position(|r| matches!(r, ListRow::Header(h) if h.id == *id))
     }
 
-    fn pr_rows(&self) -> Vec<usize> {
-        (0..self.rows.len()).filter(|r| matches!(self.rows[*r], ListRow::Pr(_))).collect()
+    /// The row the cursor is on: the selected PR's, or a folded group's header.
+    pub fn selected_row(&self) -> Option<usize> {
+        match &self.selected_group {
+            Some(id) => self.row_of_group(id).filter(|r| matches!(&self.rows[*r], ListRow::Header(h) if h.folded)),
+            None => self.row_of_key(self.selected.as_deref()?),
+        }
+    }
+
+    /// The rows the cursor goes to: the PRs, and the headers of folded groups (their PRs are not listed).
+    fn selectable_rows(&self) -> Vec<usize> {
+        (0..self.rows.len())
+            .filter(|r| match &self.rows[*r] {
+                ListRow::Pr(_) => true,
+                ListRow::Header(h) => h.folded,
+            })
+            .collect()
     }
 
     fn select_row(&mut self, row: Option<usize>) {
+        let group = match row.and_then(|r| self.rows.get(r)) {
+            Some(ListRow::Header(h)) => Some(h.id.clone()),
+            _ => None,
+        };
         let key = row.and_then(|r| self.row_key(r)).map(str::to_string);
         if key != self.selected {
             self.selected = key;
@@ -822,32 +840,66 @@ impl App {
             self.detail = DetailState::default();
             self.selected_at = Some(Instant::now());
         }
+        self.selected_group = group;
     }
 
-    /// Moves the selection by `delta` PR rows, clamped.
+    /// Moves the selection by `delta` rows, clamped.
     fn move_by(&mut self, delta: isize) {
-        let prs = self.pr_rows();
-        if prs.is_empty() {
+        let rows = self.selectable_rows();
+        if rows.is_empty() {
             return;
         }
-        let cur = self.selected_row().and_then(|r| prs.iter().position(|p| *p == r)).unwrap_or(0);
-        let next = (cur as isize + delta).clamp(0, prs.len() as isize - 1) as usize;
-        self.select_row(Some(prs[next]));
+        let cur = self.selected_row().and_then(|r| rows.iter().position(|p| *p == r)).unwrap_or(0);
+        let next = (cur as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
+        self.select_row(Some(rows[next]));
     }
 
+    /// `[`, `]`: the first row of the previous or next group, its header when it is folded.
     fn move_to_group(&mut self, forward: bool) {
         let headers: Vec<usize> =
             (0..self.rows.len()).filter(|r| matches!(self.rows[*r], ListRow::Header(..))).collect();
         let cur = self.selected_row().unwrap_or(0);
-        let current_header = headers.iter().rev().find(|h| **h < cur).copied();
+        let current_header = headers.iter().rev().find(|h| **h <= cur).copied();
         let target = if forward {
             headers.iter().find(|h| **h > cur).copied()
         } else {
             current_header.and_then(|ch| headers.iter().rev().find(|h| **h < ch).copied())
         };
         if let Some(h) = target {
-            self.select_row(Some(h + 1));
+            self.select_row(Some(self.first_row_of_group(h)));
         }
+    }
+
+    /// The row the cursor goes to in the group whose header is `header`: its first PR, or the header when it is folded.
+    fn first_row_of_group(&self, header: usize) -> usize {
+        match &self.rows[header] {
+            ListRow::Header(h) if !h.folded => header + 1,
+            _ => header,
+        }
+    }
+
+    /// `z`: folds the group under the cursor, the cursor on its header; on a folded header, unfolds it, the cursor on its
+    /// first PR. Remembered for the session.
+    fn toggle_fold(&mut self) {
+        let Some(cur) = self.selected_row() else { return };
+        let Some(header) = (0..=cur).rev().find(|r| matches!(self.rows[*r], ListRow::Header(..))) else { return };
+        let ListRow::Header(h) = &self.rows[header] else { return };
+        let (id, folded) = (h.id.clone(), h.folded);
+        if folded {
+            self.folded.remove(&id);
+        } else {
+            self.folded.insert(id.clone());
+        }
+        self.selected_group = None;
+        self.rebuild();
+        if let Some(row) = self.row_of_group(&id) {
+            self.select_row(Some(self.first_row_of_group(row)));
+        }
+    }
+
+    /// `i`: the label, sparkline, rounds and flags on each row, or not.
+    fn toggle_info(&mut self) {
+        self.show_info = !self.show_info;
     }
 
     /// Keeps the selected row in view; called by the renderer with the list height.
@@ -889,6 +941,10 @@ impl App {
             self.reject_key(ev);
             return;
         }
+        if self.mode == Mode::Hold {
+            self.hold_note_key(ev);
+            return;
+        }
         if self.dialog.is_some() {
             self.dialog_key(ev);
             return;
@@ -899,7 +955,7 @@ impl App {
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
             Mode::MuteStale => self.mute_stale_key(ev),
-            Mode::Model | Mode::Reject => {}
+            Mode::Model | Mode::Reject | Mode::Hold => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
                 self.pending.push(chord);
@@ -948,6 +1004,9 @@ impl App {
             Last => self.move_by(isize::MAX / 2),
             PrevGroup => self.move_to_group(false),
             NextGroup => self.move_to_group(true),
+            Fold => self.toggle_fold(),
+            Info => self.toggle_info(),
+            Hold => self.hold_key(),
             FocusNext | FocusPrev => self.toggle_focus(),
             TabOverview => self.set_tab(Tab::Overview),
             TabRounds => self.set_tab(Tab::Rounds),
@@ -1270,7 +1329,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Label, parse_status};
+    use crate::model::parse_status;
     use crate::theme::Mode as ThemeMode;
 
     fn app() -> App {
@@ -1292,67 +1351,100 @@ mod tests {
         app.rows
             .iter()
             .map(|r| match r {
-                ListRow::Header(g, n) => format!("## {} {n}", g.title()),
+                ListRow::Header(h) => {
+                    let fold = if h.folded { " (folded)" } else { "" };
+                    match &h.id {
+                        GroupId::Repo { repo, .. } => format!("## {repo}{fold}"),
+                        GroupId::OnHold => format!("## ON HOLD{fold}"),
+                    }
+                }
                 ListRow::Pr(i) => {
                     let p = app.pr(*i).unwrap();
-                    format!("{} {}", p.label.name(), p.pr_ref().short())
+                    format!("{} {}", p.stage().name(), p.pr_ref().short())
                 }
             })
             .collect()
     }
 
+    fn selected_short(app: &App) -> String {
+        app.selected_pr().map(|p| p.pr_ref().short()).unwrap_or_default()
+    }
+
     #[test]
-    fn groups_by_turn_and_sorts_by_label() {
+    fn groups_by_repository_and_sorts_by_stage() {
         let app = app();
         assert_eq!(
             visible(&app),
             vec![
-                "## Your turn 4",
-                "Nit loop api#504",
-                "Early widgets#823",
-                "Early api#331",
-                "New infra#57",
-                "## Waiting on author 3",
-                "Churning widgets#790",
-                "Converging api#512",
-                "Unknown cli#88",
-                "## Ready to merge 1",
-                "Ready api#486",
-                "## Others 6",
-                "Converging api#477",
-                "New cli#91",
-                "New docs#142",
-                "In review widgets#801",
-                // Superseded by #823: with the rest, after the loop labels, whatever its turn (me) and its label.
-                "Churning widgets#813",
-                "Stale legacy#12",
+                // The repositories with a NOW, the one updated last first; then HAND, then WAIT.
+                "## api",
+                "NOW api#504",
+                "NOW api#486",
+                "NOW api#331",
+                "WAIT api#512",
+                "WAIT api#477",
+                "## widgets",
+                "NOW widgets#823",
+                "HAND widgets#801",
+                "WAIT widgets#790",
+                // Superseded by #823: last in its repository, whatever its stage.
+                "NOW widgets#813",
+                "## infra",
+                "NOW infra#57",
+                "## legacy",
+                "NOW legacy#12",
+                "## cli",
+                "WAIT cli#88",
+                // Held by itself (#91) and through its lane (#142): last, out of their repositories.
+                "## ON HOLD",
+                "NOW cli#91",
+                "WAIT docs#142",
             ]
         );
-        // Inside a label, the most recently updated first.
+        // Inside a stage, the most recently updated first.
         assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"));
+        assert_eq!(app.counts, Counts { now: 7, hand: 1, wait: 4, hold: 2 });
+    }
+
+    /// An older CLI, without `next`: the stage comes from the turn (mine or to merge: NOW), the verb from its reason.
+    #[test]
+    fn an_older_cli_without_next_groups_by_the_turn() {
+        let mut app = app();
+        let mut status = app.status.clone().unwrap();
+        for pr in &mut status.prs {
+            pr.next = None;
+            pr.hold = None;
+        }
+        app.set_status(status);
+        let api: Vec<String> = visible(&app).into_iter().take(6).collect();
+        assert_eq!(api, ["## api", "NOW api#504", "NOW api#486", "NOW api#331", "WAIT api#512", "WAIT api#477"]);
+        assert_eq!(app.selected_pr().unwrap().verb(), "review requested");
+        assert_eq!(app.counts.hold, 0);
     }
 
     #[test]
-    fn fuzzy_filter_over_repo_number_title_author_label() {
+    fn fuzzy_filter_over_repo_number_title_author_label_stage_next_and_lane() {
         let mut app = app();
         let mut only = |q: &str| {
             app.filter = q.into();
             app.rebuild();
             visible(&app).into_iter().filter(|r| !r.starts_with("##")).collect::<Vec<_>>()
         };
-        assert_eq!(only("813"), vec!["Churning widgets#813"]);
-        assert_eq!(only("kofi"), vec!["Churning widgets#790"]);
+        assert_eq!(only("813"), vec!["NOW widgets#813"]);
+        // The author, and the verbs that name kofi-r.
+        assert_eq!(only("kofi"), vec!["HAND widgets#801", "WAIT widgets#790", "WAIT docs#142"]);
         // fzf syntax: a leading ' asks for an exact substring.
-        assert_eq!(only("'loop"), vec!["Nit loop api#504"]);
-        assert_eq!(only("nit loop"), vec!["Nit loop api#504"]);
-        assert_eq!(only("churning"), vec!["Churning widgets#790", "Churning widgets#813"]);
-        assert_eq!(only("wdgt strm"), vec!["Early widgets#823", "Churning widgets#813"]);
-        assert_eq!(only("acme/api pagin"), vec!["Converging api#512"]);
+        assert_eq!(only("'loop"), vec!["NOW api#504"]);
+        assert_eq!(only("nit loop"), vec!["NOW api#504"]);
+        assert_eq!(only("churning"), vec!["WAIT widgets#790", "NOW widgets#813"]);
+        assert_eq!(only("wdgt strm"), vec!["NOW widgets#823", "NOW widgets#813"]);
+        assert_eq!(only("acme/api pagin"), vec!["WAIT api#512"]);
         assert!(only("zzzz-nothing").is_empty());
-        assert_eq!(
-            only("acme/api !nit"),
-            vec!["Early api#331", "Converging api#512", "Ready api#486", "Converging api#477"]
-        );
+        assert_eq!(only("acme/api !nit"), vec!["NOW api#486", "NOW api#331", "WAIT api#512", "WAIT api#477"]);
+        // The stage, the next action, the lane (#486's is Audit log).
+        assert_eq!(only("'hand"), vec!["HAND widgets#801"]);
+        assert_eq!(only("'again"), vec!["NOW api#331", "HAND widgets#801"]);
+        assert_eq!(only("'audit"), vec!["NOW api#486", "WAIT api#512"]);
     }
 
     #[test]
@@ -1365,32 +1457,89 @@ mod tests {
         }
         assert_eq!(app.filter, "'dry");
         assert_eq!(app.selected.as_deref(), Some("github.com/acme/cli#88"));
+        assert_eq!(app.counts, Counts { now: 0, hand: 0, wait: 1, hold: 0 });
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(app.filter, "'dry");
         app.handle_key(code(KeyCode::Esc));
         assert!(app.filter.is_empty());
-        assert_eq!(app.rows.len(), 18);
+        assert_eq!(app.rows.len(), 20);
     }
 
     #[test]
     fn navigation_moves_over_prs_and_groups() {
         let mut app = app();
         app.handle_key(key('j'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#823");
+        assert_eq!(selected_short(&app), "api#486");
         app.handle_key(key(']'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#790");
+        assert_eq!(selected_short(&app), "widgets#823");
         app.handle_key(key(']'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#486");
+        assert_eq!(selected_short(&app), "infra#57");
         app.handle_key(key('['));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "widgets#790");
+        assert_eq!(selected_short(&app), "widgets#823");
         app.handle_key(key('G'));
-        assert_eq!(app.selected_pr().unwrap().label, Label::Stale);
+        assert_eq!(selected_short(&app), "docs#142");
+        app.handle_key(key('['));
+        assert_eq!(selected_short(&app), "cli#88");
         app.handle_key(key('g'));
         app.handle_key(key('g'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
+        assert_eq!(selected_short(&app), "api#504");
         app.handle_key(key('k'));
-        assert_eq!(app.selected_pr().unwrap().pr_ref().short(), "api#504");
+        assert_eq!(selected_short(&app), "api#504");
+    }
+
+    /// `z` folds the group under the cursor, which rests on its header (its PRs are not selectable), and unfolds it
+    /// there; `[`/`]` stop on a folded header; the folds stay over a refresh and a filter.
+    #[test]
+    fn folding_a_group() {
+        let mut app = app();
+        let api = GroupId::Repo { host: "github.com".into(), owner: "acme".into(), repo: "api".into() };
+        app.handle_key(key('j'));
+        app.handle_key(key('z'));
+        assert_eq!(&visible(&app)[..3], ["## api (folded)", "## widgets", "NOW widgets#823"]);
+        assert_eq!((app.selected.as_deref(), app.selected_group.as_ref()), (None, Some(&api)));
+        assert_eq!(app.selected_row(), Some(0));
+        // The header still counts the group's PRs, and the header line every PR listed.
+        assert!(matches!(&app.rows[0], ListRow::Header(h) if h.counts == Counts { now: 3, hand: 0, wait: 2, hold: 0 }));
+        assert_eq!(app.counts.now, 7);
+        app.handle_key(key('j'));
+        assert_eq!(selected_short(&app), "widgets#823");
+        app.handle_key(key('k'));
+        assert_eq!(app.selected_group.as_ref(), Some(&api));
+        app.handle_key(key(']'));
+        app.handle_key(key('['));
+        assert_eq!((app.selected.as_deref(), app.selected_group.as_ref()), (None, Some(&api)));
+        // A PR's action on a folded header does nothing but say so.
+        app.handle_key(key('H'));
+        assert_eq!(app.mode, Mode::Normal);
+        // Remembered: over a refresh and a filter.
+        refreshed(&mut app);
+        app.filter = "acme".into();
+        app.rebuild();
+        app.filter.clear();
+        app.rebuild();
+        assert_eq!(visible(&app)[0], "## api (folded)");
+        // Unfolded: the cursor on its first PR.
+        app.handle_key(key('z'));
+        assert_eq!(visible(&app)[..2], ["## api", "NOW api#504"]);
+        assert_eq!((selected_short(&app).as_str(), app.selected_group.as_ref()), ("api#504", None));
+        // ON HOLD folds as the others do; G then rests on its header.
+        app.handle_key(key('G'));
+        app.handle_key(key('z'));
+        app.handle_key(key('G'));
+        assert_eq!(app.selected_group, Some(GroupId::OnHold));
+        assert_eq!(visible(&app).last().map(String::as_str), Some("## ON HOLD (folded)"));
+    }
+
+    /// `i` shows the label, sparkline, rounds and flags on each row; hidden at start.
+    #[test]
+    fn info_is_a_toggle() {
+        let mut app = app();
+        assert!(!app.show_info);
+        app.handle_key(key('i'));
+        assert!(app.show_info);
+        app.handle_key(key('i'));
+        assert!(!app.show_info);
     }
 
     #[test]
@@ -1415,10 +1564,10 @@ mod tests {
     #[test]
     fn rounds_tab_opens_a_round() {
         let mut app = app();
-        // widgets#813, 14 rounds: the last but one row.
-        app.handle_key(key('G'));
-        app.handle_key(key('k'));
-        app.handle_key(key('2'));
+        // widgets#813, 14 rounds: the last of the second group.
+        for c in "]jjj2".chars() {
+            app.handle_key(key(c));
+        }
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.focus, Focus::Detail);
         app.handle_key(key('j'));
@@ -1706,7 +1855,7 @@ mod tests {
         app.request_show(t, Duration::from_secs(3600));
         assert!(app.effects.is_empty());
         app.request_show(t, Duration::ZERO);
-        assert!(matches!(&app.effects[..], [Effect::LoadShow(req)] if req.key == "github.com/acme/widgets#823"));
+        assert!(matches!(&app.effects[..], [Effect::LoadShow(req)] if req.key == "github.com/acme/api#486"));
         app.request_show(t, Duration::ZERO);
         assert_eq!(app.effects.len(), 1);
     }

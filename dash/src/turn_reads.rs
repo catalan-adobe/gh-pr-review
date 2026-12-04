@@ -1,7 +1,8 @@
-//! Local acknowledgments for the actionable event behind a PR's "Your turn" row.
+//! Local acknowledgments for the actionable event behind a PR's row: my turn's (`turn.event`) on a PR not on hold; on a
+//! held PR, its stage becoming NOW with a new `next.since`, after it was put on hold.
 
 use crate::config_edit;
-use crate::model::{Group, Pr, Status};
+use crate::model::{Pr, Stage, Status};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -20,8 +21,15 @@ fn key(pr: &Pr) -> String {
     format!("{} {}", pr.key.to_ascii_lowercase(), pr.account.as_deref().unwrap_or("").to_ascii_lowercase())
 }
 
-pub fn event(pr: &Pr) -> Option<&str> {
-    (pr.group() == Group::YourTurn).then_some(pr.turn.event.as_deref()).flatten()
+/// The event the dot marks unread until it is opened, if any. A held PR stays held: its activity shows when its stage
+/// becomes NOW, from the day it was put on hold on (`now <since>`).
+pub fn event(pr: &Pr) -> Option<String> {
+    let Some(hold) = &pr.hold else {
+        return pr.my_turn().then(|| pr.turn.event.clone()).flatten();
+    };
+    let since = pr.since().filter(|_| pr.stage() == Stage::Now)?;
+    let held = hold.since.as_deref().unwrap_or_default();
+    (since.get(..10).unwrap_or(since) >= held.get(..10).unwrap_or(held)).then(|| format!("now {since}"))
 }
 
 impl TurnReads {
@@ -35,21 +43,21 @@ impl TurnReads {
         }
         if self.seen.is_none() {
             // An older CLI can't identify these turns. Baseline them on the first refresh after it is upgraded.
-            if status.prs.iter().any(|pr| pr.group() == Group::YourTurn && pr.turn.event.is_none()) {
+            if status.prs.iter().any(|pr| !pr.is_held() && pr.my_turn() && pr.turn.event.is_none()) {
                 return;
             }
             self.seen = Some(Seen::new());
             self.changes = Some(Changes::new());
             for pr in &status.prs {
                 if let Some(event) = event(pr) {
-                    self.mark(pr, event);
+                    self.mark(pr, &event);
                 }
             }
         } else if let Some(seen) = self.seen.as_mut() {
             // Forget an acknowledgment when the turn passes. The same request/check can come back later.
             // Don't forget absent PRs: a partial refresh, temporary filter or mute can hide them.
             for pr in &status.prs {
-                if pr.group() != Group::YourTurn {
+                if event(pr).is_none() {
                     let key = key(pr);
                     if seen.remove(&key).is_some() {
                         self.changes.get_or_insert_default().insert(key, None);
@@ -60,7 +68,7 @@ impl TurnReads {
     }
 
     pub fn unread(&self, pr: &Pr) -> bool {
-        self.seen.as_ref().zip(event(pr)).is_some_and(|(seen, event)| seen.get(&key(pr)).is_none_or(|s| s != event))
+        self.seen.as_ref().zip(event(pr)).is_some_and(|(seen, event)| seen.get(&key(pr)).is_none_or(|s| *s != event))
     }
 
     pub fn mark(&mut self, pr: &Pr, event: &str) {
@@ -140,7 +148,7 @@ mod tests {
         reads.observe(&new_turn);
         let pr = &new_turn.prs[0];
         assert!(reads.unread(pr));
-        reads.mark(pr, event(pr).unwrap());
+        reads.mark(pr, &event(pr).unwrap());
         assert!(!reads.unread(pr));
         reads.observe(&Status::default()); // a PR hidden from the list isn't necessarily a change of turn
         assert!(!reads.unread(pr));
@@ -150,6 +158,42 @@ mod tests {
         reads.observe(&status("author", "", "different title"));
         reads.observe(&new_turn);
         assert!(reads.unread(pr));
+    }
+
+    fn held(stage: &str, since: &str, held_since: &str) -> Status {
+        parse_status(
+            &serde_json::json!({
+                "schema": 1,
+                "prs": [{"key": "github.com/o/r#1", "account": "alice", "turn": {"who": "me", "event": "review 1"},
+                    "next": {"stage": stage, "text": "x", "since": since},
+                    "hold": {"note": null, "since": held_since, "lane": null}}]
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    /// A held PR stays held: it is unread when its stage becomes NOW with a new `since`, on or after the day it was
+    /// put on hold; its turn's event does not count.
+    #[test]
+    fn a_held_pr_is_unread_on_new_activity() {
+        let mut reads = TurnReads::default();
+        let before = held("now", "2026-11-20T10:00:00Z", "2026-11-24");
+        reads.observe(&before);
+        assert_eq!(event(&before.prs[0]), None, "activity from before the hold is not news");
+        let waiting = held("wait", "2026-11-25T10:00:00Z", "2026-11-24");
+        reads.observe(&waiting);
+        assert!(!reads.unread(&waiting.prs[0]));
+        let now = held("now", "2026-11-26T10:00:00Z", "2026-11-24");
+        reads.observe(&now);
+        let pr = &now.prs[0];
+        assert_eq!(event(pr).as_deref(), Some("now 2026-11-26T10:00:00Z"));
+        assert!(reads.unread(pr));
+        reads.mark(pr, &event(pr).unwrap());
+        assert!(!reads.unread(pr));
+        let again = held("now", "2026-11-27T10:00:00Z", "2026-11-24");
+        reads.observe(&again);
+        assert!(reads.unread(&again.prs[0]));
     }
 
     #[test]

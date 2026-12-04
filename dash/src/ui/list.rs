@@ -1,12 +1,17 @@
-//! The PR list: group headers, then one row per PR.
+//! The PR list: a header per group (a repository, ON HOLD), then a row per PR, for what to do next: its stage, its
+//! number and its next action, then its title.
 //!
-//! `▌ ● Churning   widgets #813 @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`
+//! `▌ NOW  #823 • Run round 3 · 9d   ✎ → #823 Title`; with `i`, the label, rounds, sparkline and flags before the
+//! title: `▌ NOW  #813   Run round 15   ● Churning  14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`. On ON HOLD's rows, the
+//! repository before the number, and the hold's note for the next action.
 
 use super::sparkline::{Trend, sparkline, trend};
 use super::{pad, truncate, width};
 use crate::app::{App, ListRow};
+use crate::grouping::{GroupId, Head};
 use crate::keys::Focus;
-use crate::model::{Label, Pr, PrRef};
+use crate::model::{Hold, Label, Pr, PrRef, Stage, age, parse_time};
+use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -15,6 +20,7 @@ use ratatui::widgets::Paragraph;
 
 const SPARK_WIDTH: usize = 12;
 const LABEL_WIDTH: usize = 10;
+const STAGE_WIDTH: usize = 4;
 
 /// A short name for a flag, so three fit in a row.
 pub fn flag_short(flag: &str) -> &str {
@@ -35,14 +41,18 @@ pub fn link_ref(from: &PrRef, to_key: &str) -> String {
     }
 }
 
+/// A stage older than this shows its age after the verb.
+const QUIET: i64 = 7 * 86_400;
+
 struct Widths {
-    label: usize,
-    repo: usize,
     number: usize,
-    author: usize,
+    /// The repository before the number, on the rows of ON HOLD (0: none there).
+    held_repo: usize,
     unread: bool,
-    rounds: usize,
-    spark: usize,
+    /// The next action's column (on ON HOLD's rows: the repository, then the hold's note).
+    next: usize,
+    /// With `i`: the label (0 when narrow), the rounds and the sparkline.
+    info: Option<(usize, usize, usize)>,
 }
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -68,54 +78,22 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     app.scroll_list_into_view(area.height as usize);
-    let status = app.status.as_ref().expect("checked above");
-    // Size columns over the filtered list, not just the viewport, so they don't shift as it scrolls.
-    let (repo, number, author, max_rounds) = app.rows.iter().fold((0, 0, 1, 0), |widths, row| {
-        let ListRow::Pr(i) = row else { return widths };
-        let Some(pr) = status.prs.get(*i) else { return widths };
-        let r = pr.pr_ref();
-        let (repo, number, author, rounds) = widths;
-        (
-            repo.max(width(&r.repo)),
-            number.max(r.number.len() + 1),
-            author.max(width(&pr.author) + 1),
-            rounds.max(pr.rounds.len()),
-        )
-    });
-    // A long repository name or login shouldn't crowd out the rest of the row.
-    let name_limit = (usize::from(area.width) / 5).max(1);
-    let unread = app.rows.iter().any(|row| match row {
-        ListRow::Pr(i) => status.prs.get(*i).is_some_and(|pr| app.turn_reads.unread(pr)),
-        _ => false,
-    });
-    let w = Widths {
-        // Narrow lists keep the symbol and drop the label name.
-        label: if area.width < 72 { 0 } else { LABEL_WIDTH },
-        repo: repo.min(name_limit),
-        number,
-        author: author.min(name_limit),
-        unread,
-        rounds: max_rounds.to_string().len().max(2),
-        spark: max_rounds.clamp(2, SPARK_WIDTH),
-    };
-
+    // One column of margin before the divider.
+    let total = (area.width as usize).saturating_sub(1);
+    let w = widths(app, total);
     let selected = app.selected_row();
     let focused = app.focus == Focus::List || !app.detail_visible();
+    let status = app.status.as_ref().expect("checked above");
     let mut lines = Vec::with_capacity(area.height as usize);
-    for row in app.rows.iter().skip(app.list_offset).take(area.height as usize) {
+    for (row_index, row) in app.rows.iter().enumerate().skip(app.list_offset).take(area.height as usize) {
+        let is_sel = selected == Some(row_index);
         let line = match row {
-            ListRow::Header(g, n) => Line::from(vec![
-                Span::raw("  "),
-                Span::styled(g.title().to_uppercase(), t.accent().add_modifier(Modifier::BOLD)),
-                Span::styled(format!(" {n}"), t.muted()),
-            ]),
+            ListRow::Header(head) => header_line(&t, head, is_sel, focused, total),
             ListRow::Pr(i) => {
                 let Some(pr) = status.prs.get(*i) else {
                     continue;
                 };
-                let is_sel = selected.is_some_and(|s| app.rows.get(s) == Some(row));
-                // One column of margin before the divider.
-                pr_line(app, pr, &w, is_sel, focused, (area.width as usize).saturating_sub(1))
+                pr_line(app, pr, &w, is_sel, focused, total)
             }
         };
         lines.push(line);
@@ -123,25 +101,159 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+/// The columns, sized over the whole list, not just the viewport, so they don't shift as it scrolls.
+fn widths(app: &App, total: usize) -> Widths {
+    let status = app.status.as_ref().expect("a list has a status");
+    let prs: Vec<&Pr> = app
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            ListRow::Pr(i) => status.prs.get(*i),
+            ListRow::Header(..) => None,
+        })
+        .collect();
+    let number = prs.iter().map(|pr| pr.pr_ref().number.len() + 1).max().unwrap_or(0);
+    // A long repository name shouldn't crowd out the rest of the row.
+    let name_limit = (total / 5).max(1);
+    let held_repo = prs.iter().filter(|pr| pr.is_held()).map(|pr| width(&pr.pr_ref().repo)).max().unwrap_or(0);
+    let held_repo = held_repo.min(name_limit);
+    // ON HOLD's rows take the repository's column from the next action's, so that the titles line up.
+    let next = prs
+        .iter()
+        .map(|pr| {
+            let repo = if pr.is_held() && held_repo > 0 { held_repo + 1 } else { 0 };
+            repo + next_cell(app, pr).iter().map(|(s, _)| width(s)).sum::<usize>()
+        })
+        .max();
+    let max_rounds = prs.iter().map(|pr| pr.rounds.len()).max().unwrap_or(0);
+    Widths {
+        number,
+        held_repo,
+        unread: prs.iter().any(|pr| app.turn_reads.unread(pr)),
+        // The title keeps the rest, at least three fifths of the row.
+        next: next.unwrap_or(0).min((total * 2 / 5).max(12)),
+        info: app.show_info.then(|| {
+            // Narrow lists keep the symbol and drop the label name.
+            let label = if total < 72 { 0 } else { LABEL_WIDTH };
+            (label, max_rounds.to_string().len().max(2), max_rounds.clamp(2, SPARK_WIDTH))
+        }),
+    }
+}
+
+/// A group's header: its name (a repository's owner, and its host when it is not github.com), and on the right its
+/// counts per stage (ON HOLD's: how many). A folded group's name follows a `▸`.
+fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usize) -> Line<'static> {
+    let bar_style = if focused { t.accent() } else { t.muted() };
+    let mut left = vec![
+        if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") },
+        if head.folded { Span::styled(format!("{} ", t.sym("▸", "+")), t.accent()) } else { Span::raw(" ") },
+    ];
+    let name_style = t.accent().add_modifier(Modifier::BOLD);
+    let mut right: Vec<Span<'static>> = Vec::new();
+    match &head.id {
+        GroupId::Repo { host, owner, repo } => {
+            left.push(Span::styled(repo.clone(), name_style));
+            left.push(Span::styled(format!("  {owner}"), t.muted()));
+            if !host.eq_ignore_ascii_case("github.com") {
+                left.push(Span::styled(format!("  ({host})"), t.muted()));
+            }
+            for stage in Stage::ALL {
+                let n = head.counts.stage(stage);
+                if n == 0 {
+                    continue;
+                }
+                if !right.is_empty() {
+                    right.push(Span::raw("  "));
+                }
+                if !t.ascii {
+                    right.push(Span::styled("●", t.stage(stage)));
+                }
+                right.push(Span::styled(format!("{n} {}", stage.name()), t.stage(stage)));
+            }
+        }
+        GroupId::OnHold => {
+            left.push(Span::styled("ON HOLD", name_style));
+            right.push(Span::styled(head.counts.hold.to_string(), t.muted()));
+        }
+    }
+    let right_w = Line::from(right.clone()).width();
+    let room = total.saturating_sub(right_w + 1);
+    let mut spans = fit(left, room, t.ellipsis());
+    spans.push(Span::raw(" ".repeat(total.saturating_sub(Line::from(spans.clone()).width() + right_w))));
+    spans.extend(right);
+    Line::from(spans)
+}
+
+/// The next action's cell: the verb, and the age of a draft's stage or of one older than a week, dimmed. On ON HOLD's
+/// rows, the hold's note instead: a lane's name and its note for a PR held through its lane, the verb without a note.
+fn next_cell(app: &App, pr: &Pr) -> Vec<(String, Style)> {
+    let t = &app.theme;
+    let verb = if pr.verb().is_empty() { t.sym("—", "-").to_string() } else { pr.verb().to_string() };
+    match &pr.hold {
+        Some(Hold { lane: Some(lane), note, .. }) => {
+            let mut v = vec![(lane.clone(), t.accent())];
+            if let Some(note) = note.as_deref().filter(|n| !n.is_empty()) {
+                v.push((format!(": {note}"), Style::new()));
+            }
+            v
+        }
+        Some(Hold { note: Some(note), .. }) if !note.is_empty() => vec![(note.clone(), Style::new())],
+        Some(_) => vec![(verb, t.muted())],
+        None => {
+            let mut v = vec![(verb, Style::new())];
+            let since = pr.since().or(pr.updated_at.as_deref()).and_then(parse_time);
+            if let Some(secs) = since.map(|s| app.now - s).filter(|secs| pr.draft || *secs > QUIET) {
+                v.push((format!(" {} {}", t.dot(), age(secs)), t.muted().add_modifier(Modifier::DIM)));
+            }
+            v
+        }
+    }
+}
+
+/// Spans cut to `room` columns, ending with `ell` where they are cut.
+fn fit(spans: Vec<Span<'static>>, room: usize, ell: &str) -> Vec<Span<'static>> {
+    if spans.iter().map(Span::width).sum::<usize>() <= room {
+        return spans;
+    }
+    let mut out = Vec::new();
+    let mut left = room;
+    for span in spans {
+        let w = span.width();
+        if w + width(ell) <= left {
+            left -= w;
+            out.push(span);
+            continue;
+        }
+        let text = if left >= width(ell) {
+            format!("{}{ell}", truncate(&span.content, left - width(ell), ""))
+        } else {
+            String::new()
+        };
+        out.push(Span::styled(text, span.style));
+        break;
+    }
+    out
+}
+
 fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total: usize) -> Line<'static> {
     let t = &app.theme;
     let dim = pr.is_superseded() || pr.label == Label::Stale;
-    let label_style = t.label(pr.label);
     let mut spans: Vec<Span<'static>> = Vec::new();
 
     let bar_style = if focused { t.accent() } else { t.muted() };
     spans.push(if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") });
     spans.push(Span::raw(" "));
-    spans.push(Span::styled(t.label_symbol(pr.label), label_style));
+    let stage = pr.stage();
+    spans.push(Span::styled(pad(stage.name(), STAGE_WIDTH, ""), t.stage(stage)));
     spans.push(Span::raw(" "));
-    if w.label > 0 {
-        spans.push(Span::styled(pad(pr.label.name(), w.label, t.ellipsis()), label_style));
-        spans.push(Span::raw(" "));
-    }
     let r = pr.pr_ref();
     let reference_style = if selected { t.bold() } else { Style::new() };
-    spans.push(Span::styled(pad(&r.repo, w.repo, t.ellipsis()), reference_style));
-    spans.push(Span::raw(" "));
+    let mut next_w = w.next;
+    if pr.is_held() && w.held_repo > 0 {
+        spans.push(Span::styled(pad(&r.repo, w.held_repo, t.ellipsis()), reference_style));
+        spans.push(Span::raw(" "));
+        next_w = next_w.saturating_sub(w.held_repo + 1);
+    }
     let number = format!("#{}", r.number);
     spans.push(Span::styled(format!("{number:>width$}", width = w.number), reference_style));
     spans.push(Span::raw(" "));
@@ -153,20 +265,31 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         });
         spans.push(Span::raw(" "));
     }
-    let creator = if pr.author.is_empty() { t.sym("—", "-").into() } else { format!("@{}", pr.author) };
-    spans.push(Span::styled(pad(&creator, w.author, t.ellipsis()), t.muted()));
-    spans.push(Span::raw(" "));
-    let rounds = if pr.rounds.is_empty() { String::new() } else { pr.rounds.len().to_string() };
-    spans.push(Span::styled(format!("{rounds:>width$}", width = w.rounds), t.muted()));
-    spans.push(Span::raw(" "));
-    let series = pr.blocking_series();
-    let spark_style = match trend(&series) {
-        Trend::Down => t.good(),
-        Trend::NotDown => t.bad(),
-        Trend::Unknown => t.muted(),
-    };
-    spans.push(Span::styled(pad(&sparkline(&series, w.spark, t.ascii), w.spark, ""), spark_style));
-    spans.push(Span::raw(" "));
+    let next: Vec<Span<'static>> = next_cell(app, pr).into_iter().map(|(s, style)| Span::styled(s, style)).collect();
+    let next = fit(next, next_w, t.ellipsis());
+    let used: usize = next.iter().map(Span::width).sum();
+    spans.extend(next);
+    spans.push(Span::raw(" ".repeat(next_w.saturating_sub(used) + 1)));
+    if let Some((label_w, rounds_w, spark_w)) = w.info {
+        let label_style = t.label(pr.label);
+        spans.push(Span::styled(t.label_symbol(pr.label), label_style));
+        spans.push(Span::raw(" "));
+        if label_w > 0 {
+            spans.push(Span::styled(pad(pr.label.name(), label_w, t.ellipsis()), label_style));
+            spans.push(Span::raw(" "));
+        }
+        let rounds = if pr.rounds.is_empty() { String::new() } else { pr.rounds.len().to_string() };
+        spans.push(Span::styled(format!("{rounds:>width$}", width = rounds_w), t.muted()));
+        spans.push(Span::raw(" "));
+        let series = pr.blocking_series();
+        let spark_style = match trend(&series) {
+            Trend::Down => t.good(),
+            Trend::NotDown => t.bad(),
+            Trend::Unknown => t.muted(),
+        };
+        spans.push(Span::styled(pad(&sparkline(&series, spark_w, t.ascii), spark_w, ""), spark_style));
+        spans.push(Span::raw(" "));
+    }
 
     let used: usize = spans.iter().map(Span::width).sum();
     let mut room = total.saturating_sub(used);
@@ -186,7 +309,7 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         let n = if pr.shepherd_pending > 1 { pr.shepherd_pending.to_string() } else { String::new() };
         push(&mut spans, format!("{}{n} ", t.sym("✎", "%")), t.accent(), &mut room);
     }
-    if !pr.flags.is_empty() {
+    if w.info.is_some() && !pr.flags.is_empty() {
         let flags: Vec<&str> = pr.flags.iter().map(|f| flag_short(f)).collect();
         push(&mut spans, format!("{}{} ", t.flag(), flags.join(",")), t.warn(), &mut room);
     }
