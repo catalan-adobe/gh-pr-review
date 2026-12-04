@@ -30,6 +30,8 @@ expect() { # name condition
 tree() { find "$stub/state" -mindepth 1 ! -name status-cache.json -exec ls -ld {} + | sort; }
 turn() { jq -r --arg k "github.com/o/r#$1" '.prs[] | select(.key == $k) | "\(.turn.who): \(.turn.reason)"' <<<"$out"; }
 field() { jq -c --arg k "github.com/o/r#$1" ".prs[] | select(.key == \$k) | $2" <<<"$out"; }
+# The table's ↳ line of a PR, without its next action (the line's first note).
+notes() { grep -A1 "o/r#$1 " <<<"$out" | tail -1 | tr -s " " | sed -E 's/^ ↳ [^·]+ · / ↳ /'; }
 
 # ── Which PRs ──
 setup '[pr(40; {roles: ["author", "reviewed"]}), pr(41; bob + {roles: ["reviewer", "reviewed"]}),
@@ -150,6 +152,47 @@ done <<'T'
 29~others: waiting on a review from dave
 30~author: you left 1 open finding in round 1
 T
+next() { jq -r --arg k "github.com/o/r#$1" '.prs[] | select(.key == $k) | "\(.next.stage) \(.next.action): \(.next.text)"' \
+	<<<"$out"; }
+while IFS='~' read -r n want; do
+	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
+done <<'T'
+1~now fix-checks: Fix the checks
+2~now fix-checks: Fix the checks
+3~now merge: Merge
+4~now fix-checks: Fix the checks
+5~now merge: Merge
+6~now review: Review
+7~now review: Review again
+8~wait author: On bob: you asked for changes
+9~now answer: Answer carol
+10~hand find-reviewer: Find a reviewer
+11~now answer: Answer carol
+12~now fix-findings: Fix 2 findings (round 1)
+13~wait author: On bob: 2 open findings (round 1)
+14~wait others: Waiting on others
+15~wait review: Waiting on dave
+16~now draft: Finish the draft
+17~wait author: On bob: you asked for changes
+18~hand find-reviewer: Find a reviewer
+19~wait others: Waiting on others
+20~now round: Run round 2
+21~wait author: On bob: you asked for changes
+22~wait others: Waiting on others
+23~wait others: Waiting on others
+24~wait author: On bob: you asked for changes
+25~wait author: On bob: you asked for changes
+26~wait review: Waiting on dave
+27~wait author-merge: bob to merge
+28~wait review: Waiting on dave
+29~wait review: Waiting on dave
+30~wait author: On bob: 1 open finding (round 1)
+T
+expect "next since: the event that decided it (the push, the round, the review), else null" \
+	'[[ $(jq -r ".[\"P12\"].reviews.nodes[0].submittedAt" "$stub/prs.json") == $(field 12 .next.since | jq -r .) &&
+		$(jq -r ".[\"P9\"].reviews.nodes[0].submittedAt" "$stub/prs.json") == $(field 9 .next.since | jq -r .) &&
+		$(jq -r ".[\"P20\"].commits.nodes[0].commit.committedDate" "$stub/prs.json") == $(field 20 .next.since | jq -r .) &&
+		$(field 14 .next.since) == null ]]'
 expect "turn event: checks and review requests follow the head; reviews and comments follow their activity" \
 	'[[ $(field 1 ".turn.event | fromjson") == "[\"checks\",\"head1\"]" &&
 		$(field 6 ".turn.event | fromjson") == "[\"request\",\"head6\"]" &&
@@ -180,9 +223,9 @@ and (.hidden | keys == ["bots", "ignored", "stale"] and all(.[]; num))
 and all(.accounts[]; keys == ["error", "host", "ok", "user"] and (.host | str) and (.user | opt(str))
 	and (.ok | type == "boolean") and (.error | opt(str)))
 and all(.prs[];
-	keys == ["account", "author", "checks", "created_at", "draft", "flags", "key", "label", "loop_check", "restart_of",
-		"roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn", "updated_at", "url",
-		"worktree"]
+	keys == ["account", "author", "checks", "created_at", "draft", "flags", "key", "label", "loop_check", "next",
+		"restart_of", "roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn",
+		"updated_at", "url", "worktree"]
 	and (.key | test("^[^/]+/[^/]+/[^/]+#[0-9]+$")) and all(.url, .title, .author, .account; str)
 	and (.roles | all(.[]; . == "author" or . == "reviewer" or . == "reviewed")) and (.draft | type == "boolean")
 	and (.checks | opt(str)) and (.size | keys == ["additions", "deletions", "files"] and all(.[]; num))
@@ -190,6 +233,8 @@ and all(.prs[];
 	and (.turn | (.who | IN("me", "author", "merge", "others")) and (.reason | str)
 		and if .who == "me" then keys == ["event", "reason", "who"] and (.event | str)
 		else keys == ["reason", "who"] end)
+	and (.next | keys == ["action", "since", "stage", "text"] and (.stage | IN("now", "hand", "wait"))
+		and (.action | str) and (.text | str) and (.since | opt(time)))
 	and (.label | IN("ready", "early", "converging", "nit-loop", "churning", "unknown", "new", "in-review", "stale"))
 	and (.flags | all(.[]; str))
 	and all(.rounds[]; keys == ["approach", "at", "blocking", "code_review", "critical", "head", "important", "minor",
@@ -219,16 +264,83 @@ status --json
 json=$out
 status
 header=$(head -1 <<<"$out" | tr -s ' ')
-expect "table: the columns" '[[ $header == "TURN PR LABEL ROUNDS BLOCKING APPROACH SIZE AGE TITLE" ]]'
+expect "table: the columns" '[[ $header == "NEXT PR LABEL ROUNDS BLOCKING APPROACH SIZE AGE TITLE" ]]'
 want="$(jq -r "[.prs[].key | sub(\"^github\\\\.com/\"; \"\")] | join(\",\")" <<<"$json")"
 expect "table: the rows in the JSON order" \
 	'[[ $(awk "NR > 1 && \$1 != \"↳\" {print \$2}" <<<"$out" | paste -sd, -) == "$want" ]]'
-expect "table: my turn first, then Churning, Nit loop, Converging, Early, Ready and the rest" \
-	'[[ $(jq -L "$root/lib" "include \"status\"; [.prs[] | [(.turn.who != \"me\"), (.label | status_rank)]]
-		| . == sort and .[0][0] == false and .[-1][0] == true" <<<"$json") == true ]]'
-expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "me o/r#12 Early 1 2 sound 12 3f 3d PR 12" ]]'
-expect "table: flags on a ↳ line under their row" '[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big" ]]'
+expect "table: now, hand, then wait, each by Churning, Nit loop, Converging, Early, Ready and the rest" \
+	'[[ $(jq -L "$root/lib" "include \"status\"; [.prs[] | [(.next.stage | status_stage_rank), (.label | status_rank)]]
+		| . == sort and .[0][0] == 0 and .[-1][0] == 2" <<<"$json") == true ]]'
+expect "table: a row" '[[ $(grep "o/r#12 " <<<"$out" | tr -s " ") == "now o/r#12 Early 1 2 sound 12 3f 3d PR 12" ]]'
+expect "table: the next action and the flags on a ↳ line under their row" \
+	'[[ $(grep -A1 "o/r#20 " <<<"$out" | tail -1 | tr -s " ") == " ↳ Run round 2 · too-big" ]]'
 expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
+
+# ── The next action: review threads, review requests, bots, rethinks and my own rounds ──
+setup 'def who($l): {__typename: "User", login: $l};
+	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
+		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
+	def asked($l; $h): {createdAt: ago($h), requestedReviewer: {login: $l}};
+	[pr(50; {reviewThreads: {nodes: [thread("carol"; who("carol"); 50)]}}),
+	pr(51; {reviewThreads: {nodes: [thread("carol"; who("me"); 50)]}}),
+	pr(52; {reviewThreads: {nodes: [thread("carol"; who("carol"); 50) + {isResolved: true}]}}),
+	pr(53; {reviewThreads: {nodes: [thread("carol"; who("carol"); 50) + {isOutdated: true}]}}),
+	pr(54; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+		reviewThreads: {nodes: [thread("me"; who("bob"); 20), thread("me"; who("bob"); 10)]}}),
+	pr(55; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+		reviewThreads: {nodes: [thread("carol"; who("bob"); 20)]}}),
+	pr(56; {reviews: {nodes: [rv("carol"; "CHANGES_REQUESTED"; 60)]}}),
+	pr(57; {reviews: {nodes: [rv("carol"; "CHANGES_REQUESTED"; 60)]},
+		reviewRequests: {nodes: [{requestedReviewer: {__typename: "User", login: "carol"}}]},
+		timelineItems: {nodes: [asked("carol"; 70), asked("carol"; 10)]}}),
+	pr(58; {reviewRequests: {nodes: [{requestedReviewer: {__typename: "Bot", login: "copilot"}}]}}),
+	pr(59; {reviews: {nodes: [rv("me"; "COMMENTED"; 24)
+		+ {body: gen(marker(0; "no") + {code_review: false, approach: "rethink"})}]}}),
+	pr(60; {reviews: {nodes: [round(60; 0; "yes")]}}),
+	pr(61; {isDraft: true, reviews: {nodes: [round(24; 0; "yes")]}}),
+	pr(62; {reviewDecision: "APPROVED", reviews: {nodes: [rv("bob"; "APPROVED"; 20)]},
+		commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRollup: {state: "PENDING"}}}]}}),
+	pr(63; {reviews: {nodes: [rv("me"; "COMMENTED"; 24)
+		+ {body: gen(marker(2; "yes-with-fixes") + {ready_overridden: false})}]}}),
+	pr(64; bob + {roles: ["reviewer"], timelineItems: {nodes: [asked("me"; 5)]}}),
+	pr(65; bob + {roles: ["reviewed"], reviews: {nodes: [round(60; 2; "no")]}}),
+	pr(66; {reviewRequests: {nodes: [{requestedReviewer: {__typename: "User", login: "dave"}},
+			{requestedReviewer: {__typename: "Team", slug: "core"}}]},
+		timelineItems: {nodes: [asked("dave"; 30), asked("dave"; 10), asked("core"; 20)]}})]'
+status --json
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 17 ]]'
+while IFS='~' read -r n want; do
+	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
+done <<'T'
+50~now threads: Answer 1 thread
+51~hand find-reviewer: Find a reviewer
+52~hand find-reviewer: Find a reviewer
+53~hand find-reviewer: Find a reviewer
+54~now threads: Answer 2 threads
+55~wait others: Waiting on others
+56~hand ask-again: Ask carol to review again
+57~wait review: Waiting on carol
+58~hand find-reviewer: Find a reviewer
+59~now rethink: Rethink the approach (round 1)
+60~hand find-reviewer: Find a reviewer
+61~hand mark-ready: Mark ready for review
+62~wait checks: Checks running
+63~hand find-reviewer: Find a reviewer
+64~now review: Review
+65~now review-again: Review again
+66~wait review: Waiting on dave, core
+T
+since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
+expect "next since: a thread's latest comment, the latest request of a reviewer (the longest wait of several)" \
+	'[[ $(field 54 ".next.since" | jq -r .) == $(since 54 ".reviewThreads.nodes[1].latest.nodes[0].createdAt") &&
+		$(field 57 ".next.since" | jq -r .) == $(since 57 ".timelineItems.nodes[1].createdAt") &&
+		$(field 64 ".next.since" | jq -r .) == $(since 64 ".timelineItems.nodes[0].createdAt") &&
+		$(field 66 ".next.since" | jq -r .) == $(since 66 ".timelineItems.nodes[2].createdAt") ]]'
+expect "next: the turn is unchanged (my own round after my push is still my turn)" \
+	'[[ $(turn 63) == "me: round 1 after your last push" ]]'
+expect "next: the query asks for the threads' authors and the review requests' times" \
+	'[[ $(grep -c "timelineItems(itemTypes: \[REVIEW_REQUESTED_EVENT\]" "$root/lib/status.sh") == 1 &&
+		$(grep -c "latest: comments(last: 1)" "$root/lib/status.sh") == 1 ]]'
 
 # ── Superseded and restarts: B supersedes A, an older open PR by the same author in the same repo, when they have the
 # same title (trimmed, any case) or B's description says it replaces, supersedes or restarts A (#N or A's URL) ──
@@ -290,18 +402,18 @@ expect "--json: every field has the contract's type, with restarts" '[[ $(jq "$c
 status --json
 expect "superseded: a hidden PR still counts: #41 restarts #40, which is stale" \
 	'[[ $(field 41 "$links" | tr -d \") == "- #40" && -z $(field 40 .key) ]]'
-rest='(.prs | map(.key == "github.com/o/r#1") | index(true)) as $i | $i > 0 and all(.prs[$i:][]; .superseded_by != null
-	or (.turn.who != "me" and (.label | IN("churning", "nit-loop", "converging", "early", "ready") | not)))'
-expect "superseded: sorted with the rest (after my turn and the loop labels), though #1 is my turn and Early" \
+rest='(.prs | map(.key == "github.com/o/r#1") | index(true)) as $i | $i > 0
+	and (.prs | map(.superseded_by != null) | . == sort)'
+expect "superseded: sorted last, though #1 is my turn and Early" \
 	'[[ $(turn 1) == "me: round 1 after your last push" && $(field 1 .label) == "\"early\"" &&
 		$(jq "$rest" <<<"$out") == true ]]'
 status
-expect "table: superseded by on the ↳ line" '[[ $(grep -A1 "o/r#1 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #2" ]]'
+expect "table: superseded by on the ↳ line" '[[ $(notes 1) == " ↳ superseded by #2" ]]'
 expect "table: restart of, after the flags, with the rounds and label of the PR it restarts" \
-	'[[ $(grep -A1 "o/r#2 " <<<"$out" | tail -1 | tr -s " ") == " ↳ too-big · restart of #1 (1 round, Early)" ]]'
+	'[[ $(notes 2) == " ↳ too-big · restart of #1 (1 round, Early)" ]]'
 expect "table: both on one line" \
-	'[[ $(grep -A1 "o/r#31 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
-expect "table: restart of a hidden PR" '[[ $(grep -A1 "o/r#41 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #40 (hidden)" ]]'
+	'[[ $(notes 31) == " ↳ restart of #30 (0 rounds, New) · superseded by #32" ]]'
+expect "table: restart of a hidden PR" '[[ $(notes 41) == " ↳ restart of #40 (hidden)" ]]'
 
 # ── Superseded: the edges of a reference, and of a title and an author that match ──
 setup 'def at($h; $t): {createdAt: ago($h), title: $t};
@@ -363,10 +475,10 @@ setup '[pr(1; {createdAt: ago(100), updatedAt: ago(5), title: "Use `a|b` in <x> 
 status --md
 want=$(
 	cat <<'M'
-| TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
+| NEXT | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| others | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x\> \\ y<br>↳ restart of #1 (1 round, Early) |
-| me | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ superseded by #2 |
+| hand | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x\> \\ y<br>↳ Find a reviewer · restart of #1 (1 round, Early) |
+| now | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ Fix 3 findings (round 1) · superseded by #2 |
 
 1 hidden: 1 bots  (--all shows them)
 M
@@ -385,7 +497,7 @@ setup '[pr(1; {title: "Support *literal* globs"}), pr(2; {title: "[x](y)"}), pr(
 	pr(4; {title: "~~s~~"}), pr(5; {title: "a_b_c"}), pr(6; {title: "#1 first & <b> > c"}),
 	pr(7; {title: "x # y: done"}), pr(8; {title: "**b** `c` <https://e.x> &amp; \\ | !"})]'
 status --md
-cell() { grep "/pull/$1)" <<<"$out" | sed -E 's/^\|( [^|]* \|){8} //; s/ \|$//'; }
+cell() { grep "/pull/$1)" <<<"$out" | sed -E 's/^\|( [^|]* \|){8} //; s/ \|$//; s/<br>↳ .*//'; }
 while IFS='~' read -r n want; do
 	expect "--md: the title's text, escaped: #$n: $want" '[[ $(cell "$n") == "${want% (control*}" ]]'
 done <<'T'
@@ -786,8 +898,8 @@ expect "superseded, --reviewing: #11 restarts #10, which it leaves out" \
 	'[[ $(pick 11) == "alt me - #10" && -z $(pick 10) ]]'
 status --reviewing
 expect "superseded, --reviewing: the table's ↳ lines" \
-	'[[ $(grep -A1 "o/r#8 " <<<"$out" | tail -1 | tr -s " ") == " ↳ superseded by #9" &&
-		$(grep -A1 "o/r#11 " <<<"$out" | tail -1 | tr -s " ") == " ↳ restart of #10 (hidden)" ]]'
+	'[[ $(notes 8) == " ↳ superseded by #9" &&
+		$(notes 11) == " ↳ restart of #10 (hidden)" ]]'
 
 # ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
 repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }
@@ -1099,7 +1211,7 @@ expect "--cached --md: the Markdown table, its last line says when it was made, 
 	'[[ $rc == 0 && ! -s "$stub/calls.log" && $(grep -c "^| " <<<"$out") -ge 3 &&
 		$(tail -1 <<<"$out") == "1 hidden: 1 bots  (--all shows them) · cached, from "* ]]'
 warm=1 status --short
-expect "--short: my turn and ready to merge, from the cache, no gh call" \
+expect "--short: my moves now and my PRs to merge, from the cache, no gh call" \
 	'[[ $rc == 0 && ! -s "$stub/calls.log" && "$out" == "⚑2 ✓1" && ! -s "$stub/err" ]]'
 warm=1 status --json --cached --stale-days 0
 expect "--cached: stale is told when printed" \

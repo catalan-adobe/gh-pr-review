@@ -71,6 +71,99 @@ def status_turn:
   else {who: "others", reason: "waiting on others"}
   end;
 
+# The latest comment's time of each of the PR's review threads (GraphQL nodes) that waits on $me: neither resolved nor
+# outdated, its last comment by a person other than $me (status_other), and on my PR ($mine) or started by $me. A
+# thread without its comments' authors (a cache of older code) waits on no one.
+def status_waiting_threads($me; $mine):
+  [.[] | select((.isResolved or .isOutdated) | not)
+    | (.latest.nodes[0]? // null) as $last
+    | select($last != null and ($last.author | status_user | status_other($me)))
+    | select($mine or ((.started.nodes[0]?.author | status_user | .login // "") == $me))
+    | $last.createdAt // ""];
+
+# Each person's standing opinion, from reviews in REST shape: their latest approval or change request, none when a
+# dismissal is latest, as GitHub counts it.
+def status_opinions:
+  [group_by(.user.login // "")[]
+    | map(select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))
+    | sort_by(.submitted_at // "") | last | select(. != null and .state != "DISMISSED")];
+
+def status_step($stage; $action; $text; $since):
+  {stage: $stage, action: $action, text: $text, since: ($since | if . == "" then null else . end)};
+
+# The PR's next action, {stage, action, text, since}: the stage is "now" (my move), "hand" (my move: a hand-off, as
+# asking for a review) or "wait" (someone else's move). The first rule that holds, from the facts status_pr gathers
+# (status_turn's and a few more): on my PR, failing checks; approved (merge, or wait for running checks); a review or
+# comment by a person after my last push; review threads waiting on me; a person's change request that stands while
+# they are not requested again; the last round, after the push, left open blockers and is not Ready (or skipped the
+# code review: the approach needs a rethink); a push since a round that is not Ready; reviewers requested; a draft;
+# else find a reviewer. My own rounds are not activity: their findings count through the round rules. On another's PR:
+# my review requested and not given since the push; my change request standing, or my round's open blockers, and a push
+# since; review threads waiting on me; then waiting on the author (my change request or my round's blockers), the
+# author's merge (approved), the reviewers requested, or others. since: when the PR entered the stage, as the data tells
+# it (the push, the round, the review, the request), or null.
+def status_next:
+  . as $f
+  | def label_of($r): ([range(0; $f.rounds | length) | select($f.rounds[.] == $r)] | last) as $i
+      | if $i == null then null else $f.round_labels[$i] end;
+  ($f.rounds | last) as $round
+  | ($f.label == "ready") as $ready
+  | ([($f.reviews[], $f.comments[]) | select(.user | status_other($f.me))
+      | {at: (.submitted_at // .created_at // ""), login: .user.login} | select(.at > $f.push)]
+    | sort_by(.at)) as $after
+  | ($f.reviews | status_opinions | map(select(.user | status_other($f.me)))) as $opinions
+  | [$opinions[] | select(.state == "CHANGES_REQUESTED") | .user.login
+      | select(. as $l | any($f.people_waiting[]; . == $l) | not)] as $ask
+  | ($f.people_waiting | map($f.requests[.] // empty) | min) as $asked
+  | ([$f.reviews[] | select(.state == "APPROVED") | .submitted_at // ""] | max) as $approved
+  | if $f.mine then
+    if $f.checks == "failure" or $f.checks == "error" then status_step("now"; "fix-checks"; "Fix the checks"; $f.push)
+    elif $f.decision == "APPROVED" then
+      if $f.checks == "pending" or $f.checks == "expected" then
+        status_step("wait"; "checks"; "Checks running"; $approved)
+      else status_step("now"; "merge"; "Merge"; $approved) end
+    elif $after != [] then status_step("now"; "answer"; "Answer \($after | map(.login) | unique | join(", "))";
+      $after[-1].at)
+    elif $f.threads != [] then
+      status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
+    elif $ask != [] then status_step("hand"; "ask-again"; "Ask \($ask | join(", ")) to review again"; $f.push)
+    elif $round != null and ($round.posted_at // "") > $f.push and $round.code_review == false then
+      status_step("now"; "rethink"; "Rethink the approach (round \($round.round))"; $round.posted_at)
+    elif $round != null and ($round.posted_at // "") > $f.push and ($ready | not)
+      and ($round.counts.open_blocking // 1) > 0 then
+      status_step("now"; "fix-findings"; (if $round.counts.open_blocking == null then "Read round \($round.round)"
+        else "Fix \(status_plural($round.counts.open_blocking; "finding")) (round \($round.round))" end);
+        $round.posted_at)
+    elif $round != null and ($round.posted_at // "") <= $f.push and ($ready | not) then
+      status_step("now"; "round"; "Run round \($round.round + 1)"; $f.push)
+    elif $f.people_waiting != [] then
+      status_step("wait"; "review"; "Waiting on \($f.people_waiting | join(", "))"; $asked // $f.push)
+    elif $f.draft and $ready then
+      status_step("hand"; "mark-ready"; "Mark ready for review"; $round.posted_at // $f.push)
+    elif $f.draft then status_step("now"; "draft"; "Finish the draft"; $f.push)
+    else status_step("hand"; "find-reviewer"; "Find a reviewer"; [$round.posted_at // "", $f.push] | max) end
+  else
+    (($f.my.submitted_at // "") > $f.push) as $reviewed
+    | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
+    | ($myround != null and ($myround.counts.open_blocking // 0) > 0 and label_of($myround) != "ready") as $blocked
+    | if $f.requested and ($reviewed | not) then
+      status_step("now"; "review"; (if $f.my == null then "Review" else "Review again" end);
+        $f.requests[$f.me] // $f.push)
+    elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
+      status_step("now"; "review-again"; "Review again"; $f.push)
+    elif $f.threads != [] then
+      status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
+    elif $f.opinion.state == "CHANGES_REQUESTED" then
+      status_step("wait"; "author"; "On \($f.author): you asked for changes"; $f.opinion.submitted_at)
+    elif $blocked and ($myround.posted_at // "") > $f.push then
+      status_step("wait"; "author"; "On \($f.author): \(status_plural($myround.counts.open_blocking; "open finding"))"
+        + " (round \($myround.round))"; $myround.posted_at)
+    elif $f.decision == "APPROVED" then status_step("wait"; "author-merge"; "\($f.author) to merge"; $approved)
+    elif $f.people_waiting != [] then
+      status_step("wait"; "review"; "Waiting on \($f.people_waiting | join(", "))"; $asked // $f.push)
+    else status_step("wait"; "others"; "Waiting on others"; null) end
+  end;
+
 # Why a PR is hidden: "bots" (its author, {login, type}, is a bot), "stale" (no update for $stale seconds: $idle), or
 # null.
 def status_hide($author; $idle; $stale):
@@ -105,6 +198,29 @@ def status_pr($keyhost; $me; $time; $stale):
   | status_hide($author; $idle; $stale) as $hide
   | status_round_label($records; $loop; $reviews; $login) as $label
   | ($commit.committedDate // "") as $push
+  | ({me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
+      label: $label, decision: $n.reviewDecision, head: ($n.headRefOid // $push), push: $push, draft: $n.isDraft,
+      rounds: $records, round_labels: ($loop.labels // []),
+      approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
+      my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),
+      opinion: ([$reviews[] | select((.user.login // "") == $me and
+          (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+        | sort_by(.submitted_at // "") | last | if .state? == "DISMISSED" then null else . end),
+      activity: ([(($reviews[], $comments[]) | select(.user | status_other($me))
+          | {at: (.submitted_at // .created_at),
+            what: (.user.login + if .submitted_at then " reviewed" else " commented" end)}),
+        ($records[] | {at: .posted_at, what: "round \(.round)"})]
+        | map(select((.at // "") > $push)) | sort_by(.at) | last),
+      waiting: [$n.reviewRequests.nodes[]?.requestedReviewer | .login // .slug // empty | select(. != $me)],
+      # What status_next reads besides: the reviewers requested who are people (or teams), the last time each was
+      # requested, the review threads that wait on me, the reviews and comments, and the author.
+      people_waiting: [$n.reviewRequests.nodes[]?.requestedReviewer | select(.__typename? != "Bot")
+        | .login // .slug // empty | select(. != $me)],
+      requests: (reduce ($n.timelineItems.nodes[]? | select(.requestedReviewer != null)
+        | {name: (.requestedReviewer | .login // .slug // ""), at: (.createdAt // "")} | select(.name != ""))
+        as $e ({}; if (.[$e.name] // "") < $e.at then .[$e.name] = $e.at else . end)),
+      threads: ([$n.reviewThreads.nodes[]?] | status_waiting_threads($me; $login == $me)),
+      reviews: $reviews, comments: $comments, author: $login}) as $facts
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
     account: $me,
@@ -112,21 +228,8 @@ def status_pr($keyhost; $me; $time; $stale):
     size: {additions: $n.additions, deletions: $n.deletions, files: $n.changedFiles},
     created_at: $n.createdAt, updated_at: $n.updatedAt,
     turn: (if $hide == "stale" then {who: "others", reason: "no activity for \($idle / 86400 | floor) days"}
-      else {me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
-        label: $label, decision: $n.reviewDecision, head: ($n.headRefOid // $push), push: $push, draft: $n.isDraft, rounds: $records,
-        round_labels: ($loop.labels // []),
-        approvers: ([$reviews[] | select(.state == "APPROVED") | .user.login // empty] | unique),
-        my: ([$reviews[] | select((.user.login // "") == $me)] | sort_by(.submitted_at // "") | last),
-        opinion: ([$reviews[] | select((.user.login // "") == $me and
-            (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
-          | sort_by(.submitted_at // "") | last | if .state? == "DISMISSED" then null else . end),
-        activity: ([(($reviews[], $comments[]) | select(.user | status_other($me))
-            | {at: (.submitted_at // .created_at),
-              what: (.user.login + if .submitted_at then " reviewed" else " commented" end)}),
-          ($records[] | {at: .posted_at, what: "round \(.round)"})]
-          | map(select((.at // "") > $push)) | sort_by(.at) | last),
-        waiting: [$n.reviewRequests.nodes[]?.requestedReviewer | .login // .slug // empty | select(. != $me)]}
-        | status_turn end),
+      else $facts | status_turn end),
+    next: ($facts | status_next),
     label: (if $hide == "stale" then "stale" else $label end),
     flags: $loop.flags,
     rounds: ($records | map(status_round)),
@@ -160,6 +263,9 @@ def status_ignored($patterns):
     and (.[2] == "*" or .[2] == $k.r or .[2] == "\($k.r)#\($k.n)"));
 
 def status_rank: {churning: 0, "nit-loop": 1, converging: 2, early: 3, ready: 4}[. // ""] // 5;
+
+# The order of the next action's stages: my moves first, then my hand-offs, then the others'.
+def status_stage_rank: {now: 0, hand: 1, wait: 2}[. // ""] // 3;
 
 # The number of the PR whose key is the input.
 def status_number: sub(".*#"; "") | tonumber;
@@ -219,9 +325,9 @@ def status_relations:
 # the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
 # kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
 # counted, and an ignored one is flagged ignored). Superseded and restarts are told among all the PRs read, hidden or
-# not, those the role leaves out too (status_relations), then given to the rows kept. My turn first, then Churning, Nit
-# loop, Converging, Early, Ready and the rest (a superseded PR with the rest, whatever its turn and label), then the
-# most recently updated first.
+# not, those the role leaves out too (status_relations), then given to the rows kept. By the next action's stage (now,
+# hand, wait), then Churning, Nit loop, Converging, Early, Ready and the rest (a superseded PR last, whatever its next
+# action and label), then the most recently updated first.
 def status_merge($gc; $opts):
   . as $parts
   | [to_entries[] | .key as $i | .value.prs[] | .i = $i]
@@ -241,7 +347,7 @@ def status_merge($gc; $opts):
         ignored: ($h | map(select(. == "ignored")) | length)}),
     gc_candidates: $gc,
     prs: ([$each[] | select($opts.all or .hide == null) | .pr]
-      | sort_by([(if .turn.who == "me" and .superseded_by == null then 0 else 1 end),
+      | sort_by([(if .superseded_by == null then .next.stage | status_stage_rank else 3 end),
         (if .superseded_by == null then .label | status_rank else 5 end),
         -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
 
@@ -254,13 +360,13 @@ def status_label_name:
   if . == "in-review" then "In review" elif . == "nit-loop" then "Nit loop" else (.[:1] | ascii_upcase) + .[1:] end;
 
 # The table's column names.
-def status_header: ["TURN", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"];
+def status_header: ["NEXT", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SIZE", "AGE", "TITLE"];
 
 # A PR's cells in the table: its key without the host when that is github.com, the blocking count of its last four
 # rounds, and its whole title.
 def status_cells($time):
   def dash: if . == null or . == "" then "–" else tostring end;
-  [.turn.who, (.key | sub("^github\\.com/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+  [.next.stage, (.key | sub("^github\\.com/"; "")), (.label | status_label_name), (.rounds | length | tostring),
     ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
       | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
     (.rounds | last | .approach | dash),
@@ -268,10 +374,10 @@ def status_cells($time):
       + " \(.size.files)f",
     (.created_at | status_age($time)), .title];
 
-# A PR's notes on its ↳ line: its flags, the PR it restarts (with that PR's rounds and label, or "hidden" when $prs, the
-# PRs listed, lacks it), and the PR that supersedes it.
+# A PR's notes on its ↳ line: its next action's text, its flags, the PR it restarts (with that PR's rounds and label,
+# or "hidden" when $prs, the PRs listed, lacks it), and the PR that supersedes it.
 def status_notes($prs):
-  .flags + [(.restart_of | strings | . as $k | "restart of #\(status_number) "
+  [.next.text | strings] + .flags + [(.restart_of | strings | . as $k | "restart of #\(status_number) "
       + ([$prs[] | select(.key == $k)][0]
         | if . == null then "(hidden)"
         else "(\(status_plural(.rounds | length; "round")), \(.label | status_label_name))" end)),
@@ -307,7 +413,8 @@ def status_table:
 # notes in the title's cell after a <br>, then status_footer. A cell's text escapes with a backslash each character
 # Markdown reads inline (\ ` * _ [ ] < > ! | ~ &, and a # at its start: GitHub and Obsidian drop the backslash before
 # any ASCII punctuation), so a title shows as it is (*literal* is not emphasis, [x](y) not a link) and can't break the
-# table. The key's link and the notes after the title are the renderer's own.
+# table. The notes escape too (a next action names logins and teams); the key's link and the <br>↳ before the notes
+# are the renderer's own.
 def status_md:
   def esc: gsub("(?<c>[\\\\`*_\\[\\]<>!|~&])"; "\\\(.c)") | if startswith("#") then "\\" + . else . end;
   def row: "| " + join(" | ") + " |";
@@ -315,5 +422,5 @@ def status_md:
   | . as $s
   | (select($s.prs != []) | (status_header | row), (status_header | map("---") | row),
     ($s.prs[] | . as $p | status_cells($time) | map(esc) | .[1] = "[\(.[1])](\($p.url))"
-      | .[-1] += ($p | status_notes($s.prs) | if length > 0 then "<br>↳ " + join(" · ") else "" end) | row)),
+      | .[-1] += ($p | status_notes($s.prs) | if length > 0 then "<br>↳ " + (join(" · ") | esc) else "" end) | row)),
   ($s | status_footer);

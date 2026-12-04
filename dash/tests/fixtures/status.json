@@ -50,6 +50,12 @@
         "who": "me",
         "reason": "2 commits since round 14"
       },
+      "next": {
+        "stage": "now",
+        "action": "round",
+        "text": "Run round 15",
+        "since": "2026-11-25T13:12:00Z"
+      },
       "label": "churning",
       "flags": [
         "approach-stuck",
@@ -314,6 +320,12 @@
         "who": "me",
         "reason": "2 commits since round 2"
       },
+      "next": {
+        "stage": "now",
+        "action": "round",
+        "text": "Run round 3",
+        "since": "2026-11-26T08:12:00Z"
+      },
       "label": "early",
       "flags": [
         "too-big"
@@ -396,6 +408,12 @@
         "who": "me",
         "reason": "review requested again after a push"
       },
+      "next": {
+        "stage": "now",
+        "action": "review",
+        "text": "Review again",
+        "since": "2026-11-26T04:12:00Z"
+      },
       "label": "early",
       "flags": [],
       "rounds": [
@@ -473,6 +491,12 @@
       "turn": {
         "who": "me",
         "reason": "review requested"
+      },
+      "next": {
+        "stage": "now",
+        "action": "review",
+        "text": "Review",
+        "since": "2026-11-26T08:47:00Z"
       },
       "label": "nit-loop",
       "flags": [],
@@ -611,6 +635,12 @@
       "turn": {
         "who": "author",
         "reason": "you left 1 open finding in round 7"
+      },
+      "next": {
+        "stage": "wait",
+        "action": "author",
+        "text": "On noor-a: 1 open finding (round 7)",
+        "since": "2026-11-26T07:12:00Z"
       },
       "label": "converging",
       "flags": [],
@@ -765,6 +795,12 @@
         "who": "author",
         "reason": "you asked for changes in round 5"
       },
+      "next": {
+        "stage": "wait",
+        "action": "author",
+        "text": "On kofi-r: you asked for changes",
+        "since": "2026-11-25T22:12:00Z"
+      },
       "label": "churning",
       "flags": [],
       "rounds": [
@@ -888,6 +924,12 @@
         "who": "author",
         "reason": "you commented in round 2"
       },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": "2026-11-25T04:12:00Z"
+      },
       "label": "unknown",
       "flags": [],
       "rounds": [
@@ -965,6 +1007,12 @@
       "turn": {
         "who": "merge",
         "reason": "approved by lena-p · checks green"
+      },
+      "next": {
+        "stage": "now",
+        "action": "merge",
+        "text": "Merge",
+        "since": "2026-11-26T05:12:00Z"
       },
       "label": "ready",
       "flags": [],
@@ -1074,6 +1122,12 @@
         "who": "others",
         "reason": "waiting on a review from kofi-r"
       },
+      "next": {
+        "stage": "wait",
+        "action": "review",
+        "text": "Waiting on kofi-r",
+        "since": "2026-11-26T02:12:00Z"
+      },
       "label": "new",
       "flags": [],
       "rounds": [],
@@ -1110,6 +1164,12 @@
         "who": "others",
         "reason": "waiting on kofi-r"
       },
+      "next": {
+        "stage": "wait",
+        "action": "review",
+        "text": "Waiting on kofi-r",
+        "since": "2026-11-25T09:12:00Z"
+      },
       "label": "in-review",
       "flags": [],
       "rounds": [],
@@ -1145,6 +1205,12 @@
       "turn": {
         "who": "others",
         "reason": "waiting on a review from noor-a"
+      },
+      "next": {
+        "stage": "wait",
+        "action": "review",
+        "text": "Waiting on noor-a",
+        "since": "2026-11-25T18:12:00Z"
       },
       "label": "converging",
       "flags": [],
@@ -1239,6 +1305,12 @@
         "who": "others",
         "reason": "draft"
       },
+      "next": {
+        "stage": "now",
+        "action": "draft",
+        "text": "Finish the draft",
+        "since": "2026-11-26T03:12:00Z"
+      },
       "label": "new",
       "flags": [],
       "rounds": [],
@@ -1274,6 +1346,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 41 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-16T09:12:00Z"
       },
       "label": "stale",
       "flags": [
@@ -1342,6 +1420,12 @@
       "turn": {
         "who": "me",
         "reason": "review requested"
+      },
+      "next": {
+        "stage": "now",
+        "action": "review",
+        "text": "Review",
+        "since": "2026-11-25T13:12:00Z"
       },
       "label": "new",
       "flags": [],
