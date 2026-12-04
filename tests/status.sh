@@ -210,6 +210,7 @@ done <<'T'
 9~["in-review",0,false]
 18~["new",0,false]
 T
+expect "head: the head commit (headRefOid)" '[[ $(field 6 .head) == "\"head6\"" && $(field 12 .head) == "\"head12\"" ]]'
 expect "flags: from the loop rules" '[[ $(field 20 .flags) == "[\"too-big\"]" && $(field 12 .flags) == "[]" ]]'
 want="[{\"open\":0,\"outdated_unresolved\":0,\"resolved\":0},null,null,null,0]"
 expect "threads, worktree and the 4c fields" \
@@ -227,11 +228,11 @@ and (.hidden | keys == ["bots", "ignored", "stale"] and all(.[]; num))
 and all(.accounts[]; keys == ["error", "host", "ok", "user"] and (.host | str) and (.user | opt(str))
 	and (.ok | type == "boolean") and (.error | opt(str)))
 and all(.prs[];
-	keys == ["account", "author", "checks", "created_at", "draft", "flags", "hold", "key", "label", "lane", "loop_check",
-		"next", "restart_of", "roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn",
-		"updated_at", "url", "worktree"]
+	keys == ["account", "author", "checks", "created_at", "draft", "flags", "head", "hold", "key", "label", "lane",
+		"loop_check", "next", "restart_of", "roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads",
+		"title", "turn", "updated_at", "url", "worktree"]
 	and (.hold | opt(keys == ["lane", "note", "since"] and all(.[]; opt(str)))) and (.lane | opt(str))
-	and (.key | test("^[^/]+/[^/]+/[^/]+#[0-9]+$")) and all(.url, .title, .author, .account; str)
+	and (.key | test("^[^/]+/[^/]+/[^/]+#[0-9]+$")) and all(.url, .title, .author, .account; str) and (.head | opt(str))
 	and (.roles | all(.[]; . == "author" or . == "reviewer" or . == "reviewed")) and (.draft | type == "boolean")
 	and (.checks | opt(str)) and (.size | keys == ["additions", "deletions", "files"] and all(.[]; num))
 	and (.created_at | time) and (.updated_at | time)

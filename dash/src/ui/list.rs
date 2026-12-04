@@ -276,7 +276,8 @@ fn next_cell(app: &App, pr: &Pr, room: usize) -> Vec<(String, Style)> {
         Some(Hold { lane: Some(lane), note, .. }) => {
             let Some(note) = note.as_deref().filter(|n| !n.is_empty()) else { return vec![(lane.clone(), t.accent())] };
             // The lane's name gives way to its note, down to its start.
-            let lane = truncate(lane, LANE_MIN.max(room.saturating_sub(2 + NOTE_MIN)), t.ellipsis());
+            let note_min = width(note).min(NOTE_MIN);
+            let lane = truncate(lane, LANE_MIN.max(room.saturating_sub(2 + note_min)), t.ellipsis());
             vec![(lane, t.accent()), (format!(": {note}"), Style::new())]
         }
         Some(Hold { note: Some(note), .. }) if !note.is_empty() => vec![(note.clone(), Style::new())],
@@ -439,6 +440,24 @@ mod tests {
                 assert!(next <= 12 && info.label == 0 && info.spark == 2, "{room}: the creator shrinks after the rest");
             }
         }
+    }
+
+    /// A lane's name is cut for its note, as far as the note needs: a short note leaves it whole when both fit.
+    #[test]
+    fn a_lane_s_name_gives_way_to_its_note() {
+        let app = App::new(
+            crate::config::Config::default(),
+            Theme::new(crate::theme::Mode::Dark, "cyan", true, false),
+            crate::keys::Keymap::default(),
+        );
+        let held = |lane: &str, note: &str| Pr {
+            hold: Some(Hold { note: Some(note.into()), since: None, lane: Some(lane.into()) }),
+            ..Pr::default()
+        };
+        let cell = |pr: &Pr, room| next_cell(&app, pr, room).into_iter().map(|(s, _)| s).collect::<String>();
+        assert_eq!(cell(&held("Release", "Q1"), 11), "Release: Q1");
+        assert_eq!(cell(&held("Release", "after the Q1 freeze"), 14), "Rele…: after the Q1 freeze");
+        assert_eq!(cell(&held("Release", "after the Q1 freeze"), 30), "Release: after the Q1 freeze");
     }
 
     #[test]

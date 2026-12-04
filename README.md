@@ -655,7 +655,8 @@ a review, whoever posted it):
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
 For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses, with `next` (a NOW stage's action and
-since), to identify an unread turn: e.g. a push on a standing review request changes it. The turn
+since) and the PR's `head` (its head commit, `headRefOid`, or `null`), to identify an unread turn: e.g. a push on a
+standing review request changes the head. The turn
 is what decides under which account a PR two accounts see is listed (above), and the shepherd reads it.
 
 ### The next action

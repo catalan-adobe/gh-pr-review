@@ -425,12 +425,13 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
   value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way. They
   share the row with the flags and the start of the title, which keep their room: as space runs short, the sparkline
-  and the next action shrink, the label keeps its symbol only, the sparkline goes down to two rounds, then the
-  creator is cut, then it goes. In ON HOLD the repository and the lane's name are cut before the note.
+  and the next action shrink, the label keeps its symbol only, the sparkline goes down to two columns (the latest
+  round, after an ellipsis when there are more), then the creator is cut, then it goes. In ON HOLD the repository and the lane's name are cut before the note.
 - **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: a NOW stage whose
-  next action (`next.action`), its since (`next.since`) or your turn's event (`turn.event`) changed since you last
-  opened it, held or not; holding doesn't change it. So a second review request on the same commit (a new since) or
-  a push on a standing request (a new event: the review is dated by its request) brings it back. (An older CLI,
+  next action (`next.action`), its since (`next.since`), its head commit (`head`) or your turn's event (`turn.event`)
+  changed since you last opened it, held or not; holding doesn't change it. So a second review request on the same
+  commit (a new since) or a push on a standing request (a new head: the review is dated by its request), even one
+  another reviewer approved, brings it back. (An older CLI,
   without `next`: your turn, `turn.who` you, with an event you haven't opened yet.) Enter clears it when the detail loads;
   focusing the detail or picking one of its tabs while focused also clears it. Moving through the list does not. The
   first fresh list is the baseline, so existing turns don't all light up; later turns (e.g. another push on a
@@ -606,6 +607,7 @@ Each PR:
 | --- | --- | --- |
 | `key` | `host/owner/repo#N`, unique, as GitHub spells the repo | identity, `repo#N`, the `show` argument with `url` |
 | `url`, `title`, `author`, `account` | strings; `title` `null` on a field error (read as empty) | title, People; `show`'s URL and `-u` |
+| `head` | the head commit (`headRefOid`), or `null`; missing from an older CLI | the unread dot (a push is news) |
 | `roles` | `author`, `reviewer`, `reviewed` | People |
 | `draft` | bool | `draft` mark |
 | `checks` | the last commit's check state in lowercase: `success`, `failure`, `error`, `pending`, `expected`; or `null` | Size line, colored |

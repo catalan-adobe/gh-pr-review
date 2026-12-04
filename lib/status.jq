@@ -273,7 +273,7 @@ def status_pr($keyhost; $me; $time; $stale; $held):
           and (.nodes[0].createdAt // "") > ($records[-1].posted_at // "")))}) as $facts
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
-    account: $me,
+    account: $me, head: ($n.headRefOid // null),
     roles: .roles, draft: $n.isDraft, checks: $checks,
     size: {additions: $n.additions, deletions: $n.deletions, files: $n.changedFiles},
     created_at: $n.createdAt, updated_at: $n.updatedAt,

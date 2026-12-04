@@ -9,6 +9,7 @@
 use gh_pr_review_dash::model::{
     Blocking, Label, Poll, Pr, Show, Status, ThreadState, Who, parse_poll, parse_show, parse_status,
 };
+use gh_pr_review_dash::turn_reads::{self, TurnReads};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -188,6 +189,26 @@ fn status_json_reads_as_the_dashboard_expects() {
     let keys: Vec<(&str, _)> = rows.iter().map(|r| (r.key.as_str(), r.group)).collect();
     assert_eq!(keys, [("github.com/o/r#12", gh_pr_review_dash::mute_stale::StaleGroup::Yours)]);
     assert!(rows[0].checked && rows[0].days.is_some_and(|d| d >= 40));
+}
+
+/// A push on a standing request, as the CLI prints it: another reviewer approved (merge, no event of mine), my review
+/// requested again; then the head moves on, the request as it was. Opened before the push, the PR is unread after it.
+#[test]
+fn a_push_on_a_standing_request_brings_the_dot_back() {
+    let Some(dir) = samples() else { return };
+    let (before, after) = (status(dir, "status-push-before.json"), status(dir, "status-push-after.json"));
+    let (b, a) = (pr(&before, 21), pr(&after, 21));
+    assert_eq!((b.turn.who, a.turn.who, b.turn.event.as_deref()), (Who::Merge, Who::Merge, None));
+    assert_eq!((b.stage(), b.since(), b.verb()), (a.stage(), a.since(), a.verb()), "the same next action");
+    assert_eq!((b.head.as_deref(), a.head.as_deref()), (Some("head21"), Some("head21b")));
+
+    let mut reads = TurnReads::new(Some(Default::default()));
+    reads.observe(&before);
+    assert!(reads.unread(b));
+    reads.mark(b, &turn_reads::event(b).unwrap());
+    assert!(!reads.unread(b));
+    reads.observe(&after);
+    assert!(reads.unread(a));
 }
 
 /// The labels the real CLI prints, over the samples, are the ones dash/README.md documents for `prs[].label`: every

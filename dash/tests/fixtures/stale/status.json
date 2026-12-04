@@ -35,6 +35,7 @@
       "title": "Demo: a carousel for the landing page",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "c92a6f9ae43e8e708abe62dd7ad3416f9609c01d",
       "roles": [
         "author"
       ],
@@ -79,6 +80,7 @@
       "title": "Test PR, please ignore",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "41a89b574724b79b6148df4aa367d1076f589576",
       "roles": [
         "author"
       ],
@@ -123,6 +125,7 @@
       "title": "Test PR 2: does the bot comment on drafts?",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "3da1cf4f583096970368afd031b7c2d95d522e16",
       "roles": [
         "author"
       ],
@@ -167,6 +170,7 @@
       "title": "WIP: try the new date picker",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "73cec6f95acac0cb34db2d5ecc12b16ae9f8ffef",
       "roles": [
         "author"
       ],
@@ -211,6 +215,7 @@
       "title": "Port the importer to the new SDK",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "4229792bbc9a681d4155902737610cb3612c94a7",
       "roles": [
         "author"
       ],
@@ -257,6 +262,7 @@
       "title": "Try zsh-autosuggestions",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "4e09fea7c0ee6a683d55dfb4663e14fdde6d9717",
       "roles": [
         "author"
       ],
@@ -301,6 +307,7 @@
       "title": "Spike: Terraform 1.9 upgrade",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "417bdd632631977744fa2c99223c84ad6615bc2d",
       "roles": [
         "author",
         "reviewer"
@@ -346,6 +353,7 @@
       "title": "Demo: forms with validation, server-side and client-side, with a long title that wraps",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "78ab1affda68419944b17b8e1fc0823ff413d185",
       "roles": [
         "author"
       ],
@@ -390,6 +398,7 @@
       "title": "Experiment: gzip the responses",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "812779271b85ad5e47c434b1b01c3af6c79651a2",
       "roles": [
         "author"
       ],
@@ -434,6 +443,7 @@
       "title": "Test: a PR from a branch with a very long name",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "23030af4e71b0d3068baa6cab360eccc0868394e",
       "roles": [
         "author"
       ],
@@ -478,6 +488,7 @@
       "title": "Test: wide characters in the title 🎉 日本語",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "6c0c3a7f2f06bc7973c999051fd6f3e1d96da15f",
       "roles": [
         "author"
       ],
@@ -522,6 +533,7 @@
       "title": "Demo: tabs",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "e0a1737de8e82fa007652aad6cf574d39e74a073",
       "roles": [
         "author"
       ],
@@ -566,6 +578,7 @@
       "title": "Demo: tabs, keyboard navigation",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "54b0df7a1f81fe0501571ac2aebead4462f0ac9b",
       "roles": [
         "author"
       ],
@@ -610,6 +623,7 @@
       "title": "WIP: dark mode tokens",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "9372c6b27a80a37e59fb5bfa13c9e36f62d3e78d",
       "roles": [
         "author"
       ],
@@ -654,6 +668,7 @@
       "title": "Try the merge queue",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "af4b964a93beba75fa2507e26cb4d8c6ee561a2a",
       "roles": [
         "author"
       ],
@@ -698,6 +713,7 @@
       "title": "Add the export endpoint",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "1c2f8dc60a8f0d898f4bc7f344fe03e354d922ae",
       "roles": [
         "reviewer"
       ],
@@ -742,6 +758,7 @@
       "title": "Rewrite the onboarding guide",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "d2e2336a5e61bcef9206093574eaee243727e6dc",
       "roles": [
         "reviewer"
       ],
@@ -786,6 +803,7 @@
       "title": "Rotate the staging certificates",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "957397e1357128a36bfe34086c0501a0745c588d",
       "roles": [
         "reviewer",
         "reviewed"
@@ -831,6 +849,7 @@
       "title": "Bump the icons",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "80487a000dc75313c7f9bf26ca23159e9c12f3cd",
       "roles": [
         "reviewed"
       ],
@@ -875,6 +894,7 @@
       "title": "Ignored review request",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "8f45527ceebc80585522e8afbd16214ace2b75d0",
       "roles": [
         "reviewer"
       ],
@@ -921,6 +941,7 @@
       "title": "Restart: the export, in two parts",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "21cf7aadcdfc4c0d9f36f8dbd720f1e705542a98",
       "roles": [
         "author"
       ],
@@ -965,6 +986,7 @@
       "title": "Rate limits per token",
       "author": "sam-k",
       "account": "mira-dev",
+      "head": "232d21fce012771fe9e090621692df888f1ea7b5",
       "roles": [
         "reviewer"
       ],

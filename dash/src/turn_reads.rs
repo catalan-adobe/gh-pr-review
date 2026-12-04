@@ -1,7 +1,7 @@
 //! Local acknowledgments for the actionable event behind a PR's row, one per PR: its NOW stage's (`next`: its action
-//! and since when it began, with my turn's event), or with an older CLI (no `next`) my turn's (`turn.event`). A hold
-//! changes neither: a held PR is unread on the same terms as the others, and putting one on hold or taking it off
-//! reads or lights nothing.
+//! and since when it began, with its head and my turn's event), or with an older CLI (no `next`) my turn's
+//! (`turn.event`). A hold changes none: a held PR is unread on the same terms as the others, and putting one on hold
+//! or taking it off reads or lights nothing.
 
 use crate::config_edit;
 use crate::model::{Pr, Stage, Status};
@@ -23,11 +23,11 @@ fn key(pr: &Pr) -> String {
     format!("{} {}", pr.key.to_ascii_lowercase(), pr.account.as_deref().unwrap_or("").to_ascii_lowercase())
 }
 
-/// The event the dot marks unread until it is opened, if any: a NOW stage, `<action> <since> <turn.event>` (a new
-/// request on the same commit is a new since; a push on a request standing is a new turn's event: a review is dated
-/// by its request). Without since (the CLI doesn't know since when) or without my turn's event, the rest. Neither
-/// depends on a hold: the CLI reads the turn from the PR's facts. With an older CLI, my turn's event. None on a
-/// replaced PR.
+/// The event the dot marks unread until it is opened, if any: a NOW stage, `<action> <since> <head> <turn.event>` (a
+/// new request on the same commit is a new since; a push on a request standing is a new head, whoever's turn it is: a
+/// review is dated by its request). The parts the CLI doesn't give (since unknown, an older CLI's head, no turn of
+/// mine) are left out. None depends on a hold: the CLI reads them from the PR's facts. With an older CLI (no `next`),
+/// my turn's event. None on a replaced PR.
 pub fn event(pr: &Pr) -> Option<String> {
     if pr.is_superseded() {
         return None;
@@ -39,7 +39,7 @@ pub fn event(pr: &Pr) -> Option<String> {
         return None;
     }
     let mut token = next.action.clone().unwrap_or_else(|| next.text.clone());
-    for part in [next.since.as_deref(), pr.turn.event.as_deref()].into_iter().flatten() {
+    for part in [next.since.as_deref(), pr.head.as_deref(), pr.turn.event.as_deref()].into_iter().flatten() {
         token.push(' ');
         token.push_str(part);
     }
@@ -135,7 +135,7 @@ pub fn save(path: &Path, changes: Changes) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::parse_status;
+    use crate::model::{Turn, Who, parse_status};
 
     fn status(who: &str, event: &str, title: &str) -> Status {
         parse_status(
@@ -212,6 +212,27 @@ mod tests {
         let resumed = next("now", Some("2026-11-27T10:00:00Z"), false);
         reads.observe(&resumed);
         assert!(!reads.unread(&resumed.prs[0]), "opened while held: read off hold");
+    }
+
+    /// Another reviewer approved (merge: no event of mine) while my review is requested again: a push is news, the
+    /// request dated as it was.
+    #[test]
+    fn a_push_on_a_standing_request_is_news_whoever_s_turn() {
+        let at = |head: Option<&str>| {
+            let mut status = next("now", Some("2026-11-26T10:00:00Z"), false);
+            let pr = &mut status.prs[0];
+            pr.turn = Turn { who: Who::Merge, reason: Some("approved by carol".into()), event: None };
+            pr.head = head.map(str::to_string);
+            status
+        };
+        let mut reads = TurnReads::default();
+        let before = at(Some("a1"));
+        reads.observe(&before);
+        assert!(!reads.unread(&before.prs[0]));
+        let after = at(Some("b2"));
+        reads.observe(&after);
+        assert!(reads.unread(&after.prs[0]), "{:?}", event(&after.prs[0]));
+        assert_eq!(event(&at(None).prs[0]).as_deref(), Some("review 2026-11-26T10:00:00Z"), "an older CLI: no head");
     }
 
     #[test]

@@ -10,6 +10,9 @@
 #   status-gc-null.json the same, gc_candidates null (its query failed)
 #   status-field-error.json
 #                       the same, one field of five PRs null (an error on its path): size counts, a title, a date, draft
+#   status-push-before.json, status-push-after.json
+#                       a PR approved by another reviewer (merge), my review requested again; then a push, the
+#                       request as it was: the same next action, since and turn, another head
 #   status-all.json     --all: the stale and ignored PRs listed
 #   status-cached.json  --cached: the last result, without a gh call
 #   status-cached-all.json
@@ -110,6 +113,23 @@ echo '{"P4": "changedFiles", "P3": "additions", "P1": "title", "P2": "createdAt"
 status --json
 sample status-field-error.json "status --json (field errors)"
 rm "$stub/errors.nodes"
+# A push on a standing request: another reviewer approved (merge, no event of mine) and my review is requested again;
+# then the head moves on, the request as it was.
+push() { # <head> <commit date>: the dates fixed, so that the two runs differ by the head alone
+	setup "def asked(\$l; \$at): {createdAt: \$at, requestedReviewer: {login: \$l}};
+	[pr(21; bob + {roles: [\"reviewer\", \"reviewed\"], reviewDecision: \"APPROVED\", headRefOid: \"$1\",
+		createdAt: \"2026-01-01T00:00:00Z\",
+		commits: {nodes: [{commit: {committedDate: \"$2\", statusCheckRollup: {state: \"SUCCESS\"}}}]},
+		reviews: {nodes: [round(24; 0; \"yes\") + on(21) + {submittedAt: \"2026-01-03T00:00:00Z\"},
+			rv(\"carol\"; \"APPROVED\"; 20) + {submittedAt: \"2026-01-03T01:00:00Z\"}]},
+		timelineItems: {nodes: [asked(\"me\"; \"2026-01-04T00:00:00Z\")]}})]"
+}
+push head21 2026-01-02T00:00:00Z
+status --json
+sample status-push-before.json "status --json (a request standing)"
+push head21b 2026-01-02T12:00:00Z
+status --json
+sample status-push-after.json "status --json (a push on the request)"
 
 # ── show --json: the stub gh of tests/show.sh, its reviews, threads and compares, and its run ──
 stub=$work/show

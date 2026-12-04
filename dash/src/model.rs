@@ -170,6 +170,9 @@ pub struct Pr {
     pub author: String,
     #[serde(default)]
     pub account: Option<String>,
+    /// The head commit (`headRefOid`); missing from an older CLI.
+    #[serde(default)]
+    pub head: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub roles: Vec<String>,
     #[serde(default, deserialize_with = "nullable")]

@@ -334,7 +334,7 @@ fn start(name: &str, stub_cli: bool) -> Fixtures {
         let script = format!("#!/bin/sh\n[ \"$1\" = status ] && exec cat '{}'\nexit 1\n", status.display());
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        cmd.env("GH_PR_REVIEW_BIN", &bin);
+        cmd.env("GH_PR_REVIEW_BIN", &bin).env_remove("GH_PR_REVIEW_DASH_FIXTURES");
     } else {
         cmd.args(["--fixtures", &fixtures.display().to_string()]);
     }
