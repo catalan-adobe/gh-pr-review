@@ -285,7 +285,7 @@ expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") !
 # status did not read (more than its last 10), #81's by threads it did not read (more than 100); #79 asks me again
 # after my review of the head and before my round on an older head posted; #80's change request stood at the push;
 # #82's review of mine came after the push, on the older head (a page open from before it); #83's round made the change
-# request after the push, #84's review (no round) the same.
+# request after the push, #84's review (no round) the same, #85's round and then review both.
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -349,10 +349,12 @@ setup 'def who($l): {__typename: "User", login: $l};
 		round(10; 2; "no") + {commit: {oid: "older"}}]}}),
 	pr(83; bob + {roles: ["reviewed"],
 		reviews: {nodes: [round(24; 2; "no") + {state: "CHANGES_REQUESTED", commit: {oid: "older"}}]}}),
-	pr(84; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}})]'
+	pr(84; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}}),
+	pr(85; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}},
+		rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 35 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 36 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -391,7 +393,10 @@ done <<'T'
 82~now review-again: Review again
 83~now review-again: Review again
 84~now review-again: Review again
+85~now review-again: Review again
 T
+expect "next since: a round, then a change request of mine, both after the push on an older commit: from the first" \
+	'[[ $(field 85 ".next.since" | jq -r .) == $(since 85 ".reviews.nodes[0].submittedAt") ]]'
 expect "next since: a change request of mine after the push, on an older commit, from the review" \
 	'[[ $(field 84 ".next.since" | jq -r .) == $(since 84 ".reviews.nodes[0].submittedAt") ]]'
 expect "next since: a change request my round made after the push, from the round" \
