@@ -506,8 +506,12 @@ fn run_organize(app: &mut App) {
     for effect in effects {
         match effect {
             Effect::Organize(req) => {
-                let result = gh_pr_review_dash::organize_app::organize_work(&req);
-                app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result });
+                let (result, lanes) = gh_pr_review_dash::organize_app::organize_work(&req);
+                app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result, lanes });
+            }
+            Effect::Lanes(req) => {
+                let result = gh_pr_review_dash::organize_app::lanes_work(&req);
+                app.on_worker(WorkerMsg::Lanes { id: req.id, result });
             }
             other => app.effects.push(other),
         }
@@ -957,6 +961,13 @@ fn organize_ops(app: &App) -> Vec<gh_pr_review_dash::organize::Op> {
         .collect()
 }
 
+/// `:lanes`, opened, and its list read by the worker.
+fn open_lanes(app: &mut App) {
+    press(app, ":lanes\n");
+    assert!(app.lanes_edit.as_ref().is_some_and(|e| e.reading.is_some()), "read by the worker");
+    run_organize(app);
+}
+
 /// `:lanes`' list: its lanes' names, and the selected one's.
 fn lanes_list(app: &App) -> (Vec<String>, Option<String>) {
     let edit = app.lanes_edit.as_ref().unwrap();
@@ -973,7 +984,8 @@ fn lanes_one_edit_at_a_time() {
     let mut app = app(&dir);
     let config = dir.path("config.json");
     std::fs::write(&config, FOUR_LANES).unwrap();
-    press(&mut app, ":lanes\nJ");
+    open_lanes(&mut app);
+    press(&mut app, "J");
     let first = Op::LaneMove { lane: "Widget export".into(), position: 2 };
     assert_eq!(organize_ops(&app), std::slice::from_ref(&first));
     // The first write is not made yet: the second key asks for nothing.
@@ -997,7 +1009,7 @@ fn lanes_one_edit_at_a_time() {
     assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
 
     // The answer, no status yet: the list is the file's, the lane selected; J moves it one more.
-    press(&mut app, ":lanes\n");
+    open_lanes(&mut app);
     press(&mut app, "J");
     run_organize(&mut app);
     assert_eq!(lane_order(&config), ["Widget export", "Audit log", "Docs", "Proxy"]);
@@ -1021,7 +1033,8 @@ fn lanes_list_is_the_files() {
     let mut app = app(&dir);
     let config = dir.path("config.json");
     std::fs::write(&config, FOUR_LANES).unwrap();
-    press(&mut app, ":lanes\nj");
+    open_lanes(&mut app);
+    press(&mut app, "j");
     // A refused rename: Audit log to "docs", taken.
     press(&mut app, "r");
     key_code(&mut app, KeyCode::Backspace, 20);
@@ -1082,6 +1095,164 @@ fn l_to_a_lane_renamed_since_is_refused() {
     assert_eq!(message(&app), format!("Lane made: proxy · {KEY_813}: Widget export → proxy"));
 }
 
+/// `:lanes` reads the lanes in a worker: until the answer, "reading…" and no key edits; closed meanwhile, the late
+/// answer opens nothing; opened again, the first answer is not the new list's. A file it can't read: the list closes
+/// and says why.
+#[test]
+fn lanes_read_by_the_worker() {
+    let dir = Dir::new("lanes-read");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    press(&mut app, ":lanes\n");
+    assert_eq!(app.mode, Mode::Lanes);
+    assert!(TestScreen::new().draw(&mut app).contains("reading…"));
+    press(&mut app, "Jnrd");
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(organize_ops(&app).is_empty() && app.lanes_edit.as_ref().unwrap().input.is_none(), "nothing to edit yet");
+    // Closed before the answer: it opens nothing.
+    press(&mut app, "\x1b");
+    run_organize(&mut app);
+    assert!(app.mode == Mode::Normal && app.lanes_edit.is_none());
+    // Closed and opened again: the first answer is not the new list's, the second is.
+    press(&mut app, ":lanes\n\x1b:lanes\n");
+    let reads = std::mem::take(&mut app.effects);
+    assert_eq!(reads.len(), 2);
+    let answer = |app: &mut App, effect: &Effect| {
+        let Effect::Lanes(req) = effect else { panic!("{effect:?}") };
+        let result = gh_pr_review_dash::organize_app::lanes_work(req);
+        app.on_worker(WorkerMsg::Lanes { id: req.id, result });
+    };
+    answer(&mut app, &reads[0]);
+    assert!(app.lanes_edit.as_ref().unwrap().reading.is_some(), "the first answer is not this list's");
+    answer(&mut app, &reads[1]);
+    assert_eq!(lanes_list(&app), (lane_order(&config), Some("Widget export".into())));
+    press(&mut app, "J");
+    assert_eq!(organize_ops(&app).len(), 1, "read: J edits");
+    run_organize(&mut app);
+    // A file it can't read.
+    press(&mut app, "\x1b");
+    std::fs::write(&config, "{ lanes: [] }").unwrap();
+    press(&mut app, ":lanes\n");
+    run_organize(&mut app);
+    assert!(app.mode == Mode::Normal && app.lanes_edit.is_none());
+    assert!(message(&app).starts_with("Could not read the lanes: "), "{}", message(&app));
+}
+
+/// An edit made whose read back failed: both said; the list stale, no edit from it (the moves still work) until it is
+/// read again (esc, `:lanes`).
+#[test]
+fn lanes_read_back_failed() {
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lanes-read-back");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    open_lanes(&mut app);
+    press(&mut app, "J");
+    let Some(Effect::Organize(req)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+    let (result, _) = gh_pr_review_dash::organize_app::organize_work(&req);
+    app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result, lanes: Err("config.json: busy".into()) });
+    assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
+    assert_eq!(
+        message(&app),
+        "Lane Widget export moved to position 2 · saved, but could not read the lanes back: config.json: busy"
+    );
+    let screen = TestScreen::new().draw(&mut app);
+    assert!(screen.contains("Could not read the lanes back: esc, then :lanes reads them again"), "{screen}");
+    assert_eq!(lanes_list(&app).0, ["Widget export", "Audit log", "Docs", "Proxy"], "as it was");
+    app.effects.clear();
+    press(&mut app, "Jnrdy");
+    assert!(organize_ops(&app).is_empty() && app.lanes_edit.as_ref().unwrap().input.is_none());
+    press(&mut app, "j");
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"), "the cursor moves");
+    // Read again: the file's list, its edits.
+    press(&mut app, "\x1b");
+    open_lanes(&mut app);
+    assert_eq!(lanes_list(&app).0, lane_order(&config));
+    press(&mut app, "J");
+    assert_eq!(organize_ops(&app), [Op::LaneMove { lane: "Audit log".into(), position: 2 }]);
+}
+
+/// `n`: the lane made is selected, unless the cursor moved while it was saved; `ctrl+n` moves (saving or not), it
+/// does not make a lane.
+#[test]
+fn lanes_new_and_the_cursor() {
+    let dir = Dir::new("lanes-new-cursor");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    open_lanes(&mut app);
+    let ctrl_n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    app.handle_key(ctrl_n);
+    assert!(app.lanes_edit.as_ref().unwrap().input.is_none());
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"));
+    press(&mut app, "nLater\n");
+    run_organize(&mut app);
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Later"), "the cursor stayed: the lane made");
+    press(&mut app, "nSoon\n");
+    app.handle_key(ctrl_n);
+    assert!(app.lanes_edit.as_ref().unwrap().input.is_none(), "ctrl+n while saving: no input");
+    press(&mut app, "kk");
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Docs"));
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Widget export", "Audit log", "Docs", "Proxy", "Later", "Soon"]);
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Docs"), "moved while saved: where it was moved");
+}
+
+/// `L`'s choices are the ones it opened with: a refresh meanwhile (the lanes in another order) changes neither what it
+/// shows nor what enter picks.
+#[test]
+fn l_picks_the_choice_it_shows() {
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lane-pick-frozen");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, &format!("{ON_813}L"));
+    key_code(&mut app, KeyCode::Down, 1);
+    let before = TestScreen::new().draw(&mut app);
+    // Proxy first now, and a new lane: as another dashboard or the CLI left them.
+    let reordered = FOUR_LANES.replace(
+        "{\"lanes\": [\n",
+        "{\"lanes\": [\n  {\"name\": \"Proxy\", \"prs\": []},\n  {\"name\": \"Infra\", \"prs\": []},\n",
+    );
+    let reordered = reordered.replace(",\n  {\"name\": \"Proxy\", \"prs\": []}\n]", "\n]");
+    std::fs::write(&config, &reordered).unwrap();
+    refresh_from_config(&mut app, &config);
+    assert_eq!(lane_order(&config)[..2], ["Proxy", "Infra"]);
+    assert_eq!(app.mode, Mode::LanePick);
+    assert_eq!(TestScreen::new().draw(&mut app), before);
+    press(&mut app, "\n");
+    assert_eq!(
+        organize_ops(&app),
+        [Op::LaneSet { lane: "Audit log".into(), prs: vec![KEY_813.into()], create: false }]
+    );
+}
+
+/// A lane held, then renamed, before the status read after the hold: the cursor goes to it in ON HOLD, under its new
+/// name.
+#[test]
+fn a_lane_held_then_renamed_keeps_the_cursor() {
+    let dir = Dir::new("lanes-hold-rename");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, "vgg]");
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::Lane("Audit log".into())));
+    press(&mut app, "Hlater\n");
+    run_organize(&mut app);
+    open_lanes(&mut app);
+    press(&mut app, "jr 2\n");
+    run_organize(&mut app);
+    press(&mut app, "\x1b");
+    assert_eq!(app.follow, Some(GroupId::HeldLane("Audit log 2".into())));
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::HeldLane("Audit log 2".into())));
+}
+
 /// Two renames of the lane under the list's cursor (the lane view), before the status is read again: the cursor
 /// follows the second name too.
 #[test]
@@ -1093,7 +1264,8 @@ fn two_renames_before_the_refresh_keep_the_cursor() {
     refresh_from_config(&mut app, &config);
     press(&mut app, "vgg]");
     assert_eq!(app.selected_header().map(|h| h.id.clone()), Some(GroupId::Lane("Audit log".into())));
-    press(&mut app, ":lanes\njr 2\n");
+    open_lanes(&mut app);
+    press(&mut app, "jr 2\n");
     run_organize(&mut app);
     press(&mut app, "r 3\n");
     run_organize(&mut app);
@@ -1224,7 +1396,7 @@ fn lanes_through_the_worker() {
     lanes_read(&mut app, &config);
 
     // :lanes: Storage v2 (the fifth) up one, renamed; Proxy deleted after a confirm (n keeps it); a new lane.
-    press(&mut app, ":lanes\n");
+    open_lanes(&mut app);
     assert_eq!(app.mode, Mode::Lanes);
     press(&mut app, "jjjjK");
     run_organize(&mut app);
@@ -1260,7 +1432,8 @@ fn lanes_through_the_worker() {
     // A lane named twice: refused, the file as it was, no refresh.
     lanes_read(&mut app, &config);
     app.effects.clear();
-    press(&mut app, ":lanes\nrx");
+    open_lanes(&mut app);
+    press(&mut app, "rx");
     key_code(&mut app, KeyCode::Backspace, 30);
     press(&mut app, "later\n");
     run_organize(&mut app);

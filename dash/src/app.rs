@@ -187,6 +187,8 @@ pub enum Effect {
     Shepherd(ShepherdRequest),
     /// `H`, `L`, `:lanes`: the config's holds and lanes, edited.
     Organize(crate::organize_app::OrganizeRequest),
+    /// `:lanes`: the config's lanes, read.
+    Lanes(crate::organize_app::LanesRead),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -282,11 +284,17 @@ pub enum WorkerMsg {
         op: ShepherdOp,
         result: Result<String, crate::cli::ShepherdFailure>,
     },
-    /// The answer to the hold or lane edit `id`.
+    /// The answer to the hold or lane edit `id`, and the lanes read back after it.
     Organize {
         id: u64,
         op: crate::organize::Op,
         result: Result<crate::organize::Outcome, String>,
+        lanes: Result<Vec<crate::organize::LaneEntry>, String>,
+    },
+    /// The answer to `:lanes`' read `id`.
+    Lanes {
+        id: u64,
+        result: Result<Vec<crate::organize::LaneEntry>, String>,
     },
 }
 
@@ -661,7 +669,8 @@ impl App {
             WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
             WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             WorkerMsg::Stale { id, answer } => self.stale_answered(id, answer),
-            WorkerMsg::Organize { id, op, result } => self.organize_answered(id, op, result),
+            WorkerMsg::Organize { id, op, result, lanes } => self.organize_answered(id, op, result, lanes),
+            WorkerMsg::Lanes { id, result } => self.lanes_read(id, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }

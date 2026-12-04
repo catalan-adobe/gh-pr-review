@@ -8,7 +8,7 @@ use crate::app::{App, Effect, Mode};
 use crate::grouping::GroupId;
 use crate::jobs_app::Dialog;
 use crate::model::{Hold, PrRef};
-use crate::organize::{self, Op, Outcome};
+use crate::organize::{self, LaneEntry, Op, Outcome};
 use std::path::PathBuf;
 
 /// What an edit says with `--fixtures`.
@@ -44,9 +44,21 @@ pub struct OrganizeRequest {
     pub today: String,
 }
 
-/// Runs an edit: for the worker.
-pub fn organize_work(req: &OrganizeRequest) -> Result<Outcome, String> {
-    organize::apply(&req.path, &req.op, &req.today)
+/// Runs an edit, then reads the lanes back under the same lock (`:lanes`' list): for the worker.
+pub fn organize_work(req: &OrganizeRequest) -> (Result<Outcome, String>, Result<Vec<LaneEntry>, String>) {
+    organize::apply_then_lanes(&req.path, &req.op, &req.today)
+}
+
+/// `:lanes`' read of the config's lanes, for the worker: the list it opens with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanesRead {
+    pub id: u64,
+    pub path: PathBuf,
+}
+
+/// Reads the lanes: for the worker.
+pub fn lanes_work(req: &LanesRead) -> Result<Vec<LaneEntry>, String> {
+    organize::lanes(&req.path)
 }
 
 impl App {
@@ -168,11 +180,20 @@ impl App {
         self.effects.push(Effect::Organize(OrganizeRequest { id, path, op, today: organize::today() }));
     }
 
-    /// The worker's answer to the edit `id`: what changed, then a refresh. A hold or a lane edit reads nothing and
-    /// lights nothing (`turn_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen first.
-    pub(crate) fn organize_answered(&mut self, id: u64, op: Op, result: Result<Outcome, String>) {
+    /// The worker's answer to the edit `id`: what changed, then a refresh; `lanes`, the lanes it read back after it, for
+    /// `:lanes` (`lanes_read_back`: a failed read back is said with the edit's outcome). A hold or a lane edit reads
+    /// nothing and lights nothing (`turn_reads`). A failure cancels a quit asked for meanwhile: the error is to be seen
+    /// first.
+    pub(crate) fn organize_answered(
+        &mut self,
+        id: u64,
+        op: Op,
+        result: Result<Outcome, String>,
+        lanes: Result<Vec<LaneEntry>, String>,
+    ) {
         self.organizing.retain(|i| *i != id);
-        self.reload_lanes_edit(&op, result.is_ok());
+        let unread = self.lanes_read_back(&op, result.is_ok(), lanes);
+        let unread = unread.map(|e| format!(" · saved, but could not read the lanes back: {e}"));
         let out = match result {
             Ok(out) => out,
             Err(e) => {
@@ -195,7 +216,10 @@ impl App {
         };
         let text = out.lines.join(" · ");
         if !out.changed {
-            self.info(text);
+            match unread {
+                Some(unread) => self.warn(format!("{text}{unread}")),
+                None => self.info(text),
+            }
             return;
         }
         self.follow_lane(&op);
@@ -204,7 +228,10 @@ impl App {
             Op::Unhold { .. } => " (H puts it back)",
             _ => "",
         };
-        self.info(format!("{text}{undo}"));
+        match unread {
+            Some(unread) => self.warn(format!("{text}{undo}{unread}")),
+            None => self.info(format!("{text}{undo}")),
+        }
         self.refresh_after_config();
     }
 
@@ -220,12 +247,14 @@ impl App {
             Op::LaneUnhold { lane } => vec![(GroupId::HeldLane(lane.clone()), GroupId::Lane(lane.clone()))],
             _ => return,
         };
+        // The header the cursor goes to once the status comes, else the one it is on: a lane held, then renamed, before
+        // the status read after the hold is in ON HOLD, whatever header the list still shows.
+        let at = self.follow.clone().or_else(|| self.selected_group.clone());
         for (from, to) in moves {
             if self.folded.remove(&from) {
                 self.folded.insert(to.clone());
             }
-            // The header selected, or the one followed already (a second rename before the status read after the first).
-            if self.selected_group.as_ref() == Some(&from) || self.follow.as_ref() == Some(&from) {
+            if at.as_ref() == Some(&from) {
                 if matches!(to, GroupId::HeldLane(_)) {
                     self.folded.remove(&GroupId::OnHold);
                 }

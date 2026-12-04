@@ -560,8 +560,12 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Shepherd { id: req.id, op: req.op, result }));
         }
         Effect::Organize(req) => {
-            let result = crate::organize_app::organize_work(&req);
-            let _ = tx.send(crate::Event::Worker(WorkerMsg::Organize { id: req.id, op: req.op, result }));
+            let (result, lanes) = crate::organize_app::organize_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Organize { id: req.id, op: req.op, result, lanes }));
+        }
+        Effect::Lanes(req) => {
+            let result = crate::organize_app::lanes_work(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Lanes { id: req.id, result }));
         }
         Effect::DefaultModel => {
             let result = source.default_model();

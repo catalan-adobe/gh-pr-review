@@ -98,10 +98,15 @@ pub struct LaneEntry {
 }
 
 /// The config's lanes at `path`, in its order, read as `apply` reads them (none when the file is missing): what
-/// `:lanes` lists, the file's truth rather than a status read before the last edit.
+/// `:lanes` lists, the file's truth rather than a status read before the last edit. For a worker: not on the keys'
+/// thread.
 pub fn lanes(path: &Path) -> Result<Vec<LaneEntry>, String> {
-    let target = target(path)?;
-    let Some((_, obj)) = read(path, &target)? else { return Ok(Vec::new()) };
+    lanes_at(path, &target(path)?)
+}
+
+/// `lanes`, `path` resolved to `target`.
+fn lanes_at(path: &Path, target: &Path) -> Result<Vec<LaneEntry>, String> {
+    let Some((_, obj)) = read(path, target)? else { return Ok(Vec::new()) };
     let lists = parse(&obj, path)?;
     Ok(lists
         .lanes
@@ -268,16 +273,44 @@ fn list(items: &[Map<String, Value>], order: &[&str], indent: Option<&str>) -> S
 /// written when nothing changes. `today` is the `since` of a new hold (`YYYY-MM-DD`). Keys and names are checked first:
 /// an invalid one changes nothing.
 pub fn apply(path: &Path, op: &Op, today: &str) -> Result<Outcome, String> {
+    check_keys(op)?;
+    let target = target(path)?;
+    let _lock = lock(path, &target)?;
+    apply_locked(path, &target, op, today)
+}
+
+/// `apply`, then the lanes as the file has them after it (made or refused), read under the same lock: what `:lanes`
+/// lists next, no other edit in between and no second read on the dashboard's side.
+pub fn apply_then_lanes(
+    path: &Path,
+    op: &Op,
+    today: &str,
+) -> (Result<Outcome, String>, Result<Vec<LaneEntry>, String>) {
+    let locked = check_keys(op).and_then(|()| {
+        let target = target(path)?;
+        let lock = lock(path, &target)?;
+        Ok((target, lock))
+    });
+    match locked {
+        Ok((target, _lock)) => (apply_locked(path, &target, op, today), lanes_at(path, &target)),
+        Err(e) => (Err(e), lanes(path)),
+    }
+}
+
+fn check_keys(op: &Op) -> Result<(), String> {
     let keys = match op {
         Op::Hold { prs, .. } | Op::Unhold { prs } | Op::LaneSet { prs, .. } | Op::LaneUnset { prs } => prs.as_slice(),
         _ => &[],
     };
-    if let Some(bad) = keys.iter().find(|k| !valid_key(k)) {
-        return Err(format!("{bad:?} is not a PR key (host/owner/repo#N)"));
+    match keys.iter().find(|k| !valid_key(k)) {
+        Some(bad) => Err(format!("{bad:?} is not a PR key (host/owner/repo#N)")),
+        None => Ok(()),
     }
-    let target = target(path)?;
-    let _lock = lock(path, &target)?;
-    let (text, mut lists) = match read(path, &target)? {
+}
+
+/// `apply`'s edit, the lock held.
+fn apply_locked(path: &Path, target: &Path, op: &Op, today: &str) -> Result<Outcome, String> {
+    let (text, mut lists) = match read(path, target)? {
         Some((text, obj)) => {
             let lists = parse(&obj, path)?;
             (text, lists)
@@ -298,7 +331,7 @@ pub fn apply(path: &Path, op: &Op, today: &str) -> Result<Outcome, String> {
             text = set_member(&text, root(&text), key, &list(items, order, indent.as_deref()))?;
         }
     }
-    write(path, &target, &text)?;
+    write(path, target, &text)?;
     Ok(Outcome { lines, changed: true })
 }
 
@@ -761,6 +794,24 @@ mod tests {
         assert_eq!(lanes(&p), Ok(vec![lane("B", true, 2), lane("A", false, 0), lane("C", false, 0)]));
         let p = d.file(Some("{\"lanes\": [{\"prs\": []}]}"));
         assert!(lanes(&p).unwrap_err().contains("are not a list of"));
+    }
+
+    /// `apply_then_lanes`: the edit, then the lanes as it left them; a refused edit, the lanes as they are; a key
+    /// refused before the lock, the lanes read all the same.
+    #[test]
+    fn apply_then_lanes_reads_the_lanes_back() {
+        let d = Dir::new("then-lanes");
+        let p = d.file(Some("{\"lanes\": [{\"name\": \"a\", \"prs\": []}, {\"name\": \"b\", \"prs\": []}]}\n"));
+        let names = |l: Result<Vec<LaneEntry>, String>| l.unwrap().into_iter().map(|l| l.name).collect::<Vec<_>>();
+        let (out, l) = apply_then_lanes(&p, &Op::LaneMove { lane: "b".into(), position: 1 }, "x");
+        assert!(out.unwrap().changed);
+        assert_eq!(names(l), ["b", "a"]);
+        let (out, l) = apply_then_lanes(&p, &Op::LaneRename { lane: "a".into(), to: "B".into() }, "x");
+        assert!(out.is_err());
+        assert_eq!(names(l), ["b", "a"]);
+        let (out, l) = apply_then_lanes(&p, &Op::LaneSet { lane: "a".into(), prs: s(&["x"]), create: true }, "x");
+        assert!(out.unwrap_err().contains("is not a PR key"));
+        assert_eq!(names(l), ["b", "a"]);
     }
 
     #[test]

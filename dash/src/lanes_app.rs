@@ -2,11 +2,13 @@
 //! its lane) or "New lane…" (a name, then the move); `:lanes` lists the lanes in the config's order to rename, delete
 //! (its PRs go to NO LANE, after a confirm), move up or down, or make one. Each edit is the one `gh pr-review lane`
 //! makes (`organize::apply`), run in a worker through `App::organize`, one at a time, and the status is read again after
-//! a change; `:lanes`' list is read from the config file itself (`organize::lanes`), when it opens and after each answer.
+//! a change; `:lanes`' list is the config file's, read by a worker when it opens (`organize::lanes`) and read back with
+//! each edit's answer (`organize::apply_then_lanes`): the keys never read the file.
 
-use crate::app::{App, Mode};
+use crate::app::{App, Effect, Mode};
 use crate::model::{Lane, Pr};
-use crate::organize::{self, LaneEntry, Op};
+use crate::organize::{LaneEntry, Op};
+use crate::organize_app::LanesRead;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::Utf32Str;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -19,13 +21,25 @@ pub enum LaneChoice {
     NewLane,
 }
 
-/// `L`'s picker: the PR to move, the query typed, the selected choice, and once "New lane…" is chosen, its name.
+/// `L`'s picker: the PR to move, the query typed, the selected choice, and once "New lane…" is chosen, its name. The
+/// lanes and the PR's lane are the status' when it opened: a refresh meanwhile changes neither the choices shown nor
+/// the one enter takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanePick {
     pub key: String,
     pub query: String,
     pub selected: usize,
     pub naming: Option<String>,
+    /// The lanes' names, and whether each is on hold.
+    pub lanes: Vec<(String, bool)>,
+    pub current: Option<String>,
+}
+
+impl LanePick {
+    /// Whether the lane `name` was on hold when the picker opened.
+    pub fn held(&self, name: &str) -> bool {
+        self.lanes.iter().any(|(n, held)| n == name && *held)
+    }
 }
 
 /// What `:lanes` asks for on the selected lane: a new name, a new lane's name, or the confirm of a delete.
@@ -36,19 +50,30 @@ pub enum LanesInput {
     Delete { lane: String },
 }
 
-/// `:lanes`' list: the config's lanes as the file has them (`organize::lanes`), read when it opens and again after each
-/// edit's answer (done or not), the selected one, and what is asked about it. One edit at a time: while one waits for
-/// its answer (`App::saving`), the keys that edit are ignored, and the next edit starts from the file the answer left.
+/// `:lanes`' list: the config's lanes as the file has them (`organize::lanes`), read by a worker when it opens and read
+/// back with each edit's answer (done or not), the selected one, and what is asked about it. One edit at a time: while
+/// one waits for its answer (`App::saving`), the list waits for its read (`reading`), or the list may not be the file's
+/// (`stale`), the keys that edit are ignored; the next edit starts from the file the last answer left.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LanesEdit {
     pub lanes: Vec<LaneEntry>,
     pub selected: usize,
     pub input: Option<LanesInput>,
+    /// The worker's read the list opens with: its answer for this list only, not for one closed meanwhile.
+    pub reading: Option<u64>,
+    /// Why the list may not be the file's: an edit's read back failed. No edit until it is read again (`:lanes`).
+    pub stale: Option<String>,
+    /// The lane selected when the last edit was asked for: a lane it makes is selected unless the cursor moved since.
+    pub asked_on: Option<String>,
 }
 
 impl LanesEdit {
     fn names(&self) -> Vec<String> {
         self.lanes.iter().map(|l| l.name.clone()).collect()
+    }
+
+    fn selected_name(&self) -> Option<String> {
+        self.lanes.get(self.selected).map(|l| l.name.clone())
     }
 
     /// The lanes read again: the lane `name` selected (in any case) when it is there, else the same row.
@@ -136,15 +161,18 @@ impl App {
             self.warn("This gh pr-review lists no lanes: update it (gh extension upgrade pr-review), then L moves PRs");
             return;
         }
-        self.lane_pick = Some(LanePick { key, query: String::new(), selected: 0, naming: None });
+        let current = self.selected_pr().and_then(|pr| pr.lane.clone());
+        let lanes = self.lanes().iter().map(|l| (l.name.clone(), l.hold.is_some())).collect();
+        self.lane_pick = Some(LanePick { key, query: String::new(), selected: 0, naming: None, lanes, current });
         self.mode = Mode::LanePick;
     }
 
-    /// The picker's choices for its query: the lanes, the best match first (all, in the config's order, without a
+    /// The picker's choices for its query: its lanes, the best match first (all, in the config's order, without a
     /// query), then "No lane" and "New lane…".
     pub fn lane_choices(&mut self) -> Vec<LaneChoice> {
-        let names = self.lane_names();
-        let query = self.lane_pick.as_ref().map(|p| p.query.trim().to_string()).unwrap_or_default();
+        let Some(pick) = self.lane_pick.as_ref() else { return Vec::new() };
+        let names: Vec<String> = pick.lanes.iter().map(|(n, _)| n.clone()).collect();
+        let query = pick.query.trim().to_string();
         let lanes: Vec<String> = if query.is_empty() {
             names
         } else {
@@ -246,31 +274,34 @@ impl App {
             );
             return;
         }
+        // A worker reads them, not the key: the list says "reading…" until then.
         let Some(path) = self.config_path.clone() else { return };
-        match organize::lanes(&path) {
-            Ok(lanes) => {
-                self.lanes_edit = Some(LanesEdit { lanes, ..LanesEdit::default() });
-                self.mode = Mode::Lanes;
-            }
-            Err(e) => self.warn(format!("Could not read the lanes: {e}")),
-        }
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        self.effects.push(Effect::Lanes(LanesRead { id, path }));
+        self.lanes_edit = Some(LanesEdit { reading: Some(id), ..LanesEdit::default() });
+        self.mode = Mode::Lanes;
     }
 
     /// `:lanes`' keys: move (j/k), K/J (or shift+↑/↓) move the lane up or down, r or enter renames, d deletes (a
     /// confirm), n makes one, esc closes. A name's input: type, enter saves, esc cancels; the delete's confirm: y or
-    /// enter deletes, n or esc keeps it. While an edit is saved, only the moves and esc: the keys that edit do nothing.
+    /// enter deletes, n or esc keeps it. While an edit is saved, the list read, or after a read back that failed: only
+    /// the moves and esc, the keys that edit do nothing.
     pub(crate) fn lanes_key(&mut self, ev: KeyEvent) {
-        // The list says so ("saving…").
         let saving = !self.organizing.is_empty();
         let Some(edit) = self.lanes_edit.as_mut() else {
             self.mode = Mode::Normal;
             return;
         };
+        // The list says why ("saving…", "reading…", the read back's error).
+        let blocked = saving || edit.reading.is_some() || edit.stale.is_some();
         let names = edit.names();
         edit.selected = edit.selected.min(names.len().saturating_sub(1));
+        // A letter as it is typed: shift only (K, J), not ctrl+n (a move) nor alt.
+        let plain = !ev.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let op = match edit.input.as_mut() {
             Some(LanesInput::Delete { lane }) => match ev.code {
-                KeyCode::Char('y') | KeyCode::Enter if saving => None,
+                KeyCode::Char('y') | KeyCode::Enter if blocked => None,
                 KeyCode::Char('y') | KeyCode::Enter => Some(Op::LaneDelete { lane: lane.clone() }),
                 KeyCode::Char('n') | KeyCode::Esc => {
                     edit.input = None;
@@ -283,7 +314,7 @@ impl App {
                     edit.input = None;
                     None
                 }
-                KeyCode::Enter if saving => None,
+                KeyCode::Enter if blocked => None,
                 KeyCode::Enter if !name.trim().is_empty() => match edit.input.take() {
                     Some(LanesInput::Rename { lane, name }) => Some(Op::LaneRename { lane, to: name.trim().into() }),
                     Some(LanesInput::New { name }) => Some(Op::LaneNew { lane: name.trim().into() }),
@@ -294,34 +325,39 @@ impl App {
                     None
                 }
             },
+            None if ev.code == KeyCode::Esc || (plain && ev.code == KeyCode::Char('q')) => {
+                self.lanes_edit = None;
+                self.mode = Mode::Normal;
+                return;
+            }
+            None if blocked => {
+                if let Some(delta) = cursor_move(&ev, true).filter(|_| !ev.modifiers.contains(KeyModifiers::SHIFT)) {
+                    edit.selected = moved(edit.selected, delta, names.len());
+                }
+                None
+            }
             None => {
                 let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
                 let lane = names.get(edit.selected).cloned();
-                let up = matches!(ev.code, KeyCode::Char('K')) || (shift && ev.code == KeyCode::Up);
-                let down = matches!(ev.code, KeyCode::Char('J')) || (shift && ev.code == KeyCode::Down);
+                let up = (plain && ev.code == KeyCode::Char('K')) || (shift && ev.code == KeyCode::Up);
+                let down = (plain && ev.code == KeyCode::Char('J')) || (shift && ev.code == KeyCode::Down);
                 match (ev.code, lane) {
-                    (KeyCode::Esc | KeyCode::Char('q'), _) => {
-                        self.lanes_edit = None;
-                        self.mode = Mode::Normal;
-                        return;
-                    }
-                    _ if saving && (up || down || cursor_move(&ev, true).is_none()) => None,
-                    (KeyCode::Char('n'), _) => {
+                    (KeyCode::Char('n'), _) if plain => {
                         edit.input = Some(LanesInput::New { name: String::new() });
                         None
                     }
                     // Up: from position `selected + 1` to `selected`; down: to `selected + 2`. The cursor follows the
-                    // lane once the file has it there (`reload`).
+                    // lane once the file has it there (`lanes_read_back`).
                     (_, Some(lane)) if up && edit.selected > 0 => Some(Op::LaneMove { lane, position: edit.selected }),
                     (_, Some(lane)) if down && edit.selected + 1 < names.len() => {
                         Some(Op::LaneMove { lane, position: edit.selected + 2 })
                     }
                     _ if up || down => None,
-                    (KeyCode::Char('r') | KeyCode::Enter, Some(lane)) => {
+                    (KeyCode::Char('r'), Some(lane)) | (KeyCode::Enter, Some(lane)) if plain => {
                         edit.input = Some(LanesInput::Rename { name: lane.clone(), lane });
                         None
                     }
-                    (KeyCode::Char('d'), Some(lane)) => {
+                    (KeyCode::Char('d'), Some(lane)) if plain => {
                         edit.input = Some(LanesInput::Delete { lane });
                         None
                     }
@@ -337,34 +373,60 @@ impl App {
         if let Some(op) = op {
             if let Some(edit) = self.lanes_edit.as_mut() {
                 edit.input = None;
+                edit.asked_on = edit.selected_name();
             }
             self.organize(op);
         }
     }
 
-    /// `:lanes`' list read again from the file after the answer to `op` (`ok`: done), whether or not it changed it: the
-    /// same lane selected, under its new name after a rename it made, or the lane it made. An unreadable file leaves the
-    /// list as it was.
-    pub(crate) fn reload_lanes_edit(&mut self, op: &Op, ok: bool) {
-        let Some(path) = self.config_path.clone() else { return };
-        let Some(edit) = self.lanes_edit.as_ref() else { return };
-        let mut name = edit.lanes.get(edit.selected).map(|l| l.name.clone());
-        match op {
-            Op::LaneRename { lane, to } if ok && name.as_deref().is_some_and(|n| unicase::eq(n, lane.as_str())) => {
-                name = Some(to.clone());
-            }
-            Op::LaneNew { lane } if ok => name = Some(lane.clone()),
-            _ => {}
-        }
-        match organize::lanes(&path) {
+    /// `:lanes`' read: the list, if it is still the one that asked (closed meanwhile, or opened again, it is not). A
+    /// list that can't be read closes, with why.
+    pub(crate) fn lanes_read(&mut self, id: u64, result: Result<Vec<LaneEntry>, String>) {
+        let Some(edit) = self.lanes_edit.as_mut().filter(|e| e.reading == Some(id)) else { return };
+        match result {
             Ok(lanes) => {
-                if let Some(edit) = self.lanes_edit.as_mut() {
-                    edit.reload(lanes, name.as_deref());
-                }
+                edit.reading = None;
+                edit.stale = None;
+                let name = edit.selected_name();
+                edit.reload(lanes, name.as_deref());
             }
-            // The edit's own error says more.
-            Err(e) if ok => self.warn(format!("Could not read the lanes: {e}")),
-            Err(_) => {}
+            Err(e) => {
+                self.lanes_edit = None;
+                self.mode = Mode::Normal;
+                self.warn(format!("Could not read the lanes: {e}"));
+            }
         }
+    }
+
+    /// `:lanes`' list after the answer to `op` (`ok`: done), from the lanes the worker read back after it, under the same
+    /// lock: the same lane selected, under its new name after a rename it made, or the lane it made when the cursor
+    /// stayed where it was asked for. Read back, the list is the file's (a read it waited for is moot: the read back is
+    /// as recent). A read back that failed leaves the list as it was, stale, and its error is returned to be said.
+    pub(crate) fn lanes_read_back(
+        &mut self,
+        op: &Op,
+        ok: bool,
+        lanes: Result<Vec<LaneEntry>, String>,
+    ) -> Option<String> {
+        let edit = self.lanes_edit.as_mut()?;
+        edit.reading = None;
+        let lanes = match lanes {
+            Ok(lanes) => lanes,
+            Err(e) => {
+                edit.stale = Some(e.clone());
+                return Some(e);
+            }
+        };
+        let cur = edit.selected_name();
+        let name = match op {
+            Op::LaneRename { lane, to } if ok && cur.as_deref().is_some_and(|n| unicase::eq(n, lane.as_str())) => {
+                Some(to.clone())
+            }
+            Op::LaneNew { lane } if ok && cur == edit.asked_on => Some(lane.clone()),
+            _ => cur,
+        };
+        edit.stale = None;
+        edit.reload(lanes, name.as_deref());
+        None
     }
 }

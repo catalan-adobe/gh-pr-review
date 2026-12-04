@@ -66,6 +66,23 @@ fn lanes_config(name: &str) -> PathBuf {
     path
 }
 
+/// Keys, each followed by the worker's answer to a read of the lanes it asked for (`:lanes`).
+fn press_read(app: &mut App, keys: &str) {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    for c in keys.chars() {
+        press(app, &c.to_string());
+        for effect in std::mem::take(&mut app.effects) {
+            match effect {
+                Effect::Lanes(req) => {
+                    let result = gh_pr_review_dash::organize_app::lanes_work(&req);
+                    app.on_worker(WorkerMsg::Lanes { id: req.id, result });
+                }
+                other => app.effects.push(other),
+            }
+        }
+    }
+}
+
 fn press(app: &mut App, keys: &str) {
     for c in keys.chars() {
         let ev = match c {
@@ -483,12 +500,37 @@ fn lane_picker_new_lane_80x24() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
+/// `:lanes` before the worker read the lanes: "reading…", nothing to edit.
+#[test]
+fn lanes_modal_reading_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-reading"));
+    press(&mut app, ":lanes\n");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes` after an edit whose read back failed: the list as it was, said stale; nothing to edit.
+#[test]
+fn lanes_modal_stale_80x24() {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-stale"));
+    press_read(&mut app, ":lanes\nJ");
+    let Some(Effect::Organize(req)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+    let result = Ok(gh_pr_review_dash::organize::Outcome {
+        lines: vec!["Lane Widget export moved to position 2".into()],
+        changed: true,
+    });
+    app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result, lanes: Err("config.json: busy".into()) });
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
 /// `:lanes`, `J` waiting for its answer: "saving…" instead of the keys, the list as the file still has it.
 #[test]
 fn lanes_modal_saving_80x24() {
     let mut app = app(&DARK);
     app.config_path = Some(lanes_config("lanes-saving"));
-    press(&mut app, ":lanes\nJ");
+    press_read(&mut app, ":lanes\nJ");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
@@ -498,7 +540,7 @@ fn lanes_modal_saving_80x24() {
 fn lanes_modal_120x40() {
     let mut app = app(&DARK);
     app.config_path = Some(lanes_config("lanes-modal"));
-    press(&mut app, ":lanes\nj");
+    press_read(&mut app, ":lanes\nj");
     insta::assert_snapshot!("lanes_modal_120x40", text(&render(&mut app, 120, 40)));
     press(&mut app, "r v2");
     insta::assert_snapshot!("lanes_modal_rename_80x24", text(&render(&mut app, 80, 24)));
@@ -931,7 +973,7 @@ fn never_panics_at_any_size_tab_or_mode() {
             let mut app = app(&DARK);
             app.config_path = Some(config.clone());
             app.size = (w, h);
-            press(&mut app, keys);
+            press_read(&mut app, keys);
             render(&mut app, w, h);
             press(&mut app, "jjGkk");
             render(&mut app, w, h);

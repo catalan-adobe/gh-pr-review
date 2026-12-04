@@ -560,8 +560,15 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             Some(_) => {
                 vec![(Some("type".into()), "the name"), (Some(enter.into()), "save"), (Some("esc".into()), "cancel")]
             }
-            // One edit at a time: the others wait for its answer (the list says "saving…").
-            None if !app.organizing.is_empty() => vec![(Some("j/k".into()), "move"), (Some("esc".into()), "close")],
+            // Nothing to edit until the list is read.
+            None if app.lanes_edit.as_ref().is_some_and(|e| e.reading.is_some()) => {
+                vec![(Some("esc".into()), "close")]
+            }
+            // One edit at a time: the others wait for its answer (the list says "saving…"); none after a read back
+            // that failed (the list says so).
+            None if !app.organizing.is_empty() || app.lanes_edit.as_ref().is_some_and(|e| e.stale.is_some()) => {
+                vec![(Some("j/k".into()), "move"), (Some("esc".into()), "close")]
+            }
             None => vec![
                 (Some("j/k".into()), "move"),
                 (Some("r".into()), "rename"),

@@ -240,7 +240,7 @@ pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
     let choices = app.lane_choices();
     let Some(pick) = app.lane_pick.clone() else { return };
     let r = PrRef::parse(&pick.key);
-    let current = app.status.as_ref().and_then(|s| s.find(&pick.key)).and_then(|p| p.lane.clone());
+    let current = pick.current.clone();
     let w = area.width.saturating_sub(4).min(64);
     let inner_w = w.saturating_sub(4) as usize;
     if let Some(name) = &pick.naming {
@@ -276,7 +276,7 @@ pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
         let (name, style, note) = match choice {
             LaneChoice::Lane(name) => {
                 let mine = current.as_deref().is_some_and(|c| unicase::eq(c, name));
-                let held = app.lane_held(name);
+                let held = pick.held(name);
                 let note = match (mine, held) {
                     (true, true) => "its lane, on hold",
                     (true, false) => "its lane",
@@ -303,7 +303,8 @@ pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// `:lanes`: the config file's lanes in its order, each with the number of PRs its entry lists and whether it is on
-/// hold; under them, the name being typed or the delete to confirm, or "saving…" while an edit waits for its answer.
+/// hold; under them, the name being typed or the delete to confirm, or "saving…" while an edit waits for its answer;
+/// "reading…" until the worker read them, and a read back that failed, said.
 pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
     let t = app.theme.clone();
     let Some(edit) = app.lanes_edit.clone() else { return };
@@ -317,7 +318,9 @@ pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
         )),
         Line::raw(""),
     ];
-    if lanes.is_empty() {
+    if edit.reading.is_some() {
+        lines.push(Line::from(Span::styled(format!("reading{}", t.ellipsis()), t.muted())));
+    } else if lanes.is_empty() {
         lines.push(Line::from(Span::styled("No lanes yet: n makes one, L moves a PR to one.", t.muted())));
     }
     let max_rows = area.height.saturating_sub(12).max(3) as usize;
@@ -348,7 +351,13 @@ pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
             let text = format!("Delete {lane}? Its PRs go to NO LANE. y deletes, n keeps it");
             Line::from(Span::styled(pad(&text, inner_w, t.ellipsis()), t.bad()))
         }
-        // One edit at a time: its keys wait for the last one's answer.
+        // The list may not be the file's: no edit until it is read again.
+        None if edit.stale.is_some() => Line::from(Span::styled(
+            pad("Could not read the lanes back: esc, then :lanes reads them again", inner_w, t.ellipsis()),
+            t.bad(),
+        )),
+        // One edit at a time: its keys wait for the last one's answer; none before the list is read.
+        None if edit.reading.is_some() => Line::raw(""),
         None if !app.organizing.is_empty() => {
             Line::from(Span::styled(pad(&format!("saving{}", t.ellipsis()), inner_w, t.ellipsis()), t.accent()))
         }
