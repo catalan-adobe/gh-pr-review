@@ -884,6 +884,121 @@ fn a_quit_waits_for_a_lane_edit() {
     assert!(message(&app).starts_with("Could not move widgets#813 to the lane Proxy: "), "{}", message(&app));
 }
 
+/// The left button down on the line of the screen that holds `from`, moved to the one that holds `to` (the screen drawn
+/// again after each event, as the event loop does), then up there. The screen at the end of the drag.
+fn drag(app: &mut App, screen: &mut TestScreen, from: &str, to: &str) -> String {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let line_of = |frame: &str, needle: &str| {
+        let y = frame.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no {needle:?} in\n{frame}"));
+        y as u16
+    };
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let frame = screen.draw(app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, from)));
+    let frame = screen.draw(app);
+    let y = line_of(&frame, to);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), y));
+    let during = screen.draw(app);
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), y));
+    screen.draw(app);
+    during
+}
+
+/// In the lane view, widgets#813 dragged onto Proxy's header, then onto a row of NO LANE: each the edit `L` makes,
+/// through the worker, the rest of the file byte for byte (as `lanes_through_the_worker`), then a refresh. While it is
+/// dragged, its row is marked and a line under the target's header says so. By repository, the mouse is the
+/// terminal's: a drag moves nothing. One edit at a time; a lane deleted since the status was read is not made again.
+#[test]
+fn dragging_a_pr_to_a_lane() {
+    let dir = Dir::new("lane-drag");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    let head = "{\n  \"roots\": [\"~/repos\"],\n  \"lanes\": [\n";
+    let tail = "\n  ],\n  \"dash\": {\"refresh_minutes\": 5}\n}\n";
+    let we = |prs: &str| format!(r#"    {{"name": "Widget export", "prs": [{prs}]}}"#);
+    let audit = r#"    {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]}"#;
+    let docs = r#"    {"name": "Docs", "prs": ["github.com/acme/docs#142"], "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}}"#;
+    let proxy = |prs: &str| format!(r#"    {{"name": "Proxy", "prs": [{prs}]}}"#);
+    let file = |lanes: &[&str]| format!("{head}{}{tail}", lanes.join(",\n"));
+    let both = r#""github.com/acme/widgets#813", "github.com/acme/widgets#823""#;
+    std::fs::write(&config, file(&[&we(both), audit, docs, &proxy("")])).unwrap();
+    let k813 = r#""github.com/acme/widgets#813""#;
+    let k823 = r#""github.com/acme/widgets#823""#;
+
+    // By repository: no capture, nothing dragged.
+    drag(&mut app, &mut screen, "#813 Run", "#504 Review");
+    assert!(app.effects.is_empty() && app.mouse.drag.is_none());
+
+    press(&mut app, "v");
+    assert!(app.mouse_capture());
+    let during = drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    let lines: Vec<&str> = during.lines().collect();
+    let at = lines.iter().position(|l| l.contains("Proxy ")).unwrap();
+    assert!(lines[at + 1].contains("↳ move widgets#813 here"), "{during}");
+    assert!(lines.iter().any(|l| l.contains("≡ ") && l.contains("#813")), "the dragged row marked: {during}");
+    assert!(during.contains("release move widgets#813 to Proxy"), "{during}");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy(k813)]));
+    assert_eq!(message(&app), format!("{KEY_813}: Widget export → Proxy"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+    assert_eq!(app.selected.as_deref(), Some(KEY_813), "the dragged PR selected");
+
+    // Onto a row of NO LANE: out of its lane. (The status, read from the fixtures, still has it in Widget export.)
+    app.effects.clear();
+    drag(&mut app, &mut screen, "widgets #813", "api     #504");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy("")]));
+    assert_eq!(message(&app), format!("{KEY_813}: out of Proxy"));
+
+    // Onto ON HOLD's header: refused (Audit log and NO LANE folded, for room); onto its own lane: nothing.
+    app.effects.clear();
+    app.message = None;
+    press(&mut app, "gg]z]]z");
+    drag(&mut app, &mut screen, "widgets #813", "ON HOLD");
+    assert!(app.effects.is_empty());
+    assert_eq!(message(&app), "Drop it on a lane or NO LANE (H puts a PR on hold)");
+    app.message = None;
+    drag(&mut app, &mut screen, "widgets #813", "widgets #823");
+    assert!(app.effects.is_empty() && app.message.is_none());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy("")]));
+
+    // One edit at a time: a drop before the last one's answer is refused, and says so.
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    drag(&mut app, &mut screen, "widgets #813", "NO LANE");
+    assert_eq!(message(&app), "Saving the config…: one edit at a time");
+    assert_eq!(app.effects.iter().filter(|e| matches!(e, Effect::Organize(_))).count(), 1);
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy(k813)]));
+
+    // A lane deleted since the status was read: refused, not made again under its old name.
+    app.effects.clear();
+    std::fs::write(&config, file(&[&we(both), audit, docs])).unwrap();
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(both), audit, docs]));
+    let m = message(&app);
+    assert_eq!(m, "Could not move widgets#813 to the lane Proxy: no lane Proxy: it was renamed or deleted");
+}
+
+/// With `--fixtures`, a drop saves nothing, as `L`: no edit, no config written, the message line says so.
+#[test]
+fn a_drag_with_fixtures_saves_nothing() {
+    let dir = Dir::new("lane-drag-fixtures");
+    let mut app = app(&dir);
+    app.fixtures = true;
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "v");
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Organize(_))));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    press(&mut app, "q");
+    assert!(app.quitting(), "nothing to wait for");
+}
+
 fn key_code(app: &mut App, code: KeyCode, n: usize) {
     for _ in 0..n {
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));

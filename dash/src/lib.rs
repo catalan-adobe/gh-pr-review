@@ -24,6 +24,7 @@ pub mod keys;
 pub mod lanes_app;
 pub mod launcher;
 pub mod model;
+pub mod mouse_app;
 pub mod mute_stale;
 pub mod organize;
 pub mod organize_app;

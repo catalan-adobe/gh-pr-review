@@ -413,3 +413,50 @@ fn q_right_after_enter_writes_the_hold_first() {
     assert_eq!(saved["hold"][0]["pr"], "github.com/acme/api#504", "{saved}");
     assert_eq!(saved["hold"][0]["note"], "later", "{saved}");
 }
+
+/// The mouse: captured in the lane view only (the terminal selects text by repository), so `v` turns its reports on
+/// and off; a PR dragged onto a lane there (the terminal's SGR reports) moves there, and `q` waits for the edit, then
+/// leaves the mouse to the terminal.
+#[test]
+fn the_mouse_in_the_lane_view() {
+    const ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h";
+    const OFF: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+    let mut f = start_on_a_stub_cli("mouse");
+    // The lanes the stub's status lists: a drop goes to a lane of the config only.
+    let config = f.home.join("config/gh-pr-review");
+    std::fs::create_dir_all(&config).unwrap();
+    let lanes = r#"{"lanes": [{"name": "Widget export", "prs": ["github.com/acme/widgets#813"]}, {"name": "Proxy", "prs": []}]}"#;
+    std::fs::write(config.join("config.json"), lanes).unwrap();
+    let written = |f: &Fixtures| String::from_utf8_lossy(&f.out.lock().unwrap()).into_owned();
+    wait_for(&f.out, "Run round 15");
+    assert!(!written(&f).contains(ON), "by repository: no capture");
+    f.master.write_all(b"v").unwrap();
+    wait_for(&f.out, "Widget export");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !written(&f).contains(ON) {
+        assert!(Instant::now() < until, "no capture in the lane view");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    f.master.write_all(b"v").unwrap();
+    while written(&f).rsplit_once(ON).is_none_or(|(_, after)| !after.contains(OFF)) {
+        assert!(Instant::now() < until, "the capture not turned off by repository");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The lane view again, the cursor on top: at 120×40 the list's first row is the screen's fourth, widgets#813 the
+    // sixth, Proxy's header the tenth. Pressed on #813, dragged to Proxy, released there (1-based columns and rows).
+    f.master.write_all(b"vgg").unwrap();
+    wait_for(&f.out, "Widget export");
+    std::thread::sleep(Duration::from_millis(300));
+    f.master.write_all(b"\x1b[<0;11;6M\x1b[<32;11;8M\x1b[<32;11;10M").unwrap();
+    wait_for(&f.out, "move widgets#813 here");
+    f.master.write_all(b"\x1b[<0;11;10mq").unwrap();
+    let saved = f.quit_with_config();
+    let prs =
+        |name: &str| saved["lanes"].as_array().unwrap().iter().find(|l| l["name"] == name).map(|l| l["prs"].clone());
+    assert_eq!(prs("Proxy"), Some(serde_json::json!(["github.com/acme/widgets#813"])), "{saved}");
+    assert_eq!(prs("Widget export"), Some(serde_json::json!([])), "{saved}");
+    let out = written(&f);
+    let (_, last) = out.rsplit_once(ON).unwrap();
+    assert!(last.contains(OFF), "the mouse left to the terminal on quit");
+    assert!(last.find(OFF) < last.rfind("\x1b[?1049l"), "before the alternate screen is left");
+}

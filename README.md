@@ -44,9 +44,9 @@ gh pr-review https://github.com/owner/repo/pull/42
 
 `gh pr-review dash` starts the terminal dashboard: your PRs by repository, each with its next action's stage (NOW,
 HAND, WAIT) and what to do, the PRs on hold last (see [dash/README.md](dash/README.md)). `v` groups them by lane
-instead, `L` moves the selected PR to a lane, `H` holds a PR or a lane, and the palette's `:lanes` renames, deletes and
-reorders lanes. The first run installs it, and the first run after a `gh extension upgrade` that changed it updates
-it (see [Usage](#usage)).
+instead, `L` moves the selected PR to a lane (or drag it onto one with the mouse, in the lane view), `H` holds a PR or
+a lane, and the palette's `:lanes` renames, deletes and reorders lanes. The first run installs it, and the first run
+after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 
 ## Requirements
 
@@ -768,7 +768,7 @@ gh pr-review lane hold <lane> [--note <text>] | unhold <lane>
 
 A PR **on hold** matters, but not now: `status` keeps it listed, last, never hidden as stale, and the shepherd leaves
 it; the dashboard lists it in ON HOLD, last, and `H` there puts a PR on hold or takes it off; its lane view (`v`) lists
-the lanes in their order, `L` moves a PR to one and `:lanes` renames, deletes and reorders them ([dash/README.md](dash/README.md#screen)). To hide a PR, mute it (the config's `ignore`). `--note`
+the lanes in their order, `L` (or a drag with the mouse) moves a PR to one and `:lanes` renames, deletes and reorders them ([dash/README.md](dash/README.md#screen)). To hide a PR, mute it (the config's `ignore`). `--note`
 says why; a new note replaces a held PR's. A **lane** groups PRs as you choose, a project or a feature, from any
 repository; a PR is in one lane at most, so `lane set` moves it out of the one it was in. Lanes keep your order
 (`lane move`, 1 the first); `lane delete` leaves its PRs in no lane. A **held lane** holds every PR in it, and the ones

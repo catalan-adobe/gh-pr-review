@@ -70,6 +70,14 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         t.muted(),
     )));
     out.push(Line::from(Span::styled(
+        "The mouse, in the lane view: a click selects, the wheel moves, a PR dragged onto a lane moves there.",
+        t.muted(),
+    )));
+    out.push(Line::from(Span::styled(
+        "esc cancels a drag. By repository the terminal selects text; :mouse off: in both views.",
+        t.muted(),
+    )));
+    out.push(Line::from(Span::styled(
         "A, E and X act on the draft on screen: in the inbox (I), and in the selected PR's Shepherd tab (5).",
         t.muted(),
     )));

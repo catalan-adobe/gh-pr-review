@@ -148,27 +148,34 @@ impl App {
         self.status.as_ref().map_or(0, |s| s.prs.iter().filter(in_lane).count())
     }
 
+    /// Whether the lanes can be edited (`L`, a drag, `:lanes`), else says why: no config file; fixtures, where nothing
+    /// would be saved (`organize`); an older CLI, which lists no lanes (a lane set now would neither show nor be undone
+    /// here). `then`: what works once the CLI is updated. An edit under way is `organize`'s to refuse (`saving`).
+    pub(crate) fn lanes_editable(&mut self, then: &str) -> bool {
+        if self.config_path.is_none() {
+            self.warn("No config file (HOME is not set)");
+            return false;
+        }
+        if self.fixtures {
+            self.warn(crate::organize_app::FIXTURES);
+            return false;
+        }
+        if !self.holds_supported() {
+            self.warn(format!(
+                "This gh pr-review lists no lanes: update it (gh extension upgrade pr-review), then {then}"
+            ));
+            return false;
+        }
+        true
+    }
+
     /// `L` on the selected PR: the picker.
     pub(crate) fn lane_key(&mut self) {
         let Some(key) = self.selected_pr().map(|pr| pr.key.clone()) else {
             self.info("L moves the selected PR to a lane");
             return;
         };
-        if self.config_path.is_none() {
-            self.warn("No config file (HOME is not set)");
-            return;
-        }
-        if self.saving() {
-            return;
-        }
-        // With fixtures, nothing would be saved (`organize`): the picker does not open.
-        if self.fixtures {
-            self.warn(crate::organize_app::FIXTURES);
-            return;
-        }
-        // An older CLI lists no lanes: a lane set now would neither show nor be undone here.
-        if !self.holds_supported() {
-            self.warn("This gh pr-review lists no lanes: update it (gh extension upgrade pr-review), then L moves PRs");
+        if !self.lanes_editable("L moves PRs") || self.saving() {
             return;
         }
         let current = self.selected_pr().and_then(|pr| pr.lane.clone());
@@ -270,18 +277,7 @@ impl App {
 
     /// `:lanes`: the list of the lanes.
     pub(crate) fn open_lanes(&mut self) {
-        if self.config_path.is_none() {
-            self.warn("No config file (HOME is not set)");
-            return;
-        }
-        if self.fixtures {
-            self.warn(crate::organize_app::FIXTURES);
-            return;
-        }
-        if !self.holds_supported() {
-            self.warn(
-                "This gh pr-review lists no lanes: update it (gh extension upgrade pr-review), then :lanes edits",
-            );
+        if !self.lanes_editable(":lanes edits") {
             return;
         }
         // A worker reads them, not the key: the list says "reading…" until then. After the edit being saved, if one is:

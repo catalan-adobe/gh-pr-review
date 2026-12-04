@@ -478,6 +478,38 @@ fn the_filter_wins_over_the_view_name_when_narrow() {
     assert!(l.contains("vwxyz  esc clears"), "{l}");
 }
 
+/// The left button down on the line that holds `from`, then moved to the one that holds `to`, the screen drawn after
+/// each, as the event loop draws it.
+fn drag_over(app: &mut App, w: u16, h: u16, from: &str, to: &str) -> String {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let line_of = |frame: &str, needle: &str| frame.lines().position(|l| l.contains(needle)).unwrap() as u16;
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let frame = text(&render(app, w, h));
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, from)));
+    let frame = text(&render(app, w, h));
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, to)));
+    text(&render(app, w, h))
+}
+
+/// Dragging widgets#813 (the mouse, in the lane view) over Proxy's header: its row marked, a line under the header
+/// says where it goes, the footer what releasing does.
+#[test]
+fn lane_drag_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "v");
+    insta::assert_snapshot!(drag_over(&mut app, 80, 24, "widgets #813", "Proxy "));
+}
+
+/// The same in `--ascii` and `NO_COLOR`, over a row of NO LANE.
+#[test]
+fn lane_drag_ascii_no_color_80x24() {
+    let mut app = app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+    press(&mut app, "v");
+    let out = drag_over(&mut app, 80, 24, "widgets #813", "#331");
+    assert!(out.chars().all(|c| c.is_ascii() || c == '\n'), "{out}");
+    insta::assert_snapshot!(out);
+}
+
 /// `L` on widgets#813: the lanes (its own and the held one say so), "No lane", "New lane…"; then a query.
 #[test]
 fn lane_picker_80x24() {

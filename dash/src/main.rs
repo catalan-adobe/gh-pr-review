@@ -9,6 +9,7 @@ use gh_pr_review_dash::config::{self, ThemeMode};
 use gh_pr_review_dash::handover::{self, InputGate, Screen};
 use gh_pr_review_dash::keys::Keymap;
 use gh_pr_review_dash::launcher;
+use gh_pr_review_dash::mouse_app;
 use gh_pr_review_dash::theme::Theme;
 use gh_pr_review_dash::turn_reads::{self, Changes, TurnReads};
 use gh_pr_review_dash::ui;
@@ -158,7 +159,14 @@ fn main() {
     }
 
     let mut terminal = ratatui::init();
+    // A panic leaves the mouse to the terminal too (ratatui's hook leaves raw mode and the alternate screen).
+    let restore = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        mouse_capture(false);
+        restore(info);
+    }));
     let result = run(&mut terminal, &mut app, &source, tx, rx, turn_writer.as_ref());
+    mouse_capture(false);
     ratatui::restore();
     // Flush acknowledgments queued just before quit. The terminal is already restored.
     drop(turn_writer);
@@ -186,6 +194,13 @@ fn main() {
     }
 }
 
+/// Turns the terminal's mouse reports on (the lane view) or off. Off is written however it was: it costs nothing.
+fn mouse_capture(on: bool) {
+    let mut out = std::io::stdout();
+    let seq = if on { mouse_app::CAPTURE_ON } else { mouse_app::CAPTURE_OFF };
+    let _ = out.write_all(seq.as_bytes()).and_then(|()| out.flush());
+}
+
 /// The terminal, as the handover leaves it and takes it back (`handover.rs`): the input thread paused (else no
 /// handover), raw mode and the alternate screen off, the cursor shown, the cooked modes saved; then the cooked modes set
 /// again (a program that died may have left any: echo off, no line editing), and only then raw mode (crossterm keeps
@@ -194,11 +209,14 @@ struct Tty<'a> {
     terminal: &'a mut ratatui::DefaultTerminal,
     input: &'a InputGate,
     cooked: Option<(gh_pr_review_dash::sys::Terminal, gh_pr_review_dash::sys::Termios)>,
+    /// The mouse captured (the lane view): off for the program, on again after it.
+    mouse: bool,
 }
 
 impl Screen for Tty<'_> {
     fn leave(&mut self) -> std::io::Result<()> {
         handover::pause_input(self.input, Duration::from_secs(1))?;
+        mouse_capture(false);
         if let Err(e) = ratatui::try_restore() {
             self.input.resume();
             return Err(e);
@@ -221,6 +239,7 @@ impl Screen for Tty<'_> {
         self.terminal.swap_buffers();
         self.terminal.swap_buffers();
         self.terminal.hide_cursor()?;
+        mouse_capture(self.mouse);
         self.input.resume();
         Ok(())
     }
@@ -265,9 +284,15 @@ fn run(
         }
     });
 
+    // The mouse: captured in the lane view only, so that the terminal selects text in the other.
+    let mut captured = false;
     loop {
         for effect in app.effects.drain(..) {
             cli::spawn(source, effect, tx.clone());
+        }
+        if app.mouse_capture() != captured {
+            captured = !captured;
+            mouse_capture(captured);
         }
         terminal.draw(|f| ui::draw(f, app))?;
         // dash.notify: a bell or a desktop notification (OSC 9) for a job's end.
@@ -291,6 +316,7 @@ fn run(
             match ev {
                 Event::Term(event::Event::Key(k)) if k.kind != KeyEventKind::Release => app.handle_key(k),
                 Event::Term(event::Event::Resize(w, h)) => app.size = (w, h),
+                Event::Term(event::Event::Mouse(m)) => app.handle_mouse(m),
                 Event::Term(_) => {}
                 Event::Tick if ticked => {}
                 Event::Tick => {
@@ -314,7 +340,8 @@ fn run(
         }
         // `a`, `w`, `d`, `e`: the program has the terminal until it ends; the workers go on, nothing draws.
         if let Some(h) = app.handover.take() {
-            let outcome = handover::hand_over(&mut Tty { terminal, input: &input, cooked: None }, &h.program)?;
+            let outcome =
+                handover::hand_over(&mut Tty { terminal, input: &input, cooked: None, mouse: captured }, &h.program)?;
             app.handover_done(&h, &outcome);
         }
     }

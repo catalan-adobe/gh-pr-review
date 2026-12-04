@@ -12,6 +12,7 @@ use crate::app::{App, ListRow};
 use crate::grouping::{GroupId, Grouping, Head};
 use crate::keys::Focus;
 use crate::model::{Hold, Label, Pr, PrRef, Stage, Status, age, parse_time};
+use crate::mouse_app::{ListLine, visible_lines};
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -107,21 +108,41 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let selected = app.selected_row();
     let focused = app.focus == Focus::List || !app.detail_visible();
     let status = app.status.as_ref().expect("checked above");
-    let mut lines = Vec::with_capacity(area.height as usize);
-    for (row_index, row) in app.rows.iter().enumerate().skip(app.list_offset).take(area.height as usize) {
-        let is_sel = selected == Some(row_index);
-        let line = match row {
-            ListRow::Header(head) => header_line(&t, status, head, is_sel, focused, total),
-            ListRow::Pr(i) => {
-                let Some(pr) = status.prs.get(*i) else {
-                    continue;
-                };
-                pr_line(app, pr, &w, is_sel, focused, total)
+    // A drag (the lane view): its row marked, a line under its target's header.
+    let drag = app.mouse.drag.as_ref().filter(|_| app.mouse_capture());
+    let marker = drag.and_then(|_| app.drag_marker_row());
+    let shown = visible_lines(app.rows.len(), app.list_offset, area.height as usize, marker);
+    let mut lines = Vec::with_capacity(shown.len());
+    for line in &shown {
+        let row_index = match line {
+            ListLine::Row(r) => *r,
+            ListLine::Marker => {
+                let pr = drag.map(|d| PrRef::parse(&d.key).short()).unwrap_or_default();
+                let text = format!("  {} move {pr} here", t.sym("↳", "->"));
+                lines.push(Line::from(Span::styled(text, t.accent().add_modifier(Modifier::BOLD))));
+                continue;
             }
+        };
+        let is_sel = selected == Some(row_index);
+        let line = match &app.rows[row_index] {
+            ListRow::Header(head) => header_line(&t, status, head, is_sel, focused, total),
+            ListRow::Pr(i) => match status.prs.get(*i) {
+                Some(pr) => {
+                    let mut line = pr_line(app, pr, &w, is_sel, focused, total);
+                    if drag.is_some_and(|d| d.key == pr.key)
+                        && let Some(first) = line.spans.first_mut()
+                    {
+                        *first = Span::styled(t.sym("≡", "="), t.accent().add_modifier(Modifier::BOLD));
+                    }
+                    line
+                }
+                None => Line::raw(""),
+            },
         };
         lines.push(line);
     }
     frame.render_widget(Paragraph::new(lines), area);
+    app.mouse.list = Some((area, shown));
 }
 
 /// The columns, sized over the whole list, not just the viewport, so they don't shift as it scrolls.

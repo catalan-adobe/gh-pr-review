@@ -1,0 +1,422 @@
+//! The mouse, in the lane view only: the repository view leaves it to the terminal, so that its text can be selected
+//! (`:mouse off` leaves it to the terminal in both, for the session; `dash.mouse: false` from the start). A click
+//! selects a row (and focuses the list, or the detail); the wheel moves the cursor over the list, or scrolls the
+//! detail. A PR dragged onto a lane (its header or one of its rows; a held lane's too, which holds it) or NO LANE moves
+//! there: the edit `L` makes, through `organize`. While it is dragged, its row is marked and a line under the target's
+//! header says where it goes; esc cancels. Dropped on ON HOLD (or a PR held on its own) it says to drop it on a lane;
+//! on its own lane, or off the list, nothing happens.
+
+use crate::app::{App, Mode, View};
+use crate::grouping::{GroupId, Grouping, ListRow};
+use crate::keys::Action;
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
+
+/// What turns the terminal's mouse reports on: presses, releases and drags (1000, 1002), in SGR's form (1006) and
+/// urxvt's (1015). Not every motion (1003, as crossterm's `EnableMouseCapture` asks): the pointer moving over the
+/// screen would wake the loop.
+pub const CAPTURE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h";
+/// And off: crossterm's `DisableMouseCapture`, every mode.
+pub const CAPTURE_OFF: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+
+/// One line of the list on screen: a row, or the drag's marker under its target's header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListLine {
+    Row(usize),
+    Marker,
+}
+
+/// Where a dragged PR goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropTarget {
+    Lane(String),
+    NoLane,
+    /// ON HOLD's header, or a PR held on its own: no lane there.
+    Refused,
+}
+
+/// A PR being dragged: its key, and where it would go now (`None`: nowhere, its own lane, or off the list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drag {
+    pub key: String,
+    pub target: Option<DropTarget>,
+}
+
+/// The left button down on a line: the screen row, and the PR's key on a PR's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Press {
+    y: u16,
+    key: Option<String>,
+}
+
+/// The mouse's session state, and where the last frame drew the list and the detail.
+#[derive(Debug, Clone, Default)]
+pub struct MouseState {
+    /// `:mouse off` (or `dash.mouse: false`): no capture anywhere.
+    pub off: bool,
+    press: Option<Press>,
+    pub drag: Option<Drag>,
+    /// The list's area and its lines, from the top (`visible_lines`), as last drawn.
+    pub list: Option<(Rect, Vec<ListLine>)>,
+    pub detail: Option<Rect>,
+}
+
+impl MouseState {
+    pub fn new(on: bool) -> MouseState {
+        MouseState { off: !on, ..MouseState::default() }
+    }
+
+    fn cancel(&mut self) {
+        self.press = None;
+        self.drag = None;
+    }
+
+    /// The list's line at the screen row `y` (and column `x`).
+    pub fn list_line(&self, x: u16, y: u16) -> Option<ListLine> {
+        let (area, lines) = self.list.as_ref()?;
+        if !area.contains((x, y).into()) {
+            return None;
+        }
+        lines.get(usize::from(y - area.y)).copied()
+    }
+}
+
+/// The lines a list of `len` rows shows in `height` lines from the row `offset`, the marker after the row `marker`
+/// (a drag's target header) when it is in view.
+pub fn visible_lines(len: usize, offset: usize, height: usize, marker: Option<usize>) -> Vec<ListLine> {
+    let mut out = Vec::with_capacity(height);
+    for row in offset..len {
+        if out.len() >= height {
+            break;
+        }
+        out.push(ListLine::Row(row));
+        if marker == Some(row) && out.len() < height {
+            out.push(ListLine::Marker);
+        }
+    }
+    out
+}
+
+impl App {
+    /// Whether the terminal reports the mouse: in the lane view of the dashboard, unless `:mouse off`.
+    pub fn mouse_capture(&self) -> bool {
+        !self.mouse.off && self.view == View::Dashboard && self.grouping == Grouping::Lane
+    }
+
+    /// `:mouse on`, `:mouse off`, for the session.
+    pub(crate) fn set_mouse(&mut self, on: bool) {
+        self.mouse.off = !on;
+        self.mouse.cancel();
+        self.info(if on {
+            "Mouse on in the lane view: click, wheel, drag a PR onto a lane (v; :mouse off)"
+        } else {
+            "Mouse off: the terminal selects text in both views (:mouse on)"
+        });
+    }
+
+    /// A key during a drag ends it: esc only cancels it (taken), another key acts too.
+    pub(crate) fn mouse_key(&mut self, ev: &KeyEvent) -> bool {
+        let dragging = self.mouse.drag.is_some();
+        self.mouse.cancel();
+        dragging && ev.code == KeyCode::Esc
+    }
+
+    /// The header the drag's marker goes under: its target lane's, or NO LANE's.
+    pub fn drag_marker_row(&self) -> Option<usize> {
+        let id = match self.mouse.drag.as_ref()?.target.as_ref()? {
+            DropTarget::Lane(name) => {
+                let held = self.lane_held(name);
+                if held { GroupId::HeldLane(name.clone()) } else { GroupId::Lane(name.clone()) }
+            }
+            DropTarget::NoLane => GroupId::NoLane,
+            DropTarget::Refused => return None,
+        };
+        self.rows.iter().position(|r| matches!(r, ListRow::Header(h) if h.id == id))
+    }
+
+    pub fn handle_mouse(&mut self, ev: MouseEvent) {
+        if !self.mouse_capture() || self.mode != Mode::Normal || self.dialog.is_some() {
+            self.mouse.cancel();
+            return;
+        }
+        let (x, y) = (ev.column, ev.row);
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.mouse_down(x, y),
+            MouseEventKind::Drag(MouseButton::Left) => self.mouse_drag(x, y),
+            MouseEventKind::Up(MouseButton::Left) => self.mouse_up(x, y),
+            MouseEventKind::ScrollDown => self.wheel(x, y, 1),
+            MouseEventKind::ScrollUp => self.wheel(x, y, -1),
+            _ => {}
+        }
+    }
+
+    /// A press on a row selects it (a header the cursor stops on too), and focuses the list; on the detail, focuses
+    /// it.
+    fn mouse_down(&mut self, x: u16, y: u16) {
+        self.mouse.cancel();
+        let on_detail = self.mouse.detail.is_some_and(|r| r.contains((x, y).into()));
+        if on_detail {
+            if self.focus == crate::keys::Focus::List && self.selected.is_some() && !self.fullscreen {
+                self.dispatch(Action::FocusNext);
+            }
+            return;
+        }
+        let Some(ListLine::Row(row)) = self.mouse.list_line(x, y) else { return };
+        if !self.is_selectable(row) {
+            return;
+        }
+        self.select_row(Some(row));
+        if self.focus != crate::keys::Focus::List {
+            self.dispatch(Action::FocusNext);
+        }
+        let key = match self.rows.get(row) {
+            Some(ListRow::Pr(i)) => self.pr(*i).map(|pr| pr.key.clone()),
+            _ => None,
+        };
+        self.mouse.press = Some(Press { y, key });
+    }
+
+    /// The button moved: once off the pressed line, a PR's row is dragged; its target follows the pointer.
+    fn mouse_drag(&mut self, x: u16, y: u16) {
+        let Some(Press { y: from, key: Some(key) }) = self.mouse.press.clone() else { return };
+        if self.mouse.drag.is_none() {
+            if y == from {
+                return;
+            }
+            self.mouse.drag = Some(Drag { key: key.clone(), target: None });
+        }
+        let target = match self.mouse.list_line(x, y) {
+            // The marker is the target's: it stays.
+            Some(ListLine::Marker) => return,
+            Some(ListLine::Row(row)) => self.drop_target(row, &key),
+            None => None,
+        };
+        if let Some(drag) = self.mouse.drag.as_mut() {
+            drag.target = target;
+        }
+    }
+
+    /// The button up: a drag drops its PR on the target under it.
+    fn mouse_up(&mut self, x: u16, y: u16) {
+        if self.mouse.drag.is_some() {
+            self.mouse_drag(x, y);
+        }
+        let drag = self.mouse.drag.take();
+        self.mouse.press = None;
+        let Some(Drag { key, target: Some(target) }) = drag else { return };
+        let lane = match target {
+            DropTarget::Lane(lane) => Some(lane),
+            DropTarget::NoLane => None,
+            DropTarget::Refused => return self.warn("Drop it on a lane or NO LANE (H puts a PR on hold)"),
+        };
+        // `L`'s edit, refused as `L` is (no config, fixtures, an older CLI; an edit under way). A lane of the list,
+        // renamed or deleted since: refused, not made again (no `create`).
+        if self.lanes_editable("dragging moves PRs") {
+            self.move_to_lane(key, lane, false);
+        }
+    }
+
+    /// Where the PR `key` goes dropped on the row: a lane's header or row (a held lane's too: moved there, it is held
+    /// with it), NO LANE's, or ON HOLD's (refused: no lane there). Its own lane: nowhere.
+    pub fn drop_target(&self, row: usize, key: &str) -> Option<DropTarget> {
+        let pr = self.status.as_ref()?.find(key)?;
+        let target = match self.group_of_row(row)? {
+            GroupId::Lane(name) | GroupId::HeldLane(name) => DropTarget::Lane(name),
+            GroupId::NoLane => DropTarget::NoLane,
+            GroupId::OnHold => DropTarget::Refused,
+            GroupId::Repo { .. } => return None,
+        };
+        let own = match (&target, pr.lane.as_deref()) {
+            (DropTarget::Lane(name), Some(lane)) => unicase::eq(name.as_str(), lane),
+            (DropTarget::NoLane, None) => true,
+            _ => false,
+        };
+        (!own).then_some(target)
+    }
+
+    /// The wheel: over the list, the cursor a row; over the detail, as `j`/`k` there.
+    fn wheel(&mut self, x: u16, y: u16, delta: isize) {
+        if self.mouse.detail.is_some_and(|r| r.contains((x, y).into())) {
+            if self.selected.is_some() {
+                self.detail_move(delta);
+            }
+        } else if self.mouse.list.as_ref().is_some_and(|(r, _)| r.contains((x, y).into())) {
+            self.move_by(delta);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::keys::Keymap;
+    use crate::model::parse_status;
+    use crate::theme::{Mode as ThemeMode, Theme};
+    use ListLine::{Marker, Row};
+    use crossterm::event::{KeyModifiers, MouseEvent};
+
+    fn app() -> App {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
+        let mut app = App::new(Config::default(), Theme::new(ThemeMode::Dark, "cyan", true, false), Keymap::default());
+        app.set_status(parse_status(&text).unwrap());
+        app
+    }
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    fn mouse(kind: MouseEventKind, x: u16, y: u16) -> MouseEvent {
+        MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }
+    }
+
+    /// The row of the PR `n` (its number).
+    fn row_of(app: &App, n: &str) -> usize {
+        let k = |r: &ListRow| matches!(r, ListRow::Pr(i) if app.pr(*i).unwrap().key.ends_with(&format!("#{n}")));
+        app.rows.iter().position(k).unwrap()
+    }
+
+    fn header(app: &App, id: GroupId) -> usize {
+        app.rows.iter().position(|r| matches!(r, ListRow::Header(h) if h.id == id)).unwrap()
+    }
+
+    /// The list's lines from its offset, the marker after the target's header, only while there is room.
+    #[test]
+    fn lines_on_screen_from_the_offset() {
+        assert_eq!(visible_lines(10, 3, 4, None), [Row(3), Row(4), Row(5), Row(6)]);
+        assert_eq!(visible_lines(10, 3, 4, Some(4)), [Row(3), Row(4), Marker, Row(5)]);
+        assert_eq!(visible_lines(10, 3, 4, Some(6)), [Row(3), Row(4), Row(5), Row(6)], "no room");
+        assert_eq!(visible_lines(10, 3, 4, Some(1)), [Row(3), Row(4), Row(5), Row(6)], "scrolled off");
+        assert_eq!(visible_lines(5, 3, 4, Some(4)), [Row(3), Row(4), Marker]);
+        assert_eq!(visible_lines(0, 0, 4, None), []);
+    }
+
+    /// A screen row is the line drawn there: in the area only, from its top.
+    #[test]
+    fn a_screen_row_is_its_line() {
+        let list = Some((Rect::new(1, 3, 40, 3), visible_lines(10, 5, 3, Some(5))));
+        let state = MouseState { list, ..MouseState::default() };
+        assert_eq!(state.list_line(1, 2), None, "above");
+        assert_eq!(state.list_line(1, 3), Some(Row(5)));
+        assert_eq!(state.list_line(10, 4), Some(Marker));
+        assert_eq!(state.list_line(40, 5), Some(Row(6)));
+        assert_eq!(state.list_line(41, 5), None, "right of it");
+        assert_eq!(state.list_line(1, 6), None, "below");
+    }
+
+    /// A lane's header or row, a held lane's, NO LANE's: there; ON HOLD's header and a PR held on its own: refused;
+    /// its own lane, the repository view: nowhere.
+    #[test]
+    fn where_a_dragged_pr_goes() {
+        let mut app = app();
+        app.handle_key(key('v'));
+        let k813 = "github.com/acme/widgets#813";
+        let k504 = "github.com/acme/api#504";
+        let audit = Some(DropTarget::Lane("Audit log".into()));
+        assert_eq!(app.drop_target(header(&app, GroupId::Lane("Audit log".into())), k813), audit);
+        assert_eq!(app.drop_target(row_of(&app, "512"), k813), audit, "a lane's row");
+        assert_eq!(
+            app.drop_target(header(&app, GroupId::Lane("Proxy".into())), k813),
+            Some(DropTarget::Lane("Proxy".into()))
+        );
+        assert_eq!(app.drop_target(header(&app, GroupId::NoLane), k813), Some(DropTarget::NoLane));
+        assert_eq!(app.drop_target(row_of(&app, "504"), k813), Some(DropTarget::NoLane), "NO LANE's row");
+        let docs = Some(DropTarget::Lane("Docs".into()));
+        assert_eq!(app.drop_target(header(&app, GroupId::HeldLane("Docs".into())), k813), docs);
+        assert_eq!(app.drop_target(row_of(&app, "142"), k813), docs, "a held lane's row");
+        assert_eq!(app.drop_target(header(&app, GroupId::OnHold), k813), Some(DropTarget::Refused));
+        assert_eq!(app.drop_target(row_of(&app, "91"), k813), Some(DropTarget::Refused), "held on its own");
+        // Its own lane: nowhere.
+        assert_eq!(app.drop_target(header(&app, GroupId::Lane("Widget export".into())), k813), None);
+        assert_eq!(app.drop_target(row_of(&app, "823"), k813), None);
+        assert_eq!(app.drop_target(header(&app, GroupId::NoLane), k504), None);
+        app.handle_key(key('v'));
+        assert_eq!(app.drop_target(row_of(&app, "504"), k813), None, "by repository");
+    }
+
+    /// The capture: in the lane view, not by repository, nor in another view; `:mouse off` everywhere until `:mouse
+    /// on`; `dash.mouse: false` from the start.
+    #[test]
+    fn capture_follows_the_view_and_the_setting() {
+        let mut app = app();
+        assert!(!app.mouse_capture(), "by repository: the terminal selects text");
+        app.handle_key(key('v'));
+        assert!(app.mouse_capture());
+        app.view = View::Jobs;
+        assert!(!app.mouse_capture());
+        app.view = View::Dashboard;
+        for (cmd, on) in [("mouse off", false), ("mouse on", true), ("mouse-off", false), ("mouse_on", true)] {
+            app.handle_key(key(':'));
+            for c in cmd.chars() {
+                app.handle_key(key(c));
+            }
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert_eq!(app.mouse_capture(), on, "{cmd}");
+            assert_eq!(app.mouse.off, !on);
+        }
+        app.set_mouse(false);
+        app.handle_key(key('v'));
+        app.handle_key(key('v'));
+        assert!(!app.mouse_capture(), "off: in the lane view too");
+        app.set_mouse(true);
+        app.handle_key(key('v'));
+        assert!(!app.mouse_capture(), "on, by repository: off");
+        let config = Config { mouse: false, ..Config::default() };
+        let mut off = App::new(config, app.theme.clone(), Keymap::default());
+        off.handle_key(key('v'));
+        assert!(!off.mouse_capture(), "dash.mouse: false");
+    }
+
+    /// Presses, drags and the wheel on the list as drawn: a click selects; a drag marks its target; esc cancels; the
+    /// repository view takes no mouse.
+    #[test]
+    fn clicks_drags_and_the_wheel() {
+        let mut app = app();
+        app.handle_key(key('v'));
+        let len = app.rows.len();
+        let area = Rect::new(1, 3, 78, 30);
+        app.mouse.list = Some((area, visible_lines(len, 0, 30, None)));
+        let y = |row: usize| 3 + row as u16;
+        let r813 = row_of(&app, "813");
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
+        app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(r813)));
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/widgets#813"));
+        assert!(app.mouse.drag.is_none() && app.effects.is_empty(), "a click moves nothing");
+        // A header the cursor stops on: selected; NO LANE's (not folded): not.
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(header(&app, GroupId::NoLane))));
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/widgets#813"));
+        let proxy = header(&app, GroupId::Lane("Proxy".into()));
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(proxy)));
+        assert_eq!(app.selected_group, Some(GroupId::Lane("Proxy".into())));
+        // A header is not dragged.
+        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy + 2)));
+        assert!(app.mouse.drag.is_none());
+        app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy + 2)));
+        // A PR: its target follows, then esc cancels.
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
+        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(r813)));
+        assert!(app.mouse.drag.is_none(), "not off its line yet");
+        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy)));
+        assert_eq!(app.mouse.drag.as_ref().unwrap().target, Some(DropTarget::Lane("Proxy".into())));
+        assert_eq!(app.drag_marker_row(), Some(proxy));
+        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 79, y(proxy)));
+        assert_eq!(app.mouse.drag.as_ref().unwrap().target, None, "off the list");
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.mouse.drag.is_none());
+        assert_eq!(app.selected.as_deref(), Some("github.com/acme/widgets#813"), "esc taken by the drag");
+        app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy)));
+        assert!(app.effects.is_empty());
+        // The wheel moves the cursor.
+        app.handle_mouse(mouse(MouseEventKind::ScrollDown, 5, y(0)));
+        assert_eq!(app.selected_row(), Some(r813 + 1));
+        app.handle_mouse(mouse(MouseEventKind::ScrollUp, 5, y(0)));
+        assert_eq!(app.selected_row(), Some(r813));
+        // By repository: nothing.
+        app.handle_key(key('v'));
+        let before = app.selected_row();
+        app.handle_mouse(mouse(MouseEventKind::ScrollDown, 5, y(0)));
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(0)));
+        assert_eq!(app.selected_row(), before);
+    }
+}

@@ -442,6 +442,8 @@ pub struct App {
     /// `L`'s picker, and `:lanes`' list.
     pub lane_pick: Option<crate::lanes_app::LanePick>,
     pub lanes_edit: Option<crate::lanes_app::LanesEdit>,
+    /// The mouse (the lane view): on or off, a press or a drag, and where the list and the detail were drawn.
+    pub mouse: crate::mouse_app::MouseState,
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
     pub turn_reads: TurnReads,
@@ -456,6 +458,7 @@ pub struct App {
 
 impl App {
     pub fn new(config: Config, theme: Theme, keymap: Keymap) -> App {
+        let mouse = crate::mouse_app::MouseState::new(config.mouse);
         App {
             config,
             theme,
@@ -530,6 +533,7 @@ impl App {
             organizing: Vec::new(),
             lane_pick: None,
             lanes_edit: None,
+            mouse,
             inbox: InboxState::default(),
             turn_reads: TurnReads::default(),
             poll: crate::poll_app::PollState::default(),
@@ -846,7 +850,7 @@ impl App {
         matches!(self.rows.get(row), Some(ListRow::Header(h)) if h.folded)
     }
 
-    fn is_selectable(&self, row: usize) -> bool {
+    pub(crate) fn is_selectable(&self, row: usize) -> bool {
         match self.rows.get(row) {
             Some(ListRow::Pr(_)) => true,
             Some(ListRow::Header(h)) => h.selectable(),
@@ -855,7 +859,7 @@ impl App {
     }
 
     /// The group of a row: a header's, or a PR's in the view.
-    fn group_of_row(&self, row: usize) -> Option<GroupId> {
+    pub(crate) fn group_of_row(&self, row: usize) -> Option<GroupId> {
         match self.rows.get(row)? {
             ListRow::Header(h) => Some(h.id.clone()),
             ListRow::Pr(i) => Some(GroupId::of(self.pr(*i)?, self.grouping)),
@@ -917,7 +921,7 @@ impl App {
         (0..self.rows.len()).filter(|r| self.is_selectable(*r)).collect()
     }
 
-    fn select_row(&mut self, row: Option<usize>) {
+    pub(crate) fn select_row(&mut self, row: Option<usize>) {
         let group = match row.and_then(|r| self.rows.get(r)) {
             Some(ListRow::Header(h)) => Some(h.id.clone()),
             _ => None,
@@ -933,7 +937,7 @@ impl App {
     }
 
     /// Moves the selection by `delta` rows, clamped.
-    fn move_by(&mut self, delta: isize) {
+    pub(crate) fn move_by(&mut self, delta: isize) {
         self.follow = None;
         let rows = self.selectable_rows();
         if rows.is_empty() {
@@ -1018,6 +1022,9 @@ impl App {
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
+        if self.mouse_key(&ev) {
+            return;
+        }
         // Over a dialog too: `m` in the `r`/`p` dialog.
         if self.mode == Mode::Model {
             self.model_key(ev);
@@ -1098,6 +1105,8 @@ impl App {
             Hold => self.hold_key(),
             MoveToLane => self.lane_key(),
             Lanes => self.open_lanes(),
+            MouseOn => self.set_mouse(true),
+            MouseOff => self.set_mouse(false),
             FocusNext | FocusPrev => self.toggle_focus(),
             TabOverview => self.set_tab(Tab::Overview),
             TabRounds => self.set_tab(Tab::Rounds),
@@ -1279,7 +1288,7 @@ impl App {
         }
     }
 
-    fn detail_move(&mut self, delta: isize) {
+    pub(crate) fn detail_move(&mut self, delta: isize) {
         let cursor_over = self.cursor_rows();
         if let Some(n) = cursor_over {
             if n > 0 {

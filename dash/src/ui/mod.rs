@@ -13,6 +13,7 @@ use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
 use crate::grouping::Grouping;
 use crate::keys::{Action, Focus};
 use crate::model::{Stage, age, parse_time};
+use crate::mouse_app::DropTarget;
 use crate::run_model::ModelSource;
 use crate::theme::Theme;
 use ratatui::Frame;
@@ -175,6 +176,9 @@ pub fn strip_colors(buf: &mut Buffer) {
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     app.size = (area.width, area.height);
+    // Where the list and the detail are drawn, for the mouse: drawn again below.
+    app.mouse.list = None;
+    app.mouse.detail = None;
     let theme = app.theme.clone();
     let lines = Lines::for_theme(&theme);
     let border = theme.muted();
@@ -213,7 +217,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         if inbox { inbox::render_list(frame, app, r) } else { list::render(frame, app, r) }
     };
     let render_detail = |frame: &mut Frame, app: &mut App, r: Rect| {
-        if inbox { inbox::render_text(frame, app, r) } else { detail::render(frame, app, r) }
+        if inbox {
+            inbox::render_text(frame, app, r)
+        } else {
+            app.mouse.detail = Some(r);
+            detail::render(frame, app, r)
+        }
     };
     match (app.view, app.layout()) {
         (View::Jobs, _) => jobs::render_jobs(frame, app, body),
@@ -261,6 +270,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         (_, LayoutMode::Narrow) => {
             if app.fullscreen {
                 let detail_area = Rect::new(body.x + 1, body.y, body.width.saturating_sub(1), body.height);
+                app.mouse.detail = Some(detail_area);
                 detail::render(frame, app, detail_area);
             } else {
                 list::render(frame, app, body);
@@ -531,6 +541,16 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
     };
     let up_down = if a { "up/down" } else { "↑/↓" };
     let enter = if a { "enter" } else { "⏎" };
+    // A drag: where releasing the button moves the PR.
+    let drag = app.mouse.drag.as_ref().filter(|_| app.mouse_capture());
+    let drop = drag.map(|d| {
+        let pr = crate::model::PrRef::parse(&d.key).short();
+        match &d.target {
+            Some(DropTarget::Lane(lane)) => format!("move {pr} to {lane}"),
+            Some(DropTarget::NoLane) => format!("take {pr} out of its lane"),
+            _ => format!("{pr} on a lane or NO LANE"),
+        }
+    });
     let items: Vec<(Option<String>, &str)> = match app.mode {
         Mode::Reject => vec![
             (Some("type".into()), "the reason"),
@@ -604,6 +624,9 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (Some("y".into()), "yes"),
             (Some("esc".into()), "cancel"),
         ],
+        Mode::Normal if drop.is_some() => {
+            vec![(Some("release".into()), drop.as_deref().unwrap_or_default()), (Some("esc".into()), "cancel")]
+        }
         Mode::Normal if app.view == View::Log => vec![
             (pair(Action::MoveDown, Action::MoveUp), "scroll"),
             (hint(Action::FollowLog), "follow"),

@@ -18,8 +18,8 @@ its URL, and `x` mutes it, `:mute-stale` the stale PRs you pick (see [Actions on
 rounds' model. D3 adds the shepherd:
 `s` runs it on a PR, `I` shows its drafts, and `A`, `E` and `X` approve, edit and reject one (see
 [The shepherd's drafts](#the-shepherds-drafts)). The repository view, with `H` (on hold), `z` (fold a group) and `i`,
-and the lane view (`v`), with `L` (move a PR to a lane) and `:lanes` (rename, delete, reorder), are in
-[Screen](#screen). It runs on Unix (macOS, Linux).
+and the lane view (`v`), with `L` (move a PR to a lane, or drag it with the mouse) and `:lanes` (rename, delete,
+reorder), are in [Screen](#screen). It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -427,6 +427,20 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   are folded. `z` folds the group of the row under the cursor (on a PR held on its own, ON HOLD, its held lanes with
   it); `[` `]` go from group to group, the PRs held on their own being the one after the held lanes. ON HOLD's fold is
   the same in both views; the others are each view's.
+- **The mouse**, in the lane view only: the dashboard takes the terminal's mouse reports there (presses, releases and
+  drags, not every motion), and leaves them to the terminal in the repository view and the other views, so that text
+  can be selected there (and when it quits, hands the terminal to a program, or panics). A click selects a row (a
+  header the cursor stops on too) and focuses the list; on the detail, focuses it. The wheel moves the cursor over the
+  list, and scrolls the detail as `j`/`k` do there. A PR's row dragged (the button held, off its line) onto a lane's
+  header or one of its rows moves the PR to that lane, onto NO LANE's out of its lane: the edit `L` makes
+  (`gh pr-review lane set` or `unset`), through the worker, a `q` meanwhile waiting for it, refused as `L` is with
+  `--fixtures`, an older CLI, an edit not saved yet, or a lane renamed or deleted since the list was read. While it is dragged, its row starts with `≡` (`=` with `--ascii`), a line under the
+  target's header says `↳ move widgets#823 here`, and the footer what releasing does; `esc` (or any key) cancels it.
+  A held lane's header or rows move it into the held lane, which holds it (as `L` does). Dropped on ON HOLD's header or
+  a PR held on its own, it says to drop it on a lane or NO LANE (`H` holds a PR); on its own lane, or off the list,
+  nothing happens. Any PR drags, held or not: one held on its own changes lane and stays held. `:mouse off` (palette)
+  leaves the mouse to the terminal in both views, for the session, `:mouse on` takes it back; `dash.mouse: false` starts
+  with it off.
 - **A row** is for what to do next: the stage cell, colored and saying its name (`NOW` bold yellow: my move now;
   `HAND` bold magenta: my move, a hand-off, as finding a reviewer or asking one again; `WAIT` gray: someone else's), so
   `NO_COLOR` and `--ascii` keep the meaning; `#N`; the next action (`next.text`), with, dimmed after it, the age of
@@ -500,7 +514,7 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `[` `]` | Previous and next group (a folded one: its header; in the lane view, a lane's header) |
 | `z` | Fold or unfold the group under the cursor (for the session) |
 | `i` | Show or hide the label, creator, rounds, sparkline and flags on each row |
-| `v` | The repository view ↔ the lane view (for the session) |
+| `v` | The repository view ↔ the lane view (for the session); the mouse is the dashboard's in the lane view only |
 | `tab` `shift+tab` | Focus list ↔ detail |
 | `1`–`5` | Detail tab |
 | `h` `l` `←` `→` | Previous and next tab, in the detail |
@@ -522,6 +536,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `H` | Put the PR on hold, with an optional one-line note; on a held PR, take it off hold; on a PR held through its lane, a confirm to take the lane off hold; on a lane's header (lane view), the same for the lane (see [Actions on a PR](#actions-on-a-pr)) |
 | `L` | Move the PR to a lane: a fuzzy picker of the lanes, "No lane" and "New lane…" |
 | `:lanes` | In the palette: rename, delete (its PRs go to NO LANE), reorder and make lanes |
+| mouse | In the lane view: a click selects a row, the wheel moves, a PR dragged onto a lane's header or rows (NO LANE's) moves there, as `L`; `esc` cancels a drag (see [Screen](#screen)) |
+| `:mouse off`, `:mouse on` | In the palette: the mouse left to the terminal in both views (text selection), or the lane view's again, for the session |
 | `s` | Run the shepherd on the PR, as a job (see [The shepherd's drafts](#the-shepherds-drafts)) |
 | `I` | The shepherd's inbox (again, or `esc`: back) |
 | `A` | Approve the draft on screen (the inbox's, or the Shepherd tab's): a confirm with its exact text first |
@@ -569,6 +585,7 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `refresh_minutes` | `5` | Minutes between background refreshes |
 | `max_jobs` | `3` | Jobs running at once; more wait in a queue |
 | `watch_notifications` | `true` | Poll GitHub's notifications (`gh pr-review poll`, a 304 while nothing changed) and refresh when one comes, between the refreshes of `refresh_minutes`; `false`: those only (see [Usage](#usage)) |
+| `mouse` | `true` | The mouse in the lane view (click, wheel, drag a PR onto a lane); `false`: the terminal's in both views, until `:mouse on` |
 | `notify` | `toast` | A job's end: `toast` only, `bell` (the terminal bell too) or `desktop` (an OSC 9 desktop notification too, for terminals that support it) |
 | `model` | — | `--model` for jobs: `<provider>/<model>` (no spaces; the model may hold `/`), which `m` asks for. A model ID saved before (a bare `gpt-5`) still loads and is passed as it is, with a warning at start on the message line (`dash.model gpt-5 is not <provider>/<model>; m changes it`), and `m` shows it as not a model until it is edited; empty or starting with `-` is a config error. Unset: the CLI's default (`GH_PR_REVIEW_MODEL`, else its own, as `gh pr-review --default-model` prints it). `m` sets it from the dashboard (see [Jobs](#jobs)) |
 | `theme.mode` | `auto` | `dark`, `light`, or `auto` (`COLORFGBG`, else dark) |
@@ -583,8 +600,8 @@ Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_p
 `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
 `fold`, `info`, `lane_view`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`,
-`hold`, `move_to_lane`, `unmute`, `mute_stale` and `lanes` (no key by default: the palette's `:unmute`, `:mute-stale`
-and `:lanes`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
+`hold`, `move_to_lane`, `unmute`, `mute_stale`, `lanes`, `mouse_on` and `mouse_off` (no key by default: the palette's
+`:unmute`, `:mute-stale`, `:lanes` and `:mouse on`/`off`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
 `inbox`, `approve_draft`, `edit_draft`, `reject_draft`.
 
 ## The JSON it reads
