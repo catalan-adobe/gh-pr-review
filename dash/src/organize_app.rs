@@ -96,8 +96,13 @@ impl App {
     }
 
     /// Asks the worker for the edit; the answer says how it went (`organize_answered`). A quit waits for it
-    /// (`organizing`): the worker is not waited for at exit, and the edit would be lost.
+    /// (`organizing`): the worker is not waited for at exit, and the edit would be lost. Not with fixtures: the live
+    /// config would change, and the list, read from files, wouldn't show it.
     fn organize(&mut self, op: Op) {
+        if self.fixtures {
+            self.warn("fixtures: holds and lanes aren't saved");
+            return;
+        }
         let Some(path) = self.config_path.clone() else { return };
         let id = self.next_check_id;
         self.next_check_id += 1;

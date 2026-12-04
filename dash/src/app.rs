@@ -320,6 +320,9 @@ pub struct App {
     pub refreshing: bool,
     /// Shown in the title, e.g. "fixtures" in demo mode.
     pub source_note: Option<String>,
+    /// `--fixtures`: the list is read from files, so the config's holds and lanes aren't edited (a refresh wouldn't
+    /// show them).
+    pub fixtures: bool,
     /// Each PR's detail, by key. A status refresh keeps them: they are read again, one by one, as they are shown.
     pub shows: HashMap<String, DetailEntry>,
     /// Counts the status refreshes: a detail answered for an older one is read again.
@@ -443,6 +446,7 @@ impl App {
             status_error: None,
             refreshing: false,
             source_note: None,
+            fixtures: false,
             shows: HashMap::new(),
             generation: 0,
             in_flight: None,

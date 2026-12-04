@@ -123,7 +123,8 @@ fn main() {
     let (tx, rx) = mpsc::channel::<Event>();
     let mut turn_writer = None;
     let mut turn_thread = None;
-    if args.fixtures.is_some() {
+    app.fixtures = args.fixtures.is_some();
+    if app.fixtures {
         app.source_note = Some("fixtures".into());
     } else if let Some(root) = &app.state_root {
         let path = root.join("dash-turns-seen.json");

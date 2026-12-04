@@ -307,6 +307,16 @@ struct Fixtures {
 }
 
 fn start_on_fixtures(name: &str) -> Fixtures {
+    start(name, false)
+}
+
+/// The dashboard on a CLI that prints the fixtures' `status.json` (`GH_PR_REVIEW_BIN`): not `--fixtures`, so that it
+/// edits its config. Its other commands fail.
+fn start_on_a_stub_cli(name: &str) -> Fixtures {
+    start(name, true)
+}
+
+fn start(name: &str, stub_cli: bool) -> Fixtures {
     let dir = Dir(std::env::temp_dir().join(format!("gh-pr-review-dash-pty-{name}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&dir.0);
     std::fs::create_dir_all(&dir.0).unwrap();
@@ -318,8 +328,17 @@ fn start_on_fixtures(name: &str) -> Fixtures {
     // SAFETY: TIOCSWINSZ reads a winsize from a pointer that lives for the call.
     assert_eq!(unsafe { ioctl(std::os::fd::AsRawFd::as_raw_fd(&slave), TIOCSWINSZ, &ws as *const Winsize) }, 0);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_gh-pr-review-dash"));
-    cmd.args(["--fixtures", &fixtures.display().to_string()])
-        .env("HOME", &d)
+    if stub_cli {
+        let bin = d.join("gh-pr-review");
+        let status = fixtures.join("status.json");
+        let script = format!("#!/bin/sh\n[ \"$1\" = status ] && exec cat '{}'\nexit 1\n", status.display());
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        cmd.env("GH_PR_REVIEW_BIN", &bin);
+    } else {
+        cmd.args(["--fixtures", &fixtures.display().to_string()]);
+    }
+    cmd.env("HOME", &d)
         .env("XDG_CONFIG_HOME", d.join("config"))
         .env("GH_PR_REVIEW_STATE", d.join("state"))
         .env("TERM", "xterm-256color")
@@ -385,7 +404,7 @@ fn q_right_after_enter_saves_the_model_first() {
 /// `H`, a note, enter and `q` in one write: the dashboard writes the hold, then quits.
 #[test]
 fn q_right_after_enter_writes_the_hold_first() {
-    let mut f = start_on_fixtures("hold");
+    let mut f = start_on_a_stub_cli("hold");
     wait_for(&f.out, "Run round 15");
     f.master.write_all(b"H").unwrap();
     wait_for(&f.out, "Optional: a note, why it waits");

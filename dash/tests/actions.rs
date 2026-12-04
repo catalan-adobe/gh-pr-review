@@ -682,6 +682,42 @@ fn a_read_pr_held_and_resumed_stays_read() {
     assert!(unread(&app, API_504), "asked again while held");
 }
 
+/// As the CLI dates and keys a review request: `review` since the request, my turn's event the request on the head. A
+/// second request on the same head, then a push on the standing request, each bring the dot back; a hold and its end,
+/// neither changed, don't.
+#[test]
+fn a_new_request_or_a_new_head_is_news_a_hold_is_not() {
+    let dir = Dir::new("request-reads");
+    let mut app = app(&dir);
+    let request = |s: &mut gh_pr_review_dash::model::Status, since: &str, head: &str| {
+        ask_again(s, API_504, since);
+        let pr = s.prs.iter_mut().find(|p| p.key == API_504).unwrap();
+        pr.turn.who = gh_pr_review_dash::model::Who::Me;
+        pr.turn.event = Some(format!("[\"request\",\"{head}\"]"));
+    };
+    refresh_with(&mut app, |s| request(s, "2026-11-20T08:00:00Z", "a"));
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    assert!(!unread(&app, API_504));
+    let open = |app: &mut App| {
+        let pr = app.status.as_ref().unwrap().find(API_504).unwrap().clone();
+        app.turn_reads.mark(&pr, &turn_reads::event(&pr).unwrap());
+    };
+
+    refresh_with(&mut app, |s| request(s, "2026-11-26T08:00:00Z", "a"));
+    assert!(unread(&app, API_504), "asked again on the same head");
+    open(&mut app);
+    refresh_with(&mut app, |s| request(s, "2026-11-26T08:00:00Z", "b"));
+    assert!(unread(&app, API_504), "a push on the standing request");
+    open(&mut app);
+
+    let held = Hold { note: None, since: Some("2026-11-27".into()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held)));
+    assert!(!unread(&app, API_504), "held");
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504), "off hold");
+}
+
 /// A PR asked again while held, opened then, and taken off hold: read.
 #[test]
 fn opened_while_held_stays_read_off_hold() {
@@ -747,6 +783,24 @@ fn a_refresh_in_flight_over_h_lights_nothing() {
     let held = Hold { note: None, since: Some(gh_pr_review_dash::organize::today()), lane: None };
     refresh_with(&mut app, |s| set_hold(s, API_504, Some(held)));
     assert!(!unread(&app, API_504), "the answer after the edit");
+}
+
+/// With `--fixtures`, `H` saves nothing (the list is read from files): no edit, no config written, the status line says
+/// so; nothing to wait for on quit.
+#[test]
+fn h_with_fixtures_saves_nothing() {
+    let dir = Dir::new("hold-fixtures");
+    let mut app = app(&dir);
+    app.fixtures = true;
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "Hlater\n");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Organize(_))));
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    press(&mut app, "q");
+    assert!(app.quitting(), "nothing to wait for");
 }
 
 /// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.

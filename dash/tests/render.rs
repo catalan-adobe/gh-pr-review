@@ -264,7 +264,8 @@ fn repository_view_info_160x45() {
     insta::assert_snapshot!(out);
 }
 
-/// `i`, with a long repository on hold: it gives way to its note, cut to its start, the note's start kept.
+/// `i`, with a long repository on hold: it gives way to its note, cut to its start, the note's start kept, after its
+/// lane's name for a PR held through its lane.
 #[test]
 fn repository_view_info_long_held_repository_160x45() {
     let mut app = app(&DARK);
@@ -277,6 +278,9 @@ fn repository_view_info_long_held_repository_160x45() {
     let out = text(&render(&mut app, 160, 45));
     let row = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default()).find(|row| row.contains("#91 ")).unwrap();
     assert!(row.contains("design…") && row.contains("#91 after"), "{row}\n{out}");
+    // Held through its lane: the lane's name, cut if need be, and the start of its note.
+    let row = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default()).find(|row| row.contains("#142 ")).unwrap();
+    assert!(row.contains("Docs: after"), "{row}\n{out}");
     insta::assert_snapshot!(out);
 }
 

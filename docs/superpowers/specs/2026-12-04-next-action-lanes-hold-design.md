@@ -276,11 +276,13 @@ Each edit runs in a worker, as `x` does, and refreshes after a change.
 ### Activity on a held PR
 
 A held PR stays held. One rule marks a row unread, held or not (`turn_reads.rs`): a NOW stage whose next action (or
-its since) changed since I last opened it. The acknowledgment is one token per PR, `"<next.action> <next.since>"`
-(the action alone when `since` is `null`: a change of action is news, the same one again is not); opening the detail
-acknowledges the current token. Holding doesn't change `next`, so putting a PR on hold or taking it off reads nothing
-and lights nothing, whether through `H`, the CLI or a lane; a second request on the same commit is a new since, so a
-new token, unread, held or not. A refresh forgets a token when the stage leaves NOW. With an older CLI (no `next`), the
+its since, or my turn's event) changed since I last opened it. The acknowledgment is one token per PR,
+`"<next.action> <next.since> <turn.event>"` (without `since` when it is `null`: a change of action is news, the same
+one again is not; without `turn.event` when it isn't my turn); opening the detail acknowledges the current token.
+Holding changes neither `next` nor the turn (`status_turn` reads the PR's facts; the hold is added after), so putting
+a PR on hold or taking it off reads nothing and lights nothing, whether through `H`, the CLI or a lane. A second
+request on the same commit is a new since; a push on a standing request is a new turn event (a review is dated by its
+request, so its since stays): a new token, unread, held or not. A refresh forgets a token when the stage leaves NOW. With an older CLI (no `next`), the
 token is the turn's event (`turn.event`), as before. Tokens saved before (by `turn.event`) mismatch once: one dot per
 PR, until opened.
 

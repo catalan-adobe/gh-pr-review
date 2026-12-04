@@ -654,8 +654,8 @@ a review, whoever posted it):
 | `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round's open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
-For `me`, `--json` also includes `turn.event`, an opaque key a dashboard without `next` (an older one) uses to identify
-an unread turn; the dashboard uses `next` (a NOW stage's action and since). The turn
+For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses, with `next` (a NOW stage's action and
+since), to identify an unread turn: e.g. a push on a standing review request changes it. The turn
 is what decides under which account a PR two accounts see is listed (above), and the shepherd reads it.
 
 ### The next action

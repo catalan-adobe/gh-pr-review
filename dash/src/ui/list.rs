@@ -22,11 +22,13 @@ const SPARK_WIDTH: usize = 12;
 const LABEL_WIDTH: usize = 10;
 const STAGE_WIDTH: usize = 4;
 /// The start of the title a row keeps with `i`.
-const TITLE_MIN: usize = 10;
+const TITLE_MIN: usize = 9;
 /// The start of the repository an ON HOLD row keeps, its ellipsis included.
 const HELD_REPO_MIN: usize = 7;
 /// The start of the note an ON HOLD row keeps.
 const NOTE_MIN: usize = 7;
+/// The start of the lane's name an ON HOLD row keeps before the lane's note, its ellipsis included.
+const LANE_MIN: usize = 5;
 
 /// A short name for a flag, so three fit in a row.
 pub fn flag_short(flag: &str) -> &str {
@@ -136,9 +138,20 @@ fn widths(app: &App, total: usize) -> Widths {
         .iter()
         .map(|pr| {
             let repo = if pr.is_held() && held_repo > 0 { held_repo + 1 } else { 0 };
-            repo + next_cell(app, pr).iter().map(|(s, _)| width(s)).sum::<usize>()
+            repo + next_cell(app, pr, usize::MAX).iter().map(|(s, _)| width(s)).sum::<usize>()
         })
         .max();
+    // ON HOLD's rows keep the start of their repository, of their lane's name (`Docs: `) and of their note.
+    let held_lane = prs
+        .iter()
+        .filter_map(|pr| match &pr.hold {
+            Some(Hold { lane: Some(lane), note: Some(note), .. }) if !note.is_empty() => {
+                Some(width(lane).min(LANE_MIN) + 2)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
     let max_rounds = prs.iter().map(|pr| pr.rounds.len()).max().unwrap_or(0);
     let unread = prs.iter().any(|pr| app.turn_reads.unread(pr));
     // The title keeps the rest, at least three fifths of the row.
@@ -155,19 +168,18 @@ fn widths(app: &App, total: usize) -> Widths {
         // The marks before the title and its start keep their room on the row.
         let flags = prs.iter().map(|pr| marks_width(app, pr)).max().unwrap_or(0);
         let before = 2 + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
-        // ON HOLD's rows keep the start of their repository and of their note.
-        let least = if held_repo > 0 { held_repo.min(HELD_REPO_MIN) + 1 + NOTE_MIN } else { 0 };
+        let least = if held_repo > 0 { held_repo.min(HELD_REPO_MIN) + 1 + held_lane + NOTE_MIN } else { 0 };
         fit_info(&mut info, &mut next, total.saturating_sub(before + flags + TITLE_MIN), least);
         info
     });
     // The repository gives way to the note, down to its start.
-    let held_repo = held_repo.min(HELD_REPO_MIN.max(next.saturating_sub(1 + NOTE_MIN)));
+    let held_repo = held_repo.min(HELD_REPO_MIN.max(next.saturating_sub(1 + held_lane + NOTE_MIN)));
     Widths { number, held_repo, unread, next, info }
 }
 
 /// With `i`, the next action and the columns after it share `room`: the sparkline shrinks first, then the next action,
-/// then the label keeps its symbol only, then the next action again, then the creator, then the next action and the
-/// sparkline to their least, then the creator goes. The next action keeps `least` columns, whatever the rest.
+/// then the label keeps its symbol only, then the next action again, then the sparkline to its least, then the creator,
+/// then the next action to its least, then the creator goes. The next action keeps `least` columns, whatever the rest.
 fn fit_info(info: &mut Info, next: &mut usize, room: usize, least: usize) {
     let cell = |w: usize| if w > 0 { w + 1 } else { 0 };
     let used = next.saturating_add(1) + 2 + cell(info.label) + cell(info.author) + info.rounds + 1 + info.spark + 1;
@@ -184,9 +196,9 @@ fn fit_info(info: &mut Info, next: &mut usize, room: usize, least: usize) {
         info.label = 0;
     }
     shrink(next, least.max(12), &mut over);
+    shrink(&mut info.spark, 2, &mut over);
     shrink(&mut info.author, 8, &mut over);
     shrink(next, least.max(10), &mut over);
-    shrink(&mut info.spark, 2, &mut over);
     if over > 0 && info.author > 0 {
         info.author = 0;
     }
@@ -257,16 +269,15 @@ fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usi
 /// The next action's cell: the verb, and the age of a draft's stage or of one older than a week, dimmed: only when the
 /// CLI tells when the stage began (`next.since`; not `null`, nor an older CLI's missing `next`). On ON HOLD's rows, the
 /// hold's note instead: a lane's name and its note for a PR held through its lane, the verb without a note.
-fn next_cell(app: &App, pr: &Pr) -> Vec<(String, Style)> {
+fn next_cell(app: &App, pr: &Pr, room: usize) -> Vec<(String, Style)> {
     let t = &app.theme;
     let verb = if pr.verb().is_empty() { t.sym("—", "-").to_string() } else { pr.verb().to_string() };
     match &pr.hold {
         Some(Hold { lane: Some(lane), note, .. }) => {
-            let mut v = vec![(lane.clone(), t.accent())];
-            if let Some(note) = note.as_deref().filter(|n| !n.is_empty()) {
-                v.push((format!(": {note}"), Style::new()));
-            }
-            v
+            let Some(note) = note.as_deref().filter(|n| !n.is_empty()) else { return vec![(lane.clone(), t.accent())] };
+            // The lane's name gives way to its note, down to its start.
+            let lane = truncate(lane, LANE_MIN.max(room.saturating_sub(2 + NOTE_MIN)), t.ellipsis());
+            vec![(lane, t.accent()), (format!(": {note}"), Style::new())]
         }
         Some(Hold { note: Some(note), .. }) if !note.is_empty() => vec![(note.clone(), Style::new())],
         Some(_) => vec![(verb, t.muted())],
@@ -336,7 +347,8 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         });
         spans.push(Span::raw(" "));
     }
-    let next: Vec<Span<'static>> = next_cell(app, pr).into_iter().map(|(s, style)| Span::styled(s, style)).collect();
+    let next: Vec<Span<'static>> =
+        next_cell(app, pr, next_w).into_iter().map(|(s, style)| Span::styled(s, style)).collect();
     let next = fit(next, next_w, t.ellipsis());
     let used: usize = next.iter().map(Span::width).sum();
     spans.extend(next);
@@ -423,9 +435,8 @@ mod tests {
             let (mut info, mut next) = (wide(), 30);
             fit_info(&mut info, &mut next, room, 0);
             assert!(used(&info, next) <= room || (next, info.author, info.spark) == (10, 0, 2), "{room}");
-            assert!(info.author > 0 || info.spark == 2, "{room}: the sparkline at its least before the creator goes");
             if info.author < 10 {
-                assert!(next <= 12 && info.label == 0, "{room}: the creator shrinks after the rest");
+                assert!(next <= 12 && info.label == 0 && info.spark == 2, "{room}: the creator shrinks after the rest");
             }
         }
     }

@@ -243,7 +243,8 @@ its toast then (once: its record keeps `notified`), a running one is followed (`
 is gone without an exit code is lost. A stop asked for whose process is still there is not resumed: that dashboard no
 longer owns the job.
 
-With `--fixtures` there are no jobs.
+With `--fixtures` there are no jobs, and `H` saves no hold (the list is read from files, the config is left alone):
+the message line says so.
 
 ## Actions on a PR
 
@@ -424,11 +425,13 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
   value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way. They
   share the row with the flags and the start of the title, which keep their room: as space runs short, the sparkline
-  and the next action shrink, the label keeps its symbol only, then the creator is cut, then it goes. In ON HOLD the
-  repository is cut before the note.
+  and the next action shrink, the label keeps its symbol only, the sparkline goes down to two rounds, then the
+  creator is cut, then it goes. In ON HOLD the repository and the lane's name are cut before the note.
 - **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: a NOW stage whose
-  next action (`next.action`) or its since (`next.since`) changed since you last opened it, held or not; holding
-  doesn't change it (an older CLI, without `next`: your turn, `turn.who` you, with an event you haven't opened yet). Enter clears it when the detail loads;
+  next action (`next.action`), its since (`next.since`) or your turn's event (`turn.event`) changed since you last
+  opened it, held or not; holding doesn't change it. So a second review request on the same commit (a new since) or
+  a push on a standing request (a new event: the review is dated by its request) brings it back. (An older CLI,
+  without `next`: your turn, `turn.who` you, with an event you haven't opened yet.) Enter clears it when the detail loads;
   focusing the detail or picking one of its tabs while focused also clears it. Moving through the list does not. The
   first fresh list is the baseline, so existing turns don't all light up; later turns (e.g. another push on a
   requested review or another review on your PR) bring the dot back. Title edits don't, nor `H` itself. The dashboard
@@ -608,8 +611,8 @@ Each PR:
 | `checks` | the last commit's check state in lowercase: `success`, `failure`, `error`, `pending`, `expected`; or `null` | Size line, colored |
 | `size` | `{additions, deletions, files}`, each a number or `null` (a field GitHub answered with an error) | Size line, `?` for `null` |
 | `created_at`, `updated_at` | RFC 3339 | Dates; the order inside a stage and of the repositories |
-| `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; without `next` (an older CLI), the unread dot (`event`), the stage and the next action |
-| `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; the unread dot (a NOW stage's `action` and `since`); Stage line; `/` |
+| `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; the unread dot (`event`, with `next`'s); without `next` (an older CLI), the stage and the next action |
+| `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; the unread dot (a NOW stage's `action` and `since`, with `turn.event`); Stage line; `/` |
 | `hold` | `null`, or `{note, since, lane}`: `lane` the lane's name when it is held through its lane (`note` and `since` the lane's) | ON HOLD and its rows' notes; `H`; Hold line |
 | `lane` | the lane's name, or `null` | Lane line; `/` |
 | `label` | `ready`, `early`, `converging`, `nit-loop`, `churning`, `unknown`, `new`, `in-review`, `stale` (`--all` only) | the label: the loop label of `lib/loop.jq` for a PR with rounds. A superseded PR keeps its own |

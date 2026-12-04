@@ -1,6 +1,7 @@
-//! Local acknowledgments for the actionable event behind a PR's row, one per PR: its NOW stage's (`next`: its action and
-//! since when it began), or with an older CLI (no `next`) my turn's (`turn.event`). A hold changes neither: a held PR is
-//! unread on the same terms as the others, and putting one on hold or taking it off reads or lights nothing.
+//! Local acknowledgments for the actionable event behind a PR's row, one per PR: its NOW stage's (`next`: its action
+//! and since when it began, with my turn's event), or with an older CLI (no `next`) my turn's (`turn.event`). A hold
+//! changes neither: a held PR is unread on the same terms as the others, and putting one on hold or taking it off
+//! reads or lights nothing.
 
 use crate::config_edit;
 use crate::model::{Pr, Stage, Status};
@@ -22,9 +23,11 @@ fn key(pr: &Pr) -> String {
     format!("{} {}", pr.key.to_ascii_lowercase(), pr.account.as_deref().unwrap_or("").to_ascii_lowercase())
 }
 
-/// The event the dot marks unread until it is opened, if any: a NOW stage, `<action> <since>` (a new request on the
-/// same commit is a new since); its action alone when the CLI doesn't know since when (a change of action is news,
-/// the same one again is not). With an older CLI, my turn's event. None on a replaced PR.
+/// The event the dot marks unread until it is opened, if any: a NOW stage, `<action> <since> <turn.event>` (a new
+/// request on the same commit is a new since; a push on a request standing is a new turn's event: a review is dated
+/// by its request). Without since (the CLI doesn't know since when) or without my turn's event, the rest. Neither
+/// depends on a hold: the CLI reads the turn from the PR's facts. With an older CLI, my turn's event. None on a
+/// replaced PR.
 pub fn event(pr: &Pr) -> Option<String> {
     if pr.is_superseded() {
         return None;
@@ -32,11 +35,15 @@ pub fn event(pr: &Pr) -> Option<String> {
     let Some(next) = &pr.next else {
         return pr.my_turn().then(|| pr.turn.event.clone()).flatten();
     };
-    let action = next.action.as_deref().unwrap_or(&next.text);
-    (next.stage == Stage::Now).then(|| match &next.since {
-        Some(since) => format!("{action} {since}"),
-        None => action.to_string(),
-    })
+    if next.stage != Stage::Now {
+        return None;
+    }
+    let mut token = next.action.clone().unwrap_or_else(|| next.text.clone());
+    for part in [next.since.as_deref(), pr.turn.event.as_deref()].into_iter().flatten() {
+        token.push(' ');
+        token.push_str(part);
+    }
+    Some(token)
 }
 
 impl TurnReads {
@@ -172,7 +179,8 @@ mod tests {
         parse_status(
             &serde_json::json!({
                 "schema": 1,
-                "prs": [{"key": "github.com/o/r#1", "account": "alice", "turn": {"who": "me", "event": "review 1"},
+                "prs": [{"key": "github.com/o/r#1", "account": "alice",
+                    "turn": {"who": "me", "event": "[\"request\",\"a\"]"},
                     "next": {"stage": stage, "action": "review", "text": "Review", "since": since}, "hold": hold}]
             })
             .to_string(),
@@ -180,13 +188,14 @@ mod tests {
         .unwrap()
     }
 
-    /// With `next`, the event is its NOW stage's, held or not: its action and since, the turn's event aside.
+    /// With `next`, the event is its NOW stage's, held or not: its action, since and my turn's event.
     #[test]
     fn the_event_is_the_now_stages_held_or_not() {
         let at = |stage, since, held| event(&next(stage, since, held).prs[0]);
-        assert_eq!(at("now", Some("2026-11-26T10:00:00Z"), false).as_deref(), Some("review 2026-11-26T10:00:00Z"));
+        let token = r#"review 2026-11-26T10:00:00Z ["request","a"]"#;
+        assert_eq!(at("now", Some("2026-11-26T10:00:00Z"), false).as_deref(), Some(token));
         assert_eq!(at("now", Some("2026-11-26T10:00:00Z"), true), at("now", Some("2026-11-26T10:00:00Z"), false));
-        assert_eq!(at("now", None, true).as_deref(), Some("review"), "since unknown: the action alone");
+        assert_eq!(at("now", None, true).as_deref(), Some(r#"review ["request","a"]"#), "since unknown: the rest");
         assert_eq!(at("wait", Some("2026-11-26T10:00:00Z"), false), None);
         assert_eq!(at("hand", Some("2026-11-26T10:00:00Z"), true), None);
 
