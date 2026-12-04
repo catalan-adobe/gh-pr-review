@@ -18,7 +18,7 @@ use crate::keys::{Action, Focus, KeyChord, Keymap, Lookup};
 use crate::model::{Pr, Show, Status};
 use crate::run_model::ModelRequest;
 use crate::theme::Theme;
-use crate::turn_reads::{self, TurnReads};
+use crate::turn_reads::TurnReads;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
@@ -589,7 +589,7 @@ impl App {
         self.open_turn = self
             .selected_pr()
             .filter(|pr| self.turn_reads.unread(pr))
-            .and_then(|pr| turn_reads::event(pr).map(|event| (pr.account.clone(), event)));
+            .and_then(|pr| self.turn_reads.event(pr).map(|event| (pr.account.clone(), event)));
         self.acknowledge_open_turn();
     }
 
@@ -604,7 +604,7 @@ impl App {
             && matches!(self.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh)))
             && let Some(pr) = self.status.as_ref().and_then(|s| s.find(self.selected.as_deref()?))
         {
-            if &pr.account == account && turn_reads::event(pr).as_ref() == Some(event) {
+            if &pr.account == account && self.turn_reads.event(pr).as_ref() == Some(event) {
                 self.turn_reads.mark(pr, event);
             }
             self.open_turn = None;

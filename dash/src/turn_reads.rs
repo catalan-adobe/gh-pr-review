@@ -16,6 +16,9 @@ pub struct TurnReads {
     /// None until the first fresh list; an empty file still means the baseline has been taken.
     seen: Option<Seen>,
     changes: Option<Changes>,
+    /// Each PR's last head commit known this session: a list that couldn't read it (`null`, a partial answer) is no
+    /// push.
+    heads: BTreeMap<String, String>,
 }
 
 /// A PR can be listed as different accounts on the same host; one account's turn is not the other's.
@@ -29,6 +32,11 @@ fn key(pr: &Pr) -> String {
 /// mine) are left out. None depends on a hold: the CLI reads them from the PR's facts. With an older CLI (no `next`),
 /// my turn's event. None on a replaced PR.
 pub fn event(pr: &Pr) -> Option<String> {
+    token(pr, pr.head.as_deref())
+}
+
+/// `event`, with `head` for the PR's head commit.
+fn token(pr: &Pr, head: Option<&str>) -> Option<String> {
     if pr.is_superseded() {
         return None;
     }
@@ -39,7 +47,7 @@ pub fn event(pr: &Pr) -> Option<String> {
         return None;
     }
     let mut token = next.action.clone().unwrap_or_else(|| next.text.clone());
-    for part in [next.since.as_deref(), pr.head.as_deref(), pr.turn.event.as_deref()].into_iter().flatten() {
+    for part in [next.since.as_deref(), head, pr.turn.event.as_deref()].into_iter().flatten() {
         token.push(' ');
         token.push_str(part);
     }
@@ -48,10 +56,20 @@ pub fn event(pr: &Pr) -> Option<String> {
 
 impl TurnReads {
     pub fn new(seen: Option<Seen>) -> Self {
-        Self { seen, changes: None }
+        Self { seen, changes: None, heads: BTreeMap::new() }
+    }
+
+    /// The event the dot marks unread on `pr` (`event`), its head the last known when the list couldn't read it.
+    pub fn event(&self, pr: &Pr) -> Option<String> {
+        token(pr, pr.head.as_deref().or_else(|| self.heads.get(&key(pr)).map(String::as_str)))
     }
 
     pub fn observe(&mut self, status: &Status) {
+        for pr in &status.prs {
+            if let Some(head) = &pr.head {
+                self.heads.insert(key(pr), head.clone());
+            }
+        }
         if !status.accounts.is_empty() && !status.accounts.iter().any(|a| a.ok) {
             return;
         }
@@ -63,7 +81,7 @@ impl TurnReads {
             self.seen = Some(Seen::new());
             self.changes = Some(Changes::new());
             for pr in &status.prs {
-                if let Some(event) = event(pr) {
+                if let Some(event) = self.event(pr) {
                     self.mark(pr, &event);
                 }
             }
@@ -71,7 +89,7 @@ impl TurnReads {
             // Forget an acknowledgment when the stage leaves NOW (the turn passes). The same event can come back
             // later. Don't forget absent PRs: a partial refresh, temporary filter or mute can hide them.
             for pr in &status.prs {
-                if event(pr).is_none() {
+                if token(pr, None).is_none() {
                     let key = key(pr);
                     if seen.remove(&key).is_some() {
                         self.changes.get_or_insert_default().insert(key, None);
@@ -82,7 +100,10 @@ impl TurnReads {
     }
 
     pub fn unread(&self, pr: &Pr) -> bool {
-        self.seen.as_ref().zip(event(pr)).is_some_and(|(seen, event)| seen.get(&key(pr)).is_none_or(|s| *s != event))
+        self.seen
+            .as_ref()
+            .zip(self.event(pr))
+            .is_some_and(|(seen, event)| seen.get(&key(pr)).is_none_or(|s| *s != event))
     }
 
     pub fn mark(&mut self, pr: &Pr, event: &str) {
@@ -233,6 +254,24 @@ mod tests {
         reads.observe(&after);
         assert!(reads.unread(&after.prs[0]), "{:?}", event(&after.prs[0]));
         assert_eq!(event(&at(None).prs[0]).as_deref(), Some("review 2026-11-26T10:00:00Z"), "an older CLI: no head");
+    }
+
+    /// A list that couldn't read a PR's head (`null`) is no push: its last known head stands, until another comes.
+    #[test]
+    fn an_unknown_head_is_not_a_push() {
+        let at = |head: Option<&str>| {
+            let mut status = next("now", Some("2026-11-26T10:00:00Z"), false);
+            status.prs[0].head = head.map(str::to_string);
+            status
+        };
+        let mut reads = TurnReads::default();
+        for (head, unread) in
+            [(Some("a1"), false), (None, false), (Some("a1"), false), (None, false), (Some("b2"), true)]
+        {
+            let status = at(head);
+            reads.observe(&status);
+            assert_eq!(reads.unread(&status.prs[0]), unread, "{head:?}");
+        }
     }
 
     #[test]

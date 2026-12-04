@@ -353,6 +353,21 @@ fn json_files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     files
 }
 
+/// The fixtures' heads agree with their loop checks as the CLI decides them (`lib/loop.jq`): `nothing-new` when the
+/// head is the last round's (its short `head` a prefix of the PR's), another decision when it isn't.
+#[test]
+fn fixtures_heads_agree_with_nothing_new() {
+    for name in ["status.json", "stale/status.json"] {
+        let s = parse_status(&std::fs::read_to_string(dash_dir().join("tests/fixtures").join(name)).unwrap()).unwrap();
+        for p in &s.prs {
+            let (Some(check), Some(last)) = (&p.loop_check, p.rounds.last()) else { continue };
+            let (Some(head), Some(reviewed)) = (p.head.as_deref(), last.head.as_deref()) else { continue };
+            let nothing_new = check.decision.as_deref() == Some("nothing-new");
+            assert_eq!(head.starts_with(reviewed), nothing_new, "{name}: {} head {head}, round {reviewed}", p.key);
+        }
+    }
+}
+
 #[test]
 fn fixtures_have_the_shapes_the_cli_prints() {
     let Some(dir) = samples() else { return };

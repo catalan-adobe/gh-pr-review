@@ -653,7 +653,7 @@
       "title": "Paginate the audit log endpoint",
       "author": "noor-a",
       "account": "mira-work",
-      "head": "1f4e24576fa3c88989b5811b917caac754740fdf",
+      "head": "84cd7561f4e24576fa3c88989b5811b917caac75",
       "roles": [
         "reviewer"
       ],
@@ -815,7 +815,7 @@
       "title": "Move theme tokens into a shared package",
       "author": "kofi-r",
       "account": "mira-dev",
-      "head": "4b8225dfb3d6c4a4647b18685003399a087c1ef9",
+      "head": "e48036d4b8225dfb3d6c4a4647b18685003399a0",
       "roles": [
         "reviewer"
       ],
@@ -947,7 +947,7 @@
       "title": "Add a --dry-run flag to the deploy command",
       "author": "sam-o",
       "account": "mira-dev",
-      "head": "2bacc4475474d2dc73d61ee5fd87a2fc4b06d8b7",
+      "head": "5c0e2a12bacc4475474d2dc73d61ee5fd87a2fc4",
       "roles": [
         "reviewer"
       ],
@@ -1034,7 +1034,7 @@
       "title": "Cache tenant lookups per request",
       "author": "mira-work",
       "account": "mira-work",
-      "head": "de90a8ce2e214c26691055f6f221a60479cf992f",
+      "head": "d98a277de90a8ce2e214c26691055f6f221a6047",
       "roles": [
         "author"
       ],
@@ -1245,7 +1245,7 @@
       "title": "Remove the legacy v1 auth middleware",
       "author": "jonas-w",
       "account": "mira-work",
-      "head": "4ba9777e2649c8287ade3123d479355e6a207cf7",
+      "head": "863073c4ba9777e2649c8287ade3123d479355e6",
       "roles": [
         "reviewer"
       ],
@@ -1396,7 +1396,7 @@
       "title": "Port the importer to the new SDK",
       "author": "mira-dev",
       "account": "mira-dev",
-      "head": "4229792bbc9a681d4155902737610cb3612c94a7",
+      "head": "2d3ac9e4229792bbc9a681d4155902737610cb36",
       "roles": [
         "author"
       ],
