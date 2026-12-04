@@ -311,11 +311,13 @@ def status_org:
   (.hold // []) as $hold | (.lanes // []) as $lanes
   | (reduce $hold[] as $h ({}; ($h.pr | ascii_downcase) as $k
       | if has($k) then . else .[$k] = {note: ($h.note // null), since: ($h.since // null), lane: null} end)) as $own
-  | {held: (reduce ($lanes[] | select(.hold != null) | . as $l | (.prs // [])[] | ascii_downcase
-        | {k: ., v: {note: ($l.hold.note // null), since: ($l.hold.since // null), lane: $l.name}})
-      as $e ($own; if has($e.k) then . else .[$e.k] = $e.v end)),
-    lane_of: (reduce ($lanes[] | . as $l | (.prs // [])[] | ascii_downcase | {k: ., v: $l.name}) as $e ({};
-      if has($e.k) then . else .[$e.k] = $e.v end)),
+  # A PR's lane: the first that has it. Only that lane's hold holds it.
+  | (reduce ($lanes[] | . as $l | (.prs // [])[] | ascii_downcase | {k: ., l: $l}) as $e ({};
+      if has($e.k) then . else .[$e.k] = $e.l end)) as $first
+  | {held: (reduce ($first | to_entries[] | select(.value.hold != null)) as $e ($own;
+      if has($e.key) then . else .[$e.key] = {note: ($e.value.hold.note // null), since: ($e.value.hold.since // null),
+        lane: $e.value.name} end)),
+    lane_of: ($first | map_values(.name)),
     lanes: [$lanes[] | {name, hold: (.hold | if . == null then null else {note: (.note // null), since: (.since // null)} end)}],
     twice: ([$lanes[] | (.prs // []) | map(ascii_downcase) | unique[]] | group_by(.) | map(select(length > 1) | .[0]))};
 

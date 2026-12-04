@@ -10,29 +10,45 @@ ORGANIZE_SHAPE='def ostr: . == null or type == "string";
 	(.hold | type == "array" and all(.[]; type == "object" and (.pr | type == "string") and (.note | ostr)
 		and (.since | ostr)))
 	and (.lanes | type == "array" and all(.[]; type == "object" and (.name | type == "string")
-		and (.prs | . == null or (type == "array" and all(.[]; type == "string")))
+		and ((has("prs") | not) or (.prs | type == "array" and all(.[]; type == "string")))
 		and (.hold | . == null or (type == "object" and (.note | ostr) and (.since | ostr)))))'
 
 # Prints the config's hold and lanes as one JSON object, {hold, lanes} (each [] when missing), or fails (1) saying what
-# is wrong with them.
+# is wrong with them. Read as the writer reads them (dash/src/organize.rs): from the one JSON document, a missing list
+# empty, a null one wrong.
 organize_config() {
-	local hold lanes
-	hold=$(config_get .hold '[]') && lanes=$(config_get .lanes '[]') || return 1
-	jq -n -c --argjson h "$hold" --argjson l "$lanes" "{hold: \$h, lanes: \$l} | select($ORGANIZE_SHAPE)" 2>/dev/null |
-		grep . || {
+	local file
+	file=$(config_file)
+	[[ -e "$file" ]] || {
+		echo '{"hold":[],"lanes":[]}'
+		return 0
+	}
+	jq -se 'length == 1 and (.[0] | type) == "object"' "$file" >/dev/null 2>&1 || {
+		echo "Error: invalid config file (not one JSON object): $file" >&2
+		return 1
+	}
+	jq -c "{hold: (if has(\"hold\") then .hold else [] end), lanes: (if has(\"lanes\") then .lanes else [] end)}
+		| select($ORGANIZE_SHAPE)" "$file" 2>/dev/null | grep . || {
 		echo "Error: the config's hold must be a list of {\"pr\": <key>, \"note\": <text>, \"since\": <day>} and its" \
 			"lanes a list of {\"name\": <name>, \"prs\": [<key>, …], \"hold\": {…}}: $(config_file)" >&2
 		return 1
 	}
 }
 
-# Prints the key of a PR as status prints it, host/owner/repo#N (the host as host_key gives it), from a PR's URL, a key,
-# or a bare number inside a clone (resolve_target: gh repo view), or fails (1) saying why.
+# A PR number without its leading zeros (0 for zeros only): the number as GitHub and status write it.
+organize_number() { # <digits>
+	local n=${1#"${1%%[!0]*}"}
+	printf '%s\n' "${n:-0}"
+}
+
+# Prints the key of a PR as status prints it, host/owner/repo#N (the host as host_key gives it), from a PR's URL (any
+# page of it: /files, a comment's #anchor, as resolve_target takes it), a key, or a bare number inside a clone
+# (resolve_target: gh repo view), or fails (1) saying why.
 organize_key() { # <URL | key | number>
 	local h o r n
-	if [[ "$1" =~ ^https?://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)/?$ ]] ||
+	if [[ "$1" =~ ^https?://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)([/?#].*)?$ ]] ||
 		[[ "$1" =~ ^([^/[:space:]]+)/([^/[:space:]]+)/([^/#[:space:]]+)#([0-9]+)$ ]]; then
-		h=${BASH_REMATCH[1]} o=${BASH_REMATCH[2]} r=${BASH_REMATCH[3]} n=$((10#${BASH_REMATCH[4]}))
+		h=${BASH_REMATCH[1]} o=${BASH_REMATCH[2]} r=${BASH_REMATCH[3]} n=$(organize_number "${BASH_REMATCH[4]}")
 		h=$(host_key "$h") || {
 			echo "Error: not a host: $h" >&2
 			return 1
@@ -40,7 +56,7 @@ organize_key() { # <URL | key | number>
 		printf '%s/%s/%s#%s\n' "$h" "$o" "$r" "$n"
 	elif [[ "$1" =~ ^[0-9]+$ ]]; then
 		(
-			resolve_target "$1"
+			resolve_target "$(organize_number "$1")"
 			printf '%s/%s/%s#%s\n' "$(host_key "$GH_HOST_NAME")" "$OWNER" "$REPO" "$PR_NUM"
 		)
 	else
@@ -58,7 +74,7 @@ organize_edit() { # [--note <text>] <op> <arg>...
 		shift 2
 	fi
 	bin=$(dash_tool_bin) || return 1
-	"$bin" config-edit "${opts[@]}" -- "$@"
+	"$bin" config-edit ${opts[@]+"${opts[@]}"} -- "$@"
 }
 
 # The keys of the PRs given (organize_key), one per line, or fails (1) on the first that is not a PR.
@@ -90,8 +106,8 @@ cmd_hold() {
 		-h | --help)
 			echo "$usage"
 			echo "Without a PR: the PRs and the lanes on hold. With PRs (URLs, keys host/owner/repo#N, or numbers in a"
-			echo "clone): puts them on hold, in the config's hold. A held PR stays listed (the dashboard's ON HOLD), and"
-			echo "is never hidden as stale; the shepherd leaves it. --note: why, which replaces a held PR's note."
+			echo "clone): puts them on hold, in the config's hold. A held PR stays listed (status lists it last), and is"
+			echo "never hidden as stale; the shepherd leaves it. --note: why, which replaces a held PR's note."
 			echo "gh pr-review unhold <PR>... takes PRs off hold; gh pr-review lane hold <lane> holds a whole lane."
 			return 0
 			;;

@@ -762,8 +762,8 @@ gh pr-review lane new <lane> | rename <lane> <name> | delete <lane> | move <lane
 gh pr-review lane hold <lane> [--note <text>] | unhold <lane>
 ```
 
-A PR **on hold** matters, but not now: `status` and the dashboard keep it listed, last (the dashboard's ON HOLD
-group), never hidden as stale, and the shepherd leaves it. To hide a PR, mute it (the config's `ignore`). `--note`
+A PR **on hold** matters, but not now: `status` keeps it listed, last, never hidden as stale, and the shepherd leaves
+it (the dashboard's ON HOLD group comes with its repository view). To hide a PR, mute it (the config's `ignore`). `--note`
 says why; a new note replaces a held PR's. A **lane** groups PRs as you choose, a project or a feature, from any
 repository; a PR is in one lane at most, so `lane set` moves it out of the one it was in. Lanes keep your order
 (`lane move`, 1 the first); `lane delete` leaves its PRs in no lane. A **held lane** holds every PR in it, and the ones

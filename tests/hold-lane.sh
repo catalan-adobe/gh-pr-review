@@ -2,7 +2,8 @@
 # Runs `gh pr-review hold`, `unhold` and `lane` against a stub of the dashboard's binary, which logs what it is asked
 # (config-edit and its arguments): the keys the PRs become, the ops, usage errors, the listings read from the config, and
 # which binary runs the edit (dash_tool_bin). The edits themselves are the binary's: dash/src/organize.rs and
-# dash/tests/organize.rs, which runs these commands with the real binary.
+# dash/tests/organize.rs, which runs these commands with the real binary. TEST_BASH: the bash that runs the commands
+# (default the one on PATH); /bin/bash on macOS is 3.2, whose set -u fails on an empty array's "${a[@]}".
 # Conditions are single-quoted on purpose: expect() evals them after each run sets out, err and rc.
 # shellcheck disable=SC2016,SC2034,SC2329
 set -euo pipefail
@@ -45,7 +46,7 @@ chmod +x "$stub/bin/gh"
 run() { # args → out, err, rc; the stub's calls in $stub/calls.log (emptied first)
 	: >"$stub/calls.log"
 	out=$(PATH="$stub/bin:$PATH" XDG_CONFIG_HOME="$stub/config" XDG_DATA_HOME="$stub/data" \
-		GH_PR_REVIEW_DASH="${dash-$stub/dash}" bash "$root/gh-pr-review" "$@" 2>"$stub/err") && rc=0 || rc=$?
+		GH_PR_REVIEW_DASH="${dash-$stub/dash}" "${TEST_BASH:-bash}" "$root/gh-pr-review" "$@" 2>"$stub/err") && rc=0 || rc=$?
 	err=$(cat "$stub/err")
 }
 # What the stub was asked, one call per line, its arguments joined by "|".
@@ -56,6 +57,16 @@ calls() { awk 'BEGIN { RS = ""; FS = "\n" } { line = $1; for (i = 2; i <= NF; i+
 run hold https://github.com/acme/widgets/pull/813 GHE.Example.com:443/core/api#041 https://ghe.example.com:8443/o/r/pull/7/
 expect "hold: a URL, a key (its host as status prints it, the number without zeros), a URL with a port" \
 	'[[ $rc == 0 && $out == edited && $(calls) == "config-edit|--|hold|github.com/acme/widgets#813|ghe.example.com/core/api#41|ghe.example.com:8443/o/r#7" ]]'
+A=github.com/acme/widgets#813
+run hold https://github.com/acme/widgets/pull/813/files "https://github.com/acme/widgets/pull/813#issuecomment-123" \
+	"https://github.com/acme/widgets/pull/813?w=1" github.com/acme/widgets#00813
+expect "hold: a URL of any page of the PR (/files, #anchor, ?query), a key with zeros, as one key" \
+	'[[ $rc == 0 && $(calls) == "config-edit|--|hold|$A|$A|$A|$A" ]]'
+run hold https://github.com/acme/widgets/pull/813x
+expect "hold: a URL whose number runs on is not a PR" '[[ $rc == 1 && ! -s "$stub/calls.log" ]]'
+run hold 00813
+expect "hold: a bare number with zeros is the PR without them" \
+	'[[ $rc == 0 && $(calls) == "config-edit|--|hold|github.com/Acme/widgets#813" ]]'
 run hold 813 --note "after the storage migration"
 expect "hold: a bare number in a clone (gh repo view), and a note" \
 	'[[ $rc == 0 && $(calls) == "config-edit|--note|after the storage migration|--|hold|github.com/Acme/widgets#813" ]]'
@@ -72,7 +83,6 @@ run unhold https://github.com/acme/widgets/pull/813
 expect "unhold: the key" '[[ $rc == 0 && $(calls) == "config-edit|--|unhold|github.com/acme/widgets#813" ]]'
 
 # ── lane ──
-A=github.com/acme/widgets#813
 while IFS='~' read -r args want; do
 	# shellcheck disable=SC2086 # the words of the line, a quoted lane name aside (eval)
 	eval "run lane $args"
@@ -139,9 +149,30 @@ expect "lane --json: each lane with its PRs ([] when missing) and hold" \
 echo '{"lanes": {"Storage": []}}' >"$stub/config/gh-pr-review/config.json"
 run lane
 expect "lane: lanes of another shape are refused" '[[ $rc == 1 && $err == "Error: the config'"'"'s hold must be"* ]]'
+echo '{"lanes": "[{\"name\": \"ghost\"}]"}' >"$stub/config/gh-pr-review/config.json"
+run lane --json
+expect "lane: lanes written as a JSON string are refused, as the writer refuses them" '[[ $rc == 1 && -z "$out" ]]'
+for bad in '{"hold": null}' '{"lanes": [{"name": "x", "prs": null}]}'; do
+	echo "$bad" >"$stub/config/gh-pr-review/config.json"
+	run hold
+	expect "hold: $bad is refused, as the writer refuses it" '[[ $rc == 1 ]]'
+done
+echo '{"ignore": []}' >"$stub/config/gh-pr-review/config.json"
+run lane --json
+expect "lane: a config without lanes has none" '[[ $rc == 0 && $out == "[]" ]]'
 rm "$stub/config/gh-pr-review/config.json"
 run hold
 expect "hold: no config, no holds" '[[ $rc == 0 && -z "$out" ]]'
+
+# ── What status reads of them (status_org): a PR in two lanes by hand is in the first, and only its hold holds it ──
+org() { jq -nc -L "$root/lib" "include \"status\"; $1 | status_org | $2"; }
+two='{lanes: [{name: "Active", prs: ["github.com/a/b#1"]}, {name: "Later", prs: ["github.com/A/b#1"], hold: {}}]}'
+expect "status_org: the first lane wins, and the second's hold does not hold the PR" \
+	'[[ $(org "$two" "[.lane_of[\"github.com/a/b#1\"], .held[\"github.com/a/b#1\"], .twice]") == "[\"Active\",null,[\"github.com/a/b#1\"]]" ]]'
+expect "status_org: the first lane's hold holds it" \
+	'[[ $(org "$two | .lanes |= reverse" ".held[\"github.com/a/b#1\"].lane") == "\"Later\"" ]]'
+expect "status_org: a hold of its own wins over its lane's" \
+	'[[ $(org "$two | .lanes |= reverse | .hold = [{pr: \"github.com/a/b#1\", note: \"mine\"}]" ".held[\"github.com/a/b#1\"] | [.note, .lane]") == "[\"mine\",null]" ]]'
 
 # ── Which binary makes the edit (dash_tool_bin) ──
 want=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/dash/Cargo.toml" | head -1)

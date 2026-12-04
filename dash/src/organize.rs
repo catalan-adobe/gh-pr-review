@@ -93,8 +93,14 @@ struct Lists {
     lanes: Vec<Map<String, Value>>,
 }
 
+/// Two PR keys are the same PR: in any case (ASCII, as keys are).
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
+}
+
+/// Two lane names are the same lane: in any case, any script's letters (`Équipe` is `équipe`).
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -163,7 +169,7 @@ fn parse(obj: &Map<String, Value>, path: &Path) -> Result<Lists, String> {
 
 impl Lists {
     fn lane(&self, name: &str) -> Option<usize> {
-        self.lanes.iter().position(|l| str_of(l, "name").is_some_and(|n| same(n, name)))
+        self.lanes.iter().position(|l| str_of(l, "name").is_some_and(|n| same_name(n, name)))
     }
 
     fn need_lane(&self, name: &str) -> Result<usize, String> {
@@ -548,9 +554,26 @@ pub fn parse_args(argv: &[String]) -> Result<(Op, String), String> {
     Ok((op, since.unwrap_or_else(today)))
 }
 
+/// Whether `argv` asks for the usage: `-h` or `--help` as an option, as `parse_args` reads them (before `--`, and not the
+/// text of `--note` or `--since`).
+fn wants_help(argv: &[String]) -> bool {
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-h" | "--help" => return true,
+            "--note" | "--since" => {
+                it.next();
+            }
+            "--" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// `gh-pr-review-dash config-edit <argv>`: the edit, its lines on stdout; the exit status (see `USAGE`).
 pub fn run(argv: &[String]) -> i32 {
-    if argv.iter().any(|a| a == "-h" || a == "--help") {
+    if wants_help(argv) {
         print!("{USAGE}");
         return 0;
     }
@@ -713,6 +736,31 @@ mod tests {
         assert_eq!((same.changed, same.lines.len()), (false, 1));
         let out = apply(&p, &Op::LaneUnset { prs: s(&[A, A]) }, "x").unwrap();
         assert_eq!(out.lines, s(&[&format!("{A}: out of Proxy"), &format!("In no lane: {A}")]));
+    }
+
+    #[test]
+    fn a_lane_name_in_any_case_of_any_script() {
+        let d = Dir::new("unicode");
+        let p = d.file(Some("{}"));
+        apply(&p, &Op::LaneNew { lane: "Équipe".into() }, "x").unwrap();
+        apply(&p, &Op::LaneHold { lane: "ÉQUIPE".into(), note: None }, "x").unwrap();
+        let out = apply(&p, &Op::LaneSet { lane: "équipe".into(), prs: s(&[A]) }, "x").unwrap();
+        assert!(out.lines.iter().all(|l| !l.starts_with("Lane made")), "{:?}", out.lines);
+        assert_eq!(json(&p)["lanes"].as_array().unwrap().len(), 1);
+        assert_eq!(json(&p)["lanes"][0]["name"], "Équipe");
+        assert_eq!(json(&p)["lanes"][0]["prs"], serde_json::json!([A]));
+    }
+
+    #[test]
+    fn help_is_an_option_not_an_operand() {
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(wants_help(&v(&["--help"])));
+        assert!(wants_help(&v(&["hold", "-h"])));
+        assert!(!wants_help(&v(&["--note", "--help", "hold", A])));
+        assert!(!wants_help(&v(&["--", "lane-new", "--help"])));
+        assert!(!wants_help(&v(&["--note", "x", "--", "lane-new", "-h"])));
+        let (op, _) = parse_args(&v(&["--", "lane-new", "--help"])).unwrap();
+        assert!(matches!(op, Op::LaneNew { ref lane } if lane == "--help"));
     }
 
     #[test]
