@@ -184,13 +184,14 @@ def status_next:
     elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
       # Since the push when it already asked for another review then (my change request standing at the push, or my
       # last round before it left blockers); else since my round that left the blockers, posted later (it ran while
-      # the push came).
+      # the push came), or my change request, made after it on an older commit.
       (([$f.reviews[] | select((.user.login // "") == $f.me and (.submitted_at // "") <= $f.push
           and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
         | sort_by(.submitted_at // "") | last | .state?) == "CHANGES_REQUESTED"
         or blocks($myrounds | map(select((.posted_at // "") <= $f.push)) | last)) as $due
       | status_step("now"; "review-again"; "Review again";
-        if $due then $f.push else [$f.push, $myround.posted_at // ""] | max end)
+        if $due then $f.push else [$f.push, (if $blocked then $myround.posted_at // "" else "" end),
+          (if $f.opinion.state == "CHANGES_REQUESTED" then $f.opinion.submitted_at // "" else "" end)] | max end)
     elif $f.threads != [] then
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $f.opinion.state == "CHANGES_REQUESTED" then
