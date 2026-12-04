@@ -108,10 +108,10 @@ def status_step($stage; $action; $text; $since):
 # round rules. A round reviewed the head when its head_sha is the PR's head (a round posts after a push that came while
 # it ran, and still reviewed the commit before it); without either, when it was posted after the last push. On
 # another's PR: my review requested and not given since the push (a review of mine on the head commit is one), or
-# requested again since my last review; my change request standing, or my round's open blockers, and a push since; review threads waiting on me; then waiting on the author (my change request
-# or my round's blockers), the author's merge (approved), the reviewers requested, or others. since: when the PR
-# entered the stage, as the data tells it (the push, the round, the review, the request), or null; status_pr keeps it
-# from before the PR's creation.
+# requested again since my last review; my change request standing, or my round's open blockers, and a push since;
+# review threads waiting on me; then waiting on the author (my change request or my round's blockers), the author's
+# merge (approved), the reviewers requested, or others. since: when the PR entered the stage, as the data tells it (the
+# push, the round, the review, the request), or null; status_pr keeps it from before the PR's creation.
 def status_next:
   . as $f
   | def label_of($r): ([range(0; $f.rounds | length) | select($f.rounds[.] == $r)] | last) as $i
