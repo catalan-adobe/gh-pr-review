@@ -19,6 +19,9 @@ pub const CAPTURE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h";
 /// And off: crossterm's `DisableMouseCapture`, every mode.
 pub const CAPTURE_OFF: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 
+/// What a drag says when the list was drawn elsewhere since it started.
+const MOVED: &str = "The list moved: drag again";
+
 /// One line of the list on screen: a row, or the drag's marker under its target's header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListLine {
@@ -74,6 +77,8 @@ pub struct MouseState {
     /// The list's area and what its lines showed, from the top (`visible_lines`), as last drawn.
     pub list: Option<(Rect, Vec<Hit>)>,
     pub detail: Option<Rect>,
+    /// A job's toast, drawn over them after: nothing under the pointer there.
+    pub toast: Option<Rect>,
 }
 
 impl MouseState {
@@ -86,13 +91,23 @@ impl MouseState {
         self.drag = None;
     }
 
-    /// What the list showed at the screen row `y` (and column `x`).
+    /// What the list showed at the screen row `y` (and column `x`): nothing under a toast.
     pub fn list_line(&self, x: u16, y: u16) -> Option<&Hit> {
         let (area, lines) = self.list.as_ref()?;
-        if !area.contains((x, y).into()) {
+        if !area.contains((x, y).into()) || self.covered(x, y) {
             return None;
         }
         lines.get(usize::from(y - area.y))
+    }
+
+    /// Whether a toast covers the point.
+    fn covered(&self, x: u16, y: u16) -> bool {
+        self.toast.is_some_and(|t| t.contains((x, y).into()))
+    }
+
+    /// Whether the detail, not covered, is at the point.
+    fn on_detail(&self, x: u16, y: u16) -> bool {
+        self.detail.is_some_and(|r| r.contains((x, y).into())) && !self.covered(x, y)
     }
 }
 
@@ -185,7 +200,7 @@ impl App {
     /// it (as `tab`, which reads the turn it shows).
     fn mouse_down(&mut self, x: u16, y: u16) {
         self.mouse.cancel();
-        let on_detail = self.mouse.detail.is_some_and(|r| r.contains((x, y).into()));
+        let on_detail = self.mouse.on_detail(x, y);
         if on_detail {
             let beside = self.layout() != LayoutMode::Narrow;
             if beside && self.focus == Focus::List && self.selected.is_some() {
@@ -238,13 +253,22 @@ impl App {
     fn list_moved(&mut self) -> bool {
         let Some(drag) = self.mouse.drag.as_ref() else { return false };
         let now = self.mouse.list.as_ref().map(|(area, _)| *area);
-        let place = |r: Option<Rect>| r.map(|r| (r.x, r.y, r.width));
-        if place(now) == place(drag.list) {
+        if now == drag.list {
             return false;
         }
         self.mouse.cancel();
-        self.info("The list moved: drag again");
+        self.info(MOVED);
         true
+    }
+
+    /// A terminal resize: the list is drawn elsewhere, and a drag (or a press) on it ends, before any report that would
+    /// point at the frame drawn before.
+    pub fn resize(&mut self, width: u16, height: u16) {
+        self.size = (width, height);
+        if self.mouse.drag.is_some() {
+            self.info(MOVED);
+        }
+        self.mouse.cancel();
     }
 
     /// The drag's target under the pointer at `x`, `y`, in the last frame drawn: the marker's, the one it showed.
@@ -269,7 +293,7 @@ impl App {
             self.mouse.press = None;
             return;
         }
-        let in_list = self.mouse.list.as_ref().is_some_and(|(area, _)| area.contains((x, y).into()));
+        let in_list = self.mouse.list_line(x, y).is_some();
         if self.mouse.drag.as_ref().is_some_and(|d| d.at != (x, y) || !in_list) {
             self.retarget(x, y);
         }
@@ -308,11 +332,12 @@ impl App {
 
     /// The wheel: over the list, the cursor a row; over the detail, as `j`/`k` there.
     fn wheel(&mut self, x: u16, y: u16, delta: isize) {
-        if self.mouse.detail.is_some_and(|r| r.contains((x, y).into())) {
+        if self.mouse.on_detail(x, y) {
             if self.selected.is_some() {
                 self.detail_move(delta);
             }
-        } else if self.mouse.list.as_ref().is_some_and(|(r, _)| r.contains((x, y).into())) {
+        } else if self.mouse.list.as_ref().is_some_and(|(r, _)| r.contains((x, y).into())) && !self.mouse.covered(x, y)
+        {
             self.move_by(delta);
         }
     }

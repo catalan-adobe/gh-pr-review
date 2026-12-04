@@ -534,10 +534,10 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
 
 /// The toasts, newest at the bottom, in a box above the footer on the right of `area` (whose bottom row is the
 /// line above the footer).
-pub fn render_toasts(frame: &mut Frame, app: &App, area: Rect) {
+pub fn render_toasts(frame: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
     let t = &app.theme;
     if app.toasts.is_empty() || area.height < 4 || area.width < 20 {
-        return;
+        return None;
     }
     let max = (area.width as usize).saturating_sub(6).min(90);
     let lines: Vec<Line> = app
@@ -565,6 +565,7 @@ pub fn render_toasts(frame: &mut Frame, app: &App, area: Rect) {
         .padding(ratatui::widgets::Padding::horizontal(1));
     frame.render_widget(Clear, rect);
     frame.render_widget(Paragraph::new(lines).block(block), rect);
+    Some(rect)
 }
 
 /// The header's job counts: `⟳ 2 jobs running · 1 queued`, nothing without jobs.

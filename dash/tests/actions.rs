@@ -1112,6 +1112,80 @@ fn a_resize_cancels_a_drag() {
     assert_eq!(message(&app), "The list moved: drag again");
 }
 
+/// The screen drawn at `w`×`h`, as text.
+fn draw_at(app: &mut App, w: u16, h: u16) -> String {
+    app.size = (w, h);
+    let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+    terminal.draw(|f| ui::draw(f, app)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
+}
+
+/// A terminal resize and the release in one batch, no frame between: the resize ends the drag first (the event loop's
+/// `App::resize`), and says so. A resize of the height only, drawn, then the release where the pointer stayed: the
+/// list's height changed, the drag is cancelled too.
+#[test]
+fn a_resize_before_the_release_cancels_the_drag() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    for drawn in [false, true] {
+        let dir = Dir::new("lane-drag-resize-batch");
+        let mut app = app(&dir);
+        press(&mut app, "v");
+        let frame = draw_at(&mut app, 160, 45);
+        app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+        let frame = draw_at(&mut app, 160, 45);
+        let proxy = line_of(&frame, "Proxy ");
+        app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), proxy));
+        draw_at(&mut app, 160, 45);
+        if drawn {
+            let frame = draw_at(&mut app, 160, 40);
+            assert_eq!(line_of(&frame, "Proxy "), proxy, "the same line: only the height changed");
+        } else {
+            app.resize(120, 40);
+        }
+        app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), proxy));
+        assert!(organize_ops(&app).is_empty(), "drawn: {drawn}: {:?}", app.effects);
+        assert!(app.mouse.drag.is_none());
+        assert_eq!(message(&app), "The list moved: drag again", "drawn: {drawn}");
+    }
+}
+
+/// A job's toast drawn over the list's bottom right: a drop on its border is on nothing (the row under it is NO
+/// LANE's, and would take the PR out of its lane).
+#[test]
+fn a_drop_on_a_toast_is_on_nothing() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::jobs::Toast;
+    use gh_pr_review_dash::jobs_app::ToastMsg;
+    let dir = Dir::new("lane-drag-toast");
+    let mut app = app(&dir);
+    let event = |kind, x, y| MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+    press(&mut app, "v");
+    let toast = Toast { text: "Round 3 posted · #823".into(), level: Level::Good };
+    app.toasts.push(ToastMsg { toast, until: Instant::now() + Duration::from_secs(60), job: None });
+    let frame = draw_at(&mut app, 80, 24);
+    let t = app.mouse.toast.expect("a toast drawn");
+    let (_, lines) = app.mouse.list.clone().unwrap();
+    let under = &lines[usize::from(t.y - 3)];
+    assert!(matches!(under, gh_pr_review_dash::mouse_app::Hit::Pr(_, GroupId::NoLane)), "{under:?}\n{frame}");
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), 10, line_of(&frame, "widgets #813")));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), t.x, t.y));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), t.x, t.y));
+    assert!(organize_ops(&app).is_empty(), "{:?}", app.effects);
+    // Control: the same row left of the toast takes the PR out of its lane.
+    app.effects.clear();
+    let frame = draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), 10, line_of(&frame, "widgets #813")));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), 10, t.y));
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), 10, t.y));
+    let prs = vec![KEY_813.to_string()];
+    assert_eq!(organize_ops(&app), [gh_pr_review_dash::organize::Op::LaneUnset { prs }]);
+}
+
 /// A click after an edit that the cursor follows (a lane put on hold: its header in ON HOLD once the status comes): the
 /// cursor stays on the PR clicked, as after a key's move.
 #[test]

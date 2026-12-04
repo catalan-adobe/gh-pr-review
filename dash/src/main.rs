@@ -315,7 +315,7 @@ fn run(
         for ev in pending {
             match ev {
                 Event::Term(event::Event::Key(k)) if k.kind != KeyEventKind::Release => app.handle_key(k),
-                Event::Term(event::Event::Resize(w, h)) => app.size = (w, h),
+                Event::Term(event::Event::Resize(w, h)) => app.resize(w, h),
                 Event::Term(event::Event::Mouse(m)) => app.handle_mouse(m),
                 Event::Term(_) => {}
                 Event::Tick if ticked => {}

@@ -179,6 +179,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     // Where the list and the detail are drawn, for the mouse: drawn again below.
     app.mouse.list = None;
     app.mouse.detail = None;
+    app.mouse.toast = None;
     let theme = app.theme.clone();
     let lines = Lines::for_theme(&theme);
     let border = theme.muted();
@@ -296,7 +297,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 
     // Above the footer's separator, over the body's bottom right.
-    jobs::render_toasts(frame, app, Rect::new(inner.x, body.y, inner.width, sep2.y - body.y));
+    // Over the list or the detail: the mouse finds nothing there.
+    app.mouse.toast = jobs::render_toasts(frame, app, Rect::new(inner.x, body.y, inner.width, sep2.y - body.y));
     match app.mode {
         Mode::Help => help::render(frame, app, area),
         Mode::Palette => palette::render(frame, app, area),
