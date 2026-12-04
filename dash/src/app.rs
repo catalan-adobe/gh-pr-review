@@ -891,12 +891,12 @@ impl App {
         }
     }
 
-    fn row_of_key(&self, key: &str) -> Option<usize> {
+    pub(crate) fn row_of_key(&self, key: &str) -> Option<usize> {
         (0..self.rows.len()).find(|r| self.row_key(*r) == Some(key))
     }
 
     /// The header of the group `id`.
-    fn row_of_group(&self, id: &GroupId) -> Option<usize> {
+    pub(crate) fn row_of_group(&self, id: &GroupId) -> Option<usize> {
         self.rows.iter().position(|r| matches!(r, ListRow::Header(h) if h.id == *id))
     }
 
@@ -1075,6 +1075,10 @@ impl App {
 
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
+        // Global: the Jobs view, a log and the inbox would take them as theirs, and do nothing.
+        if let MouseOn | MouseOff = action {
+            return self.set_mouse(action == MouseOn);
+        }
         let taken = match self.view {
             View::Jobs | View::Log => self.dispatch_jobs_view(action),
             View::Inbox => self.dispatch_inbox_view(action),
@@ -1105,8 +1109,7 @@ impl App {
             Hold => self.hold_key(),
             MoveToLane => self.lane_key(),
             Lanes => self.open_lanes(),
-            MouseOn => self.set_mouse(true),
-            MouseOff => self.set_mouse(false),
+            MouseOn | MouseOff => {}
             FocusNext | FocusPrev => self.toggle_focus(),
             TabOverview => self.set_tab(Tab::Overview),
             TabRounds => self.set_tab(Tab::Rounds),

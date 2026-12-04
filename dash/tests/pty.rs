@@ -430,25 +430,27 @@ fn the_mouse_in_the_lane_view() {
     let written = |f: &Fixtures| String::from_utf8_lossy(&f.out.lock().unwrap()).into_owned();
     wait_for(&f.out, "Run round 15");
     assert!(!written(&f).contains(ON), "by repository: no capture");
-    f.master.write_all(b"v").unwrap();
-    wait_for(&f.out, "Widget export");
-    let until = Instant::now() + Duration::from_secs(10);
-    while !written(&f).contains(ON) {
-        assert!(Instant::now() < until, "no capture in the lane view");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    f.master.write_all(b"v").unwrap();
-    while written(&f).rsplit_once(ON).is_none_or(|(_, after)| !after.contains(OFF)) {
-        assert!(Instant::now() < until, "the capture not turned off by repository");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // The lane view again, the cursor on top: at 120×40 the list's first row is the screen's fourth, widgets#813 the
-    // sixth, Proxy's header the tenth. Pressed on #813, dragged to Proxy, released there (1-based columns and rows).
-    f.master.write_all(b"vgg").unwrap();
-    wait_for(&f.out, "Widget export");
-    std::thread::sleep(Duration::from_millis(300));
-    f.master.write_all(b"\x1b[<0;11;6M\x1b[<32;11;8M\x1b[<32;11;10M").unwrap();
-    wait_for(&f.out, "move widgets#813 here");
+    // Each key's effect waited for in what the dashboard wrote after it.
+    let type_then = |f: &mut Fixtures, keys: &[u8], raw: &str, shown: &str| {
+        let from = f.out.lock().unwrap().len();
+        f.master.write_all(keys).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let after = String::from_utf8_lossy(&f.out.lock().unwrap()[from..]).into_owned();
+            if after.contains(raw) && squash(&after).contains(&squash(shown)) {
+                return;
+            }
+            assert!(Instant::now() < until, "no {raw:?} and {shown:?} after {keys:?}: {:?}", squash(&after));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    type_then(&mut f, b"v", ON, "by lane");
+    type_then(&mut f, b"v", OFF, "by repository");
+    // The lane view again, the cursor on api#504 (NO LANE's first row), the list from its top: at 120×40 its first row
+    // is the screen's fourth, widgets#813 the sixth, Proxy's header the tenth. Pressed on #813, dragged to Proxy (the
+    // footer names it), released there (1-based columns and rows).
+    type_then(&mut f, b"v", ON, "by lane");
+    type_then(&mut f, b"\x1b[<0;11;6M\x1b[<32;11;8M\x1b[<32;11;10M", "", "release move widgets#813 to Proxy");
     f.master.write_all(b"\x1b[<0;11;10mq").unwrap();
     let saved = f.quit_with_config();
     let prs =

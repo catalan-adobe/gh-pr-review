@@ -434,12 +434,14 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   list, and scrolls the detail as `j`/`k` do there. A PR's row dragged (the button held, off its line) onto a lane's
   header or one of its rows moves the PR to that lane, onto NO LANE's out of its lane: the edit `L` makes
   (`gh pr-review lane set` or `unset`), through the worker, a `q` meanwhile waiting for it, refused as `L` is with
-  `--fixtures`, an older CLI, an edit not saved yet, or a lane renamed or deleted since the list was read. While it is dragged, its row starts with `≡` (`=` with `--ascii`), a line under the
+  `--fixtures` or an older CLI (as the drag starts, with the reason), an edit not saved yet, or a lane renamed or
+  deleted since the list was read. The drop is on what the last frame showed under the pointer: a refresh meanwhile
+  does not redirect it, nor does the marker moving when the pointer did not. While it is dragged, its row starts with `≡` (`=` with `--ascii`), a line under the
   target's header says `↳ move widgets#823 here`, and the footer what releasing does; `esc` (or any key) cancels it.
   A held lane's header or rows move it into the held lane, which holds it (as `L` does). Dropped on ON HOLD's header or
   a PR held on its own, it says to drop it on a lane or NO LANE (`H` holds a PR); on its own lane, or off the list,
   nothing happens. Any PR drags, held or not: one held on its own changes lane and stays held. `:mouse off` (palette)
-  leaves the mouse to the terminal in both views, for the session, `:mouse on` takes it back; `dash.mouse: false` starts
+  leaves the mouse to the terminal in both views, for the session, `:mouse on` takes it back (from any view); `dash.mouse: false` starts
   with it off.
 - **A row** is for what to do next: the stage cell, colored and saying its name (`NOW` bold yellow: my move now;
   `HAND` bold magenta: my move, a hand-off, as finding a reviewer or asking one again; `WAIT` gray: someone else's), so

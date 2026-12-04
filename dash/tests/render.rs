@@ -482,6 +482,8 @@ fn the_filter_wins_over_the_view_name_when_narrow() {
 /// each, as the event loop draws it.
 fn drag_over(app: &mut App, w: u16, h: u16, from: &str, to: &str) -> String {
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    // A config file to edit: else the drag would not start (`lanes_editable`). Nothing is written before the release.
+    app.config_path = Some(PathBuf::from("/nonexistent/gh-pr-review/config.json"));
     let line_of = |frame: &str, needle: &str| frame.lines().position(|l| l.contains(needle)).unwrap() as u16;
     let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
     let frame = text(&render(app, w, h));
