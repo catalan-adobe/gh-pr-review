@@ -1198,6 +1198,46 @@ fn lanes_new_and_the_cursor() {
     run_organize(&mut app);
     assert_eq!(lane_order(&config), ["Widget export", "Audit log", "Docs", "Proxy", "Later", "Soon"]);
     assert_eq!(lanes_list(&app).1.as_deref(), Some("Docs"), "moved while saved: where it was moved");
+    // Away and back while saved: moved all the same.
+    press(&mut app, "nAgain\njk");
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Docs"));
+    run_organize(&mut app);
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Docs"), "moved away and back: where it is");
+    // Shift+tab moves while saved; shift+↑ (a reorder) does not.
+    press(&mut app, "nOnce more\n");
+    app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"), "shift+tab moves");
+    app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert_eq!(lanes_list(&app).1.as_deref(), Some("Audit log"), "shift+up does not move");
+    assert_eq!(organize_ops(&app).len(), 1);
+    run_organize(&mut app);
+}
+
+/// `:lanes` opened again while an edit is saved: its read is sent once the edit is answered, not before, so that it
+/// sees the file after the edit, and after another writer's change meanwhile; the edit's answer does not end it.
+#[test]
+fn lanes_opened_while_saving_read_after_the_edit() {
+    let dir = Dir::new("lanes-read-deferred");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    open_lanes(&mut app);
+    press(&mut app, "J\x1b:lanes\n");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Lanes(_))), "no read before the edit's answer");
+    run_organize(&mut app);
+    assert_eq!(lane_order(&config), ["Audit log", "Widget export", "Docs", "Proxy"]);
+    assert!(app.lanes_edit.as_ref().unwrap().reading.is_some(), "the edit's answer is not the list's read");
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Lanes(_))), "the read, sent now");
+    // Another writer, before the read.
+    gh_pr_review_dash::organize::apply(
+        &config,
+        &gh_pr_review_dash::organize::Op::LaneNew { lane: "Infra".into() },
+        "x",
+    )
+    .unwrap();
+    run_organize(&mut app);
+    assert_eq!(lanes_list(&app), (lane_order(&config), Some("Audit log".into())));
+    assert_eq!(lanes_list(&app).0.last().map(String::as_str), Some("Infra"));
 }
 
 /// `L`'s choices are the ones it opened with: a refresh meanwhile (the lanes in another order) changes neither what it

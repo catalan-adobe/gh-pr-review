@@ -61,15 +61,25 @@ pub struct LanesEdit {
     pub input: Option<LanesInput>,
     /// The worker's read the list opens with: its answer for this list only, not for one closed meanwhile.
     pub reading: Option<u64>,
+    /// The read waits to be sent: the list opened while an edit was saved, read once it is answered, so that the read
+    /// sees the file after it.
+    pub read_deferred: bool,
     /// Why the list may not be the file's: an edit's read back failed. No edit until it is read again (`:lanes`).
     pub stale: Option<String>,
-    /// The lane selected when the last edit was asked for: a lane it makes is selected unless the cursor moved since.
-    pub asked_on: Option<String>,
+    /// The cursor moved since the last edit was asked for: a lane it makes is not selected then.
+    pub moved_since_asked: bool,
 }
 
 impl LanesEdit {
     fn names(&self) -> Vec<String> {
         self.lanes.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// The cursor moved by `delta`, if it can.
+    fn move_cursor(&mut self, delta: isize) {
+        let to = moved(self.selected, delta, self.lanes.len());
+        self.moved_since_asked |= to != self.selected;
+        self.selected = to;
     }
 
     fn selected_name(&self) -> Option<String> {
@@ -274,12 +284,16 @@ impl App {
             );
             return;
         }
-        // A worker reads them, not the key: the list says "reading…" until then.
+        // A worker reads them, not the key: the list says "reading…" until then. After the edit being saved, if one is:
+        // a read sent now could see the file before it, and its answer come after the edit's.
         let Some(path) = self.config_path.clone() else { return };
         let id = self.next_check_id;
         self.next_check_id += 1;
-        self.effects.push(Effect::Lanes(LanesRead { id, path }));
-        self.lanes_edit = Some(LanesEdit { reading: Some(id), ..LanesEdit::default() });
+        let read_deferred = !self.organizing.is_empty();
+        if !read_deferred {
+            self.effects.push(Effect::Lanes(LanesRead { id, path }));
+        }
+        self.lanes_edit = Some(LanesEdit { reading: Some(id), read_deferred, ..LanesEdit::default() });
         self.mode = Mode::Lanes;
     }
 
@@ -331,8 +345,11 @@ impl App {
                 return;
             }
             None if blocked => {
-                if let Some(delta) = cursor_move(&ev, true).filter(|_| !ev.modifiers.contains(KeyModifiers::SHIFT)) {
-                    edit.selected = moved(edit.selected, delta, names.len());
+                // Shift+↑/↓ reorder: not now. Shift+tab moves.
+                let reorder =
+                    ev.modifiers.contains(KeyModifiers::SHIFT) && matches!(ev.code, KeyCode::Up | KeyCode::Down);
+                if let Some(delta) = cursor_move(&ev, true).filter(|_| !reorder) {
+                    edit.move_cursor(delta);
                 }
                 None
             }
@@ -363,7 +380,7 @@ impl App {
                     }
                     _ => {
                         if let Some(delta) = cursor_move(&ev, true) {
-                            edit.selected = moved(edit.selected, delta, names.len());
+                            edit.move_cursor(delta);
                         }
                         None
                     }
@@ -373,7 +390,7 @@ impl App {
         if let Some(op) = op {
             if let Some(edit) = self.lanes_edit.as_mut() {
                 edit.input = None;
-                edit.asked_on = edit.selected_name();
+                edit.moved_since_asked = false;
             }
             self.organize(op);
         }
@@ -399,9 +416,10 @@ impl App {
     }
 
     /// `:lanes`' list after the answer to `op` (`ok`: done), from the lanes the worker read back after it, under the same
-    /// lock: the same lane selected, under its new name after a rename it made, or the lane it made when the cursor
-    /// stayed where it was asked for. Read back, the list is the file's (a read it waited for is moot: the read back is
-    /// as recent). A read back that failed leaves the list as it was, stale, and its error is returned to be said.
+    /// lock: the same lane selected, under its new name after a rename it made, or the lane it made when the cursor did
+    /// not move since it was asked for. A list opened while the edit was saved sends its read now, and waits for it; a
+    /// read on its way stands. A read back that failed leaves the list as it was, stale, and its error is returned to be
+    /// said.
     pub(crate) fn lanes_read_back(
         &mut self,
         op: &Op,
@@ -409,7 +427,15 @@ impl App {
         lanes: Result<Vec<LaneEntry>, String>,
     ) -> Option<String> {
         let edit = self.lanes_edit.as_mut()?;
-        edit.reading = None;
+        if edit.read_deferred {
+            edit.read_deferred = false;
+            let (id, path) = (edit.reading?, self.config_path.clone()?);
+            self.effects.push(Effect::Lanes(LanesRead { id, path }));
+            return None;
+        }
+        if edit.reading.is_some() {
+            return None;
+        }
         let lanes = match lanes {
             Ok(lanes) => lanes,
             Err(e) => {
@@ -422,7 +448,7 @@ impl App {
             Op::LaneRename { lane, to } if ok && cur.as_deref().is_some_and(|n| unicase::eq(n, lane.as_str())) => {
                 Some(to.clone())
             }
-            Op::LaneNew { lane } if ok && cur == edit.asked_on => Some(lane.clone()),
+            Op::LaneNew { lane } if ok && !edit.moved_since_asked => Some(lane.clone()),
             _ => cur,
         };
         edit.stale = None;
