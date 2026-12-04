@@ -97,7 +97,9 @@ The rules read the facts `status_turn` reads, with three changes:
 - **Each person's standing opinion.** Per reviewer, their latest approval or change request (a dismissal clears it),
   as `opinion` is told for me today.
 
-"My last push" stays the last commit's committer date, as today.
+"My last push" stays the last commit's committer date, as today. A round "after my last push" is one whose
+`head_sha` is the PR's head (a push that lands while a round runs is not reviewed by it, though the round posts after
+it); without either SHA, one posted after the last push. `since` is never before the PR's creation.
 
 ### My PRs
 
@@ -106,6 +108,7 @@ The first rule that holds decides:
 | # | When | Stage | Action, text |
 | --- | --- | --- | --- |
 | 1 | checks fail (`failure`, `error`) | NOW | `fix-checks` "Fix the checks" |
+| 1b | approved, a draft | HAND | `mark-ready` "Mark ready for review" |
 | 2 | approved (`reviewDecision` APPROVED), checks green or none | NOW | `merge` "Merge" |
 | 3 | approved, checks pending | WAIT | `checks` "Checks running" |
 | 4 | a person reviewed or commented after my last push | NOW | `answer` "Answer \<login>" |
@@ -113,7 +116,7 @@ The first rule that holds decides:
 | 6 | a person's change request stands, I pushed since, they are not requested again | HAND | `ask-again` "Ask \<login> to review again" |
 | 6b | the last round is after my last push and skipped the code review (Rethink) | NOW | `rethink` "Rethink the approach (round R)" |
 | 7 | the last round is after my last push, has open blockers, and the label is not Ready | NOW | `fix-findings` "Fix N findings (round R)" |
-| 8 | I pushed since the last round, and the label is not Ready | NOW | `round` "Run round R+1" |
+| 8 | the last round did not review the head, and the label is not Ready | NOW | `round` "Run round R+1", or `loop-stop` with the loop check's suggestion when it stops the next round |
 | 9 | reviewers are requested (people or teams other than me) | WAIT | `review` "Waiting on \<logins>" |
 | 10 | draft, label Ready | HAND | `mark-ready` "Mark ready for review" |
 | 11 | draft | NOW | `draft` "Finish the draft" |
@@ -125,7 +128,7 @@ Rule 12 is the limbo PR: Ready by the AI loop, or not reviewed yet, and nobody a
 
 | # | When | Stage | Action, text |
 | --- | --- | --- | --- |
-| 1 | my review is requested, and I haven't reviewed since the last push | NOW | `review` "Review" (or "Review again") |
+| 1 | my review is requested, and I haven't reviewed since the last push or it was requested again since my last review | NOW | `review` "Review" (or "Review again") |
 | 2 | my change request stands, and the author pushed since | NOW | `review-again` "Review again" |
 | 3 | threads wait on me | NOW | `threads` "Answer N threads" |
 | 4 | my change request stands, or my last round left open blockers (not Ready) | WAIT | `author` "On \<author>: you asked for changes" |

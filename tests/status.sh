@@ -82,8 +82,8 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(9; {reviews: {nodes: [rv("carol"; "COMMENTED"; 24)]}}),
 	pr(10; {reviews: {nodes: [rv("carol"; "COMMENTED"; 60)]}}),
 	pr(11; {comments: {nodes: [{createdAt: ago(24), body: "hm", author: {__typename: "User", login: "carol"}}]}}),
-	pr(12; {reviews: {nodes: [round(24; 2; "no")]}}),
-	pr(13; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no")]}}),
+	pr(12; {reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head12"}}]}}),
+	pr(13; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head13"}}]}}),
 	pr(14; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 0; "no")]}}),
 	pr(15; {reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]}}),
 	pr(16; {isDraft: true}),
@@ -114,7 +114,8 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 			rv("ann"; "COMMENTED"; 24) + {body: gen(marker(2; "no") + {round: 2, ready_overridden: false})}]}}),
 	pr(30; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
-		reviews: {nodes: [rv("me"; "COMMENTED"; 30) + {body: gen(marker(1; "no") + {ready_overridden: false})},
+		reviews: {nodes: [rv("me"; "COMMENTED"; 30) + {body: gen(marker(1; "no") + {ready_overridden: false}),
+				commit: {oid: "head30"}},
 			rv("ann"; "APPROVED"; 24) + {body: gen(marker(0; "yes") + {round: 2, ready_overridden: false})}]}})]'
 status --json
 expect "turn: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 30 ]]'
@@ -277,6 +278,8 @@ expect "table: the next action and the flags on a ↳ line under their row" \
 expect "table: no hidden line when nothing is hidden" '[[ $(tail -1 <<<"$out") != *hidden* ]]'
 
 # ── The next action: review threads, review requests, bots, rethinks and my own rounds ──
+# A round reviewed the PR's head when its review's commit is the head (head<N>): round()'s is c<hours>, another commit,
+# unless a case sets it; #68 is a round posted after the push on an older commit (a push while it ran).
 setup 'def who($l): {__typename: "User", login: $l};
 	def thread($started; $latest; $h): {isResolved: false, isOutdated: false,
 		started: {nodes: [{author: who($started)}]}, latest: {nodes: [{createdAt: ago($h), author: $latest}]}};
@@ -295,7 +298,7 @@ setup 'def who($l): {__typename: "User", login: $l};
 		timelineItems: {nodes: [asked("carol"; 70), asked("carol"; 10)]}}),
 	pr(58; {reviewRequests: {nodes: [{requestedReviewer: {__typename: "Bot", login: "copilot"}}]}}),
 	pr(59; {reviews: {nodes: [rv("me"; "COMMENTED"; 24)
-		+ {body: gen(marker(0; "no") + {code_review: false, approach: "rethink"})}]}}),
+		+ {body: gen(marker(0; "no") + {code_review: false, approach: "rethink"}), commit: {oid: "head59"}}]}}),
 	pr(60; {reviews: {nodes: [round(60; 0; "yes")]}}),
 	pr(61; {isDraft: true, reviews: {nodes: [round(24; 0; "yes")]}}),
 	pr(62; {reviewDecision: "APPROVED", reviews: {nodes: [rv("bob"; "APPROVED"; 20)]},
@@ -306,9 +309,21 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(65; bob + {roles: ["reviewed"], reviews: {nodes: [round(60; 2; "no")]}}),
 	pr(66; {reviewRequests: {nodes: [{requestedReviewer: {__typename: "User", login: "dave"}},
 			{requestedReviewer: {__typename: "Team", slug: "core"}}]},
-		timelineItems: {nodes: [asked("dave"; 30), asked("dave"; 10), asked("core"; 20)]}})]'
+		timelineItems: {nodes: [asked("dave"; 30), asked("dave"; 10), asked("core"; 20)]}}),
+	pr(67; {commits: {nodes: [{commit: {committedDate: ago(30), statusCheckRollup: {state: "SUCCESS"}}}]},
+		reviews: {nodes: [round(47; 5; "no"), round(46; 5; "no"), round(45; 5; "no"), round(44; 5; "no")]}}),
+	pr(68; {reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}}]}}),
+	pr(69; {reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head69"}}]}}),
+	pr(70; {reviews: {nodes: [round(60; 2; "no") + {commit: {oid: "head70"}}]}}),
+	pr(71; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+		timelineItems: {nodes: [asked("me"; 10)]}}),
+	pr(72; bob + {roles: ["reviewer", "reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+		timelineItems: {nodes: [asked("me"; 30)]}}),
+	pr(73; {isDraft: true, reviewDecision: "APPROVED", reviews: {nodes: [rv("bob"; "APPROVED"; 20)]}}),
+	pr(74; {createdAt: ago(10)})]'
 status --json
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 17 ]]'
+since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 25 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -329,8 +344,19 @@ done <<'T'
 64~now review: Review
 65~now review-again: Review again
 66~wait review: Waiting on dave, core
+67~now loop-stop: Look at what keeps coming back, and decide it with the author before the next round
+68~now round: Run round 2
+69~now fix-findings: Fix 2 findings (round 1)
+70~now fix-findings: Fix 2 findings (round 1)
+71~now review: Review again
+72~wait others: Waiting on others
+73~hand mark-ready: Mark ready for review
+74~hand find-reviewer: Find a reviewer
 T
-since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
+expect "next: the loop check stops #67's next round, as its own decision says" \
+	'[[ $(field 67 .loop_check.decision) == "\"stop\"" ]]'
+expect "next since: never before the PR was opened (#74's last commit is older)" \
+	'[[ $(field 74 ".next.since" | jq -r .) == $(since 74 ".createdAt") ]]'
 expect "next since: a thread's latest comment, the latest request of a reviewer (the longest wait of several)" \
 	'[[ $(field 54 ".next.since" | jq -r .) == $(since 54 ".reviewThreads.nodes[1].latest.nodes[0].createdAt") &&
 		$(field 57 ".next.since" | jq -r .) == $(since 57 ".timelineItems.nodes[1].createdAt") &&
@@ -478,7 +504,7 @@ want=$(
 | NEXT | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | hand | [o/r#2](https://github.com/o/r/pull/2) | New | 0 | – | – | 12 3f | 2d | use \`a\|b\` in \<x\> \\ y<br>↳ Find a reviewer · restart of #1 (1 round, Early) |
-| now | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ Fix 3 findings (round 1) · superseded by #2 |
+| now | [o/r#1](https://github.com/o/r/pull/1) | Early | 1 | 3 | sound | 12 3f | 4d | Use \`a\|b\` in \<x\> \\ y<br>↳ Run round 2 · superseded by #2 |
 
 1 hidden: 1 bots  (--all shows them)
 M
@@ -1455,6 +1481,15 @@ expect "--short --stale-days (control): the run hides the PR as stale" '[[ $(jq 
 warm=1 status --short
 expect "--short: a run with --stale-days 0 still counts the default view: my turn on the review requested" \
 	'[[ $rc == 0 && "$out" == "⚑1" ]]'
+# My own Ready round after my push, nobody asked to review: my turn, but not a move to make now (Find a reviewer).
+rm -rf "$stub/state"
+setup '[pr(1; {reviews: {nodes: [rv("me"; "COMMENTED"; 24)
+	+ {body: gen(marker(0; "yes") + {ready_overridden: false})}]}})]'
+status --json
+expect "--short (control): my turn, and a hand-off next" \
+	'[[ $(turn 1) == "me: round 1 after your last push" && $(field 1 .next.stage) == "\"hand\"" ]]'
+warm=1 status --short
+expect "--short: counts the next action, not the turn: nothing now" '[[ $rc == 0 && -z "$out" ]]'
 # ── The cache: the PRs read again are matched to their cache entries in one pass, however many ──
 rm -rf "$stub/state"
 setup '[range(1; 7) as $n | pr($n; {reviews: {nodes: [round(30; 2; "no")]}})]'

@@ -1348,9 +1348,9 @@
         "reason": "no activity for 41 days"
       },
       "next": {
-        "stage": "hand",
-        "action": "find-reviewer",
-        "text": "Find a reviewer",
+        "stage": "now",
+        "action": "fix-checks",
+        "text": "Fix the checks",
         "since": "2026-10-16T09:12:00Z"
       },
       "label": "stale",

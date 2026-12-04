@@ -93,19 +93,26 @@ def status_step($stage; $action; $text; $since):
 
 # The PR's next action, {stage, action, text, since}: the stage is "now" (my move), "hand" (my move: a hand-off, as
 # asking for a review) or "wait" (someone else's move). The first rule that holds, from the facts status_pr gathers
-# (status_turn's and a few more): on my PR, failing checks; approved (merge, or wait for running checks); a review or
-# comment by a person after my last push; review threads waiting on me; a person's change request that stands while
-# they are not requested again; the last round, after the push, left open blockers and is not Ready (or skipped the
-# code review: the approach needs a rethink); a push since a round that is not Ready; reviewers requested; a draft;
-# else find a reviewer. My own rounds are not activity: their findings count through the round rules. On another's PR:
-# my review requested and not given since the push; my change request standing, or my round's open blockers, and a push
-# since; review threads waiting on me; then waiting on the author (my change request or my round's blockers), the
-# author's merge (approved), the reviewers requested, or others. since: when the PR entered the stage, as the data tells
-# it (the push, the round, the review, the request), or null.
+# (status_turn's and a few more): on my PR, failing checks; approved (merge, or wait for running checks; a draft is
+# marked ready first); a review or comment by a person after my last push; review threads waiting on me; a person's
+# change request that stands while they are not requested again; the last round reviewed the head and left open
+# blockers and is not Ready (or skipped the code review: the approach needs a rethink); a head the last round did not
+# review, the label not Ready: the next round, or the loop check's suggestion when it stops it; reviewers requested; a
+# draft; else find a reviewer. My own rounds are not activity: their findings count through the round rules. A round
+# reviewed the head when its head_sha is the PR's head (a round posts after a push that came while it ran, and still
+# reviewed the commit before it); without either, when it was posted after the last push. On another's PR: my review
+# requested and not given since the push, or requested again since my last review; my change request standing, or my
+# round's open blockers, and a push since; review threads waiting on me; then waiting on the author (my change request
+# or my round's blockers), the author's merge (approved), the reviewers requested, or others. since: when the PR
+# entered the stage, as the data tells it (the push, the round, the review, the request), or null; status_pr keeps it
+# from before the PR's creation.
 def status_next:
   . as $f
   | def label_of($r): ([range(0; $f.rounds | length) | select($f.rounds[.] == $r)] | last) as $i
       | if $i == null then null else $f.round_labels[$i] end;
+  def covers($r):
+    if ($r.head_sha | type) == "string" and ($f.head_oid | type) == "string" then $r.head_sha == $f.head_oid
+    else ($r.posted_at // "") > $f.push end;
   ($f.rounds | last) as $round
   | ($f.label == "ready") as $ready
   | ([($f.reviews[], $f.comments[]) | select(.user | status_other($f.me))
@@ -118,6 +125,8 @@ def status_next:
   | ([$f.reviews[] | select(.state == "APPROVED") | .submitted_at // ""] | max) as $approved
   | if $f.mine then
     if $f.checks == "failure" or $f.checks == "error" then status_step("now"; "fix-checks"; "Fix the checks"; $f.push)
+    elif $f.decision == "APPROVED" and $f.draft then
+      status_step("hand"; "mark-ready"; "Mark ready for review"; $approved)
     elif $f.decision == "APPROVED" then
       if $f.checks == "pending" or $f.checks == "expected" then
         status_step("wait"; "checks"; "Checks running"; $approved)
@@ -127,15 +136,16 @@ def status_next:
     elif $f.threads != [] then
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $ask != [] then status_step("hand"; "ask-again"; "Ask \($ask | join(", ")) to review again"; $f.push)
-    elif $round != null and ($round.posted_at // "") > $f.push and $round.code_review == false then
+    elif $round != null and covers($round) and $round.code_review == false then
       status_step("now"; "rethink"; "Rethink the approach (round \($round.round))"; $round.posted_at)
-    elif $round != null and ($round.posted_at // "") > $f.push and ($ready | not)
-      and ($round.counts.open_blocking // 1) > 0 then
+    elif $round != null and covers($round) and ($ready | not) and ($round.counts.open_blocking // 1) > 0 then
       status_step("now"; "fix-findings"; (if $round.counts.open_blocking == null then "Read round \($round.round)"
         else "Fix \(status_plural($round.counts.open_blocking; "finding")) (round \($round.round))" end);
         $round.posted_at)
-    elif $round != null and ($round.posted_at // "") <= $f.push and ($ready | not) then
-      status_step("now"; "round"; "Run round \($round.round + 1)"; $f.push)
+    elif $round != null and (covers($round) | not) and ($ready | not) then
+      if $f.loop.decision == "stop" then
+        status_step("now"; "loop-stop"; $f.loop.suggestion // "The loop check stops round \($round.round + 1)"; $f.push)
+      else status_step("now"; "round"; "Run round \($round.round + 1)"; $f.push) end
     elif $f.people_waiting != [] then
       status_step("wait"; "review"; "Waiting on \($f.people_waiting | join(", "))"; $asked // $f.push)
     elif $f.draft and $ready then
@@ -146,7 +156,8 @@ def status_next:
     (($f.my.submitted_at // "") > $f.push) as $reviewed
     | ($f.rounds | map(select((.reviewer // "") == $f.me)) | last) as $myround
     | ($myround != null and ($myround.counts.open_blocking // 0) > 0 and label_of($myround) != "ready") as $blocked
-    | if $f.requested and ($reviewed | not) then
+    | (($f.requests[$f.me] // "") > ($f.my.submitted_at // "")) as $asked_again
+    | if $f.requested and (($reviewed | not) or $asked_again) then
       status_step("now"; "review"; (if $f.my == null then "Review" else "Review again" end);
         $f.requests[$f.me] // $f.push)
     elif ($reviewed | not) and ($f.opinion.state == "CHANGES_REQUESTED" or $blocked) then
@@ -155,7 +166,7 @@ def status_next:
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $f.opinion.state == "CHANGES_REQUESTED" then
       status_step("wait"; "author"; "On \($f.author): you asked for changes"; $f.opinion.submitted_at)
-    elif $blocked and ($myround.posted_at // "") > $f.push then
+    elif $blocked and covers($myround) then
       status_step("wait"; "author"; "On \($f.author): \(status_plural($myround.counts.open_blocking; "open finding"))"
         + " (round \($myround.round))"; $myround.posted_at)
     elif $f.decision == "APPROVED" then status_step("wait"; "author-merge"; "\($f.author) to merge"; $approved)
@@ -220,7 +231,7 @@ def status_pr($keyhost; $me; $time; $stale):
         | {name: (.requestedReviewer | .login // .slug // ""), at: (.createdAt // "")} | select(.name != ""))
         as $e ({}; if (.[$e.name] // "") < $e.at then .[$e.name] = $e.at else . end)),
       threads: ([$n.reviewThreads.nodes[]?] | status_waiting_threads($me; $login == $me)),
-      reviews: $reviews, comments: $comments, author: $login}) as $facts
+      reviews: $reviews, comments: $comments, author: $login, head_oid: $n.headRefOid, loop: $loop}) as $facts
   | {hide: $hide, body: ($n.body // ""), pr: {
     key: "\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)", url: $n.url, title: $n.title, author: $login,
     account: $me,
@@ -229,7 +240,7 @@ def status_pr($keyhost; $me; $time; $stale):
     created_at: $n.createdAt, updated_at: $n.updatedAt,
     turn: (if $hide == "stale" then {who: "others", reason: "no activity for \($idle / 86400 | floor) days"}
       else $facts | status_turn end),
-    next: ($facts | status_next),
+    next: ($facts | status_next | .since |= if . != null and . < ($n.createdAt // "") then $n.createdAt else . end),
     label: (if $hide == "stale" then "stale" else $label end),
     flags: $loop.flags,
     rounds: ($records | map(status_round)),

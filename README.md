@@ -661,29 +661,33 @@ that holds:
 | Stage | Action | Text | When |
 | --- | --- | --- | --- |
 | `now` | `fix-checks` | Fix the checks | the checks fail |
+| `hand` | `mark-ready` | Mark ready for review | the PR is approved, and a draft |
 | `now` | `merge` | Merge | the PR is approved, and its checks pass (or it has none) |
 | `wait` | `checks` | Checks running | the PR is approved, and its checks are pending |
 | `now` | `answer` | Answer \<logins> | a person (not a bot) reviewed or commented since the last push |
 | `now` | `threads` | Answer N threads | review threads wait on you: unresolved, not outdated, their last comment by a person other than you |
 | `hand` | `ask-again` | Ask \<logins> to review again | a person's change request stands (their latest approval or change request; a dismissal ends it), and their review is not requested again |
-| `now` | `rethink` | Rethink the approach (round N) | the last round is after the push and skipped the code review: the approach needs a rethink |
-| `now` | `fix-findings` | Fix N findings (round N) | the last round is after the push, left open blockers, and the label is not Ready (`Read round N` when its count is unknown) |
-| `now` | `round` | Run round N | you pushed since the last round, and the label is not Ready |
+| `now` | `rethink` | Rethink the approach (round N) | the last round reviewed the head and skipped the code review: the approach needs a rethink |
+| `now` | `fix-findings` | Fix N findings (round N) | the last round reviewed the head, left open blockers, and the label is not Ready (`Read round N` when its count is unknown) |
+| `now` | `loop-stop` | the loop check's suggestion | the last round did not review the head, the label is not Ready, and [the loop check](#loop-check) stops the next round |
+| `now` | `round` | Run round N | the last round did not review the head, and the label is not Ready |
 | `wait` | `review` | Waiting on \<logins> | reviews are requested from people or teams (a bot does not count) |
 | `hand` | `mark-ready` | Mark ready for review | a draft, and the label is Ready |
 | `now` | `draft` | Finish the draft | a draft |
 | `hand` | `find-reviewer` | Find a reviewer | anything else: no review requested, nothing to fix |
 
 Your own rounds are not activity: a round you posted after your push is not "someone reviewed", it is read by the round
-rules. On another's PR:
+rules. A round reviewed the head when its `head_sha` is the PR's head commit: a push that lands while a round runs is not
+reviewed by it, though the round posts after it (without either SHA, when it was posted after the last push). `since`
+is never before the PR was opened. On another's PR:
 
 | Stage | Action | Text | When |
 | --- | --- | --- | --- |
-| `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push |
+| `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push, or it was requested again after your last review |
 | `now` | `review-again` | Review again | you have not reviewed since the last push, and your change request stands, or your last round left open blockers and is not Ready |
 | `now` | `threads` | Answer N threads | review threads you started wait on you |
 | `wait` | `author` | On \<author>: you asked for changes | your change request stands |
-| `wait` | `author` | On \<author>: N open findings (round N) | your last round, after the push, left open blockers and is not Ready |
+| `wait` | `author` | On \<author>: N open findings (round N) | your last round reviewed the head, left open blockers and is not Ready |
 | `wait` | `author-merge` | \<author> to merge | the PR is approved |
 | `wait` | `review` | Waiting on \<logins> | reviews are requested from others |
 | `wait` | `others` | Waiting on others | anything else |
