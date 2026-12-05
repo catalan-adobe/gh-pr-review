@@ -884,6 +884,425 @@ fn a_quit_waits_for_a_lane_edit() {
     assert!(message(&app).starts_with("Could not move widgets#813 to the lane Proxy: "), "{}", message(&app));
 }
 
+/// The left button down on the line of the screen that holds `from`, moved to the one that holds `to` (the screen drawn
+/// again after each event, as the event loop does), then up there. The screen at the end of the drag.
+fn drag(app: &mut App, screen: &mut TestScreen, from: &str, to: &str) -> String {
+    drag_via(app, screen, from, &[], to)
+}
+
+/// The same, through the lines that hold `via` first, each found on the screen as drawn after the last move.
+fn drag_via(app: &mut App, screen: &mut TestScreen, from: &str, via: &[&str], to: &str) -> String {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let frame = screen.draw(app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, from)));
+    let mut y = 0;
+    for needle in via.iter().chain([&to]) {
+        let frame = screen.draw(app);
+        y = line_of(&frame, needle);
+        app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), y));
+    }
+    // Drawn again before the release, as the loop does between two reads: the pointer stays.
+    let during = screen.draw(app);
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), y));
+    screen.draw(app);
+    during
+}
+
+/// The screen row of the first line that holds `needle`.
+fn line_of(frame: &str, needle: &str) -> u16 {
+    let y = frame.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no {needle:?} in\n{frame}"));
+    y as u16
+}
+
+/// In the lane view, widgets#813 dragged onto Proxy's header, then onto a row of NO LANE: each the edit `L` makes,
+/// through the worker, the rest of the file byte for byte (as `lanes_through_the_worker`), then a refresh. While it is
+/// dragged, its row is marked and a line under the target's header says so. By repository, the mouse is the
+/// terminal's: a drag moves nothing. One edit at a time; a lane deleted since the status was read is not made again.
+#[test]
+fn dragging_a_pr_to_a_lane() {
+    let dir = Dir::new("lane-drag");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    let head = "{\n  \"roots\": [\"~/repos\"],\n  \"lanes\": [\n";
+    let tail = "\n  ],\n  \"dash\": {\"refresh_minutes\": 5}\n}\n";
+    let we = |prs: &str| format!(r#"    {{"name": "Widget export", "prs": [{prs}]}}"#);
+    let audit = r#"    {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]}"#;
+    let docs = r#"    {"name": "Docs", "prs": ["github.com/acme/docs#142"], "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}}"#;
+    let proxy = |prs: &str| format!(r#"    {{"name": "Proxy", "prs": [{prs}]}}"#);
+    let file = |lanes: &[&str]| format!("{head}{}{tail}", lanes.join(",\n"));
+    let both = r#""github.com/acme/widgets#813", "github.com/acme/widgets#823""#;
+    std::fs::write(&config, file(&[&we(both), audit, docs, &proxy("")])).unwrap();
+    let k813 = r#""github.com/acme/widgets#813""#;
+    let k823 = r#""github.com/acme/widgets#823""#;
+
+    // By repository: no capture, nothing dragged.
+    drag(&mut app, &mut screen, "#813 Run", "#504 Review");
+    assert!(app.effects.is_empty() && app.mouse.drag.is_none());
+
+    press(&mut app, "v");
+    assert!(app.mouse_capture());
+    let during = drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    let lines: Vec<&str> = during.lines().collect();
+    let at = lines.iter().position(|l| l.contains("Proxy ")).unwrap();
+    assert!(lines[at + 1].contains("↳ move widgets#813 here"), "{during}");
+    assert!(lines.iter().any(|l| l.contains("≡ ") && l.contains("#813")), "the dragged row marked: {during}");
+    assert!(during.contains("release move widgets#813 to Proxy"), "{during}");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy(k813)]));
+    assert_eq!(message(&app), format!("{KEY_813}: Widget export → Proxy"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+    assert_eq!(app.selected.as_deref(), Some(KEY_813), "the dragged PR selected");
+
+    // Onto a row of NO LANE: out of its lane. (The status, read from the fixtures, still has it in Widget export.)
+    app.effects.clear();
+    drag(&mut app, &mut screen, "widgets #813", "api     #504");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy("")]));
+    assert_eq!(message(&app), format!("{KEY_813}: out of Proxy"));
+
+    // Onto ON HOLD's header: refused (Audit log and NO LANE folded, for room); onto its own lane: nothing.
+    app.effects.clear();
+    app.message = None;
+    press(&mut app, "gg]z]]z");
+    drag(&mut app, &mut screen, "widgets #813", "ON HOLD");
+    assert!(app.effects.is_empty());
+    assert_eq!(message(&app), "Drop it on a lane or NO LANE (H puts a PR on hold)");
+    // Over Proxy, then ON HOLD: the frame drawn then takes the marker from under Proxy, and Docs' header comes under
+    // the pointer, which did not move: the release is on ON HOLD, as seen, not on Docs.
+    app.message = None;
+    let during = drag_via(&mut app, &mut screen, "widgets #813", &["Proxy "], "ON HOLD");
+    assert!(during.contains("release widgets#813 on a lane or NO LANE"), "{during}");
+    assert!(app.effects.is_empty(), "{:?}", app.effects);
+    assert_eq!(message(&app), "Drop it on a lane or NO LANE (H puts a PR on hold)");
+    app.message = None;
+    drag(&mut app, &mut screen, "widgets #813", "widgets #823");
+    assert!(app.effects.is_empty() && app.message.is_none());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy("")]));
+
+    // One edit at a time: a drop before the last one's answer is refused, and says so.
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    drag(&mut app, &mut screen, "widgets #813", "NO LANE");
+    assert_eq!(message(&app), "Saving the config…: one edit at a time");
+    assert_eq!(app.effects.iter().filter(|e| matches!(e, Effect::Organize(_))).count(), 1);
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(k823), audit, docs, &proxy(k813)]));
+
+    // A lane deleted since the status was read: refused, not made again under its old name.
+    app.effects.clear();
+    std::fs::write(&config, file(&[&we(both), audit, docs])).unwrap();
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), file(&[&we(both), audit, docs]));
+    let m = message(&app);
+    assert_eq!(m, "Could not move widgets#813 to the lane Proxy: no lane Proxy: it was renamed or deleted");
+}
+
+/// A refresh between the last frame and the release (one batch of events, no frame between): the drop is on what the
+/// frame showed under the pointer, Proxy's header, not on the row now at its index (NO LANE's header, a row above it
+/// gone); a PR's row, in the lane it was shown in.
+#[test]
+fn a_refresh_before_the_release_does_not_redirect_the_drop() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lane-drag-refresh");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    std::fs::write(dir.path("config.json"), "{\"lanes\": [{\"name\": \"Proxy\", \"prs\": []}]}\n").unwrap();
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    press(&mut app, "v");
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "api     #512")));
+    let frame = screen.draw(&mut app);
+    let proxy = line_of(&frame, "Proxy ");
+    // The status read again: api#486 (in Audit log, above Proxy) gone, the rows rebuilt; no frame yet.
+    let mut status = app.status.clone().unwrap();
+    status.prs.retain(|p| !p.key.ends_with("#486"));
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    app.effects.clear();
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), proxy));
+    let ops: Vec<Op> = app
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Organize(req) => Some(req.op.clone()),
+            _ => None,
+        })
+        .collect();
+    let prs = vec![KEY_813.to_string()];
+    assert_eq!(ops, [Op::LaneSet { lane: "Proxy".into(), prs: prs.clone(), create: false }]);
+
+    // A row, as it was shown: api#512 out of Audit log in the status read meanwhile, a drop on its line is still on
+    // Audit log, where the frame showed it. (The first edit answered: one at a time.)
+    run_organize(&mut app);
+    app.effects.clear();
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "Proxy ")));
+    let frame = screen.draw(&mut app);
+    let r512 = line_of(&frame, "api     #512");
+    let mut status = app.status.clone().unwrap();
+    status.prs.iter_mut().find(|p| p.key.ends_with("#512")).unwrap().lane = None;
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    app.effects.clear();
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), r512));
+    let op = app.effects.iter().find_map(|e| match e {
+        Effect::Organize(req) => Some(req.op.clone()),
+        _ => None,
+    });
+    assert_eq!(op, Some(Op::LaneSet { lane: "Audit log".into(), prs, create: false }));
+}
+
+/// Released on the marker under Proxy's header after a move onto NO LANE's (no frame between): the drop is on the
+/// target the marker showed, Proxy, not on the drag's latest (NO LANE).
+#[test]
+fn a_drop_on_the_marker_is_on_the_target_it_showed() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::organize::Op;
+    let dir = Dir::new("lane-drag-marker");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    press(&mut app, "v");
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = screen.draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "Proxy ")));
+    let frame = screen.draw(&mut app);
+    let marker = line_of(&frame, "move widgets#813 here");
+    assert_eq!(line_of(&frame, "NO LANE"), marker + 1);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), marker + 1));
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), marker));
+    let prs = vec![KEY_813.to_string()];
+    assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }]);
+}
+
+/// A resize during a drag (wide to stacked): the release, where the last move left the pointer, is now over the
+/// detail; the drag is cancelled, and says so, not dropped on the held lane Docs it showed before.
+#[test]
+fn a_resize_cancels_a_drag() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let dir = Dir::new("lane-drag-resize");
+    let mut app = app(&dir);
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let draw = |app: &mut App, w: u16, h: u16| {
+        app.size = (w, h);
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| ui::draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect::<String>()
+    };
+    press(&mut app, "v");
+    let frame = draw(&mut app, 160, 45);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = draw(&mut app, 160, 45);
+    let docs = line_of(&frame, "Docs: after the Q1 freeze");
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), docs));
+    assert!(app.mouse.drag.as_ref().is_some_and(|d| d.target.is_some()));
+    draw(&mut app, 160, 45);
+    let frame = draw(&mut app, 120, 40);
+    assert!(!frame.lines().nth(docs as usize).unwrap().contains("Docs"), "the detail there now");
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), docs));
+    assert!(organize_ops(&app).is_empty(), "{:?}", app.effects);
+    assert!(app.mouse.drag.is_none());
+    assert_eq!(message(&app), "The list moved: drag again");
+}
+
+/// The screen drawn at `w`×`h`, as text.
+fn draw_at(app: &mut App, w: u16, h: u16) -> String {
+    app.size = (w, h);
+    let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+    terminal.draw(|f| ui::draw(f, app)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
+}
+
+/// A terminal resize and the release in one batch, no frame between: the resize ends the drag first (the event loop's
+/// `App::resize`), and says so. A resize of the height only, drawn, then the release where the pointer stayed: the
+/// resize event cancelled it too.
+#[test]
+fn a_resize_before_the_release_cancels_the_drag() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    for drawn in [false, true] {
+        let dir = Dir::new("lane-drag-resize-batch");
+        let mut app = app(&dir);
+        press(&mut app, "v");
+        let frame = draw_at(&mut app, 160, 45);
+        app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+        let frame = draw_at(&mut app, 160, 45);
+        let proxy = line_of(&frame, "Proxy ");
+        app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), proxy));
+        draw_at(&mut app, 160, 45);
+        if drawn {
+            app.resize(160, 40);
+            let frame = draw_at(&mut app, 160, 40);
+            assert_eq!(line_of(&frame, "Proxy "), proxy, "the same line: only the height changed");
+        } else {
+            app.resize(120, 40);
+        }
+        app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), proxy));
+        assert!(organize_ops(&app).is_empty(), "drawn: {drawn}: {:?}", app.effects);
+        assert!(app.mouse.drag.is_none());
+        assert_eq!(message(&app), "The list moved: drag again", "drawn: {drawn}");
+    }
+}
+
+/// The message line coming (an info) or going (its time up) during a drag changes the list's height, not its lines: the
+/// drag goes on, and drops on the target drawn under the pointer.
+#[test]
+fn a_message_line_during_a_drag_does_not_cancel_it() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::organize::Op;
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    for comes in [true, false] {
+        let dir = Dir::new("lane-drag-message");
+        let mut app = app(&dir);
+        press(&mut app, "v");
+        app.message = None;
+        if !comes {
+            app.info("Refreshed");
+        }
+        let frame = draw_at(&mut app, 160, 45);
+        app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+        let frame = draw_at(&mut app, 160, 45);
+        let proxy = line_of(&frame, "Proxy ");
+        app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), proxy));
+        let before = app.mouse.list.as_ref().unwrap().0;
+        if comes {
+            app.info("Refreshed");
+        } else {
+            app.tick(Instant::now() + Duration::from_secs(60));
+            assert!(app.message.is_none(), "its time up");
+        }
+        let frame = draw_at(&mut app, 160, 45);
+        let after = app.mouse.list.as_ref().unwrap().0;
+        assert_ne!(before.height, after.height, "comes: {comes}: the list's height changed");
+        assert_eq!(line_of(&frame, "Proxy "), proxy);
+        app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), proxy));
+        let prs = vec![KEY_813.to_string()];
+        assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }], "comes: {comes}");
+    }
+}
+
+/// A job's toast drawn over the list's bottom right: a drop on its border is on nothing (the row under it is NO
+/// LANE's, and would take the PR out of its lane).
+#[test]
+fn a_drop_on_a_toast_is_on_nothing() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use gh_pr_review_dash::jobs::Toast;
+    use gh_pr_review_dash::jobs_app::ToastMsg;
+    let dir = Dir::new("lane-drag-toast");
+    let mut app = app(&dir);
+    let event = |kind, x, y| MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+    press(&mut app, "v");
+    let toast = Toast { text: "Round 3 posted · #823".into(), level: Level::Good };
+    app.toasts.push(ToastMsg { toast, until: Instant::now() + Duration::from_secs(60), job: None });
+    let frame = draw_at(&mut app, 80, 24);
+    let t = app.mouse.toast.expect("a toast drawn");
+    let (_, lines) = app.mouse.list.clone().unwrap();
+    let under = &lines[usize::from(t.y - 3)];
+    assert!(matches!(under, gh_pr_review_dash::mouse_app::Hit::Pr(_, GroupId::NoLane)), "{under:?}\n{frame}");
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), 10, line_of(&frame, "widgets #813")));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), t.x, t.y));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), t.x, t.y));
+    assert!(organize_ops(&app).is_empty(), "{:?}", app.effects);
+    // Control: the same row left of the toast takes the PR out of its lane.
+    app.effects.clear();
+    let frame = draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), 10, line_of(&frame, "widgets #813")));
+    draw_at(&mut app, 80, 24);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), 10, t.y));
+    app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), 10, t.y));
+    let prs = vec![KEY_813.to_string()];
+    assert_eq!(organize_ops(&app), [gh_pr_review_dash::organize::Op::LaneUnset { prs }]);
+}
+
+/// A click after an edit that the cursor follows (a lane put on hold: its header in ON HOLD once the status comes): the
+/// cursor stays on the PR clicked, as after a key's move.
+#[test]
+fn a_click_ends_the_follow_of_an_edit() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let dir = Dir::new("lane-click-follow");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    std::fs::write(&config, FOUR_LANES).unwrap();
+    refresh_from_config(&mut app, &config);
+    press(&mut app, "vgg]");
+    assert_eq!(app.selected_group, Some(GroupId::Lane("Audit log".into())));
+    press(&mut app, "Hlater\n");
+    run_organize(&mut app);
+    let frame = screen.draw(&mut app);
+    let y = line_of(&frame, "api     #504");
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 10,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    });
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: 10,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"));
+    refresh_from_config(&mut app, &config);
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/api#504"), "not on the held lane's header");
+    assert_eq!(app.selected_group, None);
+}
+
+/// An older CLI (no `lanes`, no PR's `lane` nor `hold`): every PR is in NO LANE, so a drop there would be its own
+/// lane's, and say nothing. The drag is refused as it starts, with the hint to update the CLI.
+#[test]
+fn a_drag_with_an_older_cli_says_to_update_it() {
+    let dir = Dir::new("lane-drag-old-cli");
+    let mut app = app(&dir);
+    let mut screen = TestScreen::new();
+    let mut status = app.status.clone().unwrap();
+    status.lanes = None;
+    for pr in &mut status.prs {
+        pr.lane = None;
+        pr.hold = None;
+    }
+    app.set_status(status);
+    press(&mut app, "v");
+    let during = drag(&mut app, &mut screen, "widgets #813", "#331");
+    assert!(!during.contains("release"), "nothing dragged: {during}");
+    assert!(app.mouse.drag.is_none() && app.effects.is_empty());
+    let m = message(&app);
+    assert_eq!(
+        m,
+        "This gh pr-review lists no lanes: update it (gh extension upgrade pr-review), then dragging moves PRs"
+    );
+    assert!(!dir.path("config.json").exists());
+}
+
+/// With `--fixtures`, a drop saves nothing, as `L`: no edit, no config written, the message line says so.
+#[test]
+fn a_drag_with_fixtures_saves_nothing() {
+    let dir = Dir::new("lane-drag-fixtures");
+    let mut app = app(&dir);
+    app.fixtures = true;
+    let mut screen = TestScreen::new();
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "v");
+    drag(&mut app, &mut screen, "widgets #813", "Proxy ");
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Organize(_))));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    press(&mut app, "q");
+    assert!(app.quitting(), "nothing to wait for");
+}
+
 fn key_code(app: &mut App, code: KeyCode, n: usize) {
     for _ in 0..n {
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));

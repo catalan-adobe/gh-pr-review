@@ -58,6 +58,9 @@ pub enum Action {
     MoveToLane,
     /// The palette's `:lanes`: no key.
     Lanes,
+    /// The palette's `:mouse on`, `:mouse off`: no key.
+    MouseOn,
+    MouseOff,
     /// The palette's `:unmute`: no key.
     Unmute,
     /// The palette's `:mute-stale`: no key.
@@ -95,7 +98,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 51] = [
+    pub const ALL: [Action; 53] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -137,6 +140,8 @@ impl Action {
         Action::Hold,
         Action::MoveToLane,
         Action::Lanes,
+        Action::MouseOn,
+        Action::MouseOff,
         Action::Unmute,
         Action::MuteStale,
         Action::Jobs,
@@ -194,6 +199,8 @@ impl Action {
             Hold => "hold",
             MoveToLane => "move_to_lane",
             Lanes => "lanes",
+            MouseOn => "mouse_on",
+            MouseOff => "mouse_off",
             Unmute => "unmute",
             MuteStale => "mute_stale",
             Jobs => "jobs",
@@ -256,6 +263,8 @@ impl Action {
             Hold => "Put the PR or the lane on hold, with a note; or off hold",
             MoveToLane => "Move the PR to a lane",
             Lanes => "Lanes: rename, delete, reorder, new",
+            MouseOn => "Mouse on: in the lane view, click, wheel, drag a PR onto a lane",
+            MouseOff => "Mouse off: text is selected in both views",
             Unmute => "Unmute: remove an ignore entry",
             MuteStale => "Mute stale PRs: pick them, then mute them all",
             Jobs => "Jobs: running, queued, finished",
@@ -276,7 +285,8 @@ impl Action {
             | FocusPrev | TabOverview | TabRounds | TabFindings | TabThreads | TabShepherd | PrevTab | NextTab => {
                 Area::Move
             }
-            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs | Info | LaneView => Area::Views,
+            Back | Filter | Palette | Help | Refresh | Quit | SetModel | Inbox | Jobs | Info | LaneView | MouseOn
+            | MouseOff => Area::Views,
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
             | CopyUrl | Mute | Hold | MoveToLane | Lanes | Unmute | MuteStale => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
@@ -759,6 +769,7 @@ mod tests {
         assert!(map.keys_for(Action::Unmute).is_empty(), "the palette's :unmute has no key");
         assert!(map.keys_for(Action::MuteStale).is_empty(), "the palette's :mute-stale has no key");
         assert!(map.keys_for(Action::Lanes).is_empty(), "the palette's :lanes has no key");
+        assert!(map.keys_for(Action::MouseOn).is_empty() && map.keys_for(Action::MouseOff).is_empty(), ":mouse");
         // One in dash.keys: mute_stale, as the other actions.
         let mut o = BTreeMap::new();
         o.insert("mute_stale".to_string(), KeySpec::One("M".into()));
@@ -795,8 +806,8 @@ mod tests {
     }
 
     /// The drafts' keys, `A`, `E` and `X`: in the list, the detail and the inbox (they act on a draft on screen), not
-    /// in the Jobs view. Every action has a key but `:unmute`, `:mute-stale` and `:lanes`; none is a multiplexer
-    /// prefix.
+    /// in the Jobs view. Every action has a key but `:unmute`, `:mute-stale`, `:lanes` and `:mouse`; none is a
+    /// multiplexer prefix.
     #[test]
     fn draft_keys_and_every_action_bound() {
         let map = Keymap::default();
@@ -806,7 +817,9 @@ mod tests {
             }
             assert_eq!(map.lookup(&seq(k), Focus::Jobs), Lookup::None, "{k}");
         }
-        for a in Action::ALL.into_iter().filter(|a| !matches!(a, Action::Unmute | Action::MuteStale | Action::Lanes)) {
+        for a in Action::ALL.into_iter().filter(|a| {
+            !matches!(a, Action::Unmute | Action::MuteStale | Action::Lanes | Action::MouseOn | Action::MouseOff)
+        }) {
             assert!(!map.keys_for(a).is_empty(), "{a:?}");
         }
         for b in map.bindings() {

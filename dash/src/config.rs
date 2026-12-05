@@ -24,6 +24,8 @@ pub struct Config {
     /// Polls GitHub's notifications (`gh pr-review poll`, as often as GitHub allows: a 304 costs nothing) and reads the
     /// status again when one comes, between the refreshes of `refresh_minutes`.
     pub watch_notifications: bool,
+    /// The mouse in the lane view (`:mouse off` for the session); `false`: the terminal's in both views.
+    pub mouse: bool,
 }
 
 /// `dash.agent`: `command` runs in the review worktree, through `sh -c`, with `{brief}`, `{worktree}`, `{pr}`, `{url}`
@@ -51,6 +53,7 @@ impl Default for Config {
             keys: BTreeMap::new(),
             agent: AgentConfig::default(),
             watch_notifications: true,
+            mouse: true,
         }
     }
 }
@@ -256,6 +259,8 @@ mod tests {
         let cfg = parse(r#"{"dash": {}}"#).unwrap();
         assert_eq!((cfg.max_jobs, cfg.notify, cfg.model), (3, Notify::Toast, None));
         assert!(!parse(r#"{"dash": {"watch_notifications": false}}"#).unwrap().watch_notifications);
+        assert!(cfg.mouse, "on unless turned off");
+        assert!(!parse(r#"{"dash": {"mouse": false}}"#).unwrap().mouse);
         assert_eq!(cfg.agent.command, crate::actions::DEFAULT_AGENT);
         assert!(cfg.agent.command.starts_with("pi --no-context-files --no-skills --no-extensions "));
     }
