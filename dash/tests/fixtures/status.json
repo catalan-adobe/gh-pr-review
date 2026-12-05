@@ -27,6 +27,27 @@
     "ignored": 0
   },
   "gc_candidates": 3,
+  "lanes": [
+    {
+      "name": "Widget export",
+      "hold": null
+    },
+    {
+      "name": "Audit log",
+      "hold": null
+    },
+    {
+      "name": "Docs",
+      "hold": {
+        "note": "after the Q1 freeze",
+        "since": "2026-11-20"
+      }
+    },
+    {
+      "name": "Proxy",
+      "hold": null
+    }
+  ],
   "prs": [
     {
       "key": "github.com/acme/widgets#813",
@@ -296,7 +317,9 @@
         "decision": "stop",
         "reason": "churning in rounds 12 and 14",
         "suggestion": "Settle the approach before the next round: answer the approach questions, or rethink"
-      }
+      },
+      "hold": null,
+      "lane": "Widget export"
     },
     {
       "key": "github.com/acme/widgets#823",
@@ -384,7 +407,9 @@
         "decision": "run",
         "reason": "early in round 2",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": "Widget export"
     },
     {
       "key": "github.com/acme/api#331",
@@ -468,7 +493,9 @@
         "decision": "run",
         "reason": "early in round 2",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#504",
@@ -612,7 +639,9 @@
         "decision": "stop",
         "reason": "nit-loop in rounds 5 and 6",
         "suggestion": "File the remaining findings as follow-ups: the PR is ready to approve"
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#512",
@@ -771,7 +800,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 7",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": "Audit log"
     },
     {
       "key": "github.com/acme/widgets#790",
@@ -900,7 +931,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 5",
         "suggestion": "Look at what keeps coming back, and decide it with the author before the next round"
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/cli#88",
@@ -984,7 +1017,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 2",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#486",
@@ -1098,7 +1133,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 4",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": "Audit log"
     },
     {
       "key": "github.com/acme/docs#142",
@@ -1140,7 +1177,13 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": {
+        "note": "after the Q1 freeze",
+        "since": "2026-11-20",
+        "lane": "Docs"
+      },
+      "lane": "Docs"
     },
     {
       "key": "github.com/acme/widgets#801",
@@ -1182,7 +1225,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/api#477",
@@ -1281,7 +1326,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 3",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "github.com/acme/cli#91",
@@ -1323,7 +1370,13 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": {
+        "note": "after the CLI redesign",
+        "since": "2026-11-24",
+        "lane": null
+      },
+      "lane": null
     },
     {
       "key": "github.com/acme/legacy#12",
@@ -1397,7 +1450,9 @@
         "decision": "nothing-new",
         "reason": "no new commits since round 1",
         "suggestion": null
-      }
+      },
+      "hold": null,
+      "lane": null
     },
     {
       "key": "git.example.com/platform/infra#57",
@@ -1439,7 +1494,9 @@
       "superseded_by": null,
       "worktree": null,
       "shepherd_pending": 0,
-      "loop_check": null
+      "loop_check": null,
+      "hold": null,
+      "lane": null
     }
   ]
 }

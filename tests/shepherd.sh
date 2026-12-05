@@ -223,6 +223,10 @@ out=$(jq -r -L "$root/lib" 'include "shepherd"; shepherd_candidates(now; ""; {nu
 expect "candidates: nudge_after_days, 6: after 6 days" '[[ $out == "2 1 3 4 13 14 17" ]]'
 out=$(pick https://github.com/O/r/pull/1)
 expect "candidates: --pr keeps that PR alone, its URL in any case" '[[ $out == "1:churning" ]]'
+out=$(jq -r -L "$root/lib" 'include "shepherd"; .prs[0].hold = {note: null, since: null, lane: null}
+	| .prs[12].hold = {note: "Q1", since: null, lane: "Storage"}
+	| shepherd_candidates(now; "") | map(.pr.key | sub(".*#"; "")) | join(" ")' <<<"$entries")
+expect "candidates: none on hold, on its own (#1) or with its lane (#13)" '[[ $out == "2 3 4 17" ]]'
 # Housekeeping's groups are the dashboard's :mute-stale's (dash/src/mute_stale.rs): author wins over reviewer.
 out=$(jq -c -n -L "$root/lib" --argjson a "$(cand stale others '["author", "reviewer"]' '{key: "k#1"}')" \
 	--argjson r "$(cand stale others '["reviewer"]' '{key: "k#2"}')" --argjson m "$(cand stale others '["author"]' '{key: "k#3"}')" \

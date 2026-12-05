@@ -232,6 +232,20 @@ pub fn set_member(text: &str, open: usize, key: &str, value: &str) -> Result<Str
     })
 }
 
+/// The indent of the line the member `key` of the object at `open` starts on (the last one, as a JSON reader takes it),
+/// or of its first member when it has no `key`: what a value laid out on lines indents its closing bracket by. `None`
+/// when that member shares its line with something before it (an object on one line); `Some("  ")` for an empty object
+/// laid out on lines.
+pub fn member_indent(text: &str, open: usize, key: &str) -> Result<Option<String>, String> {
+    let (list, close) = members(text, open)?;
+    let Some(m) = list.iter().rev().find(|m| m.key == key).or(list.first()) else {
+        return Ok(text[open + 1..close].contains('\n').then(|| "  ".to_string()));
+    };
+    let line = text[..m.key_start].rfind('\n').map_or(0, |i| i + 1);
+    let lead = &text[line..m.key_start];
+    Ok((line > 0 && lead.chars().all(|c| c == ' ' || c == '\t')).then(|| lead.to_string()))
+}
+
 /// `text` without the members `key` of the object at `open` (each one, so that no earlier one shows through), with the
 /// separator that went with each: the object stays, empty when that was its only member.
 pub fn remove_member(text: &str, open: usize, key: &str) -> Result<String, String> {
@@ -271,6 +285,18 @@ mod tests {
             set_member(text, start, "model", "\"a/b\"").unwrap(),
             "{\"dash\": {\"model\": \"x/y\", \"model\": \"a/b\"}}"
         );
+    }
+
+    #[test]
+    fn a_members_indent() {
+        let at = |text: &str, key: &str| member_indent(text, root(text), key).unwrap();
+        let lines = "{\n    \"roots\": [],\n\t\"lanes\": []\n}\n";
+        assert_eq!(at(lines, "lanes").as_deref(), Some("\t"), "the member's own line");
+        assert_eq!(at(lines, "hold").as_deref(), Some("    "), "without it, the first member's");
+        assert_eq!(at("{\"roots\": [], \"lanes\": []}", "lanes"), None, "on one line");
+        assert_eq!(at("{\n  \"roots\": [], \"lanes\": []\n}", "lanes"), None, "after another member on its line");
+        assert_eq!(at("{\n}\n", "hold").as_deref(), Some("  "), "an empty object on lines");
+        assert_eq!(at("{}", "hold"), None);
     }
 
     #[test]

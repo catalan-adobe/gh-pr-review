@@ -219,15 +219,18 @@ expect "threads, worktree and the 4c fields" \
 contract='
 def str: type == "string"; def num: type == "number"; def opt(f): . == null or f;
 def time: str and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
-(keys == ["accounts", "gc_candidates", "generated_at", "hidden", "prs", "schema"]) and .schema == 1
+(keys == ["accounts", "gc_candidates", "generated_at", "hidden", "lanes", "prs", "schema"]) and .schema == 1
+and all(.lanes[]; keys == ["hold", "name"] and (.name | str)
+	and (.hold | opt(keys == ["note", "since"] and all(.[]; opt(str)))))
 and (.generated_at | time) and (.gc_candidates | opt(num))
 and (.hidden | keys == ["bots", "ignored", "stale"] and all(.[]; num))
 and all(.accounts[]; keys == ["error", "host", "ok", "user"] and (.host | str) and (.user | opt(str))
 	and (.ok | type == "boolean") and (.error | opt(str)))
 and all(.prs[];
-	keys == ["account", "author", "checks", "created_at", "draft", "flags", "key", "label", "loop_check", "next",
-		"restart_of", "roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn",
+	keys == ["account", "author", "checks", "created_at", "draft", "flags", "hold", "key", "label", "lane", "loop_check",
+		"next", "restart_of", "roles", "rounds", "shepherd_pending", "size", "superseded_by", "threads", "title", "turn",
 		"updated_at", "url", "worktree"]
+	and (.hold | opt(keys == ["lane", "note", "since"] and all(.[]; opt(str)))) and (.lane | opt(str))
 	and (.key | test("^[^/]+/[^/]+/[^/]+#[0-9]+$")) and all(.url, .title, .author, .account; str)
 	and (.roles | all(.[]; . == "author" or . == "reviewer" or . == "reviewed")) and (.draft | type == "boolean")
 	and (.checks | opt(str)) and (.size | keys == ["additions", "deletions", "files"] and all(.[]; num))
@@ -982,6 +985,64 @@ status --reviewing
 expect "superseded, --reviewing: the table's ↳ lines" \
 	'[[ $(notes 8) == " ↳ superseded by #9" &&
 		$(notes 11) == " ↳ restart of #10 (hidden)" ]]'
+
+# ── On hold and lanes: the config's hold and lanes; a held PR is never stale, a PR is in its first lane ──
+setup 'def quiet: {updatedAt: ago(40 * 24)};
+	[pr(1; quiet), pr(2; quiet), pr(3; {}), pr(4; {}), pr(5; quiet + {reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head5"}}]}})]'
+config '{"hold": [{"pr": "github.com/O/R#1", "note": "after the migration", "since": "2026-12-01"},
+		{"pr": "github.com/o/r#3", "since": "2026-12-03"}],
+	"lanes": [{"name": "Storage", "prs": ["github.com/o/r#3", "github.com/o/r#5"],
+			"hold": {"note": "Q1", "since": "2026-12-02"}},
+		{"name": "Proxy", "prs": ["github.com/o/r#4", "GITHUB.COM/o/r#3"]}, {"name": "Empty", "prs": []}]}'
+status --json
+expect "hold: runs, a warning for a PR two lanes list" \
+	'[[ $rc == 0 && $(cat "$stub/err") == "Warning: github.com/o/r#3 is in more than one of the config'"'"'s lanes: it is in the first" ]]'
+expect "hold: a held PR is never stale; one not held still is" \
+	'[[ $(field 1 .label) != "\"stale\"" && -z $(field 2 .key) && $(jq .hidden.stale <<<"$out") == 1 ]]'
+expect "hold: its own hold, its key in any case" \
+	'[[ $(field 1 .hold) == "{\"note\":\"after the migration\",\"since\":\"2026-12-01\",\"lane\":null}" && $(field 1 .lane) == null ]]'
+expect "hold: a PR of a held lane is held with its lane, and never stale either" \
+	'[[ $(field 5 .hold) == "{\"note\":\"Q1\",\"since\":\"2026-12-02\",\"lane\":\"Storage\"}" &&
+		$(field 5 .lane) == "\"Storage\"" && $(field 5 .next.action) == "\"fix-findings\"" ]]'
+expect "hold: a PR held both ways shows its own hold; a PR in two lanes is in the first" \
+	'[[ $(field 3 ".hold.since") == "\"2026-12-03\"" && $(field 3 ".hold.lane") == null && $(field 3 .lane) == "\"Storage\"" ]]'
+expect "lanes: each PR its lane, null without one" '[[ $(field 4 .lane) == "\"Proxy\"" && $(field 4 .hold) == null ]]'
+expect "lanes: the lanes in the config's order, the empty one too, with their holds" \
+	'[[ $(jq -c .lanes <<<"$out") == "[{\"name\":\"Storage\",\"hold\":{\"note\":\"Q1\",\"since\":\"2026-12-02\"}},{\"name\":\"Proxy\",\"hold\":null},{\"name\":\"Empty\",\"hold\":null}]" ]]'
+expect "hold: the held PRs last" \
+	'[[ $(jq -c "[.prs[] | .hold != null]" <<<"$out") == "[false,true,true,true]" ]]'
+status
+expect "hold: the table says hold, and the hold and the lane on the ↳ line" \
+	'[[ $(grep "o/r#1 " <<<"$out" | awk "{print \$1}") == hold && $(notes 1) == " ↳ on hold: after the migration" &&
+		$(notes 5) == " ↳ on hold with its lane: Q1 · lane Storage" && $(notes 4) == " ↳ lane Proxy" ]]'
+warm=1 status --short
+expect "hold: --short leaves the held PRs out" '[[ $rc == 0 && -z "$out" ]]'
+for eol in '\n' '\r\n' '\r'; do
+	config "{\"hold\": [{\"pr\": \"github.com/o/r#1\", \"note\": \"after the migration${eol}and the | storage\"}]}"
+	status
+	expect "hold: a note's line breaks ($eol) are spaces on the ↳ line" \
+		'[[ $(notes 1) == " ↳ on hold: after the migration and the | storage" ]]'
+	status --md
+	expect "hold: a note's line breaks ($eol) are <br> in --md, inside its row" \
+		'[[ $(grep -c "o/r#1\]" <<<"$out") == 1 && $(grep "o/r#1\]" <<<"$out") == *"after the migration<br>and the \\| storage |" &&
+			$out != *$'"'"'\r'"'"'* ]]'
+done
+# A held lane of thousands of PRs, with long notes: more than one argument can be (128 KiB on Linux, 1 MiB in all on
+# macOS); status reads its holds from a file. #1 and #2 both have findings to fix: #2 is in the lane.
+setup '[pr(1; {reviews: {nodes: [round(24; 2; "no") + on(1)]}}), pr(2; {reviews: {nodes: [round(24; 2; "no") + on(2)]}})]'
+jq -n '{lanes: [{name: "Big", prs: [range(6000) | "github.com/o/r#\(. + 1000)"] + ["github.com/o/r#2"],
+	hold: {note: ([range(200) | "x"] | add)}}]}' >"$stub/config/gh-pr-review/config.json"
+status --json
+expect "hold: a held lane of 6000 PRs" '[[ $rc == 0 && $(field 2 .hold.lane) == "\"Big\"" ]]'
+warm=1 status --short
+expect "hold: --short counts the PR not held, from the cache written with the big lane" '[[ $rc == 0 && $out == "⚑1" ]]'
+config '{"hold": [{"pr": "github.com/o/r#1"}], "lanes": [{"name": "x", "prs": "github.com/o/r#3"}]}'
+status --json
+expect "hold: lanes of another shape are refused, with the file" \
+	'[[ $rc == 1 && -z "$out" && $(cat "$stub/err") == "Error: the config'"'"'s hold must be"*"$stub/config/gh-pr-review/config.json" ]]'
+config '{"hold": "github.com/o/r#1"}'
+status --json
+expect "hold: a hold of another shape is refused" '[[ $rc == 1 && $(cat "$stub/err") == "Error: the config'"'"'s hold must be"* ]]'
 
 # ── Ignore: owner/repo, owner/*, owner/repo#N, each with an optional host/, compared in lowercase ──
 repo() { echo "{repository: {nameWithOwner: \"$1\"}}"; }

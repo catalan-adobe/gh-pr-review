@@ -74,6 +74,9 @@ gh pr-review poll [--since <etags>] [--timeout <seconds>] [-u <login>]
 gh pr-review shepherd [--pr <PR-URL>] [--dry-run] [-u <login>] [--model <id>]
 gh pr-review shepherd inbox [--json] | approve <id> [--revision <revision>] [-y] | edit <id> | reject <id> [--reason <text>]
 gh pr-review gc [--dry-run] [-u <login>]
+gh pr-review hold [--json] | hold <PR>... [--note <text>] | unhold <PR>...
+gh pr-review lane [--json] | lane set <lane> <PR>... | lane unset <PR>... | lane new <lane> | lane rename <lane> <name>
+gh pr-review lane delete <lane> | lane move <lane> <position> | lane hold <lane> [--note <text>] | lane unhold <lane>
 gh pr-review dash [--ascii] [--theme auto|dark|light]
 gh pr-review dash --install [--from-source]
 gh pr-review --default-model
@@ -86,7 +89,8 @@ review worktree under the PR's locks (see [A session in the review worktree](#a-
 next action on each (see [Status](#status)); `poll` says whether GitHub's notifications changed since the last poll, which
 the dashboard reads the status again on (see [Polling for changes](#polling-for-changes)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
 reject (see [Shepherd](#shepherd)). `gc` removes the review worktrees and private refs of merged and closed PRs
-(see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
+(see [Cleaning up](#cleaning-up)). `hold` puts PRs on hold and `lane` groups them, across repositories (see [On hold
+and lanes](#on-hold-and-lanes)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
 in [dash/](dash/README.md) (see [The dashboard's binary](#the-dashboards-binary)). `--default-model` prints the model a run uses without `--model` (`GH_PR_REVIEW_MODEL`, else the built-in
 default), one line and nothing else: the dashboard shows it.
 
@@ -325,13 +329,21 @@ that names it.
   },
   "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
   "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"],
-  "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3, "nudge_after_days": 7}
+  "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3, "nudge_after_days": 7},
+  "hold": [
+    {"pr": "github.com/owner/repo#813", "note": "after the storage migration", "since": "2026-12-04"}
+  ],
+  "lanes": [
+    {"name": "Storage v2", "prs": ["github.com/owner/repo#823", "ghe.example.com/core/api#41"]},
+    {"name": "Proxy", "prs": [], "hold": {"note": "after the Q1 freeze", "since": "2026-12-04"}}
+  ]
 }
 ```
 
 `roots`: the folders the scan looks in, a list or one string; `[]` turns the scan off. `clones`: a clone per
 `<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `accounts` and `ignore` are for
-[`status`](#status) and the shepherd; `shepherd` for [the shepherd](#shepherd). `gh pr-review --doctor` prints the state folder, the config file and the roots.
+[`status`](#status) and the shepherd; `shepherd` for [the shepherd](#shepherd); `hold` and `lanes` for [On hold and
+lanes](#on-hold-and-lanes), which `gh pr-review hold` and `lane`, and the dashboard, edit for you. `gh pr-review --doctor` prints the state folder, the config file and the roots.
 
 ### Cleaning up
 
@@ -697,7 +709,12 @@ it came after the push); without the commit, when the review is a round of yours
 | `wait` | `others` | Waiting on others | anything else |
 
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
-are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
+are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. A PR [on
+hold](#on-hold-and-lanes) is never hidden as stale: it is listed last, NEXT says `hold`, its `↳` line says `on hold`
+(with its note, and `with its lane` when its lane is held), and `--short` leaves it out; an ignored one is still hidden.
+A PR's `↳` line also names its lane. `--json` gives each PR its `hold` (`{note, since, lane}`, `lane` the lane's name
+when the PR is held because its lane is, else `null`; `null` when not held) and `lane` (its lane's name or `null`), and
+the whole status the `lanes` (`[{name, hold}]`, in the config's order, the empty ones too). An `ignore` entry
 is `owner/repo`, `owner/*` or `owner/repo#N`, with `host/` before it for one host only (without it, any host), compared
 in lowercase. The dashboard's `:mute-stale` adds the stale PRs you pick to it in one go
 ([dash/README.md](dash/README.md#actions-on-a-pr)).
@@ -731,6 +748,42 @@ login asked). A PR two accounts see is read by both. If a call fails, or GitHub 
 the account can't read, or one gone since the search), it prints what it could read, marks the account `ok: false` with
 the error, and exits 1, as it does when a role matches more PRs than a search can read (1,000). A PR merged or closed
 since the search is left out.
+
+### On hold and lanes
+
+```
+gh pr-review hold [--json]                       # the PRs and lanes on hold
+gh pr-review hold <PR>... [--note <text>]        # put PRs on hold
+gh pr-review unhold <PR>...
+gh pr-review lane [--json]                       # the lanes, in order, with their PRs
+gh pr-review lane set <lane> <PR>...             # move PRs to a lane, made (last) when missing
+gh pr-review lane unset <PR>...                  # take PRs out of their lane
+gh pr-review lane new <lane> | rename <lane> <name> | delete <lane> | move <lane> <position>
+gh pr-review lane hold <lane> [--note <text>] | unhold <lane>
+```
+
+A PR **on hold** matters, but not now: `status` keeps it listed, last, never hidden as stale, and the shepherd leaves
+it (the dashboard's ON HOLD group comes with its repository view). To hide a PR, mute it (the config's `ignore`). `--note`
+says why; a new note replaces a held PR's. A **lane** groups PRs as you choose, a project or a feature, from any
+repository; a PR is in one lane at most, so `lane set` moves it out of the one it was in. Lanes keep your order
+(`lane move`, 1 the first); `lane delete` leaves its PRs in no lane. A **held lane** holds every PR in it, and the ones
+added later; taking it off hold leaves a PR held on its own still held.
+
+A PR is its URL, its key as `status` prints it (`host/owner/repo#N`), or a number inside a clone (`gh repo view` reads
+its repository); it is stored as its key, compared in any case, and a URL or a key needs no GitHub call. A lane is its
+name, in any case. Each command makes one edit and prints a line per PR or lane it touched (`On hold:
+github.com/acme/widgets#813`, `github.com/acme/widgets#813: Storage → Proxy`, `Already on hold: …`). It exits 0 whether
+it changed anything or not, 1 when the config can't be read or written or a lane is missing, and 2 on a usage error.
+Without a PR, `hold` and `lane` list what the config has, `--json` as JSON.
+
+They live in the config's `hold` and `lanes` ([The config file](#the-config-file)): `hold`, a list of `{"pr": <key>,
+"note": <text>, "since": <day>}`; `lanes`, a list of `{"name": <name>, "prs": [<key>, …], "hold": {"note": <text>,
+"since": <day>}}` (`note`, `since` and a lane's `hold` optional). A PR two lanes list, by hand, is in the first, and
+`status` warns. The edits are the dashboard's binary's (`gh-pr-review-dash config-edit`, which installs as `gh pr-review
+dash` does when it is missing or of another version): one implementation, the dashboard's too, under the lock the
+dashboard takes on the file, changes only `hold` or `lanes` and leaves the rest of the file byte for byte. A changed
+list is written whole, one entry per line, each entry's other keys kept. The listings read the config with `jq`, without
+the binary.
 
 ### The cache
 
@@ -1034,7 +1087,8 @@ approve it. The model proposes; the code acts.
 stopped by the loop check, Ready and waiting on someone else (not yours, no update for 3 days), or yours and waiting on
 others (not a draft, no update for `shepherd.nudge_after_days` days, default 7: a nudge to the reviewers already on
 it, read and drafted as the account that wrote the PR, whichever of your accounts listed it). Bots, the config's
-`ignore` list, superseded PRs and Stale ones (no update for 30 days) are left out. A PR is skipped while its change
+`ignore` list, superseded PRs, Stale ones (no update for 30 days) and PRs [on hold](#on-hold-and-lanes) are left
+out. A PR is skipped while its change
 key (head commit, number of trusted gh-pr-review rounds as `gh pr-review rounds` counts them, latest human review,
 status label) is the one of its last proposal, whatever became of that proposal: a rejected action is not proposed
 again until the PR moves. A PR whose review is running (its lock held) is skipped before anything is read. Each PR is

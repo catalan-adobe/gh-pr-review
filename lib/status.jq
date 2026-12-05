@@ -228,7 +228,7 @@ def status_label($records; $loop; $reviews; $author; $idle; $stale):
 # One PR of status --json, and why it is hidden ("bots", "stale" or null): {hide, pr}. In: {node (the GraphQL PR),
 # roles, reviews (status_review's shape), records (round_records), loop (loop_decide), worktree}. The key is show's:
 # $keyhost (host_key of the host), GitHub's owner/repo, and the number. $time and $stale in seconds.
-def status_pr($keyhost; $me; $time; $stale):
+def status_pr($keyhost; $me; $time; $stale; $held):
   .node as $n | .records as $records | .loop as $loop
   | ($n.author | status_user) as $author
   | status_author as $login
@@ -237,7 +237,10 @@ def status_pr($keyhost; $me; $time; $stale):
   | status_reviews as $reviews
   | status_comments as $comments
   | ($time - ($n.updatedAt | fromdateiso8601)) as $idle
-  | status_hide($author; $idle; $stale) as $hide
+  # A PR on hold (its key in $held, in lowercase: status_org's) is never stale: it stays listed while it waits.
+  | (status_hide($author; $idle; $stale)
+    | if . == "stale" and $held["\($keyhost)/\($n.repository.nameWithOwner)#\($n.number)" | ascii_downcase] != null
+      then null else . end) as $hide
   | status_round_label($records; $loop; $reviews; $login) as $label
   | ($commit.committedDate // "") as $push
   | ({me: $me, mine: ($login == $me), requested: (.roles | any(. == "reviewer")), checks: $checks,
@@ -289,7 +292,7 @@ def status_pr($keyhost; $me; $time; $stale):
 # One account's part: {account, keyhost, open, prs}. $prs: status_pr's input per PR, $roles: [{id, role}]. Each PR is
 # status_pr's {hide, pr}; open is the folder of each open PR read, hidden or not, as gc names it (host/owner/repo/N in
 # lowercase).
-def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days):
+def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days; $held):
   now as $time
   | (reduce $roles[] as $r ({}; .[$r.id] += [$r.role])) as $rolemap
   | {account: {host: $host, user: (if $me == "" then null else $me end), ok: ($failure == ""),
@@ -298,7 +301,25 @@ def status_account($prs; $roles; $host; $keyhost; $me; $failure; $stale_days):
     open: [$prs[].node | "\($keyhost)/\(.repository.nameWithOwner)/\(.number)" | ascii_downcase],
     prs: [$prs[] | ($rolemap[.node.id] // []) as $r
       | .roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | $r | any(. == $x))))
-      | status_pr($keyhost; $me; $time; $stale_days * 86400)]};
+      | status_pr($keyhost; $me; $time; $stale_days * 86400; $held)]};
+
+# The config's holds and lanes ({hold, lanes}, organize_config's, lib/organize.sh) as status reads them: held, each
+# held PR's key in lowercase → {note, since, lane} (lane: null when the PR itself is held, the lane's name when it is
+# held because its lane is; a PR held both ways shows its own hold); lane_of, each PR's key in lowercase → its lane (the
+# first lane that lists it); lanes, [{name, hold}] in the config's order; twice, the keys that more than one lane lists.
+def status_org:
+  (.hold // []) as $hold | (.lanes // []) as $lanes
+  | (reduce $hold[] as $h ({}; ($h.pr | ascii_downcase) as $k
+      | if has($k) then . else .[$k] = {note: ($h.note // null), since: ($h.since // null), lane: null} end)) as $own
+  # A PR's lane: the first that has it. Only that lane's hold holds it.
+  | (reduce ($lanes[] | . as $l | (.prs // [])[] | ascii_downcase | {k: ., l: $l}) as $e ({};
+      if has($e.k) then . else .[$e.k] = $e.l end)) as $first
+  | {held: (reduce ($first | to_entries[] | select(.value.hold != null)) as $e ($own;
+      if has($e.key) then . else .[$e.key] = {note: ($e.value.hold.note // null), since: ($e.value.hold.since // null),
+        lane: $e.value.name} end)),
+    lane_of: ($first | map_values(.name)),
+    lanes: [$lanes[] | {name, hold: (.hold | if . == null then null else {note: (.note // null), since: (.since // null)} end)}],
+    twice: ([$lanes[] | (.prs // []) | map(ascii_downcase) | unique[]] | group_by(.) | map(select(length > 1) | .[0]))};
 
 # True when the config's ignore list $patterns names the PR whose key is the input (host/owner/repo#N): owner/repo,
 # owner/* or owner/repo#N, each with an optional host/ before it (without one, any host), in lowercase, a host without
@@ -367,14 +388,15 @@ def status_relations:
     value: {restart_of: (max_by([.a.at, .a.n]) | .a.key)}}) | from_entries);
 
 # The whole status from the accounts' parts, in the accounts' order. $opts: {all, ignore (the config's list), role
-# ("author": --mine, "reviewer": --reviewing, or null)}. The role is an account's: an account's row of a PR is kept only
+# ("author": --mine, "reviewer": --reviewing, or null), org (status_org's: each PR gets its hold and lane, and the
+# status the lanes)}. The role is an account's: an account's row of a PR is kept only
 # when that account's own roles match. A PR that more than one account read is listed once: its kept row whose turn is
 # the most yours (me, then merge, then author, then others), the first account's of those, with the roles of all its
 # kept rows. Bots, stale PRs and those the ignore list names are counted, and listed only with all (then none is
 # counted, and an ignored one is flagged ignored). Superseded and restarts are told among all the PRs read, hidden or
 # not, those the role leaves out too (status_relations), then given to the rows kept. By the next action's stage (now,
-# hand, wait), then Churning, Nit loop, Converging, Early, Ready and the rest (a superseded PR last, whatever its next
-# action and label), then the most recently updated first.
+# hand, wait), then Churning, Nit loop, Converging, Early, Ready and the rest (a superseded PR after those, whatever its
+# next action and label, then a PR on hold), then the most recently updated first.
 def status_merge($gc; $opts):
   . as $parts
   | [to_entries[] | .key as $i | .value.prs[] | .i = $i]
@@ -387,14 +409,17 @@ def status_merge($gc; $opts):
     | .pr.roles = (["author", "reviewer", "reviewed"] | map(select(. as $x | any($g[].pr.roles[]; . == $x))))
     | if .pr.key | status_ignored($opts.ignore) then .hide = "ignored" | .pr.flags += ["ignored"] else . end
     | ($related[.pr.key | ascii_downcase] // {}) as $r
-    | .pr.superseded_by = $r.superseded_by | .pr.restart_of = $r.restart_of] as $each
+    | .pr.superseded_by = $r.superseded_by | .pr.restart_of = $r.restart_of
+    | (.pr.key | ascii_downcase) as $k
+    | .pr.hold = ($opts.org.held[$k] // null) | .pr.lane = ($opts.org.lane_of[$k] // null)] as $each
   | {schema: 1, generated_at: (now | todate), accounts: ($parts | map(.account)),
     hidden: ([$each[] | select(.hide != null and ($opts.all | not)) | .hide] as $h
       | {bots: ($h | map(select(. == "bots")) | length), stale: ($h | map(select(. == "stale")) | length),
         ignored: ($h | map(select(. == "ignored")) | length)}),
     gc_candidates: $gc,
+    lanes: ($opts.org.lanes // []),
     prs: ([$each[] | select($opts.all or .hide == null) | .pr]
-      | sort_by([(if .superseded_by == null then .next.stage | status_stage_rank else 3 end),
+      | sort_by([(if .hold != null then 5 elif .superseded_by == null then .next.stage | status_stage_rank else 3 end),
         (if .superseded_by == null then .label | status_rank else 5 end),
         -((.updated_at // "") | try fromdateiso8601 catch 0)]))};
 
@@ -413,7 +438,7 @@ def status_header: ["NEXT", "PR", "LABEL", "ROUNDS", "BLOCKING", "APPROACH", "SI
 # rounds, and its whole title.
 def status_cells($time):
   def dash: if . == null or . == "" then "–" else tostring end;
-  [.next.stage, (.key | sub("^github\\.com/"; "")), (.label | status_label_name), (.rounds | length | tostring),
+  [(if .hold != null then "hold" else .next.stage end), (.key | sub("^github\\.com/"; "")), (.label | status_label_name), (.rounds | length | tostring),
     ([.rounds[] | if .code_review == false then "–" else .blocking // "?" | tostring end]
       | if length > 4 then "…" + (.[-4:] | join(" ")) else join(" ") | dash end),
     (.rounds | last | .approach | dash),
@@ -421,10 +446,13 @@ def status_cells($time):
       + " \(.size.files)f",
     (.created_at | status_age($time)), .title];
 
-# A PR's notes on its ↳ line: its next action's text, its flags, the PR it restarts (with that PR's rounds and label,
-# or "hidden" when $prs, the PRs listed, lacks it), and the PR that supersedes it.
+# A PR's notes on its ↳ line: its next action's text, its hold (with its lane's, and its note) and its lane, its
+# flags, the PR it restarts (with that PR's rounds and label, or "hidden" when $prs, the PRs listed, lacks it), and the
+# PR that supersedes it.
 def status_notes($prs):
-  [.next.text | strings] + .flags + [(.restart_of | strings | . as $k | "restart of #\(status_number) "
+  [.next.text | strings]
+  + [.hold | objects | "on hold\(if .lane then " with its lane" else "" end)\(if .note then ": \(.note)" else "" end)"]
+  + [.lane | strings | "lane \(.)"] + .flags + [(.restart_of | strings | . as $k | "restart of #\(status_number) "
       + ([$prs[] | select(.key == $k)][0]
         | if . == null then "(hidden)"
         else "(\(status_plural(.rounds | length; "round")), \(.label | status_label_name))" end)),
@@ -441,7 +469,8 @@ def status_footer:
       + " of merged or closed PRs: gh pr-review gc --dry-run says which it removes")]
   | select(length > 0) | "\n" + join(" · "));
 
-# The table for a person: one row per PR (status_cells, a title cut at 60 characters), its notes on a ↳ line below it,
+# The table for a person: one row per PR (status_cells, a title cut at 60 characters), its notes on a ↳ line below it
+# (a note's line breaks as spaces),
 # then status_footer.
 def status_table:
   def pad($w): if $w > length then . + ([range($w - length) | " "] | add) else . end;
@@ -453,15 +482,15 @@ def status_table:
   | (range(0; $rows | length) as $i
     | ($rows[$i] | [range(0; length) as $c | .[$c] | pad($w[$c])] | join("  ") | sub(" +$"; "")),
     (select($i > 0) | $s.prs[$i - 1] | status_notes($s.prs) | select(length > 0)
-      | ("" | pad($w[0] + 2)) + "↳ " + join(" · "))),
+      | ("" | pad($w[0] + 2)) + "↳ " + (join(" · ") | gsub("\\s*[\r\n]+\\s*"; " ")))),
   ($s | status_footer);
 
 # The table in Markdown, for a note or a chat message: the same rows (whole titles), each key a link to its PR, the
 # notes in the title's cell after a <br>, then status_footer. A cell's text escapes with a backslash each character
 # Markdown reads inline (\ ` * _ [ ] < > ! | ~ &, and a # at its start: GitHub and Obsidian drop the backslash before
 # any ASCII punctuation), so a title shows as it is (*literal* is not emphasis, [x](y) not a link) and can't break the
-# table. The notes escape too (a next action names logins and teams); the key's link and the <br>↳ before the notes
-# are the renderer's own.
+# table. The notes escape too (a next action names logins and teams), a note's line breaks as <br>; the key's link and
+# the <br>↳ before the notes are the renderer's own.
 def status_md:
   def esc: gsub("(?<c>[\\\\`*_\\[\\]<>!|~&])"; "\\\(.c)") | if startswith("#") then "\\" + . else . end;
   def row: "| " + join(" | ") + " |";
@@ -469,5 +498,6 @@ def status_md:
   | . as $s
   | (select($s.prs != []) | (status_header | row), (status_header | map("---") | row),
     ($s.prs[] | . as $p | status_cells($time) | map(esc) | .[1] = "[\(.[1])](\($p.url))"
-      | .[-1] += ($p | status_notes($s.prs) | if length > 0 then "<br>↳ " + (join(" · ") | esc) else "" end) | row)),
+      | .[-1] += ($p | status_notes($s.prs)
+        | if length > 0 then "<br>↳ " + (join(" · ") | esc | gsub("\r\n|[\r\n]"; "<br>")) else "" end) | row)),
   ($s | status_footer);

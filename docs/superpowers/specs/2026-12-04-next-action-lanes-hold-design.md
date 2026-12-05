@@ -187,6 +187,7 @@ gh pr-review hold <PR>... [--note <text>]         # put PRs on hold (a new note 
 gh pr-review unhold <PR>...
 gh pr-review lane [--json]                        # list the lanes, in order, with their PRs and holds
 gh pr-review lane set <name> <PR>...              # move PRs to the lane, made when missing (at the end)
+gh pr-review lane new <name>                      # an empty lane (a target in the dashboard's lane view)
 gh pr-review lane unset <PR>...                   # take PRs out of their lane
 gh pr-review lane rename <name> <new-name>
 gh pr-review lane delete <name>                   # its PRs go to no lane
@@ -204,7 +205,7 @@ gh pr-review lane unhold <name>
 **One way to edit the config.** The dashboard's edits keep the rest of the file byte for byte and hold an flock(2) on
 `.config.json.lock`, which two dashboards share. The commands need both, and Bash and jq give neither: macOS has no
 `flock` command, and a jq rewrite would reformat a file I may have written by hand. The commands therefore run the
-dashboard's binary for the edit, a hidden subcommand (`gh-pr-review-dash config-edit <op> …`), so one implementation
+dashboard's binary for the edit, its subcommand `gh-pr-review-dash config-edit <op> …` (src/organize.rs), so one implementation
 edits the config whoever asks. The CLI already installs that binary (`gh pr-review dash --install`); a command that
 finds none installs it first, as `dash` does. The dashboard itself keeps calling its edit code directly, not the CLI.
 
