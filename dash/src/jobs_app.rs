@@ -840,7 +840,8 @@ impl App {
             );
             self.info(text);
         } else if !self.organizing.is_empty() {
-            self.info(format!("Saving the hold{}: quits once it is saved", self.theme.ellipsis()));
+            // A hold or a lane (`H`, `L`, `:lanes`) being written in the config.
+            self.info(format!("Saving the config{}: quits once it is saved", self.theme.ellipsis()));
         } else if let Some((_, op)) = &self.inbox.busy {
             let what =
                 if matches!(op, crate::inbox_app::ShepherdOp::Approve { .. }) { "Approving" } else { "Rejecting" };

@@ -47,6 +47,42 @@ fn app(o: &Opts) -> App {
     app
 }
 
+/// A config with the fixtures' lanes, as `:lanes` reads them (Docs held, Proxy empty), in a folder of `name`'s.
+fn lanes_config(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("gprd-render-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"lanes": [
+  {"name": "Widget export", "prs": ["github.com/acme/widgets#813", "github.com/acme/widgets#823"]},
+  {"name": "Audit log", "prs": ["github.com/acme/api#512", "github.com/acme/api#486"]},
+  {"name": "Docs", "prs": ["github.com/acme/docs#142"], "hold": {"note": "after the Q1 freeze", "since": "2026-11-20"}},
+  {"name": "Proxy", "prs": []}
+]}
+"#,
+    )
+    .unwrap();
+    path
+}
+
+/// Keys, each followed by the worker's answer to a read of the lanes it asked for (`:lanes`).
+fn press_read(app: &mut App, keys: &str) {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    for c in keys.chars() {
+        press(app, &c.to_string());
+        for effect in std::mem::take(&mut app.effects) {
+            match effect {
+                Effect::Lanes(req) => {
+                    let result = gh_pr_review_dash::organize_app::lanes_work(&req);
+                    app.on_worker(WorkerMsg::Lanes { id: req.id, result });
+                }
+                other => app.effects.push(other),
+            }
+        }
+    }
+}
+
 fn press(app: &mut App, keys: &str) {
     for c in keys.chars() {
         let ev = match c {
@@ -360,6 +396,164 @@ fn lane_unhold_dialog_80x24() {
     let mut app = app(&DARK);
     app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
     press(&mut app, "GH");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+// ── the lane view ──────────────────────────────────────────────────────────
+
+/// `v`: the lanes in the config's order (Proxy, empty, too), then NO LANE; each row its repository before the number.
+/// The cursor on the first lane's header.
+#[test]
+fn lane_view_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "vgg");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// The lane view wide, on widgets#813, with its detail; the header line says the view.
+#[test]
+fn lane_view_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, &format!("{ON_813}v"));
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// The end of the lane view: ON HOLD, the held lane Docs first (a sub-header with its note, its PR indented under
+/// it), then the PR held on its own. The cursor on the held lane's header, its detail a hint.
+#[test]
+fn lane_view_held_lane_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, "vG[");
+    insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+}
+
+/// `--ascii` and `NO_COLOR` in the lane view, a lane folded.
+#[test]
+fn lane_view_ascii_no_color_80x24() {
+    let mut app = app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+    press(&mut app, "vggzG");
+    let out = text(&render(&mut app, 80, 24));
+    let data = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
+    let stray: String = out.chars().filter(|c| !c.is_ascii() && !data.contains(*c)).collect();
+    assert!(stray.is_empty(), "non-ASCII output with --ascii: {stray:?}\n{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// The lane view's styles: the view's name in the accent, the headers, the sub-header.
+#[test]
+fn lane_view_styles_dark_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "vG");
+    insta::assert_snapshot!(styles(&render(&mut app, 80, 24)));
+}
+
+/// `i` in the lane view: the repository before the number stays, the info columns give way (80 columns) as by
+/// repository, the title keeps its room; a held lane's indented rows line up.
+#[test]
+fn lane_view_info() {
+    for (w, h) in [(80, 24), (160, 45)] {
+        let mut app = app(&DARK);
+        press(&mut app, "viG");
+        insta::assert_snapshot!(format!("lane_view_info_{w}x{h}"), text(&render(&mut app, w, h)));
+    }
+}
+
+/// At 60 columns, a filter being typed keeps its query and caret on the counts line, three columns after the counts:
+/// the view's name goes first, then the query keeps its end.
+#[test]
+fn the_filter_wins_over_the_view_name_when_narrow() {
+    let line = |app: &mut App| text(&render(app, 60, 20)).lines().nth(1).unwrap().to_string();
+    let mut app = app(&DARK);
+    assert!(line(&mut app).contains("/ filter"), "{}", line(&mut app));
+    press(&mut app, "/'cli");
+    let l = line(&mut app);
+    assert!(l.contains("/ 'cli▏"), "{l}");
+    press(&mut app, "abcdefghijklmnopqrstuvwxyz");
+    let l = line(&mut app);
+    assert!(l.contains("/ …") && l.contains("vwxyz▏") && !l.contains("by repository"), "{l}");
+    assert!(l.contains("HOLD 0   "), "three columns after the counts: {l}");
+    // Kept (enter): the end of the query, and esc's hint.
+    press(&mut app, "\n");
+    let l = line(&mut app);
+    assert!(l.contains("vwxyz  esc clears"), "{l}");
+}
+
+/// `L` on widgets#813: the lanes (its own and the held one say so), "No lane", "New lane…"; then a query.
+#[test]
+fn lane_picker_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, &format!("{ON_813}L"));
+    insta::assert_snapshot!("lane_picker_80x24", text(&render(&mut app, 80, 24)));
+    press(&mut app, "lg");
+    insta::assert_snapshot!("lane_picker_query_80x24", text(&render(&mut app, 80, 24)));
+}
+
+/// `L`, "New lane…": the name, the query to start with.
+#[test]
+fn lane_picker_new_lane_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, &format!("{ON_813}LStorage v2"));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    press(&mut app, "\n");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes` before the worker read the lanes: "reading…", nothing to edit.
+#[test]
+fn lanes_modal_reading_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-reading"));
+    press(&mut app, ":lanes\n");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes` after an edit whose read back failed: the list as it was, said stale; nothing to edit.
+#[test]
+fn lanes_modal_stale_80x24() {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-stale"));
+    press_read(&mut app, ":lanes\nJ");
+    let Some(Effect::Organize(req)) = app.effects.pop() else { panic!("{:?}", app.effects) };
+    let result = Ok(gh_pr_review_dash::organize::Outcome {
+        lines: vec!["Lane Widget export moved to position 2".into()],
+        changed: true,
+    });
+    app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result, lanes: Err("config.json: busy".into()) });
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes`, `J` waiting for its answer: "saving…" instead of the keys, the list as the file still has it.
+#[test]
+fn lanes_modal_saving_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-saving"));
+    press_read(&mut app, ":lanes\nJ");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `:lanes`: the lanes in the config's order, as the file has them, each the number of PRs it lists and whether it is on
+/// hold; then a rename's input and a delete's confirm.
+#[test]
+fn lanes_modal_120x40() {
+    let mut app = app(&DARK);
+    app.config_path = Some(lanes_config("lanes-modal"));
+    press_read(&mut app, ":lanes\nj");
+    insta::assert_snapshot!("lanes_modal_120x40", text(&render(&mut app, 120, 40)));
+    press(&mut app, "r v2");
+    insta::assert_snapshot!("lanes_modal_rename_80x24", text(&render(&mut app, 80, 24)));
+    press(&mut app, "\x1bjjd");
+    insta::assert_snapshot!("lanes_modal_delete_80x24", text(&render(&mut app, 80, 24)));
+}
+
+/// `H` on a lane's header: the lane's note.
+#[test]
+fn lane_hold_note_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, "vgg]Hafter the audit");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
@@ -743,16 +937,43 @@ fn styles_no_color() {
 #[test]
 fn never_panics_at_any_size_tab_or_mode() {
     let sizes = [(1, 1), (10, 3), (19, 5), (20, 6), (24, 8), (40, 10), (60, 12), (99, 23), (100, 24), (139, 30)];
-    // Every tab, a round's review, threads unfolded, help, palette and filter.
+    let config = lanes_config("never-panics");
+    // Every tab, a round's review, threads unfolded, help, palette and filter; the lane view, its folds and its inputs.
     let paths = [
-        "", "\n1", "\n2", "\n2G\n", "\n3", "\n4\n", "\n5", "?", ":", "/x", "jjjj\n3", "G\n2", "x", "w", "\n3G", "I",
-        "Ij\n", "I\tG",
+        "",
+        "\n1",
+        "\n2",
+        "\n2G\n",
+        "\n3",
+        "\n4\n",
+        "\n5",
+        "?",
+        ":",
+        "/x",
+        "jjjj\n3",
+        "G\n2",
+        "x",
+        "w",
+        "\n3G",
+        "I",
+        "Ij\n",
+        "I\tG",
+        "v",
+        "vG[",
+        "vggzG",
+        "vggH",
+        "L",
+        "Llg",
+        ":lanes\n",
+        ":lanes\nrx",
+        ":lanes\njd",
     ];
     for (w, h) in sizes {
         for keys in paths {
             let mut app = app(&DARK);
+            app.config_path = Some(config.clone());
             app.size = (w, h);
-            press(&mut app, keys);
+            press_read(&mut app, keys);
             render(&mut app, w, h);
             press(&mut app, "jjGkk");
             render(&mut app, w, h);

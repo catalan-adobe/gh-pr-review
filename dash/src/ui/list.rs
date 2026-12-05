@@ -1,16 +1,17 @@
-//! The PR list: a header per group (a repository, ON HOLD), then a row per PR, for what to do next: its stage, its
-//! number and its next action, then its title.
+//! The PR list: a header per group (a repository or a lane, NO LANE, ON HOLD), then a row per PR, for what to do next:
+//! its stage, its number and its next action, then its title.
 //!
 //! `▌ NOW  #823 • Run round 3 · 9d   ✎ → #823 Title`; with `i`, the label, creator, rounds, sparkline and flags before
 //! the title: `▌ NOW  #813   Run round 15   ● Churning  @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`. On ON
-//! HOLD's rows, the repository before the number, and the hold's note for the next action.
+//! HOLD's rows, the repository before the number, and the hold's note for the next action. In the lane view, every row
+//! has the repository (a lane crosses repositories); a held lane is a sub-header in ON HOLD, its rows indented under it.
 
 use super::sparkline::{Trend, sparkline, trend};
 use super::{pad, truncate, width};
 use crate::app::{App, ListRow};
-use crate::grouping::{GroupId, Head};
+use crate::grouping::{GroupId, Grouping, Head};
 use crate::keys::Focus;
-use crate::model::{Hold, Label, Pr, PrRef, Stage, age, parse_time};
+use crate::model::{Hold, Label, Pr, PrRef, Stage, Status, age, parse_time};
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -23,12 +24,16 @@ const LABEL_WIDTH: usize = 10;
 const STAGE_WIDTH: usize = 4;
 /// The start of the title a row keeps with `i`.
 const TITLE_MIN: usize = 9;
-/// The start of the repository an ON HOLD row keeps, its ellipsis included.
+/// The start of the repository an ON HOLD row keeps (every row in the lane view), its ellipsis included.
 const HELD_REPO_MIN: usize = 7;
-/// The start of the note an ON HOLD row keeps.
+/// The start of the note an ON HOLD row keeps (of the next action, a lane view's row).
 const NOTE_MIN: usize = 7;
 /// The start of the lane's name an ON HOLD row keeps before the lane's note, its ellipsis included.
 const LANE_MIN: usize = 5;
+/// The start of the next action a row of the lane view keeps with `i`, after its repository: a column more than a
+/// note's, as the next action is what the row is for; any more and an 80-column list (the wide layout's at 160) loses
+/// the creator.
+const LANE_NEXT_MIN: usize = 8;
 
 /// A short name for a flag, so three fit in a row.
 pub fn flag_short(flag: &str) -> &str {
@@ -51,11 +56,13 @@ pub fn link_ref(from: &PrRef, to_key: &str) -> String {
 
 /// A stage older than this shows its age after the verb.
 const QUIET: i64 = 7 * 86_400;
+/// How far a held lane's sub-header and its rows are indented under ON HOLD.
+const SUB_INDENT: usize = 2;
 
 struct Widths {
     number: usize,
-    /// The repository before the number, on the rows of ON HOLD (0: none there).
-    held_repo: usize,
+    /// The repository before the number, on the rows that show it (0: none do).
+    repo: usize,
     unread: bool,
     /// The next action's column (on ON HOLD's rows: the repository, then the hold's note).
     next: usize,
@@ -104,7 +111,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     for (row_index, row) in app.rows.iter().enumerate().skip(app.list_offset).take(area.height as usize) {
         let is_sel = selected == Some(row_index);
         let line = match row {
-            ListRow::Header(head) => header_line(&t, head, is_sel, focused, total),
+            ListRow::Header(head) => header_line(&t, status, head, is_sel, focused, total),
             ListRow::Pr(i) => {
                 let Some(pr) = status.prs.get(*i) else {
                     continue;
@@ -131,17 +138,19 @@ fn widths(app: &App, total: usize) -> Widths {
     let number = prs.iter().map(|pr| pr.pr_ref().number.len() + 1).max().unwrap_or(0);
     // A long repository name shouldn't crowd out the rest of the row.
     let name_limit = (total / 5).max(1);
-    let held_repo = prs.iter().filter(|pr| pr.is_held()).map(|pr| width(&pr.pr_ref().repo)).max().unwrap_or(0);
-    let held_repo = held_repo.min(name_limit);
-    // ON HOLD's rows take the repository's column from the next action's, so that the titles line up.
+    let repo = prs.iter().filter(|pr| shows_repo(app, pr)).map(|pr| width(&pr.pr_ref().repo)).max().unwrap_or(0);
+    let repo = repo.min(name_limit);
+    // The repository's column and the indent are taken from the next action's, so that the titles line up.
     let next = prs
         .iter()
         .map(|pr| {
-            let repo = if pr.is_held() && held_repo > 0 { held_repo + 1 } else { 0 };
-            repo + next_cell(app, pr, usize::MAX).iter().map(|(s, _)| width(s)).sum::<usize>()
+            let repo = if shows_repo(app, pr) && repo > 0 { repo + 1 } else { 0 };
+            indent(app, pr) + repo + next_cell(app, pr, usize::MAX).iter().map(|(s, _)| width(s)).sum::<usize>()
         })
         .max();
-    // ON HOLD's rows keep the start of their repository, of their lane's name (`Docs: `) and of their note.
+    // ON HOLD's rows keep the start of their repository, of their lane's name (`Docs: `) and of their note; in the lane
+    // view, a held lane's rows show their next action (the sub-header has the lane's name and note), and every row
+    // keeps a little more of its next action.
     let held_lane = prs
         .iter()
         .filter_map(|pr| match &pr.hold {
@@ -152,10 +161,16 @@ fn widths(app: &App, total: usize) -> Widths {
         })
         .max()
         .unwrap_or(0);
+    let after_repo = match app.grouping {
+        Grouping::Repository => held_lane + NOTE_MIN,
+        Grouping::Lane => LANE_NEXT_MIN,
+    };
     let max_rounds = prs.iter().map(|pr| pr.rounds.len()).max().unwrap_or(0);
     let unread = prs.iter().any(|pr| app.turn_reads.unread(pr));
     // The title keeps the rest, at least three fifths of the row.
     let mut next = next.unwrap_or(0).min((total * 2 / 5).max(12));
+    // A held lane's rows (the lane view) are indented inside the next action's column.
+    let indented = prs.iter().map(|pr| indent(app, pr)).max().unwrap_or(0);
     let info = app.show_info.then(|| {
         let mut info = Info {
             // Narrow lists keep the symbol and drop the label name.
@@ -168,13 +183,16 @@ fn widths(app: &App, total: usize) -> Widths {
         // The marks before the title and its start keep their room on the row.
         let flags = prs.iter().map(|pr| marks_width(app, pr)).max().unwrap_or(0);
         let before = 2 + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
-        let least = if held_repo > 0 { held_repo.min(HELD_REPO_MIN) + 1 + held_lane + NOTE_MIN } else { 0 };
+        // The rows with the repository before the number (ON HOLD's; every row in the lane view) keep its start, then
+        // the start of their note (and of their lane's name before it), or in the lane view of their next action, after
+        // a held lane's indent.
+        let least = if repo > 0 { indented + repo.min(HELD_REPO_MIN) + 1 + after_repo } else { 0 };
         fit_info(&mut info, &mut next, total.saturating_sub(before + flags + TITLE_MIN), least);
         info
     });
-    // The repository gives way to the note, down to its start.
-    let held_repo = held_repo.min(HELD_REPO_MIN.max(next.saturating_sub(1 + held_lane + NOTE_MIN)));
-    Widths { number, held_repo, unread, next, info }
+    // The repository gives way to the note or the next action, down to its start.
+    let repo = repo.min(HELD_REPO_MIN.max(next.saturating_sub(indented + 1 + after_repo)));
+    Widths { number, repo, unread, next, info }
 }
 
 /// With `i`, the next action and the columns after it share `room`: the sparkline shrinks first, then the next action,
@@ -222,16 +240,48 @@ fn flags_text(app: &App, pr: &Pr) -> Option<String> {
     (!flags.is_empty()).then(|| format!("{}{} ", app.theme.flag(), flags.join(",")))
 }
 
-/// A group's header: its name (a repository's owner, and its host when it is not github.com), and on the right its
-/// counts per stage (ON HOLD's: how many). A folded group's name follows a `▸`.
-fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usize) -> Line<'static> {
+/// Whether a row shows the repository before the number: in ON HOLD, and in the lane view (a lane crosses
+/// repositories).
+fn shows_repo(app: &App, pr: &Pr) -> bool {
+    pr.is_held() || app.grouping == Grouping::Lane
+}
+
+/// A row's indent: under a held lane's sub-header (the lane view), `SUB_INDENT`.
+fn indent(app: &App, pr: &Pr) -> usize {
+    let held_lane = pr.hold.as_ref().is_some_and(|h| h.lane.is_some());
+    if app.grouping == Grouping::Lane && held_lane { SUB_INDENT } else { 0 }
+}
+
+/// A group's header: its name (a repository's owner, and its host when it is not github.com; a held lane's note), and
+/// on the right its counts per stage (ON HOLD's and a held lane's: how many; an empty lane's: a dash). A folded group's
+/// name follows a `▸`; a held lane's header is indented under ON HOLD.
+fn header_line(t: &Theme, status: &Status, head: &Head, selected: bool, focused: bool, total: usize) -> Line<'static> {
     let bar_style = if focused { t.accent() } else { t.muted() };
-    let mut left = vec![
-        if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") },
-        if head.folded { Span::styled(format!("{} ", t.sym("▸", "+")), t.accent()) } else { Span::raw(" ") },
-    ];
+    let mut left = vec![if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") }];
+    if matches!(head.id, GroupId::HeldLane(_)) {
+        left.push(Span::raw(" ".repeat(SUB_INDENT)));
+    }
+    left.push(if head.folded { Span::styled(format!("{} ", t.sym("▸", "+")), t.accent()) } else { Span::raw(" ") });
     let name_style = t.accent().add_modifier(Modifier::BOLD);
     let mut right: Vec<Span<'static>> = Vec::new();
+    let stages = |right: &mut Vec<Span<'static>>| {
+        for stage in Stage::ALL {
+            let n = head.counts.stage(stage);
+            if n == 0 {
+                continue;
+            }
+            if !right.is_empty() {
+                right.push(Span::raw("  "));
+            }
+            if !t.ascii {
+                right.push(Span::styled("●", t.stage(stage)));
+            }
+            right.push(Span::styled(format!("{n} {}", stage.name()), t.stage(stage)));
+        }
+        if right.is_empty() {
+            right.push(Span::styled(t.sym("—", "-"), t.muted()));
+        }
+    };
     match &head.id {
         GroupId::Repo { host, owner, repo } => {
             left.push(Span::styled(repo.clone(), name_style));
@@ -239,22 +289,28 @@ fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usi
             if !host.eq_ignore_ascii_case("github.com") {
                 left.push(Span::styled(format!("  ({host})"), t.muted()));
             }
-            for stage in Stage::ALL {
-                let n = head.counts.stage(stage);
-                if n == 0 {
-                    continue;
-                }
-                if !right.is_empty() {
-                    right.push(Span::raw("  "));
-                }
-                if !t.ascii {
-                    right.push(Span::styled("●", t.stage(stage)));
-                }
-                right.push(Span::styled(format!("{n} {}", stage.name()), t.stage(stage)));
-            }
+            stages(&mut right);
+        }
+        GroupId::Lane(name) => {
+            left.push(Span::styled(name.clone(), name_style));
+            stages(&mut right);
+        }
+        GroupId::NoLane => {
+            left.push(Span::styled("NO LANE", name_style));
+            stages(&mut right);
         }
         GroupId::OnHold => {
             left.push(Span::styled("ON HOLD", name_style));
+            right.push(Span::styled(head.counts.hold.to_string(), t.muted()));
+        }
+        GroupId::HeldLane(name) => {
+            left.push(Span::styled(name.clone(), t.accent()));
+            let lane = status.lanes.as_deref().unwrap_or_default().iter().find(|l| l.name == *name);
+            if let Some(note) =
+                lane.and_then(|l| l.hold.as_ref()).and_then(|h| h.note.as_deref()).filter(|n| !n.is_empty())
+            {
+                left.push(Span::raw(format!(": {note}")));
+            }
             right.push(Span::styled(head.counts.hold.to_string(), t.muted()));
         }
     }
@@ -268,11 +324,14 @@ fn header_line(t: &Theme, head: &Head, selected: bool, focused: bool, total: usi
 
 /// The next action's cell: the verb, and the age of a draft's stage or of one older than a week, dimmed: only when the
 /// CLI tells when the stage began (`next.since`; not `null`, nor an older CLI's missing `next`). On ON HOLD's rows, the
-/// hold's note instead: a lane's name and its note for a PR held through its lane, the verb without a note.
+/// hold's note instead: a lane's name and its note for a PR held through its lane (in the lane view, its sub-header
+/// says them: the verb, dimmed), the verb without a note. `room`: the cell's columns, the lane's name cut to leave the
+/// note's start.
 fn next_cell(app: &App, pr: &Pr, room: usize) -> Vec<(String, Style)> {
     let t = &app.theme;
     let verb = if pr.verb().is_empty() { t.sym("—", "-").to_string() } else { pr.verb().to_string() };
     match &pr.hold {
+        Some(Hold { lane: Some(_), .. }) if app.grouping == Grouping::Lane => vec![(verb, t.muted())],
         Some(Hold { lane: Some(lane), note, .. }) => {
             let Some(note) = note.as_deref().filter(|n| !n.is_empty()) else { return vec![(lane.clone(), t.accent())] };
             // The lane's name gives way to its note, down to its start.
@@ -325,17 +384,17 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
 
     let bar_style = if focused { t.accent() } else { t.muted() };
     spans.push(if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") });
-    spans.push(Span::raw(" "));
+    spans.push(Span::raw(" ".repeat(1 + indent(app, pr))));
     let stage = pr.stage();
     spans.push(Span::styled(pad(stage.name(), STAGE_WIDTH, ""), t.stage(stage)));
     spans.push(Span::raw(" "));
     let r = pr.pr_ref();
     let reference_style = if selected { t.bold() } else { Style::new() };
-    let mut next_w = w.next;
-    if pr.is_held() && w.held_repo > 0 {
-        spans.push(Span::styled(pad(&r.repo, w.held_repo, t.ellipsis()), reference_style));
+    let mut next_w = w.next.saturating_sub(indent(app, pr));
+    if shows_repo(app, pr) && w.repo > 0 {
+        spans.push(Span::styled(pad(&r.repo, w.repo, t.ellipsis()), reference_style));
         spans.push(Span::raw(" "));
-        next_w = next_w.saturating_sub(w.held_repo + 1);
+        next_w = next_w.saturating_sub(w.repo + 1);
     }
     let number = format!("#{}", r.number);
     spans.push(Span::styled(format!("{number:>width$}", width = w.number), reference_style));
@@ -440,6 +499,10 @@ mod tests {
                 assert!(next <= 12 && info.label == 0 && info.spark == 2, "{room}: the creator shrinks after the rest");
             }
         }
+        // The lane view's least: a held lane's indent, the repository's start and the next action's.
+        let (mut info, mut next) = (wide(), 40);
+        fit_info(&mut info, &mut next, 20, 2 + HELD_REPO_MIN + 1 + LANE_NEXT_MIN);
+        assert_eq!((next, info.author, info.spark), (18, 0, 2));
     }
 
     /// A lane's name is cut for its note, as far as the note needs: a short note leaves it whole when both fit.

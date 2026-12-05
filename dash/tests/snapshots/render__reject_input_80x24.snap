@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ╭ Reject widgets-813-261126T084000 ────────────────────────────────────────╮ │
 │▌│ > ▏                                                                      │ │

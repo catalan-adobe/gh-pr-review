@@ -66,6 +66,10 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
         t.muted(),
     )));
     out.push(Line::from(Span::styled(
+        "v shows the lanes: H on a lane's header holds the lane. :lanes renames, deletes and reorders them.",
+        t.muted(),
+    )));
+    out.push(Line::from(Span::styled(
         "A, E and X act on the draft on screen: in the inbox (I), and in the selected PR's Shepherd tab (5).",
         t.muted(),
     )));

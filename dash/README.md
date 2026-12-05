@@ -2,7 +2,8 @@
 
 A terminal dashboard for [`gh pr-review`](../README.md). One screen lists every PR that involves you, grouped by
 repository, each row with what to do next: its stage (NOW, HAND, WAIT) and the CLI's next action ("Fix 4 findings
-(round 2)", "Find a reviewer"); the PRs you put on hold wait in ON HOLD, last. `i` adds each PR's loop label and a
+(round 2)", "Find a reviewer"), or by lane (`v`, your own groups across repositories); the PRs you put on hold wait in
+ON HOLD, last. `i` adds each PR's loop label and a
 sparkline of blocking findings per round. A detail pane shows a PR's overview, rounds (with each review rendered as
 Markdown), findings, threads and shepherd drafts.
 
@@ -17,7 +18,8 @@ its URL, and `x` mutes it, `:mute-stale` the stale PRs you pick (see [Actions on
 rounds' model. D3 adds the shepherd:
 `s` runs it on a PR, `I` shows its drafts, and `A`, `E` and `X` approve, edit and reject one (see
 [The shepherd's drafts](#the-shepherds-drafts)). The repository view, with `H` (on hold), `z` (fold a group) and `i`,
-is in [Screen](#screen). It runs on Unix (macOS, Linux).
+and the lane view (`v`), with `L` (move a PR to a lane) and `:lanes` (rename, delete, reorder), are in
+[Screen](#screen). It runs on Unix (macOS, Linux).
 
 ## Install
 
@@ -243,8 +245,8 @@ its toast then (once: its record keeps `notified`), a running one is followed (`
 is gone without an exit code is lost. A stop asked for whose process is still there is not resumed: that dashboard no
 longer owns the job.
 
-With `--fixtures` there are no jobs, and `H` saves no hold (the list is read from files, the config is left alone):
-the message line says so.
+With `--fixtures` there are no jobs, `H` saves no hold, and `L` and `:lanes` don't open (the list is read from files,
+the config is left alone): the message line says so.
 
 ## Actions on a PR
 
@@ -287,7 +289,9 @@ directly.
 | `e` | The selected finding in `$EDITOR` (else `vi`) at its file and line, in the review worktree: `$EDITOR +<line> <file>` (the file's real path), through `sh -c` (an `$EDITOR` with options works). vi, vim, nvim, nano, emacs and micro take `+N`; for another editor (`code -g file:line`), set `$EDITOR` to a script that turns `+N file` into its form. From the Findings tab only (`3`, then `tab` and `j`/`k` select a finding; `enter` opens it too); a finding without a file, or whose path leaves the worktree (absolute, or with `..`), is not opened, nor one that is not a regular file beneath the worktree's real path once symlinks are resolved (a file or a folder on the way that is a symlink out of it): the editor would write elsewhere. |
 | `o` | The PR in the browser: `open` (macOS) or `xdg-open`, away from the terminal. |
 | `y` | Copies the PR's URL: OSC 52 to the terminal, and the first of `pbcopy`, `wl-copy`, `xclip -selection clipboard` on `PATH`. A toast says `Copied <url>`. |
-| `H` | Puts the PR on hold: a one-line input for a note (optional; `enter` holds it, `esc` cancels), then the same edit as `gh pr-review hold <key> [--note <text>]` ([On hold and lanes](../README.md#on-hold-and-lanes)) on the config's `hold`, under the config's lock, the rest of the file byte for byte, then a refresh: it moves to ON HOLD. On a PR held by itself, `H` takes it off hold at once (`gh pr-review unhold`). On a PR held through its lane, a dialog says so, with the lane's note, and offers to take the lane off hold (`gh pr-review lane unhold`): every PR of the lane leaves ON HOLD, but one held on its own. A worker edits the file, as for `x`; the message line says what changed; a failed edit changes nothing. A `q` meanwhile waits for the edit to be written; when it fails, the dashboard stays open, with the error. A hold doesn't change what is read (the unread dot follows the next action, held or not). |
+| `H` | Puts the PR on hold: a one-line input for a note (optional; `enter` holds it, `esc` cancels), then the same edit as `gh pr-review hold <key> [--note <text>]` ([On hold and lanes](../README.md#on-hold-and-lanes)) on the config's `hold`, under the config's lock, the rest of the file byte for byte, then a refresh: it moves to ON HOLD. On a PR held by itself, `H` takes it off hold at once (`gh pr-review unhold`). On a PR held through its lane, a dialog says so, with the lane's note, and offers to take the lane off hold (`gh pr-review lane unhold`): every PR of the lane leaves ON HOLD, but one held on its own. A worker edits the file, as for `x`; the message line says what changed; a failed edit changes nothing. On a lane's header in the lane view (`v`), the same for the lane (`gh pr-review lane hold <lane> [--note <text>]`): its PRs move to ON HOLD; on a held lane's header there, `H` takes it off hold (`lane unhold`). A `q` meanwhile waits for the edit to be written; when it fails, the dashboard stays open, with the error. A hold doesn't change what is read (the unread dot follows the next action, held or not). |
+| `L` | Moves the PR to a lane: a fuzzy picker of the config's lanes (type to match, `↑`/`↓`, `enter`; its own lane and a held one say so; the lanes as the picker opened with them, a refresh meanwhile changes neither the list nor what `enter` picks), then **No lane** (`gh pr-review lane unset <key>`) and **New lane…** (a name, the query to start with; `enter` makes it, last, and moves the PR there). A lane is the same edit as `gh pr-review lane set <lane> <key>`: the PR leaves the lane it was in; a lane picked from the list must still be in the config (renamed or deleted since, the move is refused: "no lane … it was renamed or deleted"), only **New lane…** makes one. In a worker, under the config's lock, the rest of the file byte for byte, then a refresh. In both views. A `q` meanwhile waits for it; as with `H`, a move changes nothing about what is read. |
+| `:lanes` | In the palette: the lanes as the config file has them, in its order, each with the number of PRs its `prs` lists (open or not) and `on hold`. A worker reads the file, not the key: the list says `reading…` until then (closed meanwhile, the answer opens nothing), and each edit's answer carries the lanes read back under the same lock, done or not, so a failed edit or refresh shows what the file has; a read back that failed is said with the edit's outcome ("saved, but could not read the lanes back: …"), and the list takes no edit until `:lanes` reads it again. `j`/`k` move; `K`/`J` (or `shift+↑`/`↓`) move the selected lane up or down (`lane move`); `r` or `enter` renames it (`lane rename`; a name another lane has, in any case, is refused); `d` deletes it after a confirm, `y` or `n` (`lane delete`: its PRs go to NO LANE); `n` makes one (`lane new`, last); `esc` closes. Each edit runs in a worker, then a refresh; the list stays open, the lane selected where the file puts it (under its new name after a rename); a `q` meanwhile waits for it. One edit at a time: until its answer the list says `saving…` and only `j`/`k` and `esc` work (as `H` and `L` do nothing then), so the edits are made in the order asked for. |
 | `x` | Mutes the PR, after a confirm: adds its key (`host/owner/repo#N`, an entry the CLI's `ignore` takes) to the `ignore` list of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`, then refreshes: `status` hides it from then on (`--all` lists it). A worker reads and writes the file, not the key: a slow or unavailable disk does not stop the screen; the refresh follows an edit that changed the list only. |
 | `:unmute` | In the palette: lists the `ignore` entries (a worker reads them, behind a dialog that Cancel closes: an answer after that opens nothing); `enter` removes the selected one (in the worker too), then refreshes. |
 | `:mute-stale` | In the palette: mutes stale PRs in bulk (see below). |
@@ -403,7 +407,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 - **Header:** the rounds' model (see [Jobs](#jobs); left out first when the line is short), the shepherd's drafts
   waiting (`✎ 2 drafts`, when there are any; left out next), accounts (a red `✗` on one that failed), when the data
   was generated, the running and queued jobs, a refresh in progress, the PRs listed (the filter's, folded or not) per
-  stage, `NOW 7   HAND 1   WAIT 4   HOLD 2` (a held PR counts as HOLD only), and the filter.
+  stage, `NOW 7   HAND 1   WAIT 4   HOLD 2` (a held PR counts as HOLD only), the view (`by repository`, `by lane`),
+  and the filter.
 - **List, by repository:** a group per repository, its header the repository's name, its owner, its host when it is
   not github.com, and on the right its PRs per stage (`●3 NOW  ●2 WAIT`). The repositories with a NOW row first, then
   HAND, then WAIT, then the one with the latest update (of any of its PRs, whatever their stage); inside a group, NOW, HAND, WAIT, then the most recently updated first, a
@@ -412,6 +417,16 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   cursor (its header keeps its counts, and starts with `▸`; the cursor rests on it, its PRs are not selectable) and
   unfolds it; the folds last for the session, over refreshes and filters. `[` and `]` go to the previous and next
   group.
+- **List, by lane** (`v`; again, by repository; for the session): the config's lanes in its order, an empty one too
+  (its header says `—`; a filter that hides PRs leaves out the groups it empties), then **NO LANE**, then ON HOLD. A
+  lane crosses repositories, so every row has its repository before `#N`; inside a group, the rows as by repository. A
+  held PR is in ON HOLD only, so each PR shows once in each view. A held lane moves to ON HOLD as a whole: there, the
+  held lanes come first, each a sub-header (its name and its note, how many PRs on the right) with its PRs indented
+  under it and their next action gray, then the PRs held on their own. The cursor stops on a lane's header, folded or
+  not (`H` holds the lane, or takes a held one off hold; the detail says so); on NO LANE's and ON HOLD's only when they
+  are folded. `z` folds the group of the row under the cursor (on a PR held on its own, ON HOLD, its held lanes with
+  it); `[` `]` go from group to group, the PRs held on their own being the one after the held lanes. ON HOLD's fold is
+  the same in both views; the others are each view's.
 - **A row** is for what to do next: the stage cell, colored and saying its name (`NOW` bold yellow: my move now;
   `HAND` bold magenta: my move, a hand-off, as finding a reviewer or asking one again; `WAIT` gray: someone else's), so
   `NO_COLOR` and `--ascii` keep the meaning; `#N`; the next action (`next.text`), with, dimmed after it, the age of
@@ -439,7 +454,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   remembers what you opened across restarts in `dash-turns-seen.json` in the local state folder. (Turns opened with
   dashboard 0.6 were remembered by `turn.event`: each such PR shows the dot once more, until opened.)
 - **An older CLI** without `next`: the stage comes from the turn (yours or ready to merge: NOW; else WAIT) and the
-  next action from its reason, with no age. Without `lanes` it knows no holds: `H` writes none and says to update it.
+  next action from its reason, with no age. Without `lanes` it knows no holds nor lanes: `H`, `L` and `:lanes` write
+  nothing and say to update it.
 - **Detail tabs:** 1 Overview (the loop, the stage with the next action and since when, the hold and the lane, the
   turn, the loop check…), 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
@@ -481,9 +497,10 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `j` `k` `↓` `↑` | Next and previous row (in the detail: scroll, or the next round in Rounds, the next finding in Findings) |
 | `gg` `G` | First and last row |
 | `ctrl+d` `ctrl+u` | Half a page down and up |
-| `[` `]` | Previous and next group (a folded one: its header) |
+| `[` `]` | Previous and next group (a folded one: its header; in the lane view, a lane's header) |
 | `z` | Fold or unfold the group under the cursor (for the session) |
 | `i` | Show or hide the label, creator, rounds, sparkline and flags on each row |
+| `v` | The repository view ↔ the lane view (for the session) |
 | `tab` `shift+tab` | Focus list ↔ detail |
 | `1`–`5` | Detail tab |
 | `h` `l` `←` `→` | Previous and next tab, in the detail |
@@ -502,7 +519,9 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `o` | The PR in the browser |
 | `y` | Copy the PR's URL |
 | `x` | Mute the PR (the config's `ignore` list; `:unmute` in the palette undoes) |
-| `H` | Put the PR on hold, with an optional one-line note; on a held PR, take it off hold; on a PR held through its lane, a confirm to take the lane off hold (see [Actions on a PR](#actions-on-a-pr)) |
+| `H` | Put the PR on hold, with an optional one-line note; on a held PR, take it off hold; on a PR held through its lane, a confirm to take the lane off hold; on a lane's header (lane view), the same for the lane (see [Actions on a PR](#actions-on-a-pr)) |
+| `L` | Move the PR to a lane: a fuzzy picker of the lanes, "No lane" and "New lane…" |
+| `:lanes` | In the palette: rename, delete (its PRs go to NO LANE), reorder and make lanes |
 | `s` | Run the shepherd on the PR, as a job (see [The shepherd's drafts](#the-shepherds-drafts)) |
 | `I` | The shepherd's inbox (again, or `esc`: back) |
 | `A` | Approve the draft on screen (the inbox's, or the Shepherd tab's): a confirm with its exact text first |
@@ -563,8 +582,9 @@ Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `
 Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_page_up`, `prev_group`, `next_group`,
 `focus_next`, `focus_prev`, `tab_overview`, `tab_rounds`, `tab_findings`, `tab_threads`, `tab_shepherd`, `prev_tab`,
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
-`fold`, `info`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`, `hold`, `unmute` and `mute_stale` (no key
-by default: the palette's `:unmute` and `:mute-stale`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
+`fold`, `info`, `lane_view`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`,
+`hold`, `move_to_lane`, `unmute`, `mute_stale` and `lanes` (no key by default: the palette's `:unmute`, `:mute-stale`
+and `:lanes`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
 `inbox`, `approve_draft`, `edit_draft`, `reject_draft`.
 
 ## The JSON it reads
@@ -599,7 +619,7 @@ they are counted in `hidden`. `:mute-stale` runs `status --json --cached --all` 
 | `hidden` | `{bots, stale, ignored}`, numbers (0 with `--all`) | "N PRs hidden" when the list is empty |
 | `gc_candidates` | number, or `null` when it can't be told | footer: `gc: 3 worktrees`, `gc: ? worktrees` when `null` (never 0), nothing when 0 |
 | `prs[]` | objects, below | the list |
-| `lanes[]` | `{name, hold}` in the config's order, `hold` `{note, since}` or `null`; missing from an older CLI | read, for the lane view to come |
+| `lanes[]` | `{name, hold}` in the config's order, `hold` `{note, since}` or `null`; missing from an older CLI | the lane view's lanes, their order and holds (a held lane's note on its sub-header); `L`'s and `:lanes`' lists |
 
 Each PR:
 
@@ -615,8 +635,8 @@ Each PR:
 | `created_at`, `updated_at` | RFC 3339 | Dates; the order inside a stage and of the repositories |
 | `turn` | `{who: me \| author \| merge \| others, reason, event}` | Turn line; the unread dot (`event`, with `next`'s); without `next` (an older CLI), the stage and the next action |
 | `next` | `{stage: now \| hand \| wait, action, text, since}`, `since` RFC 3339 or `null`; missing from an older CLI | the stage cell and the order; the next action; the age after it; the unread dot (a NOW stage's `action` and `since`, with `turn.event`); Stage line; `/` |
-| `hold` | `null`, or `{note, since, lane}`: `lane` the lane's name when it is held through its lane (`note` and `since` the lane's) | ON HOLD and its rows' notes; `H`; Hold line |
-| `lane` | the lane's name, or `null` | Lane line; `/` |
+| `hold` | `null`, or `{note, since, lane}`: `lane` the lane's name when it is held through its lane (`note` and `since` the lane's) | ON HOLD and its rows' notes; the lane view's held lanes; `H`; Hold line |
+| `lane` | the lane's name, or `null` | the lane view's groups; Lane line; `/`; `L` |
 | `label` | `ready`, `early`, `converging`, `nit-loop`, `churning`, `unknown`, `new`, `in-review`, `stale` (`--all` only) | the label: the loop label of `lib/loop.jq` for a PR with rounds. A superseded PR keeps its own |
 | `flags` | `approach-stuck`, `too-big`, `ignored` (`--all` only), any string | flags |
 | `rounds[]` | one per round, oldest first, below | the sparkline; the Rounds tab until `show` loads |

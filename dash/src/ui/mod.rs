@@ -10,6 +10,7 @@ pub mod palette;
 pub mod sparkline;
 
 use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
+use crate::grouping::Grouping;
 use crate::keys::{Action, Focus};
 use crate::model::{Stage, age, parse_time};
 use crate::run_model::ModelSource;
@@ -291,6 +292,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Palette => palette::render(frame, app, area),
         Mode::Unmute => palette::render_unmute(frame, app, area),
         Mode::MuteStale => palette::render_mute_stale(frame, app, area),
+        Mode::LanePick => palette::render_lane_pick(frame, app, area),
+        Mode::Lanes => palette::render_lanes(frame, app, area),
         _ => {}
     }
     jobs::render_dialog(frame, app, area);
@@ -432,28 +435,44 @@ fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
         }
     }
     let left = Line::from(spans);
+    // The counts' width, their trailing spaces left out.
+    let counts_w = left.width() - left.spans.last().map_or(0, |s| s.content.len() - s.content.trim_end().len());
     frame.render_widget(Paragraph::new(left), area);
 
     let filter_hint = app.keymap.hint(Action::Filter, t.ascii).unwrap_or_else(|| "/".into());
-    let right = match app.mode {
-        Mode::Filter => Line::from(vec![
-            Span::styled(format!("{filter_hint} "), t.accent()),
-            Span::styled(app.filter.clone(), t.bold()),
-            Span::styled(t.sym("▏", "_"), t.accent()),
-            Span::raw(" "),
-        ]),
-        _ if !app.filter.is_empty() => Line::from(vec![
-            Span::styled(format!("{filter_hint} "), t.accent()),
-            Span::styled(app.filter.clone(), t.bold()),
-            Span::styled("  esc clears ", t.muted()),
-        ]),
-        _ => Line::from(Span::styled(format!("{filter_hint} filter "), t.muted())),
+    // The view (`v`), then the filter, three columns after the counts. Short of room, the view goes first, then the
+    // query keeps its end (where it is typed).
+    let room = (area.width as usize).saturating_sub(counts_w + 3);
+    let view = match app.grouping {
+        Grouping::Repository => Span::styled(app.grouping.title(), t.muted()),
+        Grouping::Lane => Span::styled(app.grouping.title(), t.accent()),
     };
-    let w = right.width() as u16;
-    if w + 30 < area.width {
-        let r = Rect::new(area.right() - w, area.y, w, 1);
-        frame.render_widget(Paragraph::new(right), r);
+    let (before, after) = match app.mode {
+        Mode::Filter => (format!("{filter_hint} "), vec![Span::styled(t.sym("▏", "_"), t.accent()), Span::raw(" ")]),
+        _ if !app.filter.is_empty() => (format!("{filter_hint} "), vec![Span::styled("  esc clears ", t.muted())]),
+        _ => (format!("{filter_hint} filter "), Vec::new()),
+    };
+    let filtering = app.mode == Mode::Filter || !app.filter.is_empty();
+    let query = if filtering { app.filter.as_str() } else { "" };
+    let fixed = width(&before) + after.iter().map(Span::width).sum::<usize>();
+    let full = width(view.content.as_ref()) + 3 + fixed + width(query);
+    let mut spans = Vec::new();
+    if full <= room {
+        spans.extend([view, Span::raw("   ")]);
     }
+    if fixed > room {
+        return;
+    }
+    let query = if full <= room { query.to_string() } else { palette::tail(query, room - fixed, t.ellipsis()) };
+    spans.push(Span::styled(before, if filtering { t.accent() } else { t.muted() }));
+    if !query.is_empty() {
+        spans.push(Span::styled(query, t.bold()));
+    }
+    spans.extend(after);
+    let right = Line::from(spans);
+    let w = right.width() as u16;
+    let r = Rect::new(area.right() - w, area.y, w, 1);
+    frame.render_widget(Paragraph::new(right), r);
 }
 
 /// The error or info line above the footer.
@@ -523,6 +542,42 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (Some(enter.into()), "put on hold (empty: no note)"),
             (Some("esc".into()), "cancel"),
         ],
+        Mode::LanePick if app.lane_pick.as_ref().is_some_and(|p| p.naming.is_some()) => vec![
+            (Some("type".into()), "the name"),
+            (Some(enter.into()), "make it and move the PR"),
+            (Some("esc".into()), "back"),
+        ],
+        Mode::LanePick => vec![
+            (Some("type".into()), "to match"),
+            (Some(up_down.into()), "move"),
+            (Some(enter.into()), "move the PR there"),
+            (Some("esc".into()), "close"),
+        ],
+        Mode::Lanes => match app.lanes_edit.as_ref().and_then(|e| e.input.as_ref()) {
+            Some(crate::lanes_app::LanesInput::Delete { .. }) => {
+                vec![(Some("y".into()), "delete"), (Some("n".into()), "keep it"), (Some("esc".into()), "keep it")]
+            }
+            Some(_) => {
+                vec![(Some("type".into()), "the name"), (Some(enter.into()), "save"), (Some("esc".into()), "cancel")]
+            }
+            // Nothing to edit until the list is read.
+            None if app.lanes_edit.as_ref().is_some_and(|e| e.reading.is_some()) => {
+                vec![(Some("esc".into()), "close")]
+            }
+            // One edit at a time: the others wait for its answer (the list says "saving…"); none after a read back
+            // that failed (the list says so).
+            None if !app.organizing.is_empty() || app.lanes_edit.as_ref().is_some_and(|e| e.stale.is_some()) => {
+                vec![(Some("j/k".into()), "move"), (Some("esc".into()), "close")]
+            }
+            None => vec![
+                (Some("j/k".into()), "move"),
+                (Some("r".into()), "rename"),
+                (Some("d".into()), "delete"),
+                (Some("K/J".into()), "move up/down"),
+                (Some("n".into()), "new"),
+                (Some("esc".into()), "close"),
+            ],
+        },
         Mode::Model => vec![
             (Some("type".into()), "<provider>/<model>"),
             (Some(enter.into()), "save (empty: the CLI's)"),
@@ -675,6 +730,8 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::CopyUrl), "copy"),
             (hint(Action::Mute), "mute"),
             (hint(Action::Hold), "hold"),
+            (hint(Action::MoveToLane), "lane"),
+            (hint(Action::LaneView), "view"),
             (hint(Action::Fold), "fold"),
             (hint(Action::Info), "info"),
             (hint(Action::Shepherd), "shepherd"),

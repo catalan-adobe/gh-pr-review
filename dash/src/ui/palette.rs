@@ -1,10 +1,12 @@
 //! The `:` command palette: every action by name, fuzzy-matched; `:unmute`'s list of the ignore entries;
-//! `:mute-stale`'s checklist of the stale PRs; and the one-line inputs of `m` (the rounds' model) and `H` (a hold's
-//! note).
+//! `:mute-stale`'s checklist of the stale PRs; the one-line inputs of `m` (the rounds' model) and `H` (a hold's
+//! note); `L`'s picker of the lanes and `:lanes`' list.
 
 use super::{Lines, pad, width};
 use crate::app::App;
+use crate::lanes_app::{LaneChoice, LanesInput};
 use crate::model::PrRef;
+use crate::organize_app::HoldTarget;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -139,14 +141,36 @@ pub fn render_model(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
-/// `H`: the hold's note, one line, and the PR it holds.
+/// `H`: the hold's note, one line, and the PR or the lane it holds.
 pub fn render_hold(frame: &mut Frame, app: &mut App, area: Rect) {
     let t = app.theme.clone();
     let Some(input) = &app.hold_input else { return };
     let w = area.width.saturating_sub(4).min(72);
     let inner_w = w.saturating_sub(4) as usize;
-    let r = PrRef::parse(&input.key);
-    let pr = app.status.as_ref().and_then(|s| s.find(&input.key));
+    let (title, subject, after) = match &input.target {
+        HoldTarget::Pr(key) => {
+            let r = PrRef::parse(key);
+            let pr = app.status.as_ref().and_then(|s| s.find(key));
+            let subject = Line::from(vec![
+                Span::styled(r.full(), t.bold()),
+                Span::raw("  "),
+                Span::raw(super::truncate(
+                    pr.map_or("", |p| p.title.as_str()),
+                    inner_w.saturating_sub(width(&r.full()) + 2),
+                    t.ellipsis(),
+                )),
+            ]);
+            (r.short(), subject, "It moves to ON HOLD and is never hidden as stale. H takes it off.")
+        }
+        HoldTarget::Lane(lane) => {
+            let subject = Line::from(vec![
+                Span::styled(super::truncate(lane, inner_w.saturating_sub(12), t.ellipsis()), t.bold()),
+                Span::styled(format!("  {}", prs_text(app.lane_prs(lane))), t.muted()),
+            ]);
+            let after = "Its PRs move to ON HOLD, never hidden as stale. H takes it off.";
+            (format!("lane {}", super::truncate(lane, 40, t.ellipsis())), subject, after)
+        }
+    };
     let lines = vec![
         Line::from(vec![
             Span::styled("> ", t.accent().add_modifier(Modifier::BOLD)),
@@ -166,19 +190,8 @@ pub fn render_hold(frame: &mut Frame, app: &mut App, area: Rect) {
             t.muted(),
         )),
         Line::raw(""),
-        Line::from(vec![
-            Span::styled(r.full(), t.bold()),
-            Span::raw("  "),
-            Span::raw(super::truncate(
-                pr.map_or("", |p| p.title.as_str()),
-                inner_w.saturating_sub(width(&r.full()) + 2),
-                t.ellipsis(),
-            )),
-        ]),
-        Line::from(Span::styled(
-            pad("It moves to ON HOLD and is never hidden as stale. H takes it off.", inner_w, t.ellipsis()),
-            t.muted(),
-        )),
+        subject,
+        Line::from(Span::styled(pad(after, inner_w, t.ellipsis()), t.muted())),
     ];
     let h = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
     let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
@@ -186,14 +199,181 @@ pub fn render_hold(frame: &mut Frame, app: &mut App, area: Rect) {
         .borders(Borders::ALL)
         .border_set(Lines::for_theme(&t).border_set())
         .border_style(t.accent())
-        .title(Line::from(Span::styled(format!(" Hold {} ", r.short()), t.accent().add_modifier(Modifier::BOLD))))
+        .title(Line::from(Span::styled(format!(" Hold {title} "), t.accent().add_modifier(Modifier::BOLD))))
         .padding(ratatui::widgets::Padding::horizontal(1));
     frame.render_widget(Clear, popup);
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
+/// The PRs listed: `no PR`, `1 PR`, `3 PRs`.
+fn prs_text(n: usize) -> String {
+    match n {
+        0 => "no PR".into(),
+        1 => "1 PR".into(),
+        n => format!("{n} PRs"),
+    }
+}
+
+/// A popup's block: its border, and its title.
+fn popup_block(t: &crate::theme::Theme, title: &str) -> Block<'static> {
+    Block::new()
+        .borders(Borders::ALL)
+        .border_set(Lines::for_theme(t).border_set())
+        .border_style(t.accent())
+        .title(Line::from(Span::styled(format!(" {title} "), t.accent().add_modifier(Modifier::BOLD))))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+}
+
+/// An input's line: `> text▏`, its end in view.
+fn input_line(t: &crate::theme::Theme, prompt: &str, text: &str, room: usize) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(prompt.to_string(), t.accent().add_modifier(Modifier::BOLD)),
+        Span::styled(tail(text, room.saturating_sub(width(prompt) + 1), t.ellipsis()), t.bold()),
+        Span::styled(t.sym("▏", "_"), t.accent()),
+    ])
+}
+
+/// `L`: the query, then the lanes it matches (a held one says so, the PR's own lane too), "No lane" and "New lane…";
+/// once "New lane…" is chosen, the new lane's name.
+pub fn render_lane_pick(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let choices = app.lane_choices();
+    let Some(pick) = app.lane_pick.clone() else { return };
+    let r = PrRef::parse(&pick.key);
+    let current = pick.current.clone();
+    let w = area.width.saturating_sub(4).min(64);
+    let inner_w = w.saturating_sub(4) as usize;
+    if let Some(name) = &pick.naming {
+        let hint = if name.trim().is_empty() {
+            "The new lane's name".to_string()
+        } else {
+            format!("enter makes the lane and moves {} to it", r.short())
+        };
+        let lines = vec![
+            input_line(&t, "> ", name, inner_w),
+            Line::from(Span::styled(pad(&hint, inner_w, t.ellipsis()), t.muted())),
+            Line::raw(""),
+            Line::from(Span::styled(
+                pad("It comes last in the lane view; :lanes moves it.", inner_w, t.ellipsis()),
+                t.muted(),
+            )),
+        ];
+        let h = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
+        let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
+        frame.render_widget(Clear, popup);
+        frame.render_widget(Paragraph::new(lines).block(popup_block(&t, "New lane")), popup);
+        return;
+    }
+    let max_rows = area.height.saturating_sub(8).max(3) as usize;
+    let h = (choices.len().min(max_rows) as u16 + 4).min(area.height.saturating_sub(2));
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
+    let mut lines = vec![input_line(&t, "> ", &pick.query, inner_w), Line::raw("")];
+    let sel = pick.selected.min(choices.len().saturating_sub(1));
+    let visible = max_rows.min(h.saturating_sub(4) as usize);
+    let offset = sel.saturating_sub(visible.saturating_sub(1));
+    for (i, choice) in choices.iter().enumerate().skip(offset).take(visible) {
+        let selected = i == sel;
+        let (name, style, note) = match choice {
+            LaneChoice::Lane(name) => {
+                let mine = current.as_deref().is_some_and(|c| unicase::eq(c, name));
+                let held = pick.held(name);
+                let note = match (mine, held) {
+                    (true, true) => "its lane, on hold",
+                    (true, false) => "its lane",
+                    (false, true) => "on hold",
+                    (false, false) => "",
+                };
+                (name.clone(), Default::default(), note)
+            }
+            LaneChoice::NoLane => ("No lane".to_string(), t.muted(), if current.is_none() { "its lane" } else { "" }),
+            LaneChoice::NewLane => (format!("New lane{}", t.ellipsis()), t.muted(), ""),
+        };
+        let style = if selected { t.bold() } else { style };
+        let name_w = inner_w.saturating_sub(width(note) + 3);
+        lines.push(Line::from(vec![
+            if selected { Span::styled(t.bar(), t.accent()) } else { Span::raw(" ") },
+            Span::raw(" "),
+            Span::styled(pad(&name, name_w, t.ellipsis()), style),
+            Span::raw(" "),
+            Span::styled(note, t.muted()),
+        ]));
+    }
+    frame.render_widget(Clear, popup);
+    frame.render_widget(Paragraph::new(lines).block(popup_block(&t, &format!("Lane of {}", r.short()))), popup);
+}
+
+/// `:lanes`: the config file's lanes in its order, each with the number of PRs its entry lists and whether it is on
+/// hold; under them, the name being typed or the delete to confirm, or "saving…" while an edit waits for its answer;
+/// "reading…" until the worker read them, and a read back that failed, said.
+pub fn render_lanes(frame: &mut Frame, app: &mut App, area: Rect) {
+    let t = app.theme.clone();
+    let Some(edit) = app.lanes_edit.clone() else { return };
+    let lanes = &edit.lanes;
+    let w = area.width.saturating_sub(4).min(72);
+    let inner_w = w.saturating_sub(4) as usize;
+    let mut lines = vec![
+        Line::from(Span::styled(
+            pad("In the config's order, as the lane view lists them.", inner_w, t.ellipsis()),
+            t.muted(),
+        )),
+        Line::raw(""),
+    ];
+    if edit.reading.is_some() {
+        lines.push(Line::from(Span::styled(format!("reading{}", t.ellipsis()), t.muted())));
+    } else if lanes.is_empty() {
+        lines.push(Line::from(Span::styled("No lanes yet: n makes one, L moves a PR to one.", t.muted())));
+    }
+    let max_rows = area.height.saturating_sub(12).max(3) as usize;
+    let sel = edit.selected.min(lanes.len().saturating_sub(1));
+    let offset = sel.saturating_sub(max_rows.saturating_sub(1));
+    let count_w = lanes.iter().map(|l| width(&prs_text(l.prs))).max().unwrap_or(0);
+    let hold = "on hold";
+    for (i, lane) in lanes.iter().enumerate().skip(offset).take(max_rows) {
+        let selected = i == sel;
+        let name_w = inner_w.saturating_sub(2 + count_w + 2 + width(hold) + 1);
+        lines.push(Line::from(vec![
+            if selected { Span::styled(t.bar(), t.accent()) } else { Span::raw(" ") },
+            Span::raw(" "),
+            Span::styled(pad(&lane.name, name_w, t.ellipsis()), if selected { t.bold() } else { Default::default() }),
+            Span::raw("  "),
+            Span::styled(format!("{:>count_w$}", prs_text(lane.prs)), t.muted()),
+            Span::raw(" "),
+            Span::styled(if lane.held { hold } else { "" }, t.accent()),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    lines.push(match &edit.input {
+        Some(LanesInput::Rename { lane, name }) => {
+            input_line(&t, &format!("Rename {}: ", super::truncate(lane, inner_w / 3, t.ellipsis())), name, inner_w)
+        }
+        Some(LanesInput::New { name }) => input_line(&t, "New lane: ", name, inner_w),
+        Some(LanesInput::Delete { lane }) => {
+            let text = format!("Delete {lane}? Its PRs go to NO LANE. y deletes, n keeps it");
+            Line::from(Span::styled(pad(&text, inner_w, t.ellipsis()), t.bad()))
+        }
+        // The list may not be the file's: no edit until it is read again.
+        None if edit.stale.is_some() => Line::from(Span::styled(
+            pad("Could not read the lanes back: esc, then :lanes reads them again", inner_w, t.ellipsis()),
+            t.bad(),
+        )),
+        // One edit at a time: its keys wait for the last one's answer; none before the list is read.
+        None if edit.reading.is_some() => Line::raw(""),
+        None if !app.organizing.is_empty() => {
+            Line::from(Span::styled(pad(&format!("saving{}", t.ellipsis()), inner_w, t.ellipsis()), t.accent()))
+        }
+        None => Line::from(Span::styled(
+            pad("r rename  d delete  K/J move up/down  n new  esc close", inner_w, t.ellipsis()),
+            t.muted(),
+        )),
+    });
+    let h = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = Rect::new(area.x + (area.width - w) / 2, area.y + 3.min(area.height.saturating_sub(h)), w, h);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(Paragraph::new(lines).block(popup_block(&t, "Lanes")), popup);
+}
+
 /// The end of `input` in `room` columns: an ellipsis first when it is longer.
-fn tail(input: &str, room: usize, ell: &str) -> String {
+pub(super) fn tail(input: &str, room: usize, ell: &str) -> String {
     if width(input) <= room {
         return input.to_string();
     }

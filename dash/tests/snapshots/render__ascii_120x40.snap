@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: out
 ---
 +- gh pr-review --------------------------------- % 2 drafts - 3 accounts (x mira@git.example.com) - refreshed 2m ago -+
-| NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter |
+| NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter |
 +----------------------------------------------------------------------------------------------------------------------+
 |  api  acme                                                                                             3 NOW  2 WAIT |
 |  NOW  #504 Review                              % Validate webhook payload signatures                                 |

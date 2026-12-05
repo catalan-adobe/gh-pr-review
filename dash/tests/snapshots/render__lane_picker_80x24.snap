@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  api  ╭ Lane of widgets#813 ─────────────────────────────────────────╮2 WAIT │
+│  NOW  │ > ▏                                                          │ignat… │
+│  NOW  │                                                              │uest   │
+│  NOW  │ ▌ Widget export                                     its lane │e pub… │
+│  WAIT │   Audit log                                                  │int    │
+│  WAIT │   Docs                                               on hold │ddlew… │
+│  widge│   Proxy                                                      │1 WAIT │
+│  NOW  │   No lane                                                    │ke two │
+│  HAND │   New lane…                                                  │on Wi… │
+│  WAIT ╰──────────────────────────────────────────────────────────────╯red p… │
+│▌ NOW  #813 Run round 15                   ✎ → #823 Rework the widget export… │
+│  infra  platform  (git.example.com)                                   ●1 NOW │
+│  NOW   #57 Review                         Rotate the staging certificates a… │
+│  legacy  acme                                                         ●1 NOW │
+│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
+│  cli  acme                                                           ●1 WAIT │
+│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│  ON HOLD                                                                   2 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ type to match  ↑/↓ move  ⏎ move the PR there  esc close      gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────╯

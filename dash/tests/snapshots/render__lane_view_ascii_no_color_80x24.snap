@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: out
+---
++- gh pr-review ------ 3 accounts (x mira@git.example.com) - refreshed 2m ago -+
+| NOW 7   HAND 1   WAIT 4   HOLD 2                          by lane   / filter |
++------------------------------------------------------------------------------+
+| + Widget export                                                        2 NOW |
+|  Audit log                                                     1 NOW  1 WAIT |
+|  NOW  api     #486 Merge                  Cache tenant lookups per request   |
+|  WAIT api     #512 On noor-a: 1 open fin~ Paginate the audit log endpoint    |
+|  Proxy                                                                     - |
+|  NO LANE                                               4 NOW  1 HAND  3 WAIT |
+|  NOW  api     #504 Review                 % Validate webhook payload signat~ |
+|  NOW  api     #331 Review again           Add rate-limit headers to the pub~ |
+|  NOW  infra    #57 Review                 Rotate the staging certificates a~ |
+|  NOW  legacy   #12 Fix the checks - 5w    Port the importer to the new SDK   |
+|  HAND widgets #801 Ask kofi-r to review ~ Fix the flaky snapshot test on Wi~ |
+|  WAIT widgets #790 On kofi-r: you asked ~ Move theme tokens into a shared p~ |
+|  WAIT api     #477 Waiting on noor-a      Remove the legacy v1 auth middlew~ |
+|  WAIT cli      #88 Waiting on others      Add a --dry-run flag to the deplo~ |
+|  ON HOLD                                                                   2 |
+|    Docs: after the Q1 freeze                                               1 |
+|    WAIT docs    #142 Waiting on kofi-r    Document the new export API        |
+|> NOW  cli      #91 after the CLI redesign draft Bump the minimum Node versi~ |
++------------------------------------------------------------------------------+
+| j/k move  enter open  r round  p preview  a agent  J jobs  ? help  q quit    |
++------------------------------------------------------------------------------+

@@ -93,6 +93,10 @@ pub enum Mode {
     Reject,
     /// `H`: the one-line note of a hold.
     Hold,
+    /// `L`: the lanes to move the selected PR to, fuzzy-matched; or the name of a new one.
+    LanePick,
+    /// `:lanes`: the lanes, to rename, delete, reorder, or make one.
+    Lanes,
 }
 
 /// What fills the body: the list and the detail, the Jobs view, a job's log, or the shepherd's inbox.
@@ -181,8 +185,10 @@ pub enum Effect {
     Inbox(u64),
     /// `A`, `X`: `shepherd approve` or `reject`.
     Shepherd(ShepherdRequest),
-    /// `H`: the config's holds, edited.
+    /// `H`, `L`, `:lanes`: the config's holds and lanes, edited.
     Organize(crate::organize_app::OrganizeRequest),
+    /// `:lanes`: the config's lanes, read.
+    Lanes(crate::organize_app::LanesRead),
 }
 
 /// A loop check for the dialog `id`: the PR and the account that listed it.
@@ -278,11 +284,17 @@ pub enum WorkerMsg {
         op: ShepherdOp,
         result: Result<String, crate::cli::ShepherdFailure>,
     },
-    /// The answer to the hold edit `id`.
+    /// The answer to the hold or lane edit `id`, and the lanes read back after it.
     Organize {
         id: u64,
         op: crate::organize::Op,
         result: Result<crate::organize::Outcome, String>,
+        lanes: Result<Vec<crate::organize::LaneEntry>, String>,
+    },
+    /// The answer to `:lanes`' read `id`.
+    Lanes {
+        id: u64,
+        result: Result<Vec<crate::organize::LaneEntry>, String>,
     },
 }
 
@@ -333,7 +345,7 @@ pub struct App {
     in_flight: Option<Pending>,
     next_show_id: u64,
     pub rows: Vec<ListRow>,
-    /// How the list is grouped, and the groups folded (`z`), for the session.
+    /// How the list is grouped (`v`), and the groups folded (`z`), for the session.
     pub grouping: Grouping,
     pub folded: HashSet<GroupId>,
     /// The PRs listed, per stage and on hold: the header's counts.
@@ -341,8 +353,11 @@ pub struct App {
     /// `i`: the label, creator, rounds, sparkline and flags on each row.
     pub show_info: bool,
     pub selected: Option<String>,
-    /// The folded group whose header the cursor is on (then no PR is selected).
+    /// The group whose header the cursor is on, a folded group's or a lane's (then no PR is selected).
     pub selected_group: Option<GroupId>,
+    /// The header the cursor goes to once the rows have it: a lane's, renamed, held or taken off hold, after the status
+    /// read after the edit. A move of the cursor drops it.
+    pub follow: Option<GroupId>,
     pub list_offset: usize,
     pub list_height: usize,
     pub focus: Focus,
@@ -422,8 +437,11 @@ pub struct App {
     pub model_saving: Option<u64>,
     /// `H`'s note, while it is typed.
     pub hold_input: Option<crate::organize_app::HoldInput>,
-    /// The hold edits asked for and not answered yet, by request id: a quit waits for them.
+    /// The hold and lane edits asked for and not answered yet, by request id: a quit waits for them.
     pub organizing: Vec<u64>,
+    /// `L`'s picker, and `:lanes`' list.
+    pub lane_pick: Option<crate::lanes_app::LanePick>,
+    pub lanes_edit: Option<crate::lanes_app::LanesEdit>,
     /// The shepherd's drafts and the Inbox view.
     pub inbox: InboxState,
     pub turn_reads: TurnReads,
@@ -433,7 +451,7 @@ pub struct App {
     open_turn: Option<(Option<String>, String)>,
     selected_at: Option<Instant>,
     next_refresh: Option<Instant>,
-    matcher: Matcher,
+    pub(crate) matcher: Matcher,
 }
 
 impl App {
@@ -458,6 +476,7 @@ impl App {
             show_info: false,
             selected: None,
             selected_group: None,
+            follow: None,
             list_offset: 0,
             list_height: 10,
             focus: Focus::List,
@@ -509,6 +528,8 @@ impl App {
             model_saving: None,
             hold_input: None,
             organizing: Vec::new(),
+            lane_pick: None,
+            lanes_edit: None,
             inbox: InboxState::default(),
             turn_reads: TurnReads::default(),
             poll: crate::poll_app::PollState::default(),
@@ -648,7 +669,8 @@ impl App {
             WorkerMsg::Inbox { id, result } => self.inbox_answered(id, result),
             WorkerMsg::Shepherd { id, op, result } => self.shepherd_answered(id, op, result),
             WorkerMsg::Stale { id, answer } => self.stale_answered(id, answer),
-            WorkerMsg::Organize { id, op, result } => self.organize_answered(id, op, result),
+            WorkerMsg::Organize { id, op, result, lanes } => self.organize_answered(id, op, result, lanes),
+            WorkerMsg::Lanes { id, result } => self.lanes_read(id, result),
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
@@ -794,11 +816,68 @@ impl App {
             .filter(|i| !filtering || Self::matches(&mut self.matcher, &pattern, &status.prs[*i]))
             .collect();
         self.counts = Counts::of(&status.prs, &listed);
+        // The groups that may hold the selected PR, folded, when the filter lists it: its own, and ON HOLD for a held
+        // PR (a held lane's, in the lane view, is in ON HOLD).
+        let selected = self.selected.as_deref().and_then(|k| status.prs.iter().position(|p| p.key == k));
+        let ancestors: Vec<GroupId> = selected
+            .filter(|i| listed.contains(i))
+            .map(|i| &status.prs[i])
+            .map(|pr| [Some(GroupId::of(pr, self.grouping)), pr.is_held().then_some(GroupId::OnHold)])
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
         self.rows = grouping::rows(status, &listed, self.grouping, &self.folded);
-        if self.selected_row().is_none() {
-            let first = self.selectable_rows().first().copied();
-            self.select_row(first);
+        if let Some(row) = self.follow.as_ref().and_then(|id| self.row_of_group(id)).filter(|r| self.is_selectable(*r))
+        {
+            self.follow = None;
+            self.select_row(Some(row));
         }
+        if self.selected_row().is_none() {
+            // The selected PR listed, its group folded: its header; else the first row.
+            let folded_header =
+                ancestors.iter().filter_map(|id| self.row_of_group(id)).find(|r| self.is_folded_header(*r));
+            let row = folded_header.or_else(|| self.selectable_rows().first().copied());
+            self.select_row(row);
+        }
+    }
+
+    fn is_folded_header(&self, row: usize) -> bool {
+        matches!(self.rows.get(row), Some(ListRow::Header(h)) if h.folded)
+    }
+
+    fn is_selectable(&self, row: usize) -> bool {
+        match self.rows.get(row) {
+            Some(ListRow::Pr(_)) => true,
+            Some(ListRow::Header(h)) => h.selectable(),
+            None => false,
+        }
+    }
+
+    /// The group of a row: a header's, or a PR's in the view.
+    fn group_of_row(&self, row: usize) -> Option<GroupId> {
+        match self.rows.get(row)? {
+            ListRow::Header(h) => Some(h.id.clone()),
+            ListRow::Pr(i) => Some(GroupId::of(self.pr(*i)?, self.grouping)),
+        }
+    }
+
+    /// Whether a group starts at the row: a header, or the first of ON HOLD's own PRs, after the held lanes' (the lane
+    /// view).
+    fn starts_group(&self, row: usize) -> bool {
+        match self.rows.get(row) {
+            Some(ListRow::Header(..)) => true,
+            Some(ListRow::Pr(_)) => row > 0 && self.group_of_row(row - 1) != self.group_of_row(row),
+            None => false,
+        }
+    }
+
+    /// `v`: the repository view or the lane view, for the session. The selected PR stays selected; on a header, the
+    /// cursor goes to the first row (but on ON HOLD's, which both views have).
+    fn toggle_view(&mut self) {
+        self.follow = None;
+        self.grouping = self.grouping.toggled();
+        self.rebuild();
     }
 
     fn row_key(&self, row: usize) -> Option<&str> {
@@ -817,22 +896,25 @@ impl App {
         self.rows.iter().position(|r| matches!(r, ListRow::Header(h) if h.id == *id))
     }
 
-    /// The row the cursor is on: the selected PR's, or a folded group's header.
+    /// The row the cursor is on: the selected PR's, or a header (a folded group's, a lane's).
     pub fn selected_row(&self) -> Option<usize> {
         match &self.selected_group {
-            Some(id) => self.row_of_group(id).filter(|r| matches!(&self.rows[*r], ListRow::Header(h) if h.folded)),
+            Some(id) => self.row_of_group(id).filter(|r| self.is_selectable(*r)),
             None => self.row_of_key(self.selected.as_deref()?),
         }
     }
 
-    /// The rows the cursor goes to: the PRs, and the headers of folded groups (their PRs are not listed).
+    /// The group whose header the cursor is on.
+    pub fn selected_header(&self) -> Option<&grouping::Head> {
+        match self.rows.get(self.selected_row()?)? {
+            ListRow::Header(h) => Some(h),
+            ListRow::Pr(_) => None,
+        }
+    }
+
+    /// The rows the cursor goes to: the PRs, the headers of folded groups (their PRs are not listed), and the lanes'.
     fn selectable_rows(&self) -> Vec<usize> {
-        (0..self.rows.len())
-            .filter(|r| match &self.rows[*r] {
-                ListRow::Pr(_) => true,
-                ListRow::Header(h) => h.folded,
-            })
-            .collect()
+        (0..self.rows.len()).filter(|r| self.is_selectable(*r)).collect()
     }
 
     fn select_row(&mut self, row: Option<usize>) {
@@ -852,6 +934,7 @@ impl App {
 
     /// Moves the selection by `delta` rows, clamped.
     fn move_by(&mut self, delta: isize) {
+        self.follow = None;
         let rows = self.selectable_rows();
         if rows.is_empty() {
             return;
@@ -861,46 +944,42 @@ impl App {
         self.select_row(Some(rows[next]));
     }
 
-    /// `[`, `]`: the first row of the previous or next group, its header when it is folded.
+    /// `[`, `]`: the first row of the previous or next group, its header when the cursor stops there.
     fn move_to_group(&mut self, forward: bool) {
-        let headers: Vec<usize> =
-            (0..self.rows.len()).filter(|r| matches!(self.rows[*r], ListRow::Header(..))).collect();
+        self.follow = None;
+        let starts: Vec<usize> = (0..self.rows.len()).filter(|r| self.starts_group(*r)).collect();
         let cur = self.selected_row().unwrap_or(0);
-        let current_header = headers.iter().rev().find(|h| **h <= cur).copied();
+        let current = starts.iter().rev().find(|s| **s <= cur).copied();
+        // A group whose first row is the cursor's (ON HOLD's is its first held lane's header) is passed over.
         let target = if forward {
-            headers.iter().find(|h| **h > cur).copied()
+            starts.iter().filter(|s| **s > cur).find_map(|s| self.first_row_of_group(*s))
         } else {
-            current_header.and_then(|ch| headers.iter().rev().find(|h| **h < ch).copied())
+            let before = starts.iter().rev().filter(|s| current.is_some_and(|c| **s < c));
+            before.filter_map(|s| self.first_row_of_group(*s)).find(|r| *r < cur)
         };
-        if let Some(h) = target {
-            self.select_row(Some(self.first_row_of_group(h)));
+        if let Some(row) = target {
+            self.select_row(Some(row));
         }
     }
 
-    /// The row the cursor goes to in the group whose header is `header`: its first PR, or the header when it is folded.
-    fn first_row_of_group(&self, header: usize) -> usize {
-        match &self.rows[header] {
-            ListRow::Header(h) if !h.folded => header + 1,
-            _ => header,
-        }
+    /// The row the cursor goes to in the group that starts at `start`: the first it stops on (the header of a folded
+    /// group or a lane, else its first PR).
+    fn first_row_of_group(&self, start: usize) -> Option<usize> {
+        (start..self.rows.len()).find(|r| self.is_selectable(*r))
     }
 
-    /// `z`: folds the group under the cursor, the cursor on its header; on a folded header, unfolds it, the cursor on its
-    /// first PR. Remembered for the session.
+    /// `z`: folds the group under the cursor (a header's, or the selected PR's), the cursor on its header; on a folded
+    /// header, unfolds it, the cursor on its first row. Remembered for the session.
     fn toggle_fold(&mut self) {
-        let Some(cur) = self.selected_row() else { return };
-        let Some(header) = (0..=cur).rev().find(|r| matches!(self.rows[*r], ListRow::Header(..))) else { return };
-        let ListRow::Header(h) = &self.rows[header] else { return };
-        let (id, folded) = (h.id.clone(), h.folded);
-        if folded {
-            self.folded.remove(&id);
-        } else {
+        self.follow = None;
+        let Some(id) = self.selected_row().and_then(|r| self.group_of_row(r)) else { return };
+        if !self.folded.remove(&id) {
             self.folded.insert(id.clone());
         }
         self.selected_group = None;
         self.rebuild();
-        if let Some(row) = self.row_of_group(&id) {
-            self.select_row(Some(self.first_row_of_group(row)));
+        if let Some(row) = self.row_of_group(&id).and_then(|r| self.first_row_of_group(r)) {
+            self.select_row(Some(row));
         }
     }
 
@@ -962,6 +1041,8 @@ impl App {
             Mode::Help => self.help_key(ev),
             Mode::Unmute => self.unmute_key(ev),
             Mode::MuteStale => self.mute_stale_key(ev),
+            Mode::LanePick => self.lane_pick_key(ev),
+            Mode::Lanes => self.lanes_key(ev),
             Mode::Model | Mode::Reject | Mode::Hold => {}
             Mode::Normal => {
                 let chord = KeyChord::from_event(&ev);
@@ -1013,7 +1094,10 @@ impl App {
             NextGroup => self.move_to_group(true),
             Fold => self.toggle_fold(),
             Info => self.toggle_info(),
+            LaneView => self.toggle_view(),
             Hold => self.hold_key(),
+            MoveToLane => self.lane_key(),
+            Lanes => self.open_lanes(),
             FocusNext | FocusPrev => self.toggle_focus(),
             TabOverview => self.set_tab(Tab::Overview),
             TabRounds => self.set_tab(Tab::Rounds),
@@ -1362,7 +1446,10 @@ mod tests {
                     let fold = if h.folded { " (folded)" } else { "" };
                     match &h.id {
                         GroupId::Repo { repo, .. } => format!("## {repo}{fold}"),
+                        GroupId::Lane(name) => format!("## {name}{fold}"),
+                        GroupId::NoLane => format!("## NO LANE{fold}"),
                         GroupId::OnHold => format!("## ON HOLD{fold}"),
+                        GroupId::HeldLane(name) => format!("##   {name}{fold}"),
                     }
                 }
                 ListRow::Pr(i) => {
@@ -1536,6 +1623,178 @@ mod tests {
         app.handle_key(key('G'));
         assert_eq!(app.selected_group, Some(GroupId::OnHold));
         assert_eq!(visible(&app).last().map(String::as_str), Some("## ON HOLD (folded)"));
+    }
+
+    /// `v`: the lanes in the config's order (Proxy, empty, too), NO LANE, then ON HOLD: the held lane Docs first, its
+    /// PR under it, then the PR held on its own. The selected PR stays selected; `v` again, the repository view.
+    #[test]
+    fn the_lane_view() {
+        let mut app = app();
+        app.handle_key(key('j'));
+        app.handle_key(key('v'));
+        assert_eq!(app.grouping, Grouping::Lane);
+        assert_eq!(
+            visible(&app),
+            vec![
+                "## Widget export",
+                "NOW widgets#823",
+                "NOW widgets#813",
+                "## Audit log",
+                "NOW api#486",
+                "WAIT api#512",
+                "## Proxy",
+                "## NO LANE",
+                "NOW api#504",
+                "NOW api#331",
+                "NOW infra#57",
+                "NOW legacy#12",
+                "HAND widgets#801",
+                "WAIT widgets#790",
+                "WAIT api#477",
+                "WAIT cli#88",
+                "## ON HOLD",
+                "##   Docs",
+                "WAIT docs#142",
+                "NOW cli#91",
+            ]
+        );
+        assert_eq!(selected_short(&app), "api#486");
+        assert_eq!(app.counts, Counts { now: 7, hand: 1, wait: 4, hold: 2 });
+        app.handle_key(key('v'));
+        assert_eq!(app.grouping, Grouping::Repository);
+        assert_eq!(selected_short(&app), "api#486");
+        assert_eq!(visible(&app)[0], "## api");
+    }
+
+    /// In the lane view the cursor stops on a lane's header (Proxy's, empty, too), not on NO LANE's or ON HOLD's
+    /// unless folded; `[` and `]` go from group to group, the PRs held on their own being one after the held lanes'.
+    #[test]
+    fn navigation_in_the_lane_view() {
+        let mut app = app();
+        app.handle_key(key('v'));
+        app.handle_key(key('g'));
+        app.handle_key(key('g'));
+        let at = |app: &App| match app.selected_header() {
+            Some(h) => format!("{:?}", h.id),
+            None => selected_short(app),
+        };
+        assert_eq!(at(&app), r#"Lane("Widget export")"#, "the first row: a lane's header");
+        let mut seen = vec![at(&app)];
+        for _ in 0..8 {
+            app.handle_key(key('j'));
+            seen.push(at(&app));
+        }
+        assert_eq!(
+            seen,
+            [
+                r#"Lane("Widget export")"#,
+                "widgets#823",
+                "widgets#813",
+                r#"Lane("Audit log")"#,
+                "api#486",
+                "api#512",
+                r#"Lane("Proxy")"#,
+                "api#504",
+                "api#331",
+            ]
+        );
+        app.handle_key(key('G'));
+        assert_eq!(at(&app), "cli#91");
+        app.handle_key(key('k'));
+        app.handle_key(key('k'));
+        assert_eq!(at(&app), r#"HeldLane("Docs")"#);
+        // From the PRs held on their own: [ to the held lane, then NO LANE (ON HOLD's first row is the held lane's).
+        app.handle_key(key('G'));
+        app.handle_key(key('['));
+        assert_eq!(at(&app), r#"HeldLane("Docs")"#);
+        app.handle_key(key('['));
+        assert_eq!(at(&app), "api#504");
+        app.handle_key(key('['));
+        assert_eq!(at(&app), r#"Lane("Proxy")"#);
+        app.handle_key(key(']'));
+        assert_eq!(at(&app), "api#504");
+        app.handle_key(key(']'));
+        assert_eq!(at(&app), r#"HeldLane("Docs")"#);
+        app.handle_key(key(']'));
+        assert_eq!(at(&app), "cli#91");
+        app.handle_key(key(']'));
+        assert_eq!(at(&app), "cli#91", "the last group");
+    }
+
+    /// `z` in the lane view: on a lane's header or one of its PRs, the lane folds, the cursor on its header; unfolded,
+    /// it stays there. On a PR held on its own, ON HOLD folds (the held lanes with it); on a held lane's PR, the held
+    /// lane. A folded lane's header still counts its PRs.
+    #[test]
+    fn folding_in_the_lane_view() {
+        let mut app = app();
+        for c in "vggjz".chars() {
+            app.handle_key(key(c));
+        }
+        assert_eq!(&visible(&app)[..2], ["## Widget export (folded)", "## Audit log"]);
+        assert_eq!(app.selected_group, Some(GroupId::Lane("Widget export".into())));
+        assert!(matches!(&app.rows[0], ListRow::Header(h) if h.counts.now == 2));
+        app.handle_key(key('z'));
+        assert_eq!(&visible(&app)[..2], ["## Widget export", "NOW widgets#823"]);
+        assert_eq!(app.selected_group, Some(GroupId::Lane("Widget export".into())));
+        // A held lane's PR folds the held lane.
+        app.handle_key(key('G'));
+        app.handle_key(key('k'));
+        assert_eq!(selected_short(&app), "docs#142");
+        app.handle_key(key('z'));
+        assert_eq!(visible(&app)[visible(&app).len() - 3..], ["## ON HOLD", "##   Docs (folded)", "NOW cli#91"]);
+        // A PR held on its own folds ON HOLD, the held lanes with it.
+        app.handle_key(key('G'));
+        app.handle_key(key('z'));
+        assert_eq!(visible(&app).last().map(String::as_str), Some("## ON HOLD (folded)"));
+        assert_eq!(app.selected_group, Some(GroupId::OnHold));
+        // The folds are the view's: the repository view's ON HOLD is folded too (the same group), its repositories not.
+        app.handle_key(key('v'));
+        assert_eq!(visible(&app)[0], "## api");
+        assert_eq!(visible(&app).last().map(String::as_str), Some("## ON HOLD (folded)"));
+    }
+
+    /// The filter in the lane view: the lane's name matches its PRs; the lanes the filter leaves empty go.
+    #[test]
+    fn the_filter_in_the_lane_view() {
+        let mut app = app();
+        app.handle_key(key('v'));
+        app.filter = "'audit".into();
+        app.rebuild();
+        assert_eq!(visible(&app), ["## Audit log", "NOW api#486", "WAIT api#512"]);
+        app.filter = "'freeze".into();
+        app.rebuild();
+        assert!(visible(&app).is_empty(), "a hold's note is not matched");
+        app.filter = "'docs#".into();
+        app.rebuild();
+        assert_eq!(visible(&app), ["## ON HOLD", "##   Docs", "WAIT docs#142"]);
+    }
+
+    /// A filter that leaves out the selected PR puts the cursor on the first row, not on a folded group the PR is not in:
+    /// ON HOLD folded, api#504 (not held) filtered out, the cursor goes to cli#88. A held PR filtered out does not
+    /// land on ON HOLD either; one listed, in a folded group, rests on its header.
+    #[test]
+    fn a_filtered_out_pr_does_not_select_a_folded_group() {
+        let mut app = app();
+        for c in "Gzgg".chars() {
+            app.handle_key(key(c));
+        }
+        assert_eq!(selected_short(&app), "api#504");
+        app.filter = "'cli".into();
+        app.rebuild();
+        assert_eq!((selected_short(&app).as_str(), app.selected_group.as_ref()), ("cli#88", None));
+        // Held, listed, in the folded ON HOLD: its header.
+        app.filter.clear();
+        app.rebuild();
+        app.selected = Some("github.com/acme/cli#91".into());
+        app.selected_group = None;
+        app.rebuild();
+        assert_eq!(app.selected_group, Some(GroupId::OnHold));
+        // Lane view: a held lane's PR in a folded ON HOLD rests on ON HOLD's header.
+        app.selected = Some("github.com/acme/docs#142".into());
+        app.selected_group = None;
+        app.grouping = Grouping::Lane;
+        app.rebuild();
+        assert_eq!(app.selected_group, Some(GroupId::OnHold));
     }
 
     /// `i` shows the label, sparkline, rounds and flags on each row; hidden at start.
