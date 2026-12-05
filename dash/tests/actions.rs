@@ -1074,8 +1074,8 @@ fn a_drop_on_the_marker_is_on_the_target_it_showed() {
     app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "Proxy ")));
     let frame = screen.draw(&mut app);
     let marker = line_of(&frame, "move widgets#813 here");
-    assert_eq!(line_of(&frame, "NO LANE"), marker + 1);
-    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), marker + 1));
+    assert_eq!(line_of(&frame, "NO LANE"), marker + 2, "a blank line above NO LANE");
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), marker + 2));
     app.handle_mouse(event(MouseEventKind::Up(MouseButton::Left), marker));
     let prs = vec![KEY_813.to_string()];
     assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }]);

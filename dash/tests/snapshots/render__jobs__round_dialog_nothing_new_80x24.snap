@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Run anyway    Cancel                                                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  ON HOLD                                                                   2 │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  m model  esc cancel               gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

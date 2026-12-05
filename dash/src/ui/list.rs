@@ -12,7 +12,7 @@ use crate::app::{App, ListRow};
 use crate::grouping::{GroupId, Grouping, Head};
 use crate::keys::Focus;
 use crate::model::{Hold, Label, Pr, PrRef, Stage, Status, age, parse_time};
-use crate::mouse_app::{ListLine, visible_lines};
+use crate::mouse_app::ListLine;
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -24,7 +24,7 @@ const SPARK_WIDTH: usize = 12;
 const LABEL_WIDTH: usize = 10;
 const STAGE_WIDTH: usize = 4;
 /// The start of the title a row keeps with `i`.
-const TITLE_MIN: usize = 9;
+const TITLE_MIN: usize = 7;
 /// The start of the repository an ON HOLD row keeps (every row in the lane view), its ellipsis included.
 const HELD_REPO_MIN: usize = 7;
 /// The start of the note an ON HOLD row keeps (of the next action, a lane view's row).
@@ -59,6 +59,8 @@ pub fn link_ref(from: &PrRef, to_key: &str) -> String {
 const QUIET: i64 = 7 * 86_400;
 /// How far a held lane's sub-header and its rows are indented under ON HOLD.
 const SUB_INDENT: usize = 2;
+/// How far a group's rows are indented under its header.
+const ROW_INDENT: usize = 2;
 
 struct Widths {
     number: usize,
@@ -111,14 +113,19 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     // A drag (the lane view): its row marked, a line under its target's header.
     let drag = app.mouse.drag.as_ref().filter(|_| app.mouse_capture());
     let marker = drag.and_then(|_| app.drag_marker_row());
-    let shown = visible_lines(app.rows.len(), app.list_offset, area.height as usize, marker);
+    let shown = app.list_lines(area.height as usize, marker);
     let mut lines = Vec::with_capacity(shown.len());
     for line in &shown {
         let row_index = match line {
             ListLine::Row(r) => *r,
+            ListLine::Gap => {
+                lines.push(Line::raw(""));
+                continue;
+            }
             ListLine::Marker => {
                 let pr = drag.map(|d| PrRef::parse(&d.key).short()).unwrap_or_default();
-                let text = format!("  {} move {pr} here", t.sym("↳", "->"));
+                // Where the target's rows start.
+                let text = format!("{}{} move {pr} here", " ".repeat(2 + ROW_INDENT), t.sym("↳", "->"));
                 lines.push(Line::from(Span::styled(text, t.accent().add_modifier(Modifier::BOLD))));
                 continue;
             }
@@ -203,7 +210,7 @@ fn widths(app: &App, total: usize) -> Widths {
         };
         // The marks before the title and its start keep their room on the row.
         let flags = prs.iter().map(|pr| marks_width(app, pr)).max().unwrap_or(0);
-        let before = 2 + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
+        let before = 2 + ROW_INDENT + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
         // The rows with the repository before the number (ON HOLD's; every row in the lane view) keep its start, then
         // the start of their note (and of their lane's name before it), or in the lane view of their next action, after
         // a held lane's indent.
@@ -405,7 +412,7 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
 
     let bar_style = if focused { t.accent() } else { t.muted() };
     spans.push(if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") });
-    spans.push(Span::raw(" ".repeat(1 + indent(app, pr))));
+    spans.push(Span::raw(" ".repeat(1 + ROW_INDENT + indent(app, pr))));
     let stage = pr.stage();
     spans.push(Span::styled(pad(stage.name(), STAGE_WIDTH, ""), t.stage(stage)));
     spans.push(Span::raw(" "));

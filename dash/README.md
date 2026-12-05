@@ -409,7 +409,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   was generated, the running and queued jobs, a refresh in progress, the PRs listed (the filter's, folded or not) per
   stage, `NOW 7   HAND 1   WAIT 4   HOLD 2` (a held PR counts as HOLD only), the view (`by repository`, `by lane`),
   and the filter.
-- **List, by repository:** a group per repository, its header the repository's name, its owner, its host when it is
+- **List, by repository:** a group per repository, a blank line above its header (but at the top), its PRs indented
+  two columns under it; its header the repository's name, its owner, its host when it is
   not github.com, and on the right its PRs per stage (`●3 NOW  ●2 WAIT`). The repositories with a NOW row first, then
   HAND, then WAIT, then the one with the latest update (of any of its PRs, whatever their stage); inside a group, NOW, HAND, WAIT, then the most recently updated first, a
   superseded PR last whatever its stage. The PRs on hold (`hold` in `status --json`: by themselves, or through their
@@ -421,8 +422,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   (its header says `—`; a filter that hides PRs leaves out the groups it empties), then **NO LANE**, then ON HOLD. A
   lane crosses repositories, so every row has its repository before `#N`; inside a group, the rows as by repository. A
   held PR is in ON HOLD only, so each PR shows once in each view. A held lane moves to ON HOLD as a whole: there, the
-  held lanes come first, each a sub-header (its name and its note, how many PRs on the right) with its PRs indented
-  under it and their next action gray, then the PRs held on their own. The cursor stops on a lane's header, folded or
+  held lanes come first, each a sub-header (its name and its note, how many PRs on the right; a blank line above it
+  but the first's) with its PRs indented two more columns under it and their next action gray, then the PRs held on their own. The cursor stops on a lane's header, folded or
   not (`H` holds the lane, or takes a held one off hold; the detail says so); on NO LANE's and ON HOLD's only when they
   are folded. `z` folds the group of the row under the cursor (on a PR held on its own, ON HOLD, its held lanes with
   it); `[` `]` go from group to group, the PRs held on their own being the one after the held lanes. ON HOLD's fold is

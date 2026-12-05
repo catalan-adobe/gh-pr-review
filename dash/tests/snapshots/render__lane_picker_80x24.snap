@@ -6,23 +6,23 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  ╭ Lane of widgets#813 ─────────────────────────────────────────╮2 WAIT │
-│  NOW  │ > ▏                                                          │ignat… │
-│  NOW  │                                                              │uest   │
-│  NOW  │ ▌ Widget export                                     its lane │e pub… │
-│  WAIT │   Audit log                                                  │int    │
-│  WAIT │   Docs                                               on hold │ddlew… │
-│  widge│   Proxy                                                      │1 WAIT │
-│  NOW  │   No lane                                                    │ke two │
-│  HAND │   New lane…                                                  │on Wi… │
-│  WAIT ╰──────────────────────────────────────────────────────────────╯red p… │
-│▌ NOW  #813 Run round 15                   ✎ → #823 Rework the widget export… │
+│    NOW│ > ▏                                                          │ sign… │
+│    NOW│                                                              │equest │
+│    NOW│ ▌ Widget export                                     its lane │the p… │
+│    WAI│   Audit log                                                  │point  │
+│    WAI│   Docs                                               on hold │middl… │
+│       │   Proxy                                                      │       │
+│  widge│   No lane                                                    │1 WAIT │
+│    NOW│   New lane…                                                  │take … │
+│    HAN╰──────────────────────────────────────────────────────────────╯t on … │
+│    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
+│▌   NOW  #813 Run round 15                   ✎ → #823 Rework the widget expo… │
+│                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
-│  NOW   #57 Review                         Rotate the staging certificates a… │
+│    NOW   #57 Review                         Rotate the staging certificates… │
+│                                                                              │
 │  legacy  acme                                                         ●1 NOW │
-│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
-│  cli  acme                                                           ●1 WAIT │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
-│  ON HOLD                                                                   2 │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ type to match  ↑/↓ move  ⏎ move the PR there  esc close      gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

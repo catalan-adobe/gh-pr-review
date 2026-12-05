@@ -6,21 +6,21 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ▸ api  acme                                                  ●3 NOW  ●2 WAIT │
+│                                                                              │
 │▌▸ widgets  acme                                     ●2 NOW  ●1 HAND  ●1 WAIT │
+│                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
-│  NOW   #57 Review                         Rotate the staging certificates a… │
+│    NOW   #57 Review                         Rotate the staging certificates… │
+│                                                                              │
 │  legacy  acme                                                         ●1 NOW │
-│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
+│                                                                              │
 │  cli  acme                                                           ●1 WAIT │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│    WAIT  #88 Waiting on others              Add a --dry-run flag to the dep… │
+│                                                                              │
 │  ON HOLD                                                                   2 │
-│  NOW  cli   #91 after the CLI redesign    draft Bump the minimum Node versi… │
-│  WAIT docs #142 Docs: after the Q1 freeze Document the new export API        │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
+│    NOW  cli   #91 after the CLI redesign    draft Bump the minimum Node ver… │
+│    WAIT docs #142 Docs: after the Q1 freeze Document the new export API      │
 │                                                                              │
 │                                                                              │
 ├──────────────────────────────────────────────────────────────────────────────┤

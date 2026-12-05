@@ -6,20 +6,20 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme            ╭ Lanes ───────────────────────────────────────────────────────────────╮       ●3 NOW  ●2 WAIT │
-│▌ NOW  #504 Review     │ In the config's order, as the lane view lists them.                  │                       │
-│  NOW  #486 Merge      │                                                                      │                       │
-│  NOW  #331 Review agai│   Widget export                                        2 PRs         │                       │
-│  WAIT #512 On noor-a: │ ▌ Audit log                                            2 PRs         │                       │
-│  WAIT #477 Waiting on │   Docs                                                  1 PR on hold │                       │
-│  widgets  acme        │   Proxy                                                no PR         │ NOW  ●1 HAND  ●1 WAIT │
-│  NOW  #823 Run round 3│                                                                      │                       │
-│  HAND #801 Ask kofi-r │ r rename  d delete  K/J move up/down  n new  esc close               │                       │
-│  WAIT #790 On kofi-r: ╰──────────────────────────────────────────────────────────────────────╯                       │
-│  NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers   │
+│▌   NOW  #504 Review   │ In the config's order, as the lane view lists them.                  │                       │
+│    NOW  #486 Merge    │                                                                      │                       │
+│    NOW  #331 Review ag│   Widget export                                        2 PRs         │                       │
+│    WAIT #512 On noor-a│ ▌ Audit log                                            2 PRs         │                       │
+│    WAIT #477 Waiting o│   Docs                                                  1 PR on hold │                       │
+│                       │   Proxy                                                no PR         │                       │
+│  widgets  acme        │                                                                      │ NOW  ●1 HAND  ●1 WAIT │
+│    NOW  #823 Run round│ r rename  d delete  K/J move up/down  n new  esc close               │                       │
+│    HAND #801 Ask kofi-╰──────────────────────────────────────────────────────────────────────╯                       │
+│    WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                             │
+│    NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers │
+│                                                                                                                      │
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
-│  NOW   #57 Review                              Rotate the staging certificates automatically                         │
-│  legacy  acme                                                                                                 ●1 NOW │
-│  NOW   #12 Fix the checks · 5w                 Port the importer to the new SDK                                      │
+│    NOW   #57 Review                              Rotate the staging certificates automatically                       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ acme/api#504  Validate webhook payload signatures                                                                    │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │

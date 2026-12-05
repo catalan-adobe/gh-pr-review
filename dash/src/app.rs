@@ -1003,11 +1003,40 @@ impl App {
         let top = if sel > 0 && matches!(self.rows[sel - 1], ListRow::Header(..)) { sel - 1 } else { sel };
         if top < self.list_offset {
             self.list_offset = top;
-        } else if sel >= self.list_offset + self.list_height {
-            self.list_offset = sel + 1 - self.list_height;
         }
-        let max_offset = self.rows.len().saturating_sub(self.list_height);
+        while self.list_offset < sel && self.lines_from(self.list_offset, sel + 1) > self.list_height {
+            self.list_offset += 1;
+        }
+        // No blank room below the last row: the first offset from which the rest fits.
+        let len = self.rows.len();
+        let mut max_offset = len;
+        while max_offset > 0 && self.lines_from(max_offset - 1, len) <= self.list_height {
+            max_offset -= 1;
+        }
         self.list_offset = self.list_offset.min(max_offset);
+    }
+
+    /// Whether a blank line is drawn above the row `row`: a group's header, but not a held lane's sub-header right
+    /// under ON HOLD's (it belongs to it). The top line of the list is never blank (`visible_lines`).
+    pub fn gap_before(&self, row: usize) -> bool {
+        match self.rows.get(row) {
+            Some(ListRow::Header(head)) => {
+                row > 0
+                    && !(matches!(head.id, GroupId::HeldLane(_))
+                        && matches!(self.rows.get(row - 1), Some(ListRow::Header(..))))
+            }
+            _ => false,
+        }
+    }
+
+    /// The lines the rows `from..to` take, from the top of the list at `from`: one each, and the blank lines between.
+    fn lines_from(&self, from: usize, to: usize) -> usize {
+        (from..to).map(|r| 1 + usize::from(r > from && self.gap_before(r))).sum()
+    }
+
+    /// The lines the list shows in `height` lines from its offset, with the drag's marker after the row `marker`.
+    pub fn list_lines(&self, height: usize, marker: Option<usize>) -> Vec<crate::mouse_app::ListLine> {
+        crate::mouse_app::visible_lines(self.rows.len(), self.list_offset, height, marker, |r| self.gap_before(r))
     }
 
     // ── keys ────────────────────────────────────────────────────────────────
@@ -1444,6 +1473,53 @@ mod tests {
 
     fn key(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    /// A blank line above each group's header but the first row's, and not above a held lane's sub-header right under
+    /// ON HOLD's (in the lane view).
+    #[test]
+    fn a_blank_line_above_each_group() {
+        let mut app = app();
+        for view in ["by repository", "by lane"] {
+            let gaps: Vec<usize> = (0..app.rows.len()).filter(|r| app.gap_before(*r)).collect();
+            let headers: Vec<usize> = (1..app.rows.len())
+                .filter(|r| match &app.rows[*r] {
+                    ListRow::Header(h) => {
+                        !(matches!(h.id, GroupId::HeldLane(_)) && matches!(app.rows[r - 1], ListRow::Header(..)))
+                    }
+                    ListRow::Pr(_) => false,
+                })
+                .collect();
+            assert!(!gaps.is_empty(), "{view}");
+            assert_eq!(gaps, headers, "{view}");
+            app.handle_key(key('v'));
+        }
+        app.handle_key(key('v'));
+        let held =
+            app.rows.iter().position(|r| matches!(r, ListRow::Header(h) if matches!(h.id, GroupId::HeldLane(_))));
+        let held = held.expect("the fixture's held lane");
+        assert!(matches!(&app.rows[held - 1], ListRow::Header(h) if h.id == GroupId::OnHold));
+        assert!(!app.gap_before(held), "a held lane right under ON HOLD");
+    }
+
+    /// The list scrolls by the lines it draws, the blank ones too: the selected row stays in view, and the list's end
+    /// leaves no room below it.
+    #[test]
+    fn the_list_scrolls_by_its_lines() {
+        let mut app = app();
+        let height = 8;
+        for _ in 0..app.rows.len() {
+            app.handle_key(key('j'));
+            app.scroll_list_into_view(height);
+            let sel = app.selected_row().expect("a row");
+            let lines = app.list_lines(height, None);
+            assert!(lines.contains(&crate::mouse_app::ListLine::Row(sel)), "row {sel} in view: {lines:?}");
+            assert!(lines.len() <= height);
+        }
+        // At the end: the last row on the last line, the list full.
+        let lines = app.list_lines(height, None);
+        assert_eq!(lines.last(), Some(&crate::mouse_app::ListLine::Row(app.rows.len() - 1)));
+        assert_eq!(lines.len(), height);
     }
 
     fn code(c: KeyCode) -> KeyEvent {

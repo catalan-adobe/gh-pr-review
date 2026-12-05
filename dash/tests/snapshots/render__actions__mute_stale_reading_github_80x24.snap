@@ -6,10 +6,10 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                   ●3 NOW  ●2 WAIT │
-│▌ NOW  #504 Review                         ✎ Validate webhook payload signat… │
-│  NOW  #486 Merge                          Cache tenant lookups per request   │
-│  NOW  #331 Review again                   Add rate-limit headers to the pub… │
-│  WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint    │
+│▌   NOW  #504 Review                         ✎ Validate webhook payload sign… │
+│    NOW  #486 Merge                          Cache tenant lookups per request │
+│    NOW  #331 Review again                   Add rate-limit headers to the p… │
+│    WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint  │
 │ ╭ Mute stale PRs ──────────────────────────────────────────────────────────╮ │
 │ │ No status cache (status --json --cached --all: exited with code 1:       │ │
 │ │ Error: no status result yet): reading GitHub (status --json --all), up   │ │
@@ -17,12 +17,12 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Cancel                                                                  │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  NOW   #57 Review                         Rotate the staging certificates a… │
+│                                                                              │
+│  infra  platform  (git.example.com)                                   ●1 NOW │
+│    NOW   #57 Review                         Rotate the staging certificates… │
+│                                                                              │
 │  legacy  acme                                                         ●1 NOW │
-│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
-│  cli  acme                                                           ●1 WAIT │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
-│  ON HOLD                                                                   2 │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯
