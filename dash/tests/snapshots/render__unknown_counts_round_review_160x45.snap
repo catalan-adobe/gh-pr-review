@@ -6,30 +6,30 @@ expression: "text(&render(&mut app, 160, 45))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
-│  NOW  #504 Review                          ✎ Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  NOW  #486 Merge                           Cache tenant lookups per request   │                                                                              │
-│  NOW  #331 Review again                    Add rate-limit headers to the pub… │ Round 2 · 11-25 18:40 · Sound · esc back                                     │
-│  WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint    │                                                                              │
-│  WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middlew… │ Review    full · source backfill · by mira-dev                               │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Counts    blocking ? · ? critical · ? important · ? minor                    │
-│  NOW  #823 Run round 3                     Streaming export writers, take two │           unknown, not 0: there is no reliable count for this round          │
-│  HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on Wi… │ Loop      ? Unknown                                                          │
-│  WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared p… │ Findings  list dropped: no reliable list for this round                      │
-│  NOW  #813 Run round 15                    ✎ → #823 Rework the widget export… │                                                                              │
-│  infra  platform  (git.example.com)                                    ●1 NOW │ ### Approach                                                                 │
-│  NOW   #57 Review                          Rotate the staging certificates a… │                                                                              │
-│  legacy  acme                                                          ●1 NOW │ The change follows the existing extension points. Nothing to settle before   │
-│  NOW   #12 Fix the checks · 5w             Port the importer to the new SDK   │ the code review.                                                             │
+│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 2 · 11-25 18:40 · Sound · esc back                                     │
+│    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Review    full · source backfill · by mira-dev                               │
+│                                                                               │ Counts    blocking ? · ? critical · ? important · ? minor                    │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │           unknown, not 0: there is no reliable count for this round          │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │ Loop      ? Unknown                                                          │
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Findings  list dropped: no reliable list for this round                      │
+│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
+│    NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │ ### Approach                                                                 │
+│                                                                               │                                                                              │
+│  infra  platform  (git.example.com)                                    ●1 NOW │ The change follows the existing extension points. Nothing to settle before   │
+│    NOW   #57 Review                          Rotate the staging certificates… │ the code review.                                                             │
+│                                                                               │                                                                              │
+│  legacy  acme                                                          ●1 NOW │ Approach: Sound                                                              │
+│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │                                                                              │
+│                                                                               │ ### Issues                                                                   │
 │  cli  acme                                                            ●1 WAIT │                                                                              │
-│▌ WAIT  #88 Waiting on others               Add a --dry-run flag to the deplo… │ Approach: Sound                                                              │
-│  ON HOLD                                                                    2 │                                                                              │
-│  NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node versi… │ ### Issues                                                                   │
-│  WAIT docs #142 Docs: after the Q1 freeze  Document the new export API        │                                                                              │
-│                                                                               │ #### ⚠ Important (Should Fix)                                                │
+│▌   WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │ #### ⚠ Important (Should Fix)                                                │
 │                                                                               │                                                                              │
-│                                                                               │ - src/commands/deploy.ts:88 — The plan is printed after the deploy starts.   │
-│                                                                               │                                                                              │
-│                                                                               │ ### Assessment                                                               │
+│  ON HOLD                                                                    2 │ - src/commands/deploy.ts:88 — The plan is printed after the deploy starts.   │
+│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │                                                                              │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ ### Assessment                                                               │
 │                                                                               │                                                                              │
 │                                                                               │ Ready to merge? No                                                           │
 │                                                                               │                                                                              │

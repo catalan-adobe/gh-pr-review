@@ -6,20 +6,20 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                ╭ Unmute ──────────────────────────────────────────────────────╮           ●3 NOW  ●2 WAIT │
-│▌ NOW  #504 Review         │ Remove from the ignore list:                                 │                           │
-│  NOW  #486 Merge          │                                                              │                           │
-│  NOW  #331 Review again   │   acme/legacy                                                │                           │
-│  WAIT #512 On noor-a: 1 op│ ▌ github.com/acme/widgets#801                                │                           │
-│  WAIT #477 Waiting on noor│   bots-org/*                                                 │                           │
-│  widgets  acme            ╰──────────────────────────────────────────────────────────────╯  ●2 NOW  ●1 HAND  ●1 WAIT │
-│  NOW  #823 Run round 3                         Streaming export writers, take two                                    │
-│  HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                                │
-│  WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                               │
-│  NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers   │
+│▌   NOW  #504 Review       │ Remove from the ignore list:                                 │                           │
+│    NOW  #486 Merge        │                                                              │                           │
+│    NOW  #331 Review again │   acme/legacy                                                │                           │
+│    WAIT #512 On noor-a: 1 │ ▌ github.com/acme/widgets#801                                │                           │
+│    WAIT #477 Waiting on no│   bots-org/*                                                 │                           │
+│                           ╰──────────────────────────────────────────────────────────────╯                           │
+│  widgets  acme                                                                              ●2 NOW  ●1 HAND  ●1 WAIT │
+│    NOW  #823 Run round 3                         Streaming export writers, take two                                  │
+│    HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                              │
+│    WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                             │
+│    NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers │
+│                                                                                                                      │
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
-│  NOW   #57 Review                              Rotate the staging certificates automatically                         │
-│  legacy  acme                                                                                                 ●1 NOW │
-│  NOW   #12 Fix the checks · 5w                 Port the importer to the new SDK                                      │
+│    NOW   #57 Review                              Rotate the staging certificates automatically                       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ acme/api#504  Validate webhook payload signatures                                                                    │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │

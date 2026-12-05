@@ -5,10 +5,10 @@ expression: "text(&render(&mut app, 80, 24))"
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  NOW  #486 Merge                          Cache tenant lookups per request   │
-│  NOW  #331 Review again                   Add rate-limit headers to the pub… │
-│  WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint    │
-│  WAIT #477 Waiting on noor-a              Remove the legacy v1 auth middlew… │
+│  widgets  acme                                      ●2 NOW  ●1 HAND  ●1 WAIT │
+│    NOW  #823 Run round 3                    Streaming export writers, take … │
+│    HAND #801 Ask kofi-r to review again     Fix the flaky snapshot test on … │
+│    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
 │ ╭ Hold of docs#142 ────────────────────────────────────────────────────────╮ │
 │ │ acme/docs#142 is on hold with its lane Docs: after the Q1 freeze         │ │
 │ │                                                                          │ │
@@ -19,10 +19,10 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Lane off hold    Cancel                                                 │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│                                                                              │
 │  ON HOLD                                                                   2 │
-│  NOW  cli   #91 after the CLI redesign    draft Bump the minimum Node versi… │
-│▌ WAIT docs #142 Docs: after the Q1 freeze Document the new export API        │
+│    NOW  cli   #91 after the CLI redesign    draft Bump the minimum Node ver… │
+│▌   WAIT docs #142 Docs: after the Q1 freeze Document the new export API      │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

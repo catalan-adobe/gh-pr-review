@@ -6,21 +6,21 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  a╭ Lanes ───────────────────────────────────────────────────────────────╮IT │
-│▌ N│ In the config's order, as the lane view lists them.                  │t… │
-│  N│                                                                      │   │
-│  N│ ▌ Widget export                                        2 PRs         │b… │
-│  W│   Audit log                                            2 PRs         │   │
-│  W│   Docs                                                  1 PR on hold │w… │
-│  w│   Proxy                                                no PR         │IT │
-│  N│                                                                      │wo │
-│  H│ Could not read the lanes back: esc, then :lanes reads them again     │i… │
-│  W╰──────────────────────────────────────────────────────────────────────╯p… │
-│  NOW  #813 Run round 15                   ✎ → #823 Rework the widget export… │
+│▌  │ In the config's order, as the lane view lists them.                  │n… │
+│   │                                                                      │st │
+│   │ ▌ Widget export                                        2 PRs         │p… │
+│   │   Audit log                                            2 PRs         │t  │
+│   │   Docs                                                  1 PR on hold │l… │
+│   │   Proxy                                                no PR         │   │
+│  w│                                                                      │IT │
+│   │ Could not read the lanes back: esc, then :lanes reads them again     │ … │
+│   ╰──────────────────────────────────────────────────────────────────────╯ … │
+│    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
+│    NOW  #813 Run round 15                   ✎ → #823 Rework the widget expo… │
+│                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
-│  NOW   #57 Review                         Rotate the staging certificates a… │
-│  legacy  acme                                                         ●1 NOW │
-│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
-│  cli  acme                                                           ●1 WAIT │
+│    NOW   #57 Review                         Rotate the staging certificates… │
+│                                                                              │
 │ Lane Widget export moved to position 2 · saved, but could not read the lanes │
 │ back: config.json: busy                                                      │
 ├──────────────────────────────────────────────────────────────────────────────┤

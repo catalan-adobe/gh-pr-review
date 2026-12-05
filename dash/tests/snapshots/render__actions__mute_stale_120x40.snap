@@ -6,20 +6,20 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                                                           ●3 NOW  ●2 WAIT │
-│▌ NOW  #504 Review                              ✎ Validate webhook payload signatures                                 │
-│  NOW  #486 Merge                               Cache tenant lookups per request                                      │
-│  NOW  #3╭ Mute stale PRs ──────────────────────────────────────────────────────────────────────────────────╮         │
-│  WAIT #5│ Checked PRs join the ignore list. Nothing is posted on GitHub.                                   │         │
-│  WAIT #4│ There was no status cache: read from GitHub now.                                                 │         │
-│  widgets│ ✗ Incomplete: could not read mira@git.example.com (token expired; run gh auth login --hostname … │ ●1 WAIT │
-│  NOW  #8│                                                                                                  │         │
-│  HAND #8│ Your stale PRs · 0 of 14 checked                                                                 │         │
-│  WAIT #7│   [ ] demo-carousel#3  1312 d  Demo: a carousel for the landing page                             │         │
-│  NOW  #8│ ▌ [ ] scratch#41        847 d  Test PR, please ignore                                            │riters   │
-│  infra  │   [ ] scratch#42        845 d  Test PR 2: does the bot comment on drafts?                        │  ●1 NOW │
-│  NOW   #│   [ ] widgets#512       403 d  WIP: try the new date picker                                      │         │
-│  legacy │   [ ] dotfiles#7        260 d  Try zsh-autosuggestions                                           │  ●1 NOW │
-│  NOW   #│   [ ] infra#88          190 d  Spike: Terraform 1.9 upgrade                                      │         │
+│▌   NOW  #504 Review                              ✎ Validate webhook payload signatures                               │
+│    NOW  #486 Merge                               Cache tenant lookups per request                                    │
+│    NOW  ╭ Mute stale PRs ──────────────────────────────────────────────────────────────────────────────────╮         │
+│    WAIT │ Checked PRs join the ignore list. Nothing is posted on GitHub.                                   │         │
+│    WAIT │ There was no status cache: read from GitHub now.                                                 │         │
+│         │ ✗ Incomplete: could not read mira@git.example.com (token expired; run gh auth login --hostname … │         │
+│  widgets│                                                                                                  │ ●1 WAIT │
+│    NOW  │ Your stale PRs · 0 of 14 checked                                                                 │         │
+│    HAND │   [ ] demo-carousel#3  1312 d  Demo: a carousel for the landing page                             │         │
+│    WAIT │ ▌ [ ] scratch#41        847 d  Test PR, please ignore                                            │         │
+│    NOW  │   [ ] scratch#42        845 d  Test PR 2: does the bot comment on drafts?                        │ writers │
+│         │   [ ] widgets#512       403 d  WIP: try the new date picker                                      │         │
+│  infra  │   [ ] dotfiles#7        260 d  Try zsh-autosuggestions                                           │  ●1 NOW │
+│    NOW  │   [ ] infra#88          190 d  Spike: Terraform 1.9 upgrade                                      │         │
 ├─────────│   [ ] demo-forms#2       98 d  Demo: forms with validation, server-side and client-side, with a… │─────────┤
 │ acme/api│   [ ] api#300            64 d  Experiment: gzip the responses                                    │         │
 │ 1 Overvi│   [ ] scratch#43         60 d  Test: a PR from a branch with a very long name                    │         │

@@ -6,20 +6,20 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme            ╭ Model of the rounds ─────────────────────────────────────────────────╮       ●3 NOW  ●2 WAIT │
-│  NOW  #504 Review     │ > github-copilot/claude-sonnet-5▏                                    │                       │
-│  NOW  #486 Merge      │ enter saves it in dash.model                                         │                       │
-│  NOW  #331 Review agai│                                                                      │                       │
-│  WAIT #512 On noor-a: │ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │                       │
-│  WAIT #477 Waiting on │ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │                       │
-│  widgets  acme        ╰──────────────────────────────────────────────────────────────────────╯ NOW  ●1 HAND  ●1 WAIT │
-│▌ NOW  #823 Run round 3                         Streaming export writers, take two                                    │
-│  HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                                │
-│  WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                               │
-│  NOW  #813╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮ writers   │
-│  infra  pl│ PR       acme/widgets#823  Streaming export writers, take two                                │    ●1 NOW │
-│  NOW   #57│ As       ana on github.com                                                                   │           │
-│  legacy  a│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │    ●1 NOW │
-│  NOW   #12│ Loop     Early · blocking 9 7                                                                │           │
+│    NOW  #504 Review   │ > github-copilot/claude-sonnet-5▏                                    │                       │
+│    NOW  #486 Merge    │ enter saves it in dash.model                                         │                       │
+│    NOW  #331 Review ag│                                                                      │                       │
+│    WAIT #512 On noor-a│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │                       │
+│    WAIT #477 Waiting o│ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │                       │
+│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
+│  widgets  acme                                                                              ●2 NOW  ●1 HAND  ●1 WAIT │
+│▌   NOW  #823 Run round 3                         Streaming export writers, take two                                  │
+│    HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                              │
+│    WAIT #7╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
+│    NOW  #8│ PR       acme/widgets#823  Streaming export writers, take two                                │ng writers │
+│           │ As       ana on github.com                                                                   │           │
+│  infra  pl│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │    ●1 NOW │
+│    NOW   #│ Loop     Early · blocking 9 7                                                                │           │
 ├───────────│ Check    run                                                                                 │───────────┤
 │ acme/widge│                                                                                              │           │
 │ 1 Overview│ It runs in the background and posts its review on the PR.                                    │           │

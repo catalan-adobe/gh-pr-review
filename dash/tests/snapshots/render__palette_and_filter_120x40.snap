@@ -6,18 +6,18 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NOW 4   HAND 1   WAIT 2   HOLD 1                                                   by repository   / api  esc clears │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                ╭ Commands ────────────────────────────────────────────────────╮           ●3 NOW  ●2 WAIT │
-│▌ NOW  #504 Review         │ : tab▏                                                       │                           │
-│  NOW  #486 Merge          │                                                              │                           │
-│  NOW  #331 Review again   │ ▌ Detail: Overview                                         1 │                           │
-│  WAIT #512 On noor-a: 1 op│   Detail: Rounds                                           2 │                           │
-│  WAIT #477 Waiting on noor│   Detail: Findings                                         3 │                           │
-│  widgets  acme            │   Detail: Threads                                          4 │           ●1 NOW  ●1 HAND │
-│  NOW  #823 Run round 3    │   Detail: Shepherd                                         5 │                           │
-│  HAND #801 Ask kofi-r to r│   Previous detail tab                                      h │                           │
-│  ON HOLD                  │   Next detail tab                                          l │                         1 │
-│  WAIT docs #142 Docs: afte│   Show the label, creator, rounds, sparkline and flags on… i │                           │
-│                           │   Back, close, clear the filter                          esc │                           │
-│                           ╰──────────────────────────────────────────────────────────────╯                           │
+│▌   NOW  #504 Review       │ : tab▏                                                       │                           │
+│    NOW  #486 Merge        │                                                              │                           │
+│    NOW  #331 Review again │ ▌ Detail: Overview                                         1 │                           │
+│    WAIT #512 On noor-a: 1 │   Detail: Rounds                                           2 │                           │
+│    WAIT #477 Waiting on no│   Detail: Findings                                         3 │                           │
+│                           │   Detail: Threads                                          4 │                           │
+│  widgets  acme            │   Detail: Shepherd                                         5 │           ●1 NOW  ●1 HAND │
+│    NOW  #823 Run round 3  │   Previous detail tab                                      h │                           │
+│    HAND #801 Ask kofi-r to│   Next detail tab                                          l │                           │
+│                           │   Show the label, creator, rounds, sparkline and flags on… i │                           │
+│  ON HOLD                  │   Back, close, clear the filter                          esc │                         1 │
+│    WAIT docs #142 Docs: af╰──────────────────────────────────────────────────────────────╯                           │
 │                                                                                                                      │
 │                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤

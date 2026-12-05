@@ -6,30 +6,30 @@ expression: "text(&render(&mut app, 160, 45))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/api#331  Add rate-limit headers to the public API                       │
-│  NOW  #504 Review                          ✎ Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  NOW  #486 Merge                           Cache tenant lookups per request   │                                                                              │
-│▌ NOW  #331 Review again                    Add rate-limit headers to the pub… │ OPEN 4                                                                       │
-│  WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint    │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
-│  WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middlew… │     Please add a test for the reset header.                                  │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │   src/middleware/rate_limit.ts:152  mira-work                                │
-│  NOW  #823 Run round 3                     Streaming export writers, take two │     Use the shared clock here, not `Date.now()`.                             │
-│  HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on Wi… │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
-│  WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared p… │     The header should be `RateLimit-Remaining`.                              │
-│  NOW  #813 Run round 15                    ✎ → #823 Rework the widget export… │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
-│  infra  platform  (git.example.com)                                    ●1 NOW │     What happens when the store is down?                                     │
-│  NOW   #57 Review                          Rotate the staging certificates a… │                                                                              │
-│  legacy  acme                                                          ●1 NOW │ OUTDATED, UNRESOLVED 10                                                      │
-│  NOW   #12 Fix the checks · 5w             Port the importer to the new SDK   │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
-│  cli  acme                                                            ●1 WAIT │     The header should be `RateLimit-Remaining`.                              │
-│  WAIT  #88 Waiting on others               Add a --dry-run flag to the deplo… │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
-│  ON HOLD                                                                    2 │     What happens when the store is down?                                     │
-│  NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node versi… │   src/middleware/rate_limit.ts:53  kofi-r                                    │
-│  WAIT docs #142 Docs: after the Q1 freeze  Document the new export API        │     Please add a test for the reset header.                                  │
-│                                                                               │   src/middleware/rate_limit.ts:64  mira-work (2 comments)                    │
-│                                                                               │     Use the shared clock here, not `Date.now()`.                             │
-│                                                                               │   src/middleware/rate_limit.ts:75  kofi-r (3 comments)                       │
+│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
+│▌   NOW  #331 Review again                    Add rate-limit headers to the p… │ OPEN 4                                                                       │
+│    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │   src/middleware/rate_limit.ts:141  kofi-r (3 comments)                      │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │     Please add a test for the reset header.                                  │
+│                                                                               │   src/middleware/rate_limit.ts:152  mira-work                                │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │     Use the shared clock here, not `Date.now()`.                             │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │   src/middleware/rate_limit.ts:163  kofi-r (2 comments)                      │
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │     The header should be `RateLimit-Remaining`.                              │
+│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │   src/middleware/rate_limit.ts:174  mira-work (3 comments)                   │
+│    NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │     What happens when the store is down?                                     │
+│                                                                               │                                                                              │
+│  infra  platform  (git.example.com)                                    ●1 NOW │ OUTDATED, UNRESOLVED 10                                                      │
+│    NOW   #57 Review                          Rotate the staging certificates… │   src/middleware/rate_limit.ts:31  kofi-r (2 comments)                       │
 │                                                                               │     The header should be `RateLimit-Remaining`.                              │
-│                                                                               │   src/middleware/rate_limit.ts:86  mira-work                                 │
+│  legacy  acme                                                          ●1 NOW │   src/middleware/rate_limit.ts:42  mira-work (3 comments)                    │
+│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │     What happens when the store is down?                                     │
+│                                                                               │   src/middleware/rate_limit.ts:53  kofi-r                                    │
+│  cli  acme                                                            ●1 WAIT │     Please add a test for the reset header.                                  │
+│    WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │   src/middleware/rate_limit.ts:64  mira-work (2 comments)                    │
+│                                                                               │     Use the shared clock here, not `Date.now()`.                             │
+│  ON HOLD                                                                    2 │   src/middleware/rate_limit.ts:75  kofi-r (3 comments)                       │
+│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │     The header should be `RateLimit-Remaining`.                              │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │   src/middleware/rate_limit.ts:86  mira-work                                 │
 │                                                                               │     What happens when the store is down?                                     │
 │                                                                               │   src/middleware/rate_limit.ts:97  kofi-r (2 comments)                       │
 │                                                                               │     Please add a test for the reset header.                                  │

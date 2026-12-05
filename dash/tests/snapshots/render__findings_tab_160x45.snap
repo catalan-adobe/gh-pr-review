@@ -6,30 +6,30 @@ expression: "text(&render(&mut app, 160, 45))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  NOW  #504 Review                          ✎ Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│  NOW  #486 Merge                           Cache tenant lookups per request   │                                                                              │
-│  NOW  #331 Review again                    Add rate-limit headers to the pub… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
-│  WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint    │                                                                              │
-│  WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middlew… │ OPEN 7                                                                       │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ ▌ I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
-│  NOW  #823 Run round 3                     Streaming export writers, take two │   I F127 docs/export.md:282  Error message names the wrong option r12        │
-│  HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on Wi… │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
-│  WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared p… │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
-│▌ NOW  #813 Run round 15                    ✎ → #823 Rework the widget export… │   I F125 src/export/writer.rs:208  Pagination skips a row… not re-checked r12│
-│  infra  platform  (git.example.com)                                    ●1 NOW │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
-│  NOW   #57 Review                          Rotate the staging certificates a… │   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12  │
-│  legacy  acme                                                          ●1 NOW │                                                                              │
-│  NOW   #12 Fix the checks · 5w             Port the importer to the new SDK   │ NEW 5                                                                        │
-│  cli  acme                                                            ●1 WAIT │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and th… r14│
-│  WAIT  #88 Waiting on others               Add a --dry-run flag to the deplo… │   C F133 src/export/writer.rs:104  Signature check compares strings with… r14│
-│  ON HOLD                                                                    2 │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
-│  NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node versi… │   I F135 docs/export.md:178  The new --format flag bypasses the existing… r14│
-│  WAIT docs #142 Docs: after the Q1 freeze  Document the new export API        │   I F136 src/export/json.rs:215  Retry loop can write duplicate rows aft… r14│
-│                                                                               │                                                                              │
+│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
+│    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ OPEN 7                                                                       │
+│                                                                               │ ▌ I F126 tests/export_roundtrip.rs:245  Config default differs between t… r12│
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │   I F127 docs/export.md:282  Error message names the wrong option r12        │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
+│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │   I F125 src/export/writer.rs:208  Pagination skips a row… not re-checked r12│
+│▌   NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
+│                                                                               │   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12  │
+│  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
+│    NOW   #57 Review                          Rotate the staging certificates… │ NEW 5                                                                        │
+│                                                                               │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and th… r14│
+│  legacy  acme                                                          ●1 NOW │   C F133 src/export/writer.rs:104  Signature check compares strings with… r14│
+│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on… r14│
+│                                                                               │   I F135 docs/export.md:178  The new --format flag bypasses the existing… r14│
+│  cli  acme                                                            ●1 WAIT │   I F136 src/export/json.rs:215  Retry loop can write duplicate rows aft… r14│
+│    WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │                                                                              │
 │                                                                               │ LATER 2                                                                      │
-│                                                                               │   I L1   src/cli/export.rs:38  Consider a builder for the options            │
-│                                                                               │   m L2   src/export/writer.rs:91  Split the module once the PR lands         │
-│                                                                               │                                                                              │
+│  ON HOLD                                                                    2 │   I L1   src/cli/export.rs:38  Consider a builder for the options            │
+│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │   m L2   src/export/writer.rs:91  Split the module once the PR lands         │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │                                                                              │
 │                                                                               │ FIXED 2                                                                      │
 │                                                                               │   C F122 src/export/csv.rs:97  Exporter holds the whole dataset in memor… r12│
 │                                                                               │   I F123 src/export/mod.rs:134  Missing header returns 500 instead of 401 r12│

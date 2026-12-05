@@ -6,8 +6,8 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                   ●3 NOW  ●2 WAIT │
-│  NOW  #504 Review                         ✎ Validate webhook payload signat… │
-│  NOW  #486 Merge                          Cache tenant lookups per request   │
+│    NOW  #504 Review                         ✎ Validate webhook payload sign… │
+│    NOW  #486 Merge                          Cache tenant lookups per request │
 │ ╭ Mute widgets#813 ────────────────────────────────────────────────────────╮ │
 │ │ Mute acme/widgets#813?                                                   │ │
 │ │                                                                          │ │
@@ -15,14 +15,14 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ To       the ignore list of /home/mira/.config/gh-pr-review/config.json  │ │
 │ │                                                                          │ │
 │ │ status hides it from then on (--all lists it): it leaves the list at the │ │
-│▌│ refresh. :unmute undoes.                                                 │ │
-│ │                                                                          │ │
+│ │ refresh. :unmute undoes.                                                 │ │
+│▌│                                                                          │ │
 │ │  Mute    Cancel                                                          │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
-│  cli  acme                                                           ●1 WAIT │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
-│  ON HOLD                                                                   2 │
+│    NOW   #57 Review                         Rotate the staging certificates… │
+│                                                                              │
+│  legacy  acme                                                         ●1 NOW │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

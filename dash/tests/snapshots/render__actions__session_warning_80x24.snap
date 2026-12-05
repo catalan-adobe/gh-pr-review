@@ -6,8 +6,8 @@ expression: "text(&render(&mut app, 80, 24))"
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                   ●3 NOW  ●2 WAIT │
-│  NOW  #504 Review                         ✎ Validate webhook payload signat… │
-│  NOW  #486 Merge                          Cache tenant lookups per request   │
+│    NOW  #504 Review                         ✎ Validate webhook payload sign… │
+│    NOW  #486 Merge                          Cache tenant lookups per request │
 │ ╭ widgets#813 ─────────────────────────────────────────────────────────────╮ │
 │ │ Open a shell in                                                          │ │
 │ │ /home/mira/repos/widgets.reviews/github.com/acme/widgets/export/813      │ │
@@ -15,14 +15,14 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ The review worktree is the tool's: the next round or preview of this PR  │ │
 │ │ resets it (a forced checkout and a clean), so what you change there does │ │
 │ │ not stay. Commit and push from your own clone.                           │ │
-│▌│ While it runs, it holds the PR's locks: a round or preview of this PR is │ │
-│ │ refused until it ends.                                                   │ │
+│ │ While it runs, it holds the PR's locks: a round or preview of this PR is │ │
+│▌│ refused until it ends.                                                   │ │
 │ │                                                                          │ │
 │ │  Open the shell    Cancel                                                │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  cli  acme                                                           ●1 WAIT │
-│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
-│  ON HOLD                                                                   2 │
+│                                                                              │
+│  legacy  acme                                                         ●1 NOW │
+│    NOW   #12 Fix the checks · 5w            Port the importer to the new SDK │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

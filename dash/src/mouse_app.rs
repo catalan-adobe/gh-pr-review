@@ -22,11 +22,13 @@ pub const CAPTURE_OFF: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[
 /// What a drag says when the list was drawn elsewhere since it started.
 const MOVED: &str = "The list moved: drag again";
 
-/// One line of the list on screen: a row, or the drag's marker under its target's header.
+/// One line of the list on screen: a row, the drag's marker under its target's header, or the blank line above a
+/// group's header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListLine {
     Row(usize),
     Marker,
+    Gap,
 }
 
 /// Where a dragged PR goes.
@@ -100,6 +102,17 @@ impl MouseState {
         lines.get(usize::from(y - area.y))
     }
 
+    /// A frame drew a blank line where the drag's pointer rests (a refresh moved a group there): its target is gone,
+    /// as a release there drops nothing, so the marker and the footer stop promising one.
+    pub fn forget_target_on_blank(&mut self) {
+        let Some((x, y)) = self.drag.as_ref().map(|d| d.at) else { return };
+        if self.list_line(x, y) == Some(&Hit::Blank)
+            && let Some(drag) = self.drag.as_mut()
+        {
+            drag.target = None;
+        }
+    }
+
     /// Whether a toast covers the point.
     fn covered(&self, x: u16, y: u16) -> bool {
         self.toast.is_some_and(|t| t.contains((x, y).into()))
@@ -111,11 +124,21 @@ impl MouseState {
     }
 }
 
-/// The lines a list of `len` rows shows in `height` lines from the row `offset`, the marker after the row `marker`
-/// (a drag's target header) when it is in view.
-pub fn visible_lines(len: usize, offset: usize, height: usize, marker: Option<usize>) -> Vec<ListLine> {
+/// The lines a list of `len` rows shows in `height` lines from the row `offset`: a blank line before each row `gap`
+/// says (a group's header), but not at the top; the marker after the row `marker` (a drag's target header) when it is
+/// in view.
+pub fn visible_lines(
+    len: usize,
+    offset: usize,
+    height: usize,
+    marker: Option<usize>,
+    gap: impl Fn(usize) -> bool,
+) -> Vec<ListLine> {
     let mut out = Vec::with_capacity(height);
     for row in offset..len {
+        if row > offset && gap(row) && out.len() < height {
+            out.push(ListLine::Gap);
+        }
         if out.len() >= height {
             break;
         }
@@ -137,6 +160,7 @@ impl App {
     pub fn list_hits(&self, lines: &[ListLine]) -> Vec<Hit> {
         let hit = |line: &ListLine| match line {
             ListLine::Marker => Hit::Marker(self.mouse.drag.as_ref().and_then(|d| d.target.clone())),
+            ListLine::Gap => Hit::Blank,
             ListLine::Row(r) => match self.rows.get(*r) {
                 Some(ListRow::Header(h)) => Hit::Header(h.id.clone()),
                 Some(ListRow::Pr(i)) => match self.pr(*i) {
@@ -295,7 +319,8 @@ impl App {
             self.mouse.press = None;
             return;
         }
-        let in_list = self.mouse.list_line(x, y).is_some();
+        // A blank line (above a group) is no place to drop on, whatever the last move showed.
+        let in_list = self.mouse.list_line(x, y).is_some_and(|hit| *hit != Hit::Blank);
         if self.mouse.drag.as_ref().is_some_and(|d| d.at != (x, y) || !in_list) {
             self.retarget(x, y);
         }
@@ -353,7 +378,12 @@ mod tests {
     use crate::keys::Keymap;
     use crate::model::parse_status;
     use crate::theme::{Mode as ThemeMode, Theme};
-    use ListLine::{Marker, Row};
+    use ListLine::{Gap, Marker, Row};
+
+    /// The screen line, from the list's top, that shows the row `row`.
+    fn line_of(lines: &[ListLine], row: usize) -> u16 {
+        lines.iter().position(|l| *l == Row(row)).expect("the row is drawn") as u16
+    }
     use crossterm::event::{KeyModifiers, MouseEvent};
 
     fn app() -> App {
@@ -384,12 +414,18 @@ mod tests {
     /// The list's lines from its offset, the marker after the target's header, only while there is room.
     #[test]
     fn lines_on_screen_from_the_offset() {
-        assert_eq!(visible_lines(10, 3, 4, None), [Row(3), Row(4), Row(5), Row(6)]);
-        assert_eq!(visible_lines(10, 3, 4, Some(4)), [Row(3), Row(4), Marker, Row(5)]);
-        assert_eq!(visible_lines(10, 3, 4, Some(6)), [Row(3), Row(4), Row(5), Row(6)], "no room");
-        assert_eq!(visible_lines(10, 3, 4, Some(1)), [Row(3), Row(4), Row(5), Row(6)], "scrolled off");
-        assert_eq!(visible_lines(5, 3, 4, Some(4)), [Row(3), Row(4), Marker]);
-        assert_eq!(visible_lines(0, 0, 4, None), []);
+        assert_eq!(visible_lines(10, 3, 4, None, |_| false), [Row(3), Row(4), Row(5), Row(6)]);
+        assert_eq!(visible_lines(10, 3, 4, Some(4), |_| false), [Row(3), Row(4), Marker, Row(5)]);
+        assert_eq!(visible_lines(10, 3, 4, Some(6), |_| false), [Row(3), Row(4), Row(5), Row(6)], "no room");
+        assert_eq!(visible_lines(10, 3, 4, Some(1), |_| false), [Row(3), Row(4), Row(5), Row(6)], "scrolled off");
+        assert_eq!(visible_lines(5, 3, 4, Some(4), |_| false), [Row(3), Row(4), Marker]);
+        assert_eq!(visible_lines(0, 0, 4, None, |_| false), []);
+        // A blank line before rows 2 and 5 (headers), never at the top.
+        let gap = |r: usize| r == 2 || r == 5;
+        assert_eq!(visible_lines(10, 0, 5, None, gap), [Row(0), Row(1), Gap, Row(2), Row(3)]);
+        assert_eq!(visible_lines(10, 2, 5, None, gap), [Row(2), Row(3), Row(4), Gap, Row(5)], "not at the top");
+        assert_eq!(visible_lines(10, 2, 4, None, gap), [Row(2), Row(3), Row(4), Gap]);
+        assert_eq!(visible_lines(10, 1, 5, Some(2), gap), [Row(1), Gap, Row(2), Marker, Row(3)]);
     }
 
     /// A screen row is what was drawn there: in the area only, from its top; a row as what it showed, a PR's key or a
@@ -399,7 +435,7 @@ mod tests {
         let mut app = app();
         app.handle_key(key('v'));
         let (none, r504) = (header(&app, GroupId::NoLane), row_of(&app, "504"));
-        let lines = app.list_hits(&visible_lines(app.rows.len(), none, 3, Some(none)));
+        let lines = app.list_hits(&visible_lines(app.rows.len(), none, 3, Some(none), |r| app.gap_before(r)));
         let state = MouseState { list: Some((Rect::new(1, 3, 40, 3), lines)), ..MouseState::default() };
         assert_eq!(state.list_line(1, 2), None, "above");
         assert_eq!(state.list_line(1, 3), Some(&Hit::Header(GroupId::NoLane)));
@@ -502,7 +538,9 @@ mod tests {
         let mut app = app();
         app.handle_key(key('v'));
         let r813 = row_of(&app, "813");
-        let lines = app.list_hits(&visible_lines(app.rows.len(), 0, 20, None));
+        let shown = visible_lines(app.rows.len(), 0, 20, None, |r| app.gap_before(r));
+        let y = |row: usize| 3 + line_of(&shown, row);
+        let lines = app.list_hits(&shown);
         app.size = (160, 45);
         app.mouse.list = Some((Rect::new(1, 3, 78, 20), lines.clone()));
         app.mouse.detail = Some(Rect::new(82, 3, 76, 30));
@@ -510,15 +548,44 @@ mod tests {
             app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y));
             app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), x, y));
         };
-        click(&mut app, 5, 3 + r813 as u16);
+        click(&mut app, 5, y(r813));
         click(&mut app, 90, 10);
         assert_eq!(app.focus, Focus::Detail);
         app.size = (80, 24);
         app.mouse.list = Some((Rect::new(1, 3, 78, 18), lines));
         app.mouse.detail = None;
-        click(&mut app, 5, 3 + r813 as u16 + 1);
+        click(&mut app, 5, y(r813 + 1));
         assert_eq!((app.focus, app.fullscreen), (Focus::List, false));
         assert_eq!(app.selected_row(), Some(r813 + 1));
+    }
+
+    /// A release on a blank line drops nothing, though the last move there showed a target: a refresh drew a gap
+    /// where Proxy's header was. The same release on the header (the control) drops on Proxy.
+    #[test]
+    fn a_release_on_a_blank_line_drops_nothing() {
+        for blank in [false, true] {
+            let mut app = app();
+            app.handle_key(key('v'));
+            app.config_path = Some("/nonexistent/config.json".into());
+            let area = Rect::new(1, 3, 78, 30);
+            let shown = visible_lines(app.rows.len(), 0, 30, None, |r| app.gap_before(r));
+            app.mouse.list = Some((area, app.list_hits(&shown)));
+            let y = |row: usize| 3 + line_of(&shown, row);
+            let (r813, proxy) = (row_of(&app, "813"), header(&app, GroupId::Lane("Proxy".into())));
+            app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
+            app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy)));
+            assert_eq!(app.mouse.drag.as_ref().unwrap().target, Some(DropTarget::Lane("Proxy".into())));
+            if blank {
+                let mut hits = app.list_hits(&shown);
+                hits[usize::from(y(proxy) - 3)] = Hit::Blank;
+                app.mouse.list = Some((area, hits));
+                app.mouse.forget_target_on_blank();
+                assert_eq!(app.mouse.drag.as_ref().unwrap().target, None, "no hint of a move");
+            }
+            app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy)));
+            assert!(app.mouse.drag.is_none());
+            assert_eq!(app.effects.is_empty(), blank, "blank: {blank}");
+        }
     }
 
     /// Presses, drags and the wheel on the list as drawn: a click selects; a drag marks its target; esc cancels; the
@@ -530,8 +597,9 @@ mod tests {
         app.config_path = Some("/nonexistent/config.json".into());
         let len = app.rows.len();
         let area = Rect::new(1, 3, 78, 30);
-        app.mouse.list = Some((area, app.list_hits(&visible_lines(len, 0, 30, None))));
-        let y = |row: usize| 3 + row as u16;
+        let shown = visible_lines(len, 0, 30, None, |r| app.gap_before(r));
+        app.mouse.list = Some((area, app.list_hits(&shown)));
+        let y = |row: usize| 3 + line_of(&shown, row);
         let r813 = row_of(&app, "813");
         app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
         app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(r813)));
@@ -544,9 +612,9 @@ mod tests {
         app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(proxy)));
         assert_eq!(app.selected_group, Some(GroupId::Lane("Proxy".into())));
         // A header is not dragged.
-        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy + 2)));
+        app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy + 1)));
         assert!(app.mouse.drag.is_none());
-        app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy + 2)));
+        app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy + 1)));
         // A PR: its target follows, then esc cancels.
         app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
         app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(r813)));
