@@ -1491,7 +1491,8 @@ mod tests {
             let headers: Vec<usize> = (1..app.rows.len())
                 .filter(|r| match &app.rows[*r] {
                     ListRow::Header(h) => {
-                        !(matches!(h.id, GroupId::HeldLane(_)) && matches!(app.rows[r - 1], ListRow::Header(..)))
+                        !(matches!(h.id, GroupId::HeldLane(_))
+                            && matches!(&app.rows[r - 1], ListRow::Header(p) if p.id == GroupId::OnHold))
                     }
                     ListRow::Pr(_) => false,
                 })
@@ -1542,6 +1543,11 @@ mod tests {
             let lines = app.list_lines(height, None);
             assert_eq!(lines.last(), Some(&Row(app.rows.len() - 1)), "{height}");
             assert!(lines.len() + 1 >= height, "{height}: {lines:?}");
+            if lines.len() < height {
+                // Short by one only when one more row above would not fit: it and its blank line take two.
+                let top = app.list_offset;
+                assert!(top > 0 && app.gap_before(top), "{height}: the top would be above a blank line");
+            }
             if height == 19 {
                 assert_eq!(lines.len(), 18, "the fixture's case of an empty last line");
             }

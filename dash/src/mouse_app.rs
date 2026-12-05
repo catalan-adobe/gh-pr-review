@@ -102,6 +102,17 @@ impl MouseState {
         lines.get(usize::from(y - area.y))
     }
 
+    /// A frame drew a blank line where the drag's pointer rests (a refresh moved a group there): its target is gone,
+    /// as a release there drops nothing, so the marker and the footer stop promising one.
+    pub fn forget_target_on_blank(&mut self) {
+        let Some((x, y)) = self.drag.as_ref().map(|d| d.at) else { return };
+        if self.list_line(x, y) == Some(&Hit::Blank)
+            && let Some(drag) = self.drag.as_mut()
+        {
+            drag.target = None;
+        }
+    }
+
     /// Whether a toast covers the point.
     fn covered(&self, x: u16, y: u16) -> bool {
         self.toast.is_some_and(|t| t.contains((x, y).into()))
@@ -568,6 +579,8 @@ mod tests {
                 let mut hits = app.list_hits(&shown);
                 hits[usize::from(y(proxy) - 3)] = Hit::Blank;
                 app.mouse.list = Some((area, hits));
+                app.mouse.forget_target_on_blank();
+                assert_eq!(app.mouse.drag.as_ref().unwrap().target, None, "no hint of a move");
             }
             app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy)));
             assert!(app.mouse.drag.is_none());

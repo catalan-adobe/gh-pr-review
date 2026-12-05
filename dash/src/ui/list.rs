@@ -154,6 +154,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     frame.render_widget(Paragraph::new(lines), area);
     app.mouse.list = Some((area, app.list_hits(&shown)));
+    app.mouse.forget_target_on_blank();
 }
 
 /// The columns, sized over the whole list, not just the viewport, so they don't shift as it scrolls.
