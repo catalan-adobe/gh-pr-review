@@ -3,28 +3,28 @@ source: tests/render.rs
 expression: after
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                                                              / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                                    / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                  │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pay… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd  ✗ stale             │
-│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export … │                                                                              │
-│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers… │                                                                              │
-│  ◇ New        infra    #57 @pat-l                     Rotate the staging cer… │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
-│  WAITING ON AUTHOR 3                                                          │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
-│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into… │                                                                              │
-│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log… │ Approach unchanged: Questionable                                             │
-│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag t… │                                                                              │
-│  READY TO MERGE 1                                                             │ ### Issues                                                                   │
-│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups p… │                                                                              │
-│  OTHERS 6                                                                     │ #### 🚨 Critical (Must Fix Before Merge)                                     │
-│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 a… │                                                                              │
-│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimum… │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
-│  ◇ New        docs    #142 @lena-p                    Document the new expor… │ reports success.                                                             │
-│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapshot… │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
-│▌ ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 Re… │ constant time.                                                               │
-│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the … │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
-│                                                                               │ path.                                                                        │
-│                                                                               │                                                                              │
+│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
+│  NOW  #504 Review                          ✎ Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd  ✗ stale             │
+│  NOW  #486 Merge                           Cache tenant lookups per request   │                                                                              │
+│  NOW  #331 Review again                    Add rate-limit headers to the pub… │                                                                              │
+│  WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint    │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
+│  WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middlew… │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │                                                                              │
+│  NOW  #823 Run round 3                     Streaming export writers, take two │ Approach unchanged: Questionable                                             │
+│  HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on Wi… │                                                                              │
+│  WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared p… │ ### Issues                                                                   │
+│▌ NOW  #813 Run round 15                    ✎ → #823 Rework the widget export… │                                                                              │
+│  infra  platform  (git.example.com)                                    ●1 NOW │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│  NOW   #57 Review                          Rotate the staging certificates a… │                                                                              │
+│  legacy  acme                                                          ●1 NOW │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
+│  NOW   #12 Fix the checks · 5w             Port the importer to the new SDK   │ reports success.                                                             │
+│  cli  acme                                                            ●1 WAIT │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
+│  WAIT  #88 Waiting on others               Add a --dry-run flag to the deplo… │ constant time.                                                               │
+│  ON HOLD                                                                    2 │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
+│  NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node versi… │ path.                                                                        │
+│  WAIT docs #142 Docs: after the Q1 freeze  Document the new export API        │                                                                              │
 │                                                                               │ #### ⚠ Important (Should Fix)                                                │
 │                                                                               │                                                                              │
 │                                                                               │ - F126 · tests/export_roundtrip.rs:245 — Config default differs between the  │

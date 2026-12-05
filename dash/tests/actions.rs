@@ -15,8 +15,9 @@ use gh_pr_review_dash::handover::{self, Outcome, Screen};
 use gh_pr_review_dash::jobs::{CheckAnswer, Level};
 use gh_pr_review_dash::jobs_app::Dialog;
 use gh_pr_review_dash::keys::Keymap;
-use gh_pr_review_dash::model::LoopDecision;
+use gh_pr_review_dash::model::{Hold, LoopDecision, Next, Stage};
 use gh_pr_review_dash::theme::{Mode as ThemeMode, Theme};
+use gh_pr_review_dash::turn_reads::{self, TurnReads};
 use gh_pr_review_dash::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -27,8 +28,8 @@ use std::time::{Duration, Instant};
 
 const KEY_813: &str = "github.com/acme/widgets#813";
 const URL_813: &str = "https://github.com/acme/widgets/pull/813";
-/// Selects widgets#813: the last but one row.
-const ON_813: &str = "Gk";
+/// Selects widgets#813: the last row of the second group (widgets: NOW, HAND, WAIT, then it, superseded).
+const ON_813: &str = "]jjj";
 
 /// A folder for a test's files, removed at the end. Its name has a space and a quote, as a user's paths may.
 struct Dir(PathBuf);
@@ -229,8 +230,8 @@ fn ask_an_agent() {
             && frame.lines().any(|line| line
                 .split_whitespace()
                 .collect::<Vec<_>>()
-                .windows(3)
-                .any(|w| w == ["widgets", "#813", "@mira-dev"])),
+                .windows(4)
+                .any(|w| w == ["#813", "Run", "round", "15"])),
         "the dashboard is drawn again:\n{frame}"
     );
     assert!(frame.contains("it exited with code 3"), "{frame}");
@@ -382,7 +383,8 @@ fn the_delta_in_the_pager() {
     // Without a round, nothing to ask.
     press(&mut app, "gg");
     let mut app2 = self::app(&dir);
-    press(&mut app2, "jjjd");
+    // infra#57: the third group's first row.
+    press(&mut app2, "]]d");
     assert!(app2.effects.is_empty() && message(&app2).ends_with("has no round yet: no delta"));
 }
 
@@ -495,6 +497,328 @@ fn mute_and_unmute() {
     assert!(message(&app).contains("is not valid JSON"), "{}", message(&app));
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
     assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// Runs the app's hold edits as the worker does, and feeds it the answers; the other effects stay.
+fn run_organize(app: &mut App) {
+    let effects = std::mem::take(&mut app.effects);
+    for effect in effects {
+        match effect {
+            Effect::Organize(req) => {
+                let result = gh_pr_review_dash::organize_app::organize_work(&req);
+                app.on_worker(WorkerMsg::Organize { id: req.id, op: req.op, result });
+            }
+            other => app.effects.push(other),
+        }
+    }
+}
+
+/// `H`: a note's input, then the PR in the config's `hold` (the rest of the file byte for byte) and a refresh; on the
+/// held PR, off hold; on a PR held through its lane, a confirm, then the lane off hold. The worker edits the file, not
+/// the key.
+#[test]
+fn hold_and_unhold() {
+    let dir = Dir::new("hold");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    let head = "{\n  \"roots\": [\"~/repos\"],\n  \"ignore\": [\"acme/legacy\"],\n  \"lanes\": [\n    {\"name\": \"Docs\", \
+                \"prs\": [\"github.com/acme/docs#142\"]";
+    let lane_hold = ", \"hold\": {\"note\": \"after the Q1 freeze\", \"since\": \"2026-11-20\"}";
+    let before = format!("{head}{lane_hold}}}\n  ]\n}}\n");
+    std::fs::write(&config, &before).unwrap();
+
+    // esc: nothing asked.
+    press(&mut app, &format!("{ON_813}H"));
+    assert_eq!(app.mode, Mode::Hold);
+    press(&mut app, "later\x1b");
+    assert!(app.mode == Mode::Normal && app.hold_input.is_none() && app.effects.is_empty());
+    press(&mut app, "Hafter the migration\n");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(matches!(app.effects.last(), Some(Effect::Organize(_))));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before, "the key only asks the worker");
+    run_organize(&mut app);
+    let today = gh_pr_review_dash::organize::today();
+    let held = format!(
+        "{head}{lane_hold}}}\n  ],\n  \"hold\": [\n    {{\"pr\": \"{KEY_813}\", \"note\": \"after the migration\", \
+         \"since\": \"{today}\"}}\n  ]\n}}\n"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), held);
+    assert_eq!(message(&app), format!("On hold: {KEY_813} (H takes it off hold)"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // The refresh lists it held, in ON HOLD: H takes it off hold, without a question.
+    app.effects.clear();
+    let mut status = app.status.clone().unwrap();
+    status.prs.iter_mut().find(|p| p.key == KEY_813).unwrap().hold =
+        Some(Hold { note: Some("after the migration".into()), since: Some(today.clone()), lane: None });
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+    assert_eq!(app.selected.as_deref(), Some(KEY_813), "the selection follows it to ON HOLD");
+    press(&mut app, "H");
+    assert!(app.dialog.is_none() && app.mode == Mode::Normal);
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), format!("{head}{lane_hold}}}\n  ],\n  \"hold\": []\n}}\n"));
+    assert_eq!(message(&app), format!("Off hold: {KEY_813} (H puts it back)"));
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // docs#142, held through its lane: a confirm, then the lane off hold.
+    app.on_worker(WorkerMsg::Status { cached: false, result: fixtures().status(false) });
+    app.effects.clear();
+    press(&mut app, "G");
+    assert_eq!(app.selected.as_deref(), Some("github.com/acme/docs#142"));
+    press(&mut app, "H");
+    assert!(matches!(&app.dialog, Some(Dialog::LaneUnhold { lane, .. }) if lane == "Docs"));
+    press(&mut app, "\x1b");
+    assert!(app.dialog.is_none() && app.effects.is_empty());
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), format!("{head}}}\n  ],\n  \"hold\": []\n}}\n"));
+    assert_eq!(message(&app), "Lane Docs off hold");
+    assert_eq!(app.effects.last(), Some(&Effect::Refresh));
+
+    // A config that is not JSON: refused, left as it is, and no refresh.
+    app.effects.clear();
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "ggH\n");
+    run_organize(&mut app);
+    assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ roots: [] }");
+    assert!(app.effects.is_empty(), "a refresh after a failed edit: {:?}", app.effects);
+}
+
+/// `q` right after a hold's enter waits for the edit: the dashboard quits once it is written; when it fails, it stays,
+/// with the error.
+#[test]
+fn a_quit_waits_for_the_hold() {
+    let dir = Dir::new("hold-quit");
+    let mut app = app(&dir);
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "Hlater\nq");
+    assert!(app.should_quit && !app.quitting(), "not while the hold is being written");
+    assert_eq!(message(&app), "Saving the hold…: quits once it is saved");
+    run_organize(&mut app);
+    assert!(app.quitting());
+    assert!(std::fs::read_to_string(&config).unwrap().contains("\"note\": \"later\""));
+
+    let mut app = self::app(&dir);
+    std::fs::write(&config, "{ roots: [] }").unwrap();
+    press(&mut app, "Hlater\nq");
+    assert!(!app.quitting());
+    run_organize(&mut app);
+    assert!(!app.should_quit && !app.quitting(), "a failed hold keeps the dashboard open");
+    assert!(message(&app).starts_with("Could not put api#504 on hold: "), "{}", message(&app));
+}
+
+/// The acknowledgments `dash-turns-seen.json` would hold after the PRs `keys` were opened as they are listed now.
+fn saved_reads(app: &App, keys: &[&str]) -> TurnReads {
+    let status = app.status.as_ref().unwrap();
+    let seen = keys
+        .iter()
+        .map(|key| {
+            let pr = status.find(key).unwrap();
+            let account = pr.account.as_deref().unwrap_or("").to_ascii_lowercase();
+            (format!("{} {account}", key.to_ascii_lowercase()), turn_reads::event(pr).unwrap())
+        })
+        .collect();
+    TurnReads::new(Some(seen))
+}
+
+/// The status as a refresh reads it after `edit` (the CLI's answer), through the refresh handler.
+fn refresh_with(app: &mut App, edit: impl FnOnce(&mut gh_pr_review_dash::model::Status)) {
+    let mut status = app.status.clone().unwrap();
+    edit(&mut status);
+    app.effects.clear();
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+}
+
+fn set_hold(status: &mut gh_pr_review_dash::model::Status, key: &str, hold: Option<Hold>) {
+    status.prs.iter_mut().find(|p| p.key == key).unwrap().hold = hold;
+}
+
+/// The PR asked for again (on the same commit: its turn's event unchanged): a new since for its NOW stage.
+fn ask_again(status: &mut gh_pr_review_dash::model::Status, key: &str, since: &str) {
+    let pr = status.prs.iter_mut().find(|p| p.key == key).unwrap();
+    pr.next = Some(Next {
+        stage: Stage::Now,
+        action: Some("review".into()),
+        text: "Review again".into(),
+        since: Some(since.into()),
+    });
+}
+
+fn unread(app: &App, key: &str) -> bool {
+    app.turn_reads.unread(app.status.as_ref().unwrap().find(key).unwrap())
+}
+
+const API_504: &str = "github.com/acme/api#504";
+
+/// A read PR put on hold, then off hold, through `H` and the refreshes: never unread, its next action unchanged. Then
+/// asked again while held: unread.
+#[test]
+fn a_read_pr_held_and_resumed_stays_read() {
+    let dir = Dir::new("hold-reads");
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{}\n").unwrap();
+    let today = gh_pr_review_dash::organize::today();
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    assert!(!unread(&app, API_504));
+
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    let held = Hold { note: None, since: Some(today.clone()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held.clone())));
+    assert!(!unread(&app, API_504), "held, nothing new");
+    assert_eq!(app.selected.as_deref(), Some(API_504));
+    press(&mut app, "H");
+    run_organize(&mut app);
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504), "off hold, nothing new");
+
+    refresh_with(&mut app, |s| {
+        set_hold(s, API_504, Some(held));
+        ask_again(s, API_504, &format!("{today}T09:00:00Z"));
+    });
+    assert!(unread(&app, API_504), "asked again while held");
+}
+
+/// As the CLI dates and keys a review request: `review` since the request, my turn's event the request on the head. A
+/// second request on the same head, then a push on the standing request, each bring the dot back; a hold and its end,
+/// neither changed, don't.
+#[test]
+fn a_new_request_or_a_new_head_is_news_a_hold_is_not() {
+    let dir = Dir::new("request-reads");
+    let mut app = app(&dir);
+    let request = |s: &mut gh_pr_review_dash::model::Status, since: &str, head: &str| {
+        ask_again(s, API_504, since);
+        let pr = s.prs.iter_mut().find(|p| p.key == API_504).unwrap();
+        pr.turn.who = gh_pr_review_dash::model::Who::Me;
+        pr.turn.event = Some(format!("[\"request\",\"{head}\"]"));
+    };
+    refresh_with(&mut app, |s| request(s, "2026-11-20T08:00:00Z", "a"));
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    assert!(!unread(&app, API_504));
+    let open = |app: &mut App| {
+        let pr = app.status.as_ref().unwrap().find(API_504).unwrap().clone();
+        app.turn_reads.mark(&pr, &turn_reads::event(&pr).unwrap());
+    };
+
+    refresh_with(&mut app, |s| request(s, "2026-11-26T08:00:00Z", "a"));
+    assert!(unread(&app, API_504), "asked again on the same head");
+    open(&mut app);
+    refresh_with(&mut app, |s| request(s, "2026-11-26T08:00:00Z", "b"));
+    assert!(unread(&app, API_504), "a push on the standing request");
+    open(&mut app);
+
+    let held = Hold { note: None, since: Some("2026-11-27".into()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held)));
+    assert!(!unread(&app, API_504), "held");
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504), "off hold");
+}
+
+/// A PR asked again while held, opened then, and taken off hold: read.
+#[test]
+fn opened_while_held_stays_read_off_hold() {
+    let dir = Dir::new("hold-opened");
+    let mut app = app(&dir);
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    let held = Hold { note: None, since: Some("2026-11-20".into()), lane: None };
+    refresh_with(&mut app, |s| {
+        set_hold(s, API_504, Some(held));
+        ask_again(s, API_504, "2026-11-26T08:00:00Z");
+    });
+    assert!(unread(&app, API_504));
+    let opened = app.status.as_ref().unwrap().find(API_504).unwrap().clone();
+    app.turn_reads.mark(&opened, &turn_reads::event(&opened).unwrap());
+    refresh_with(&mut app, |s| set_hold(s, API_504, None));
+    assert!(!unread(&app, API_504));
+}
+
+/// A lane taken off hold outside the dashboard (`gh pr-review lane unhold`), seen by a refresh: its PR asked again on
+/// the same commit while held, never opened, stays unread; the one opened stays read.
+#[test]
+fn a_lane_resumed_elsewhere_keeps_what_was_unread() {
+    let dir = Dir::new("lane-reads");
+    let mut app = app(&dir);
+    let (asked_again, read) = ("github.com/acme/docs#142", API_504);
+    let lane = || Some(Hold { note: Some("Q1".into()), since: Some("2026-11-20".into()), lane: Some("Docs".into()) });
+    refresh_with(&mut app, |s| {
+        set_hold(s, asked_again, lane());
+        set_hold(s, read, lane());
+        ask_again(s, asked_again, "2026-11-20T08:00:00Z");
+    });
+    app.turn_reads = saved_reads(&app, &[asked_again, read]);
+    refresh_with(&mut app, |s| {
+        ask_again(s, asked_again, "2026-11-26T08:00:00Z");
+        ask_again(s, read, "2026-11-26T09:00:00Z");
+    });
+    let opened = app.status.as_ref().unwrap().find(read).unwrap().clone();
+    app.turn_reads.mark(&opened, &turn_reads::event(&opened).unwrap());
+    assert!(unread(&app, asked_again) && !unread(&app, read));
+    refresh_with(&mut app, |s| {
+        set_hold(s, asked_again, None);
+        set_hold(s, read, None);
+    });
+    assert!(unread(&app, asked_again), "asked again while held, never opened: still unread");
+    assert!(!unread(&app, read), "opened while held: read");
+}
+
+/// `H` on a read PR while a refresh is on its way: its answer (from before the hold), then the one after the edit.
+/// No dot at any point.
+#[test]
+fn a_refresh_in_flight_over_h_lights_nothing() {
+    let dir = Dir::new("hold-race");
+    let mut app = app(&dir);
+    std::fs::write(dir.path("config.json"), "{}\n").unwrap();
+    app.turn_reads = saved_reads(&app, &[API_504]);
+    refresh_with(&mut app, |_| {});
+    let before = app.status.clone().unwrap();
+    press(&mut app, "H\n");
+    run_organize(&mut app);
+    assert!(!unread(&app, API_504));
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(before) });
+    assert!(!unread(&app, API_504), "the older answer");
+    let held = Hold { note: None, since: Some(gh_pr_review_dash::organize::today()), lane: None };
+    refresh_with(&mut app, |s| set_hold(s, API_504, Some(held)));
+    assert!(!unread(&app, API_504), "the answer after the edit");
+}
+
+/// With `--fixtures`, `H` saves nothing (the list is read from files): no edit, no config written, the status line says
+/// so; nothing to wait for on quit.
+#[test]
+fn h_with_fixtures_saves_nothing() {
+    let dir = Dir::new("hold-fixtures");
+    let mut app = app(&dir);
+    app.fixtures = true;
+    let config = dir.path("config.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    press(&mut app, "Hlater\n");
+    assert!(!app.effects.iter().any(|e| matches!(e, Effect::Organize(_))));
+    assert_eq!(message(&app), "fixtures: holds and lanes aren't saved");
+    run_organize(&mut app);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    press(&mut app, "q");
+    assert!(app.quitting(), "nothing to wait for");
+}
+
+/// An older CLI, whose status has no `lanes` (it knows no holds): `H` writes nothing and says to update it.
+#[test]
+fn h_with_an_older_cli_says_to_update_it() {
+    let dir = Dir::new("hold-old-cli");
+    let mut app = app(&dir);
+    let mut status = app.status.clone().unwrap();
+    status.lanes = None;
+    for pr in &mut status.prs {
+        pr.hold = None;
+    }
+    app.set_status(status);
+    press(&mut app, "H");
+    assert_eq!(app.mode, Mode::Normal);
+    assert!(app.effects.is_empty() && app.hold_input.is_none());
+    assert!(message(&app).contains("update it"), "{}", message(&app));
+    assert!(!dir.path("config.json").exists());
 }
 
 /// `:unmute` closed (esc) before the worker answers: the late answer opens nothing.

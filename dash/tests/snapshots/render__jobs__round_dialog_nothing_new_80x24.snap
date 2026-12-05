@@ -3,9 +3,9 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                 │
+│  api  acme                                                   ●3 NOW  ●2 WAIT │
 │ ╭ Run round 3 on api#331 ──────────────────────────────────────────────────╮ │
 │ │ PR       acme/api#331  Add rate-limit headers to the public…             │ │
 │▌│ As       ana on github.com                                               │ │
@@ -22,7 +22,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │                                                                          │ │
 │ │  Run anyway    Cancel                                                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
+│  ON HOLD                                                                   2 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  m model  esc cancel               gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

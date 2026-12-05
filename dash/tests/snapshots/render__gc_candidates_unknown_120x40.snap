@@ -1,32 +1,32 @@
 ---
 source: tests/render.rs
-assertion_line: 513
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Waiting on author 3   Ready 1   Others 6                                                      / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                            / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                                                         │
-│▌ ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook payload signatures                          │
-│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export writers, take two                        │
-│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit headers to the public API                       │
-│  ◇ New        infra    #57 @pat-l                     Rotate the staging certificates automatically                  │
-│  WAITING ON AUTHOR 3                                                                                                 │
-│  ● Churning   widgets #790 @kofi-r     5 ▆█▆▇█        Move theme tokens into a shared package                        │
-│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit log endpoint                                │
-│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag to the deploy command                     │
-│  READY TO MERGE 1                                                                                                    │
-│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups per request                               │
-│  OTHERS 6                                                                                                            │
-│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 auth middleware                           │
-│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimum Node version to 22                      │
-│  ◇ New        docs    #142 @lena-p                    Document the new export API                                    │
+│  api  acme                                                                                           ●3 NOW  ●2 WAIT │
+│▌ NOW  #504 Review                              ✎ Validate webhook payload signatures                                 │
+│  NOW  #486 Merge                               Cache tenant lookups per request                                      │
+│  NOW  #331 Review again                        Add rate-limit headers to the public API                              │
+│  WAIT #512 On noor-a: 1 open finding (round 7) Paginate the audit log endpoint                                       │
+│  WAIT #477 Waiting on noor-a                   Remove the legacy v1 auth middleware                                  │
+│  widgets  acme                                                                              ●2 NOW  ●1 HAND  ●1 WAIT │
+│  NOW  #823 Run round 3                         Streaming export writers, take two                                    │
+│  HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                                │
+│  WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                               │
+│  NOW  #813 Run round 15                        ✎ → #823 Rework the widget export pipeline around streaming writers   │
+│  infra  platform  (git.example.com)                                                                           ●1 NOW │
+│  NOW   #57 Review                              Rotate the staging certificates automatically                         │
+│  legacy  acme                                                                                                 ●1 NOW │
+│  NOW   #12 Fix the checks · 5w                 Port the importer to the new SDK                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ acme/api#504  Validate webhook payload signatures                                                                    │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
 │ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
 │ Approach  Sound ×6                                                                                                   │
+│ Stage     NOW · Review · since 27m                                                                                   │
 │ Turn      yours: review requested                                                                                    │
 │ Next      File the remaining findings as follow-ups: the PR is ready to approve                                      │
 │ Check     stop before round 7: nit-loop in rounds 5 and 6                                                            │
@@ -39,7 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ URL       https://github.com/acme/api/pull/504                                                                       │
 │                                                                                                                      │
 │ Description                                                                                                          │
-│ Checks the X-Acme-Signature header on every webhook call.                                                            │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  gc: ? worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

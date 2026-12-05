@@ -11,7 +11,7 @@ pub mod sparkline;
 
 use crate::app::{App, Freshness, LayoutMode, Mode, ShowState, View};
 use crate::keys::{Action, Focus};
-use crate::model::{Group, age, parse_time};
+use crate::model::{Stage, age, parse_time};
 use crate::run_model::ModelSource;
 use crate::theme::Theme;
 use ratatui::Frame;
@@ -301,6 +301,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.mode == Mode::Reject {
         inbox::render_reject(frame, app, area);
     }
+    if app.mode == Mode::Hold {
+        palette::render_hold(frame, app, area);
+    }
 
     if !theme.color {
         strip_colors(frame.buffer_mut());
@@ -417,14 +420,14 @@ fn render_title(frame: &mut Frame, app: &App, area: Rect) {
 fn render_counts(frame: &mut Frame, app: &App, area: Rect) {
     let t = &app.theme;
     let mut spans = vec![Span::raw(" ")];
+    // Over every PR listed (the filter's), folded or not: a held PR counts as HOLD only.
     if app.status.is_some() {
-        for (g, n) in app.group_counts() {
-            let name = if area.width < 80 && g == Group::WaitingOnAuthor { "Author" } else { g.short_title() };
-            let style = if n == 0 { t.muted() } else { Style::new() };
+        let c = app.counts;
+        let stages = Stage::ALL.map(|s| (s.name(), c.stage(s), t.stage(s)));
+        for (name, n, style) in stages.into_iter().chain([("HOLD", c.hold, Style::new())]) {
+            let style = if n == 0 { t.muted() } else { style };
             spans.push(Span::styled(format!("{name} "), style));
-            let count_style =
-                if g == Group::YourTurn && n > 0 { t.accent().patch(t.bold()) } else { style.patch(t.bold()) };
-            spans.push(Span::styled(n.to_string(), count_style));
+            spans.push(Span::styled(n.to_string(), style.patch(t.bold())));
             spans.push(Span::raw("   "));
         }
     }
@@ -513,6 +516,11 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
         Mode::Reject => vec![
             (Some("type".into()), "the reason"),
             (Some(enter.into()), "reject (empty: no reason)"),
+            (Some("esc".into()), "cancel"),
+        ],
+        Mode::Hold => vec![
+            (Some("type".into()), "a note"),
+            (Some(enter.into()), "put on hold (empty: no note)"),
             (Some("esc".into()), "cancel"),
         ],
         Mode::Model => vec![
@@ -666,6 +674,9 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
             (hint(Action::OpenBrowser), "browser"),
             (hint(Action::CopyUrl), "copy"),
             (hint(Action::Mute), "mute"),
+            (hint(Action::Hold), "hold"),
+            (hint(Action::Fold), "fold"),
+            (hint(Action::Info), "info"),
             (hint(Action::Shepherd), "shepherd"),
             (hint(Action::Filter), "filter"),
             (hint(Action::Palette), "palette"),

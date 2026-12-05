@@ -9,6 +9,7 @@
 use gh_pr_review_dash::model::{
     Blocking, Label, Poll, Pr, Show, Status, ThreadState, Who, parse_poll, parse_show, parse_status,
 };
+use gh_pr_review_dash::turn_reads::{self, TurnReads};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -73,6 +74,8 @@ fn status_json_reads_as_the_dashboard_expects() {
     let Some(dir) = samples() else { return };
     let s = status(dir, "status.json");
     assert!(s.generated_at.as_deref().and_then(gh_pr_review_dash::model::parse_time).is_some());
+    // It prints the lanes (none here): the dashboard's H writes holds it will list.
+    assert!(s.holds_supported());
 
     // Three accounts; the one that failed (status exits 1) has its error, the others none.
     let accounts: Vec<_> = s.accounts.iter().map(|a| (a.host.as_str(), a.user.as_deref(), a.ok)).collect();
@@ -186,6 +189,26 @@ fn status_json_reads_as_the_dashboard_expects() {
     let keys: Vec<(&str, _)> = rows.iter().map(|r| (r.key.as_str(), r.group)).collect();
     assert_eq!(keys, [("github.com/o/r#12", gh_pr_review_dash::mute_stale::StaleGroup::Yours)]);
     assert!(rows[0].checked && rows[0].days.is_some_and(|d| d >= 40));
+}
+
+/// A push on a standing request, as the CLI prints it: another reviewer approved (merge, no event of mine), my review
+/// requested again; then the head moves on, the request as it was. Opened before the push, the PR is unread after it.
+#[test]
+fn a_push_on_a_standing_request_brings_the_dot_back() {
+    let Some(dir) = samples() else { return };
+    let (before, after) = (status(dir, "status-push-before.json"), status(dir, "status-push-after.json"));
+    let (b, a) = (pr(&before, 21), pr(&after, 21));
+    assert_eq!((b.turn.who, a.turn.who, b.turn.event.as_deref()), (Who::Merge, Who::Merge, None));
+    assert_eq!((b.stage(), b.since(), b.verb()), (a.stage(), a.since(), a.verb()), "the same next action");
+    assert_eq!((b.head.as_deref(), a.head.as_deref()), (Some("head21"), Some("head21b")));
+
+    let mut reads = TurnReads::new(Some(Default::default()));
+    reads.observe(&before);
+    assert!(reads.unread(b));
+    reads.mark(b, &turn_reads::event(b).unwrap());
+    assert!(!reads.unread(b));
+    reads.observe(&after);
+    assert!(reads.unread(a));
 }
 
 /// The labels the real CLI prints, over the samples, are the ones dash/README.md documents for `prs[].label`: every
@@ -328,6 +351,21 @@ fn json_files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+}
+
+/// The fixtures' heads agree with their loop checks as the CLI decides them (`lib/loop.jq`): `nothing-new` when the
+/// head is the last round's (its short `head` a prefix of the PR's), another decision when it isn't.
+#[test]
+fn fixtures_heads_agree_with_nothing_new() {
+    for name in ["status.json", "stale/status.json"] {
+        let s = parse_status(&std::fs::read_to_string(dash_dir().join("tests/fixtures").join(name)).unwrap()).unwrap();
+        for p in &s.prs {
+            let (Some(check), Some(last)) = (&p.loop_check, p.rounds.last()) else { continue };
+            let (Some(head), Some(reviewed)) = (p.head.as_deref(), last.head.as_deref()) else { continue };
+            let nothing_new = check.decision.as_deref() == Some("nothing-new");
+            assert_eq!(head.starts_with(reviewed), nothing_new, "{name}: {} head {head}, round {reviewed}", p.key);
+        }
+    }
 }
 
 #[test]

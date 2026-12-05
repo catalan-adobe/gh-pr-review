@@ -1,0 +1,28 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 80, 24))"
+---
+╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ▸ api  acme                                                  ●3 NOW  ●2 WAIT │
+│▌▸ widgets  acme                                     ●2 NOW  ●1 HAND  ●1 WAIT │
+│  infra  platform  (git.example.com)                                   ●1 NOW │
+│  NOW   #57 Review                         Rotate the staging certificates a… │
+│  legacy  acme                                                         ●1 NOW │
+│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
+│  cli  acme                                                           ●1 WAIT │
+│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│  ON HOLD                                                                   2 │
+│  NOW  cli   #91 after the CLI redesign    draft Bump the minimum Node versi… │
+│  WAIT docs #142 Docs: after the Q1 freeze Document the new export API        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit        │
+╰──────────────────────────────────────────────────────────────────────────────╯

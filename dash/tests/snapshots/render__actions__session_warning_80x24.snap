@@ -3,11 +3,11 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                 │
-│  ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pa… │
-│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export… │
+│  api  acme                                                   ●3 NOW  ●2 WAIT │
+│  NOW  #504 Review                         ✎ Validate webhook payload signat… │
+│  NOW  #486 Merge                          Cache tenant lookups per request   │
 │ ╭ widgets#813 ─────────────────────────────────────────────────────────────╮ │
 │ │ Open a shell in                                                          │ │
 │ │ /home/mira/repos/widgets.reviews/github.com/acme/widgets/export/813      │ │
@@ -15,14 +15,14 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ The review worktree is the tool's: the next round or preview of this PR  │ │
 │ │ resets it (a forced checkout and a clean), so what you change there does │ │
 │ │ not stay. Commit and push from your own clone.                           │ │
-│ │ While it runs, it holds the PR's locks: a round or preview of this PR is │ │
+│▌│ While it runs, it holds the PR's locks: a round or preview of this PR is │ │
 │ │ refused until it ends.                                                   │ │
 │ │                                                                          │ │
 │ │  Open the shell    Cancel                                                │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapsho… │
-│▌ ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 R… │
-│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
+│  cli  acme                                                           ●1 WAIT │
+│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│  ON HOLD                                                                   2 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                        gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

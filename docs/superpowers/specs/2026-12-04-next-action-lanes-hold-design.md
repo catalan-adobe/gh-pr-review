@@ -226,8 +226,8 @@ finds none installs it first, as `dash` does. The dashboard itself keeps calling
 ```
 
 - One header per repository: its name, owner (and host when not github.com), and a count per stage.
-- Repositories are ordered by their most urgent row (a NOW first, then HAND, then WAIT), then by the most recent
-  update. Rows in a repository: NOW, HAND, WAIT, then the most recent update first.
+- Repositories are ordered by their most urgent row (a NOW first, then HAND, then WAIT), then by their most recent
+  update (of any of their PRs, not only the most urgent one). Rows in a repository: NOW, HAND, WAIT, then the most recent update first.
 - The stage cell is colored and carries its name (NOW, HAND, WAIT), so `NO_COLOR` and `--ascii` keep the meaning.
   The verb replaces the turn's reason. The label, sparkline, rounds and flags move behind a toggle (`i`) and stay in
   the detail; the row is for "what next".
@@ -267,7 +267,7 @@ finds none installs it first, as `dash` does. The dashboard itself keeps calling
 | `H` | Put the selected PR on hold, with an optional one-line note; on a held PR, take it off hold. On a lane's header (lane view): the same for the lane. On a PR held through its lane: says so, and offers to take the lane off hold |
 | `L` | Move the selected PR to a lane: a fuzzy picker of the lanes, "No lane" and "New lane…" |
 | `:lanes` | Rename, delete and reorder lanes (deleting a lane sends its PRs to NO LANE) |
-| `i` | Show or hide the label, sparkline, rounds and flags on each row |
+| `i` | Show or hide the label, creator, sparkline, rounds and flags on each row |
 
 `/` also matches the stage, the verb and the lane's name.
 
@@ -275,8 +275,18 @@ Each edit runs in a worker, as `x` does, and refreshes after a change.
 
 ### Activity on a held PR
 
-A held PR stays held. When its stage becomes NOW with a new event (a new `next.since`), its row is marked unread, as
-"Your turn" rows are today (`turn_reads.rs`), until I look at it.
+A held PR stays held. One rule marks a row unread, held or not (`turn_reads.rs`): a NOW stage whose next action (or
+its since, its head commit, or my turn's event) changed since I last opened it. The acknowledgment is one token per
+PR, `"<next.action> <next.since> <head> <turn.event>"` (`head`: the PR's head commit, `headRefOid`, in each PR of
+`status --json`; the parts missing left out: `since` when it is `null`, a change of action is news, the same one
+again is not; `head` from an older CLI; `turn.event` when it isn't my turn); opening the detail acknowledges the
+current token. Holding changes none of them (`status_turn` reads the PR's facts; the hold is added after), so putting
+a PR on hold or taking it off reads nothing and lights nothing, whether through `H`, the CLI or a lane. A second
+request on the same commit is a new since; a push on a standing request is a new head (a review is dated by its
+request, so its since stays; and the turn may have no event of mine, e.g. another reviewer approved): a new token,
+unread, held or not. A refresh forgets a token when the stage leaves NOW. With an older CLI (no `next`), the token is
+the turn's event (`turn.event`), as before. Tokens saved before (by `turn.event`) mismatch once: one dot per
+PR, until opened.
 
 ### Mouse (last phase)
 

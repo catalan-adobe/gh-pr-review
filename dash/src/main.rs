@@ -123,7 +123,8 @@ fn main() {
     let (tx, rx) = mpsc::channel::<Event>();
     let mut turn_writer = None;
     let mut turn_thread = None;
-    if args.fixtures.is_some() {
+    app.fixtures = args.fixtures.is_some();
+    if app.fixtures {
         app.source_note = Some("fixtures".into());
     } else if let Some(root) = &app.state_root {
         let path = root.join("dash-turns-seen.json");
@@ -306,8 +307,8 @@ fn run(
             let _ = writer.send(change);
         }
         // Not while the model is being saved, nor while a shepherd approve or reject is asked for or runs, nor while
-        // :mute-stale's PRs are being added to the ignore list: the loop goes on (its effect dispatched) until the worker
-        // answers.
+        // :mute-stale's PRs are being added to the ignore list, nor while a hold is being written: the loop goes on (its
+        // effect dispatched) until the worker answers.
         if app.quitting() {
             break;
         }

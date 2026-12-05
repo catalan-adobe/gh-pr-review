@@ -55,6 +55,7 @@
       "title": "Rework the widget export pipeline around streaming writers",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "c4ab5c4aac50d0867b1a94a08a166b550c75d31f",
       "roles": [
         "author"
       ],
@@ -327,6 +328,7 @@
       "title": "Streaming export writers, take two",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "21cf7aadcdfc4c0d9f36f8dbd720f1e705542a98",
       "roles": [
         "author"
       ],
@@ -417,6 +419,7 @@
       "title": "Add rate-limit headers to the public API",
       "author": "jonas-w",
       "account": "mira-work",
+      "head": "232d21fce012771fe9e090621692df888f1ea7b5",
       "roles": [
         "reviewer"
       ],
@@ -503,6 +506,7 @@
       "title": "Validate webhook payload signatures",
       "author": "lena-p",
       "account": "mira-work",
+      "head": "8a284ce279384aee9d6ef19117bb6e589cdc7b7e",
       "roles": [
         "reviewer"
       ],
@@ -649,6 +653,7 @@
       "title": "Paginate the audit log endpoint",
       "author": "noor-a",
       "account": "mira-work",
+      "head": "84cd7561f4e24576fa3c88989b5811b917caac75",
       "roles": [
         "reviewer"
       ],
@@ -810,6 +815,7 @@
       "title": "Move theme tokens into a shared package",
       "author": "kofi-r",
       "account": "mira-dev",
+      "head": "e48036d4b8225dfb3d6c4a4647b18685003399a0",
       "roles": [
         "reviewer"
       ],
@@ -941,6 +947,7 @@
       "title": "Add a --dry-run flag to the deploy command",
       "author": "sam-o",
       "account": "mira-dev",
+      "head": "5c0e2a12bacc4475474d2dc73d61ee5fd87a2fc4",
       "roles": [
         "reviewer"
       ],
@@ -1027,6 +1034,7 @@
       "title": "Cache tenant lookups per request",
       "author": "mira-work",
       "account": "mira-work",
+      "head": "d98a277de90a8ce2e214c26691055f6f221a6047",
       "roles": [
         "author"
       ],
@@ -1143,6 +1151,7 @@
       "title": "Document the new export API",
       "author": "lena-p",
       "account": "mira-dev",
+      "head": "9289cbbad365664c1c1b12820aa4efb3407e54eb",
       "roles": [
         "reviewer"
       ],
@@ -1191,6 +1200,7 @@
       "title": "Fix the flaky snapshot test on Windows",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "e736a3baf6e6fbbf6354cb24a493842d16754cc9",
       "roles": [
         "author"
       ],
@@ -1208,9 +1218,9 @@
         "reason": "waiting on kofi-r"
       },
       "next": {
-        "stage": "wait",
-        "action": "review",
-        "text": "Waiting on kofi-r",
+        "stage": "hand",
+        "action": "ask-again",
+        "text": "Ask kofi-r to review again",
         "since": "2026-11-25T09:12:00Z"
       },
       "label": "in-review",
@@ -1235,6 +1245,7 @@
       "title": "Remove the legacy v1 auth middleware",
       "author": "jonas-w",
       "account": "mira-work",
+      "head": "863073c4ba9777e2649c8287ade3123d479355e6",
       "roles": [
         "reviewer"
       ],
@@ -1336,6 +1347,7 @@
       "title": "Bump the minimum Node version to 22",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "5255e09eb77101530d7889740d8d7016d24085df",
       "roles": [
         "author"
       ],
@@ -1384,6 +1396,7 @@
       "title": "Port the importer to the new SDK",
       "author": "mira-dev",
       "account": "mira-dev",
+      "head": "2d3ac9e4229792bbc9a681d4155902737610cb36",
       "roles": [
         "author"
       ],
@@ -1460,6 +1473,7 @@
       "title": "Rotate the staging certificates automatically",
       "author": "pat-l",
       "account": "mira",
+      "head": "b02d600de7450ebfa68b4dd1ec88fc890727cf3a",
       "roles": [
         "reviewer"
       ],

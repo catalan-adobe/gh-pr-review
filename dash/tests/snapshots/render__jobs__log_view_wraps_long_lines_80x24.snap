@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: out
 ---
 ╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  round of widgets#813 · running · 4m 10s · not following                     │
 │  $ gh pr-review                                                              │

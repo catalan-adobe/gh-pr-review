@@ -289,6 +289,29 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
             width,
         ));
     }
+    let stage = pr.stage();
+    let mut next = vec![Span::styled(stage.name(), t.stage(stage)), Span::raw(format!("{dot}{}", pr.verb()))];
+    if let Some(at) = pr.since().and_then(parse_time) {
+        next.push(Span::styled(format!("{dot}since {}", age(app.now - at)), t.muted()));
+    }
+    lines.extend(kv(t, "Stage", next, width));
+    if let Some(hold) = &pr.hold {
+        let mut v = vec![Span::styled("on hold", t.warn())];
+        if let Some(lane) = &hold.lane {
+            v.push(Span::raw(" with its lane "));
+            v.push(Span::styled(lane.clone(), t.accent()));
+        }
+        if let Some(day) = &hold.since {
+            v.push(Span::raw(format!(" since {day}")));
+        }
+        if let Some(note) = hold.note.as_deref().filter(|n| !n.is_empty()) {
+            v.push(Span::raw(format!(": {note}")));
+        }
+        lines.extend(kv(t, "Hold", v, width));
+    }
+    if let Some(lane) = pr.lane.as_ref().filter(|_| pr.hold.as_ref().is_none_or(|h| h.lane.is_none())) {
+        lines.extend(kv(t, "Lane", vec![Span::styled(lane.clone(), t.accent())], width));
+    }
     let turn_style = if pr.turn.who == Who::Me { t.accent() } else { Style::new() };
     lines.extend(kv(t, "Turn", vec![Span::styled(turn_text(pr), turn_style)], width));
     // The CLI's advice for the next round, when it gives one: the dashboard makes up none.

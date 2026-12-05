@@ -3,26 +3,26 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  Y╭ Model of the rounds ─────────────────────────────────────────────────╮   │
-│▌ ◆│ > ▏                                                                  │a… │
-│  ◐│ Empty: rounds use gh pr-review's default (dash.model removed)        │t… │
-│  ◐│                                                                      │r… │
-│  ◇│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │e… │
-│  W│ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │   │
-│  ●╰──────────────────────────────────────────────────────────────────────╯t… │
-│  ○ Converging api     #512 @noor-a     7 █▄▄▂▂▁▂      Paginate the audit lo… │
-│  ? Unknown    cli      #88 @sam-o      2 █?           Add a --dry-run flag … │
-│  READY TO MERGE 1                                                            │
-│  ✓ Ready      api     #486 @mira-work  4 █▁▃▁         Cache tenant lookups … │
-│  OTHERS 6                                                                    │
-│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 … │
-│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimu… │
-│  ◇ New        docs    #142 @lena-p                    Document the new expo… │
-│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapsho… │
-│  ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 R… │
-│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
+│  a╭ Model of the rounds ─────────────────────────────────────────────────╮IT │
+│▌ N│ > ▏                                                                  │t… │
+│  N│ Empty: rounds use gh pr-review's default (dash.model removed)        │   │
+│  N│                                                                      │b… │
+│  W│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │   │
+│  W│ Now github-copilot/gpt-5.6-sol (gh pr-review default)                │w… │
+│  w╰──────────────────────────────────────────────────────────────────────╯IT │
+│  NOW  #823 Run round 3                    Streaming export writers, take two │
+│  HAND #801 Ask kofi-r to review again     Fix the flaky snapshot test on Wi… │
+│  WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared p… │
+│  NOW  #813 Run round 15                   ✎ → #823 Rework the widget export… │
+│  infra  platform  (git.example.com)                                   ●1 NOW │
+│  NOW   #57 Review                         Rotate the staging certificates a… │
+│  legacy  acme                                                         ●1 NOW │
+│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
+│  cli  acme                                                           ●1 WAIT │
+│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│  ON HOLD                                                                   2 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ type <provider>/<model>  ⏎ save (empty: the CLI's)  esc cancel               │
 ╰──────────────────────────────────────────────────────────────────────────────╯

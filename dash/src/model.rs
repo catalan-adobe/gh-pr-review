@@ -1,6 +1,6 @@
 //! Types for the JSON that `gh pr-review status --json`, `show <PR> --json` and `shepherd inbox --json` print.
 //!
-//! The dashboard computes nothing about reviews: labels, flags and turns come from the CLI.
+//! The dashboard computes nothing about reviews: labels, flags, turns, next actions and holds come from the CLI.
 //! Unknown fields are ignored and unknown enum values map to an `Other` variant, so a newer
 //! CLI with additive changes still works. A different `schema` major version is refused.
 
@@ -116,11 +116,20 @@ pub struct Status {
     pub gc_candidates: Option<u32>,
     #[serde(default, deserialize_with = "nullable")]
     pub prs: Vec<Pr>,
+    /// The config's lanes, in its order, empty ones too. `None` from an older CLI, which knows no holds.
+    #[serde(default)]
+    pub lanes: Option<Vec<Lane>>,
 }
 
 impl Status {
     pub fn find(&self, key: &str) -> Option<&Pr> {
         self.prs.iter().find(|p| p.key == key)
+    }
+
+    /// Whether the CLI reads the config's holds: it prints `lanes` (empty without any) and each PR's `hold`. An older
+    /// one does not: a hold put there would neither show nor be undone here.
+    pub fn holds_supported(&self) -> bool {
+        self.lanes.is_some() || self.prs.iter().any(Pr::is_held)
     }
 }
 
@@ -161,6 +170,9 @@ pub struct Pr {
     pub author: String,
     #[serde(default)]
     pub account: Option<String>,
+    /// The head commit (`headRefOid`); missing from an older CLI.
+    #[serde(default)]
+    pub head: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub roles: Vec<String>,
     #[serde(default, deserialize_with = "nullable")]
@@ -175,6 +187,15 @@ pub struct Pr {
     pub updated_at: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub turn: Turn,
+    /// The next action. Older CLIs don't emit it: `stage` and `verb` read the turn then.
+    #[serde(default)]
+    pub next: Option<Next>,
+    /// On hold, by itself or through its lane; `None` when not.
+    #[serde(default)]
+    pub hold: Option<Hold>,
+    /// The lane's name.
+    #[serde(default)]
+    pub lane: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub label: Label,
     #[serde(default, deserialize_with = "nullable")]
@@ -210,15 +231,35 @@ impl Pr {
         self.superseded_by.is_some() || self.label == Label::Superseded
     }
 
-    /// The list group: by whose turn it is, but a superseded PR is with the others whatever its turn, as `status`
-    /// lists it (it keeps its own loop label: `superseded_by` marks it).
-    pub fn group(&self) -> Group {
-        if self.is_superseded() { Group::Others } else { Group::of(self.turn.who) }
+    /// The stage of the next action; from the turn with an older CLI (mine or to merge: NOW, else WAIT).
+    pub fn stage(&self) -> Stage {
+        match &self.next {
+            Some(n) => n.stage,
+            None if matches!(self.turn.who, Who::Me | Who::Merge) => Stage::Now,
+            None => Stage::Wait,
+        }
     }
 
-    /// The order inside a group: by label, a superseded PR after the loop labels whatever its own.
-    pub fn rank(&self) -> u8 {
-        if self.is_superseded() { Label::Superseded.rank() } else { self.label.rank() }
+    /// What the row says to do next: the next action's text, or the turn's reason with an older CLI.
+    pub fn verb(&self) -> &str {
+        match &self.next {
+            Some(n) => &n.text,
+            None => self.turn.reason.as_deref().unwrap_or_default(),
+        }
+    }
+
+    /// When the PR entered its stage, as well as the CLI can tell.
+    pub fn since(&self) -> Option<&str> {
+        self.next.as_ref().and_then(|n| n.since.as_deref())
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.hold.is_some()
+    }
+
+    /// My turn, as the turn tells it: a superseded PR's is not.
+    pub fn my_turn(&self) -> bool {
+        self.turn.who == Who::Me && !self.is_superseded()
     }
 }
 
@@ -285,43 +326,64 @@ pub enum Who {
     Others,
 }
 
-/// A list group, in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Group {
-    YourTurn,
-    WaitingOnAuthor,
-    ReadyToMerge,
-    Others,
+/// A PR's next action: `stage`, `action` (a stable name), the text the row shows, and since when (`null` when the CLI
+/// can't tell).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Next {
+    #[serde(default, deserialize_with = "nullable")]
+    pub stage: Stage,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub text: String,
+    #[serde(default)]
+    pub since: Option<String>,
 }
 
-impl Group {
-    pub const ALL: [Group; 4] = [Group::YourTurn, Group::WaitingOnAuthor, Group::ReadyToMerge, Group::Others];
+/// Whose move it is: mine now, mine to hand off (find a reviewer, ask again, mark ready), or someone else's. An
+/// unknown stage reads as WAIT.
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    Now,
+    Hand,
+    #[default]
+    #[serde(other)]
+    Wait,
+}
 
-    pub fn of(who: Who) -> Group {
-        match who {
-            Who::Me => Group::YourTurn,
-            Who::Author => Group::WaitingOnAuthor,
-            Who::Merge => Group::ReadyToMerge,
-            Who::Others => Group::Others,
-        }
-    }
+impl Stage {
+    pub const ALL: [Stage; 3] = [Stage::Now, Stage::Hand, Stage::Wait];
 
-    pub fn title(self) -> &'static str {
+    /// The stage cell's text, which carries the meaning without color.
+    pub fn name(self) -> &'static str {
         match self {
-            Group::YourTurn => "Your turn",
-            Group::WaitingOnAuthor => "Waiting on author",
-            Group::ReadyToMerge => "Ready to merge",
-            Group::Others => "Others",
+            Stage::Now => "NOW",
+            Stage::Hand => "HAND",
+            Stage::Wait => "WAIT",
         }
     }
+}
 
-    /// The short name used in the header counts.
-    pub fn short_title(self) -> &'static str {
-        match self {
-            Group::ReadyToMerge => "Ready",
-            g => g.title(),
-        }
-    }
+/// A PR's hold: its own, or its lane's (`lane`, the lane's name; then `note` and `since` are the lane's).
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+pub struct Hold {
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The day it was put on hold, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub lane: Option<String>,
+}
+
+/// A lane of the config, and its hold (`lane` is `None` there).
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct Lane {
+    #[serde(default, deserialize_with = "nullable")]
+    pub name: String,
+    #[serde(default)]
+    pub hold: Option<Hold>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq, Hash)]
@@ -357,23 +419,6 @@ impl Label {
             Label::Stale => "Stale",
             Label::Superseded => "Superseded",
             Label::Other => "Other",
-        }
-    }
-
-    /// Order inside a group: Churning, Nit loop, Converging, Early, Unknown, Ready, New, then the rest.
-    pub fn rank(self) -> u8 {
-        match self {
-            Label::Churning => 0,
-            Label::NitLoop => 1,
-            Label::Converging => 2,
-            Label::Early => 3,
-            Label::Unknown => 4,
-            Label::Ready => 5,
-            Label::New => 6,
-            Label::InReview => 7,
-            Label::Superseded => 8,
-            Label::Stale => 9,
-            Label::Other => 10,
         }
     }
 }
@@ -1272,6 +1317,36 @@ mod tests {
         assert!(matches!(parse_inbox(r#"{"schema":2,"proposals":[]}"#), Err(DataError::Schema { found: 2 })));
         assert_eq!(parse_inbox(r#"{"proposals":[]}"#).unwrap_err(), DataError::NoSchema);
         assert!(parse_inbox(r#"{"schema":1,"proposals":null}"#).unwrap().pending().is_empty());
+    }
+
+    /// `next`, `hold`, `lane` and `lanes`, as the CLI prints them; without them (an older CLI), the stage and the verb
+    /// read the turn; an unknown stage is WAIT.
+    #[test]
+    fn next_hold_and_lanes() {
+        let s = parse_status(
+            r#"{"schema":1,"lanes":[{"name":"Docs","hold":{"note":"Q1","since":"2026-11-20"}},{"name":"Proxy","hold":null}],
+                "prs":[{"key":"h/o/r#1","next":{"stage":"hand","action":"find-reviewer","text":"Find a reviewer","since":null},
+                        "hold":{"note":"Q1","since":"2026-11-20","lane":"Docs"},"lane":"Docs"},
+                       {"key":"h/o/r#2","turn":{"who":"merge","reason":"approved"}},
+                       {"key":"h/o/r#3","turn":{"who":"author","reason":"yours to fix"},"hold":null,"lane":null},
+                       {"key":"h/o/r#4","next":{"stage":"later","text":"Someday"}}]}"#,
+        )
+        .unwrap();
+        let [a, b, c, d] = &s.prs[..] else { panic!() };
+        assert_eq!((a.stage(), a.verb(), a.since()), (Stage::Hand, "Find a reviewer", None));
+        assert_eq!(a.hold.as_ref().and_then(|h| h.lane.as_deref()), Some("Docs"));
+        assert_eq!(a.lane.as_deref(), Some("Docs"));
+        assert!(a.is_held() && !c.is_held());
+        assert_eq!((b.stage(), b.verb()), (Stage::Now, "approved"));
+        assert_eq!((c.stage(), c.verb()), (Stage::Wait, "yours to fix"));
+        assert_eq!(d.stage(), Stage::Wait);
+        let lanes = s.lanes.as_deref().unwrap();
+        assert_eq!(lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Docs", "Proxy"]);
+        assert_eq!(lanes[0].hold.as_ref().and_then(|h| h.note.as_deref()), Some("Q1"));
+        assert!(s.holds_supported());
+        // An older CLI prints no lanes: it knows no holds.
+        assert!(!parse_status(r#"{"schema":1,"prs":[{"key":"h/o/r#1"}]}"#).unwrap().holds_supported());
+        assert!(parse_status(r#"{"schema":1,"lanes":[]}"#).unwrap().holds_supported());
     }
 
     #[test]

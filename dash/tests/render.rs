@@ -59,8 +59,8 @@ fn press(app: &mut App, keys: &str) {
     }
 }
 
-/// Selects widgets#813 (14 rounds, Churning, superseded by #823): the last but one row, with the others.
-const ON_813: &str = "Gk";
+/// Selects widgets#813 (14 rounds, Churning, superseded by #823): the last row of the second group, widgets.
+const ON_813: &str = "]jjj";
 
 fn render(app: &mut App, w: u16, h: u16) -> Buffer {
     app.size = (w, h);
@@ -182,26 +182,45 @@ fn narrow_80x24_list() {
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
+/// A row keeps its stage cell, its number and the start of its next action, at 80 columns and narrower, with a long
+/// repository name and number.
 #[test]
-fn narrow_list_keeps_the_pr_number_between_long_names() {
+fn narrow_list_keeps_the_stage_number_and_next_action() {
     let mut app = app(&DARK);
     let status = app.status.as_mut().unwrap();
     let pr = status.prs.iter_mut().find(|pr| pr.key == "github.com/acme/api#504").unwrap();
     pr.key = "github.com/acme/long-repository-name#1234567".into();
-    pr.author = "long-github-login".into();
-    let pr = status.prs.iter_mut().find(|pr| pr.key == "github.com/acme/widgets#823").unwrap();
-    pr.author.clear();
-
+    app.rebuild();
     let out = text(&render(&mut app, 48, 24));
-    assert!(out.contains("long-rep… #1234567 @long-gi…"), "{out}");
-    assert!(out.lines().any(|line| line.contains("widgets") && line.contains("#823 —")), "{out}");
+    assert!(out.lines().any(|l| l.contains("NOW  #1234567 Review")), "{out}");
+    assert!(out.lines().any(|l| l.contains("long-repository-name") && l.contains("1 NOW")), "{out}");
+    for w in [80, 60] {
+        let mut app = self::app(&DARK);
+        // Every row on screen: G shows the end.
+        for keys in ["", "G"] {
+            press(&mut app, keys);
+            let out = text(&render(&mut app, w, 24));
+            let status = app.status.as_ref().unwrap();
+            for pr in &status.prs {
+                let number = format!("#{}", pr.pr_ref().number);
+                let Some(line) = out.lines().find(|l| l.split_whitespace().any(|word| word == number)) else {
+                    continue;
+                };
+                // On hold: the hold's note instead.
+                let verb: String = if pr.is_held() { String::new() } else { pr.verb().chars().take(5).collect() };
+                let cell = format!("{:<4}", pr.stage().name());
+                assert!(line.contains(&cell) && line.contains(&verb), "{w}: {}: {line}", pr.key);
+            }
+        }
+    }
 }
 
 #[test]
 fn narrow_80x24_detail_full_screen() {
     let mut app = app(&DARK);
     app.size = (80, 24);
-    press(&mut app, "j\n");
+    // widgets#823, the second group's first row.
+    press(&mut app, "]\n");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
@@ -215,6 +234,133 @@ fn ascii_120x40() {
     let stray: String = out.chars().filter(|c| !c.is_ascii() && !data.contains(*c)).collect();
     assert!(stray.is_empty(), "non-ASCII output with --ascii: {stray:?}\n{out}");
     insta::assert_snapshot!(out);
+}
+
+// ── the repository view ────────────────────────────────────────────────────
+
+/// The end of the list: the last repositories, then ON HOLD (a PR held by itself, one through its lane).
+#[test]
+fn repository_view_end_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "G");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `i`: the label, creator, rounds, sparkline and flags on each row, within the list pane with the start of the title.
+#[test]
+fn repository_view_info_160x45() {
+    let mut app = app(&DARK);
+    press(&mut app, &format!("i{ON_813}"));
+    let out = text(&render(&mut app, 160, 45));
+    // The list pane, left of the detail: each row keeps its creator, its flags and the start of its title.
+    let list = |number: &str| {
+        let mut rows = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default());
+        rows.find(|row| row.contains(number)).unwrap_or_else(|| panic!("{number}\n{out}")).to_string()
+    };
+    let row = list("#813 ");
+    assert!(row.contains("@mira-dev") && row.contains("stuck,big") && row.contains("Rework"), "{row}");
+    let row = list("#823 ");
+    assert!(row.contains("@mira-dev") && row.contains("⚑big Streaming"), "{row}");
+    insta::assert_snapshot!(out);
+}
+
+/// `i`, with a long repository on hold: it gives way to its note, cut to its start, the note's start kept, after its
+/// lane's name for a PR held through its lane.
+#[test]
+fn repository_view_info_long_held_repository_160x45() {
+    let mut app = app(&DARK);
+    let mut status = app.status.clone().unwrap();
+    let pr = status.prs.iter_mut().find(|p| p.key == "github.com/acme/cli#91").unwrap();
+    pr.key = "github.com/acme/design-systems#91".into();
+    pr.url = "https://github.com/acme/design-systems/pull/91".into();
+    app.set_status(status);
+    press(&mut app, &format!("i{ON_813}"));
+    let out = text(&render(&mut app, 160, 45));
+    let row = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default()).find(|row| row.contains("#91 ")).unwrap();
+    assert!(row.contains("design…") && row.contains("#91 after"), "{row}\n{out}");
+    // Held through its lane: the lane's name, cut if need be, and the start of its note.
+    let row = out.lines().map(|l| l.split('│').nth(1).unwrap_or_default()).find(|row| row.contains("#142 ")).unwrap();
+    assert!(row.contains("Docs: after"), "{row}\n{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// The age after the next action is the stage's, when the CLI tells when it began (`next.since`), for a draft or a
+/// stage older than a week; none when `since` is `null`, nor with an older CLI (no `next`), whatever `updated_at`.
+#[test]
+fn the_stage_age_only_from_next_since() {
+    let row = |since: Option<&str>, next: bool| {
+        let mut app = app(&DARK);
+        let status = app.status.as_mut().unwrap();
+        let pr = status.prs.iter_mut().find(|p| p.key == "github.com/acme/cli#88").unwrap();
+        pr.updated_at = Some("2026-10-01T09:12:00Z".into());
+        match (next, &mut pr.next) {
+            (true, Some(n)) => n.since = since.map(String::from),
+            _ => pr.next = None,
+        }
+        // Only it on screen.
+        app.filter = "88".into();
+        app.rebuild();
+        let out = text(&render(&mut app, 120, 40));
+        out.lines().find(|l| l.contains("#88 ")).unwrap().to_string()
+    };
+    assert!(row(Some("2026-10-01T09:12:00Z"), true).contains("Waiting on others · 8w"));
+    assert!(!row(Some("2026-11-25T09:12:00Z"), true).contains(" · "), "a recent stage");
+    let unknown = row(None, true);
+    assert!(unknown.contains("Waiting on others") && !unknown.contains(" · "), "{unknown}");
+    let old_cli = row(None, false);
+    assert!(old_cli.contains("you commented in round 2") && !old_cli.contains(" · "), "{old_cli}");
+}
+
+/// Two groups folded (`z`): their headers keep their counts; the cursor on the second's.
+#[test]
+fn repository_view_folded_80x24() {
+    let mut app = app(&DARK);
+    press(&mut app, "z]z");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `--ascii` and `NO_COLOR`: the stage cells say their names, the headers' counts too, without the dots.
+#[test]
+fn repository_view_ascii_no_color_80x24() {
+    let mut app = app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+    press(&mut app, "Gz");
+    let buf = render(&mut app, 80, 24);
+    let out = text(&buf);
+    let data = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/status.json")).unwrap();
+    let stray: String = out.chars().filter(|c| !c.is_ascii() && !data.contains(*c)).collect();
+    assert!(stray.is_empty(), "non-ASCII output with --ascii: {stray:?}\n{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// The stage cells' styles at 80 columns: NOW and HAND bold, WAIT gray; dark, light and `NO_COLOR` (bold only).
+#[test]
+fn repository_view_styles_80x24() {
+    for (name, opts) in [
+        ("dark", DARK),
+        ("light", Opts { mode: Mode::Light, color: true, ascii: false }),
+        ("no_color", Opts { mode: Mode::Dark, color: false, ascii: false }),
+    ] {
+        let mut app = app(&opts);
+        insta::assert_snapshot!(format!("repository_view_styles_{name}_80x24"), styles(&render(&mut app, 80, 24)));
+    }
+}
+
+/// `H` on a PR: the note's input.
+#[test]
+fn hold_note_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, &format!("{ON_813}Hafter the storage migration"));
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
+}
+
+/// `H` on a PR held through its lane: the confirm to take the lane off hold.
+#[test]
+fn lane_unhold_dialog_80x24() {
+    let mut app = app(&DARK);
+    app.config_path = Some(PathBuf::from("/home/mira/.config/gh-pr-review/config.json"));
+    press(&mut app, "GH");
+    insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
 // ── detail tabs and overlays ───────────────────────────────────────────────
@@ -243,22 +389,25 @@ fn findings_tab_160x45() {
 #[test]
 fn unknown_counts_rounds_tab_160x45() {
     let mut app = app(&DARK);
-    // cli#88: round 2's record failed, so its counts are unknown (`?`, never 0) and its list is gone.
-    press(&mut app, "jjjjjj\n2G");
+    // cli#88 (the fifth group's): round 2's record failed, so its counts are unknown (`?`, never 0) and its list is
+    // gone.
+    press(&mut app, "]]]]\n2G");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn unknown_counts_round_review_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "jjjjjj\n2G\n");
+    // cli#88, the fifth group's.
+    press(&mut app, "]]]]\n2G\n");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
 #[test]
 fn dropped_findings_list_160x45() {
     let mut app = app(&DARK);
-    press(&mut app, "jjjjjj\n3");
+    // cli#88, the fifth group's.
+    press(&mut app, "]]]]\n3");
     insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
 }
 
@@ -458,8 +607,8 @@ fn reject_input_80x24() {
 fn missing_detail_80x24() {
     let mut app = app(&DARK);
     app.size = (80, 24);
-    // infra#57 has no show fixture: the detail shows the error, the rest still works.
-    press(&mut app, "jjj\n");
+    // infra#57 (the third group's) has no show fixture: the detail shows the error, the rest still works.
+    press(&mut app, "]]\n");
     insta::assert_snapshot!(text(&render(&mut app, 80, 24)));
 }
 
@@ -763,7 +912,7 @@ mod jobs {
     fn round_dialog_run_160x45() {
         let mut app = round_dialog(
             "run",
-            "j",
+            "]",
             0,
             r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#,
         );
@@ -787,7 +936,7 @@ mod jobs {
             (&["y"], None, None),
         ];
         for (keys, shown, press_it) in cases {
-            let mut app = round_dialog("model-key", "j", 0, decision);
+            let mut app = round_dialog("model-key", "]", 0, decision);
             // Never written: no enter in the input.
             app.config_path = Some(std::env::temp_dir().join("gh-pr-review-dash-render-model-key/config.json"));
             let spec = gh_pr_review_dash::config::KeySpec::Many(keys.iter().map(|k| k.to_string()).collect());
@@ -836,7 +985,7 @@ mod jobs {
     fn round_dialog_model_120x40() {
         let mut app = round_dialog(
             "model",
-            "j",
+            "]",
             0,
             r#"{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null}"#,
         );
@@ -1054,8 +1203,8 @@ mod actions {
         press(&mut app, &format!("{ON_813}w"));
         insta::assert_snapshot!(text(&render(&mut app, 120, 40)));
         let mut app = super::app(&DARK);
-        // infra#57: never reviewed here.
-        press(&mut app, "jjja");
+        // infra#57, the third group's: never reviewed here.
+        press(&mut app, "]]a");
         let out = text(&render(&mut app, 120, 40));
         assert!(
             out.contains("Can't ask an agent for platform/infra#57")

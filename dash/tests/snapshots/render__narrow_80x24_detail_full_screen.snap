@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ acme/widgets#823  Streaming export writers, take two                         │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
@@ -11,6 +11,8 @@ expression: "text(&render(&mut app, 80, 24))"
 │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
 │ Flags     ⚑ too-big                                                          │
 │ Approach  Questionable ×2                                                    │
+│ Stage     NOW · Run round 3 · since 1h                                       │
+│ Lane      Widget export                                                      │
 │ Turn      yours: 2 commits since round 2                                     │
 │ Restart   of #813 (14 rounds, Churning)                                      │
 │                                                                              │
@@ -21,8 +23,6 @@ expression: "text(&render(&mut app, 80, 24))"
 │ URL       https://github.com/acme/widgets/pull/823                           │
 │                                                                              │
 │ Description                                                                  │
-│ Restart of #813. Lands the StreamWriter trait and the CSV writer only;       │
-│ retries stay in the job runner.                                              │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit      gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

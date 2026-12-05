@@ -1,10 +1,9 @@
 ---
 source: tests/render.rs
-assertion_line: 279
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
 │ comment.loop-check · low risk · 34m ago · widgets-813-261126T084000          │

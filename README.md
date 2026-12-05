@@ -42,9 +42,9 @@ anything missing. Once it's all ✓:
 gh pr-review https://github.com/owner/repo/pull/42
 ```
 
-`gh pr-review dash` starts the terminal dashboard. The first run installs it, and
-the first run after a `gh extension upgrade` that changed it updates it (see
-[Usage](#usage)).
+`gh pr-review dash` starts the terminal dashboard: your PRs by repository, each with its next action's stage (NOW,
+HAND, WAIT) and what to do, the PRs on hold last (see [dash/README.md](dash/README.md)). The first run installs it,
+and the first run after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 
 ## Requirements
 
@@ -654,7 +654,9 @@ a review, whoever posted it):
 | `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round's open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
-For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses to identify an unread turn. The turn
+For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses, with `next` (a NOW stage's action and
+since) and the PR's `head` (its head commit, `headRefOid`, or `null`), to identify an unread turn: e.g. a push on a
+standing review request changes the head. The turn
 is what decides under which account a PR two accounts see is listed (above), and the shepherd reads it.
 
 ### The next action
@@ -763,7 +765,7 @@ gh pr-review lane hold <lane> [--note <text>] | unhold <lane>
 ```
 
 A PR **on hold** matters, but not now: `status` keeps it listed, last, never hidden as stale, and the shepherd leaves
-it (the dashboard's ON HOLD group comes with its repository view). To hide a PR, mute it (the config's `ignore`). `--note`
+it; the dashboard lists it in ON HOLD, last, and `H` there puts a PR on hold or takes it off ([dash/README.md](dash/README.md#screen)). To hide a PR, mute it (the config's `ignore`). `--note`
 says why; a new note replaces a held PR's. A **lane** groups PRs as you choose, a project or a feature, from any
 repository; a PR is in one lane at most, so `lane set` moves it out of the one it was in. Lanes keep your order
 (`lane move`, 1 the first); `lane delete` leaves its PRs in no lane. A **held lane** holds every PR in it, and the ones

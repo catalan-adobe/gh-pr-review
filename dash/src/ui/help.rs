@@ -37,7 +37,7 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
     let enter = if t.ascii { "enter" } else { "⏎" };
     let updown = if t.ascii { "up down" } else { "↑ ↓" };
     for (k, what) in [
-        ("type", "Match repo, number, title, author, label".to_string()),
+        ("type", "Match repo, number, title, author, label, stage, next action, lane".to_string()),
         (updown, "Move the selection".into()),
         (enter, "Keep the filter / run the action".into()),
         ("esc", "Clear the filter / close".into()),
@@ -59,6 +59,10 @@ pub fn lines(app: &App) -> Vec<Line<'static>> {
     )));
     out.push(Line::from(Span::styled(
         "m sets the rounds' model, dash.model (<provider>/<model>; empty: gh pr-review's), in the r/p dialog too.",
+        t.muted(),
+    )));
+    out.push(Line::from(Span::styled(
+        "H on a PR held through its lane offers to take the lane off hold. z folds a group for the session.",
         t.muted(),
     )));
     out.push(Line::from(Span::styled(

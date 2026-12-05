@@ -3,13 +3,13 @@ source: tests/render.rs
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
-│ Your turn 4   Author 3   Ready 1   Others 6                         / filter │
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                    / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  YOUR TURN 4                                                                 │
-│▌ ◆ Nit loop   api     #504 @lena-p     6 ▃▃█▆██       ✎ Validate webhook pa… │
-│  ◐ Early      widgets #823 @mira-dev   2 █▆           ⚑big Streaming export… │
-│  ◐ Early      api     #331 @jonas-w    2 ▅█           Add rate-limit header… │
-│  ◇ New        infra    #57 @pat-l                     Rotate the staging ce… │
+│  api  acme                                                   ●3 NOW  ●2 WAIT │
+│▌ NOW  #504 Review                         ✎ Validate webhook payload signat… │
+│  NOW  #486 Merge                          Cache tenant lookups per request   │
+│  NOW  #331 Review again                   Add rate-limit headers to the pub… │
+│  WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint    │
 │ ╭ Mute stale PRs ──────────────────────────────────────────────────────────╮ │
 │ │ No stale PRs found, but the list is incomplete:                          │ │
 │ │ ✗ Incomplete: could not read mira@git.example.com (token expired; run g… │ │
@@ -17,12 +17,12 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ From the status cache (2m ago).                                          │ │
 │ │ PRs already muted are not listed: :unmute lists them.                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │
-│  ○ Converging api     #477 @jonas-w    3 █▆▃          Remove the legacy v1 … │
-│  ◇ New        cli      #91 @mira-dev                  draft Bump the minimu… │
-│  ◇ New        docs    #142 @lena-p                    Document the new expo… │
-│  ◌ In review  widgets #801 @mira-dev                  Fix the flaky snapsho… │
-│  ● Churning   widgets #813 @mira-dev  14 …▇▆▆▆▆▆▅▆▆ ▇ ✎ ⚑stuck,big → #823 R… │
-│  … Stale      legacy   #12 @mira-dev   1 █            ⚑big,ignored Port the… │
+│  NOW   #57 Review                         Rotate the staging certificates a… │
+│  legacy  acme                                                         ●1 NOW │
+│  NOW   #12 Fix the checks · 5w            Port the importer to the new SDK   │
+│  cli  acme                                                           ●1 WAIT │
+│  WAIT  #88 Waiting on others              Add a --dry-run flag to the deplo… │
+│  ON HOLD                                                                   2 │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ close  esc close                                           gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯
