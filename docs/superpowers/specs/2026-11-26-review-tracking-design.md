@@ -398,7 +398,7 @@ The suggested move comes from the label and the flags:
 | Churning with `approach-stuck` | Settle the approach before the next round: answer the approach questions, or rethink |
 | Churning with `too-big` | Split the PR: each part converges on its own |
 | Churning | Look at what keeps coming back, and decide it with the author before the next round |
-| Nit loop | Approve, and file the remaining findings as follow-ups |
+| Nit loop | File the remaining findings as follow-ups: the PR is ready to approve |
 
 Calibration on the real history, before any prompt change (c = Converging or Early, R = Ready, n = Nit loop,
 C = Churning, - = Rethink):

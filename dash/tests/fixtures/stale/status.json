@@ -50,6 +50,12 @@
         "who": "others",
         "reason": "no activity for 1312 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2023-04-24T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -85,6 +91,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 847 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2024-08-01T09:12:00Z"
       },
       "label": "stale",
       "flags": [],
@@ -122,6 +134,12 @@
         "who": "others",
         "reason": "no activity for 845 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2024-08-03T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -158,6 +176,12 @@
         "who": "others",
         "reason": "no activity for 403 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2025-10-19T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -193,6 +217,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 41 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-16T09:12:00Z"
       },
       "label": "stale",
       "flags": [
@@ -232,6 +262,12 @@
         "who": "others",
         "reason": "no activity for 260 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-03-11T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -269,6 +305,12 @@
         "who": "others",
         "reason": "no activity for 190 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-05-20T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -304,6 +346,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 98 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-08-20T09:12:00Z"
       },
       "label": "stale",
       "flags": [],
@@ -341,6 +389,12 @@
         "who": "others",
         "reason": "no activity for 64 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-09-23T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -376,6 +430,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 60 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-09-27T09:12:00Z"
       },
       "label": "stale",
       "flags": [],
@@ -413,6 +473,12 @@
         "who": "others",
         "reason": "no activity for 58 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-09-29T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -448,6 +514,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 55 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-02T09:12:00Z"
       },
       "label": "stale",
       "flags": [],
@@ -485,6 +557,12 @@
         "who": "others",
         "reason": "no activity for 54 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-03T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -520,6 +598,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 47 days"
+      },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-10T09:12:00Z"
       },
       "label": "stale",
       "flags": [],
@@ -557,6 +641,12 @@
         "who": "others",
         "reason": "no activity for 39 days"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-10-18T09:12:00Z"
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -593,6 +683,12 @@
         "who": "others",
         "reason": "no activity for 120 days"
       },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": null
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -628,6 +724,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 75 days"
+      },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": null
       },
       "label": "stale",
       "flags": [],
@@ -666,6 +768,12 @@
         "who": "others",
         "reason": "no activity for 33 days"
       },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": null
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -702,6 +810,12 @@
         "who": "others",
         "reason": "no activity for 200 days"
       },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": null
+      },
       "label": "stale",
       "flags": [],
       "rounds": [],
@@ -737,6 +851,12 @@
       "turn": {
         "who": "others",
         "reason": "no activity for 500 days"
+      },
+      "next": {
+        "stage": "wait",
+        "action": "others",
+        "text": "Waiting on others",
+        "since": null
       },
       "label": "stale",
       "flags": [
@@ -776,6 +896,12 @@
         "who": "me",
         "reason": "review requested"
       },
+      "next": {
+        "stage": "hand",
+        "action": "find-reviewer",
+        "text": "Find a reviewer",
+        "since": "2026-11-25T09:12:00Z"
+      },
       "label": "new",
       "flags": [],
       "rounds": [],
@@ -811,6 +937,12 @@
       "turn": {
         "who": "me",
         "reason": "review requested"
+      },
+      "next": {
+        "stage": "now",
+        "action": "review",
+        "text": "Review",
+        "since": "2026-11-24T09:12:00Z"
       },
       "label": "new",
       "flags": [],

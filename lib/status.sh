@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The `gh pr-review status` subcommand: the open PRs that involve an account, with their rounds, loop label and whose
-# turn it is. It takes no lock and makes no clone; it writes only its cache (status_cache_save). Functions only; the
-# rules are in lib/status.jq.
+# The `gh pr-review status` subcommand: the open PRs that involve an account, with their rounds, loop label, whose
+# turn it is and the next action. It takes no lock and makes no clone; it writes only its cache (status_cache_save).
+# Functions only; the rules are in lib/status.jq.
 
 # The days without an update after which a PR is stale, hidden unless --all: --stale-days's default.
 STATUS_STALE_DAYS=30
@@ -41,11 +41,16 @@ STATUS_PR_QUERY='query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest {
   updatedAt reviewDecision headRefOid
   author { __typename login }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
-  reviewRequests(first: 20) { nodes { requestedReviewer {
+  reviewRequests(first: 20) { nodes { requestedReviewer { __typename
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } }
+  timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) { nodes { ... on ReviewRequestedEvent { createdAt
+    requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } }
+  } } }
   reviews(first: 100) { totalCount nodes {
     fullDatabaseId state submittedAt authorAssociation body commit { oid } author { __typename login } } }
-  reviewThreads(first: 100) { nodes { isResolved isOutdated } }
+  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved isOutdated
+    started: comments(first: 1) { nodes { author { __typename login } } }
+    latest: comments(last: 10) { pageInfo { hasPreviousPage } nodes { createdAt body author { __typename login } } } } }
   comments(last: 100) { pageInfo { hasPreviousPage startCursor } nodes { createdAt body author { __typename login } } }
 } } }'
 
@@ -70,7 +75,7 @@ STATUS_OLDER='include "loop"; include "records"; include "status";
 			and (any($comments[]; (.user | status_other($me)) and .created_at > $push) | not)) | $push),
 		(select($p.records != [] and $round != ""
 			and ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; false)).decision == "stop"
-			and (any(status_reviews[], $comments[]; lifts_stop($round; $login)) | not)) | $round)]
+			and (any(status_reviews[], $comments[], status_thread_comments[]; lifts_stop($round; $login)) | not)) | $round)]
 	| min as $since
 	| $p.node.comments.pageInfo
 	| select($since != null and .hasPreviousPage == true and ($comments[0].created_at // "") > $since)
@@ -450,7 +455,8 @@ status_parts() { # <stale-days>
 		. as $a
 		| [$a.prs[] | . as $p | status_author as $login
 			| .loop = ($p.records | loop_decide({}; $p.node | status_size; $p.node.headRefOid; $p.records != [] and
-				($p | status_reviews + status_comments | any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
+				($p | status_reviews + status_comments + status_thread_comments
+					| any(.[]; lifts_stop($p.records[-1].posted_at // ""; $login)))))]
 		| status_account(.; $a.roles; $a.host; $a.keyhost; $a.me; $a.failure; $days) + {source: $a.source}'
 }
 
@@ -688,11 +694,11 @@ status_write() { # <file> <content>
 
 # Writes the run's result to the cache (status_cache_file), one file renamed into place, so a reader sees one run's
 # result whole: {short, schema, tool, generated_at, gc_candidates, accounts (each account's data, status_account's)}.
-# short is the line --short prints: ⚑ the PRs whose turn is mine, ✓ those ready to merge, of the PRs status lists
-# without options (the default stale days too: the parts are worked out again when the run's <stale-days> differ); ✗
-# when an account failed. It is the first key, alone on the file's first line, which --short reads without the rest
-# (status_short). No token is in the cache: an account's source names where its token came from. A failure is a
-# warning only.
+# short is the line --short prints: ⚑ the PRs whose next move is mine now (merging aside), ✓ my PRs to merge, of the
+# PRs status lists without options (the default stale days too: the parts are worked out again when the run's
+# <stale-days> differ); ✗ when an account failed. It is the first key, alone on the file's first line, which --short
+# reads without the rest (status_short). No token is in the cache: an account's source names where its token came
+# from. A failure is a warning only.
 status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc> <generated_at> <ignore> <stale-days>
 	local file json short parts=$2
 	file=$(status_cache_file)
@@ -700,8 +706,8 @@ status_cache_save() { # <accounts' data, one per line> <parts, one per line> <gc
 	if ! { [[ "$6" == "$STATUS_STALE_DAYS" ]] || parts=$(status_parts "$STATUS_STALE_DAYS" <<<"$1"); } ||
 		! short=$(jq -r -s -L "${LIB_DIR:?}" --argjson gc "$3" --argjson ignore "$5" 'include "status";
 		status_merge($gc; {all: false, ignore: $ignore, role: null})
-		| [(.prs | map(select(.turn.who == "me")) | length | select(. > 0) | "⚑\(.)"),
-			(.prs | map(select(.turn.who == "merge")) | length | select(. > 0) | "✓\(.)"),
+		| [(.prs | map(select(.next.stage == "now" and .next.action != "merge")) | length | select(. > 0) | "⚑\(.)"),
+			(.prs | map(select(.next.action == "merge")) | length | select(. > 0) | "✓\(.)"),
 			(select(any(.accounts[]; .ok | not)) | "✗")] | join(" ")' <<<"$parts") ||
 		! json=$(printf '%s' "$1" | jq -j -s --argjson schema "$STATUS_CACHE_SCHEMA" \
 			--arg tool "$(status_cache_tool)" --arg at "$4" --argjson gc "$3" --arg short "$short" \
@@ -789,13 +795,13 @@ cmd_status() {
 		-h | --help)
 			echo "$usage"
 			echo "The open PRs you authored, were asked to review or reviewed, with their rounds, loop label and"
-			echo "whose turn it is, for each gh account: the config's accounts, else every login gh auth status"
+			echo "next action, for each gh account: the config's accounts, else every login gh auth status"
 			echo "lists; -u, one. --mine: only the PRs you authored; --reviewing: only those you are asked to"
 			echo "review or reviewed. Bots, PRs without an update for --stale-days (default 30) and the config's"
 			echo "ignore list are hidden, and counted on the last line; --all shows them."
 			echo "A run keeps its result in the state folder (status-cache.json), and reads again only the PRs"
 			echo "updated since. --refresh reads them all. --cached prints the last result, without a gh call."
-			echo "--short prints one line from it, ⚑ your turn and ✓ ready to merge, or nothing without one."
+			echo "--short prints one line from it, ⚑ your moves now and ✓ your PRs to merge, or nothing without one."
 			echo "A PR that a newer one by its author restarts (the same title, or \"replaces #N\" in its description)"
 			echo "is superseded. --json: the whole model; --md: the table in Markdown."
 			return 0

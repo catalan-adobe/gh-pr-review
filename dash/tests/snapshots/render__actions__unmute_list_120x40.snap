@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 1099
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -27,7 +28,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
 │ Approach  Sound ×6                                                                                                   │
 │ Turn      yours: review requested                                                                                    │
-│ Next      Approve, and file the remaining findings as follow-ups                                                     │
+│ Next      File the remaining findings as follow-ups: the PR is ready to approve                                      │
 │ Check     stop before round 7: nit-loop in rounds 5 and 6                                                            │
 │                                                                                                                      │
 │ Size      +717 -60 · 11 files · checks success                                                                       │

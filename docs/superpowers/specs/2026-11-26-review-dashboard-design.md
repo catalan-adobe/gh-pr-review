@@ -94,6 +94,7 @@ that names both versions.
     "size": { "additions": 2939, "deletions": 215, "files": 62 },
     "created_at": "…", "updated_at": "…",
     "turn": { "who": "me", "reason": "2 commits since round 2" },
+    "next": { "stage": "now", "action": "round", "text": "Run round 3", "since": "…" },
     "label": "early", "flags": ["too-big"],
     "rounds": [ { "round": 1, "at": "…", "head": "c3fd879", "approach": "questionable", "ready": "no",
                   "critical": 2, "important": 7, "minor": 1, "blocking": 9, "source": "backfill" } ],

@@ -65,7 +65,7 @@ def loop_flags($p; $size):
 # The suggested move, from the label and the flags, as in the spec's table: a Nit loop always gets follow-ups, and
 # the flags choose among the Churning moves. No other label gets one.
 def loop_suggestion($label; $flags):
-  if $label == "nit-loop" then "Approve, and file the remaining findings as follow-ups"
+  if $label == "nit-loop" then "File the remaining findings as follow-ups: the PR is ready to approve"
   elif $label != "churning" then null
   elif $flags | index("approach-stuck") then
     "Settle the approach before the next round: answer the approach questions, or rethink"

@@ -82,8 +82,8 @@ gh pr-review --default-model
 `rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
 last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
-review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and whose
-turn each one is (see [Status](#status)); `poll` says whether GitHub's notifications changed since the last poll, which
+review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and the
+next action on each (see [Status](#status)); `poll` says whether GitHub's notifications changed since the last poll, which
 the dashboard reads the status again on (see [Polling for changes](#polling-for-changes)). `shepherd` drafts the next move for stuck PRs, which you approve, edit or
 reject (see [Shepherd](#shepherd)). `gc` removes the review worktrees and private refs of merged and closed PRs
 (see [Cleaning up](#cleaning-up)). `dash` starts the terminal dashboard, `gh-pr-review-dash`, a separate Rust program
@@ -585,19 +585,23 @@ they tie. So a PR you authored with one account, and whose review was requested 
 reviewer, `me: review requested`, with both roles; `--mine` lists it under the author.
 
 ```
-TURN    PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
-me      acme/widgets#823  Early       2       9 7        questionable  3.2k 62f   1d   Rework the widget export…
-        ↳ too-big · restart of #813 (14 rounds, Churning)
-author  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
-me      acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
-        ↳ approach-stuck · too-big · superseded by #823
+NEXT  PR                LABEL       ROUNDS  BLOCKING   APPROACH      SIZE       AGE  TITLE
+now   acme/widgets#823  Early       2       9 7        questionable  3.2k 62f   1d   Rework the widget export…
+      ↳ Run round 3 · too-big · restart of #813 (14 rounds, Churning)
+hand  acme/api#530      Ready       3       …2 1 0     sound         210 6f     2d   Cache the audit log pages
+      ↳ Find a reviewer
+wait  acme/api#512      Converging  7       …1 1 0 1   sound         750 19f    4d   Paginate the audit log endpoint
+      ↳ On noor-a: 1 open finding (round 7)
+now   acme/widgets#813  Churning    14      …8 8 – 10  questionable  4.7k 66f   9d   Rework the widget export…
+      ↳ Run round 15 · approach-stuck · too-big · superseded by #823
 
 53 hidden: 41 bots · 12 stale  (--all shows them) · 3 review worktrees of merged or closed PRs: gh pr-review gc --dry-run says which it removes
 ```
 
-Your turn comes first, then Churning, Nit loop, Converging, Early, Ready and the rest; the newest update first inside a
-label. PR is `owner/repo#N`, with the host before it for a host other than github.com. BLOCKING is the blocking count of
-the last four rounds (`–` for a Rethink round, `?` when unknown); flags go on a `↳` line. A PR with gh-pr-review rounds
+NEXT is the stage of the PR's [next action](#the-next-action): `now` first, then `hand`, then `wait`, each by
+Churning, Nit loop, Converging, Early, Ready and the rest, the newest update first inside a label; a superseded PR comes
+last. PR is `owner/repo#N`, with the host before it for a host other than github.com. BLOCKING is the blocking count of
+the last four rounds (`–` for a Rethink round, `?` when unknown). The `↳` line says the next action, then the flags. A PR with gh-pr-review rounds
 gets the loop label of its rounds (the same rounds and label as `rounds`); one without gets `new` (no review yet) or
 `in-review` (reviews by people only).
 
@@ -612,18 +616,18 @@ told among all the PRs read, the hidden ones and those that `--mine` or `--revie
 the PRs it supersedes), each a PR key; the ↳ line says `superseded by #N` and `restart of #N (14 rounds, Churning)`, the
 rounds and label of the old PR (`hidden` when it is not listed). Each keeps its own rounds and label: the old PR's loop
 label still says how its rounds went, which its restart's line quotes, so `superseded_by` marks it rather than a
-`superseded` label. It is listed with the rest, after your turn and the loop labels, whatever its turn.
+`superseded` label. It is listed last, whatever its next action and label.
 
 `--md` prints the same rows, order and last line as a Markdown table, for a daily note or a chat message: the PR is a
 link, the title is whole, and each character Markdown reads inline in it (`\` `` ` `` `*` `_` `[` `]` `<` `>` `!` `|`
 `~` `&`, and a `#` at its start) has a backslash before it, so it shows as it is (`*literal*` is not emphasis, `[x](y)`
-not a link); the ↳ line goes in the title's cell after a `<br>` (GitHub and Obsidian render it as a second line). It
-can't be used with `--json`.
+not a link); the ↳ line goes in the title's cell after a `<br>` (GitHub and Obsidian render it as a second line),
+escaped the same way. It can't be used with `--json`.
 
 ```
-| TURN | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
+| NEXT | PR | LABEL | ROUNDS | BLOCKING | APPROACH | SIZE | AGE | TITLE |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| me | [acme/widgets#823](https://github.com/acme/widgets/pull/823) | Early | 2 | 9 7 | questionable | 3.2k 62f | 1d | Rework the widget export<br>↳ too-big · restart of #813 (14 rounds, Churning) |
+| now | [acme/widgets#823](https://github.com/acme/widgets/pull/823) | Early | 2 | 9 7 | questionable | 3.2k 62f | 1d | Rework the widget export<br>↳ Run round 3 · too-big · restart of #813 (14 rounds, Churning) |
 ```
 
 Whose turn, the first rule that holds ("since the last push" is after the last commit's date; a gh-pr-review round is
@@ -638,7 +642,59 @@ a review, whoever posted it):
 | `author` | you reviewed since the last push, and your change request stands (a later comment leaves it, an approval or a dismissal ends it) or your round since the push left open blockers and is not Ready (a Ready round's open Important findings are follow-ups) |
 | `others` | anything else: waiting on a requested reviewer, a draft, … |
 
-For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses to identify an unread turn.
+For `me`, `--json` also includes `turn.event`, an opaque key the dashboard uses to identify an unread turn. The turn
+is what decides under which account a PR two accounts see is listed (above), and the shepherd reads it.
+
+### The next action
+
+Each PR also has a next action, `next` in `--json`: `{stage, action, text, since}`. The turn asks "did anything happen
+after the last push?", and counts your own rounds; the next action says what should happen now, and who does it:
+
+- `now`: your move, now.
+- `hand`: your move too, a hand-off: find a reviewer, ask one again, mark a draft ready.
+- `wait`: someone else's move.
+
+`action` is a stable name (below), `text` what the table's `↳` line says, and `since` when the PR came to this stage,
+as far as the data tells (the push, the round, the review, the review request), or `null`. On your PR, the first rule
+that holds:
+
+| Stage | Action | Text | When |
+| --- | --- | --- | --- |
+| `now` | `fix-checks` | Fix the checks | the checks fail |
+| `hand` | `mark-ready` | Mark ready for review | the PR is approved, and a draft |
+| `now` | `merge` | Merge | the PR is approved, and its checks pass (or it has none) |
+| `wait` | `checks` | Checks running | the PR is approved, and its checks are pending |
+| `now` | `answer` | Answer \<logins> | a person (not a bot) reviewed or commented since the last push |
+| `now` | `threads` | Answer N threads | review threads wait on you: unresolved, not outdated, their last comment by a person other than you |
+| `hand` | `ask-again` | Ask \<logins> to review again | a person's change request stands (their latest approval or change request; a dismissal ends it), and their review is not requested again |
+| `now` | `rethink` | Rethink the approach (round N) | the last round reviewed the head and skipped the code review: the approach needs a rethink |
+| `now` | `fix-findings` | Fix N findings (round N) | the last round reviewed the head, left open blockers, and the label is not Ready (`Read round N` when its count is unknown) |
+| `now` | `loop-stop` | the loop check's suggestion | the last round did not review the head, the label is not Ready, and [the loop check](#loop-check) stops the next round |
+| `now` | `round` | Run round N | the last round did not review the head, and the label is not Ready |
+| `wait` | `review` | Waiting on \<logins> | reviews are requested from people or teams (a bot does not count) |
+| `hand` | `mark-ready` | Mark ready for review | a draft, and the label is Ready |
+| `now` | `draft` | Finish the draft | a draft |
+| `hand` | `find-reviewer` | Find a reviewer | anything else: no review requested, nothing to fix |
+
+Your own rounds are not activity: a round you posted after your push is not "someone reviewed", it is read by the round
+rules. A round reviewed the head when its `head_sha` is the PR's head commit: a push that lands while a round runs is not
+reviewed by it, though the round posts after it (without either SHA, when it was posted after the last push). `since`
+is never before the PR was opened. When a reply in a review thread that `status` did not read (it reads a thread's
+last 10) may have lifted the loop check's stop, it says `Run round N (the loop check may stop it: --check says)`. On
+another's PR, you reviewed the head when a review of yours is on its commit (a review on another commit did not, though
+it came after the push); without the commit, when the review is a round of yours, when that round reviewed the head
+(not a push that landed while it ran); else when it came after the last push:
+
+| Stage | Action | Text | When |
+| --- | --- | --- | --- |
+| `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push, or it was requested again after your last review of the current head |
+| `now` | `review-again` | Review again | you have not reviewed since the last push, and your change request stands, or your last round left open blockers and is not Ready |
+| `now` | `threads` | Answer N threads | review threads you started wait on you |
+| `wait` | `author` | On \<author>: you asked for changes | your change request stands |
+| `wait` | `author` | On \<author>: N open findings (round N) | your last round reviewed the head, left open blockers and is not Ready |
+| `wait` | `author-merge` | \<author> to merge | the PR is approved |
+| `wait` | `review` | Waiting on \<logins> | reviews are requested from others |
+| `wait` | `others` | Waiting on others | anything else |
 
 PRs by bots, PRs without an update for `--stale-days` days (default 30) and the PRs the config's `ignore` list names
 are hidden and counted on the last line; `--all` lists them, an ignored one with the flag `ignored`. An `ignore` entry
@@ -666,7 +722,8 @@ stderr; the accounts stay `ok`.
 design](docs/superpowers/specs/2026-11-26-review-dashboard-design.md#the-json-it-reads). Calls: one `gh auth status`
 (none with the config's `accounts` or `-u`, which use stored tokens only; it checks each login with GitHub); then,
 per account, one search per role, and for the PRs it reads (not those [the cache](#the-cache) still holds): one query
-per 20 PRs, one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
+per 20 PRs (with each review thread's first comment's author and its last 10 comments, and the last 20 review
+requests' times, for the next action), one more per PR with over 100 reviews, and one per 100 older comments when a PR has over 100 and the
 answer depends on the older ones (whether someone commented on your PR since
 your last push, or lifted a loop-check stop since the last round); then, for `gc_candidates`, per host with review
 worktrees of PRs not listed open, one query per account until all are read (and one `gh auth token` for each stored
@@ -698,8 +755,8 @@ is ignored with a warning, and every PR read.
   <time>`. With no cache, one that can't be read or one from another version of gh-pr-review (another format, or other
   code: this version's rules over that version's rounds would print what neither would), it fails (exit 1), and says to
   run `gh pr-review status`. It prints the accounts the last run read: `-u` and `--refresh` can't be used with it.
-- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose turn is yours, `✓`
-  those ready to merge (a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`: the counts of
+- `--short` prints one line from the last run, for a shell prompt or a status bar: `⚑` the PRs whose next action is
+  yours now (`now`, merging aside), `✓` your PRs to merge (`merge`; a count of 0 is left out), and `✗` when an account failed, such as `⚑4 ✓1`: the counts of
   `gh pr-review status` without options, whatever options the run had (`--all`, a role, `--stale-days`). The run writes
   that line as the cache's first line, in the same file (`{"short":"⚑4 ✓1",`), so `--short` and `--cached` always
   describe the same run. It reads that line only and loads nothing else (about 15 ms), and prints nothing when there is
@@ -873,7 +930,7 @@ Important) of each round:
 - **Two such rounds in a row:** the round stops before any clone or model
   call. In a terminal it asks first; with `-y` (scripts and agents) it exits
   with code 3. The suggested move comes from the history: settle the approach,
-  split the PR, or approve and file the rest as follow-ups.
+  split the PR, or file the rest as follow-ups: the PR is ready to approve.
 - **No new commits** since the last round: nothing to review. In a terminal it
   asks "Run round K anyway?" (a second opinion on the same commit); with `-y` it
   exits with code 5. A round that only judged the approach (a Rethink) leaves
@@ -882,7 +939,8 @@ Important) of each round:
 A stop lifts when a person other than the PR author reviews or comments after
 the last round. The author's own replies do not count, so a fix agent posting
 as the author cannot lift its own stop. Comments without an identified user
-(a deleted account, shown as `ghost`) do not count either. `--force-round` runs a round anyway,
+(a deleted account, shown as `ghost`) do not count either. A reply in a review thread counts as a comment (`status`
+reads the last 10 replies of each of a PR's first 100 threads). `--force-round` runs a round anyway,
 without asking, and the record says so (`forced`).
 
 Rounds are numbered in the order GitHub received them. Just before posting,

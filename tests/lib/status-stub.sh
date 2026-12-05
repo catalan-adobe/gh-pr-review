@@ -176,6 +176,8 @@ def gen($m): "<!-- gh-pr-review generated -->\n<!-- gh-pr-review:round " + ($m |
 def rv($login; $state; $h): {fullDatabaseId: "\(100000 + $h * 10 + ($login | length))", state: $state,
 	submittedAt: ago($h), authorAssociation: "MEMBER", body: "ok", commit: {oid: "c\($h)"},
 	author: {__typename: "User", login: $login}};
+# A review on PR $n's head commit (rv's is c<hours>, another commit).
+def on($n): {commit: {oid: "head\($n)"}};
 def round($h; $b; $ready): rv("me"; "COMMENTED"; $h) + {body: gen(marker($b; $ready))};
 def pr($n; $o): {id: "P\($n)", number: $n, url: "https://github.com/o/r/pull/\($n)", title: "PR \($n)",
 	repository: {nameWithOwner: "o/r"},
