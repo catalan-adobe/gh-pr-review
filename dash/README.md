@@ -410,7 +410,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   stage, `NOW 7   HAND 1   WAIT 4   HOLD 2` (a held PR counts as HOLD only), the view (`by repository`, `by lane`),
   and the filter.
 - **List, by repository:** a group per repository, a blank line above its header (but at the top), its PRs indented
-  two columns under it; its header the repository's name, its owner, its host when it is
+  two columns under it (when the top line, never blank, would be the one above a blank line, the end leaves one line
+  empty); its header the repository's name, its owner, its host when it is
   not github.com, and on the right its PRs per stage (`●3 NOW  ●2 WAIT`). The repositories with a NOW row first, then
   HAND, then WAIT, then the one with the latest update (of any of its PRs, whatever their stage); inside a group, NOW, HAND, WAIT, then the most recently updated first, a
   superseded PR last whatever its stage. The PRs on hold (`hold` in `status --json`: by themselves, or through their

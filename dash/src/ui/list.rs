@@ -124,8 +124,12 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             ListLine::Marker => {
                 let pr = drag.map(|d| PrRef::parse(&d.key).short()).unwrap_or_default();
-                // Where the target's rows start.
-                let text = format!("{}{} move {pr} here", " ".repeat(2 + ROW_INDENT), t.sym("↳", "->"));
+                // Where the target's rows start (a held lane's, under ON HOLD: further in).
+                let sub = marker
+                    .and_then(|m| app.rows.get(m))
+                    .is_some_and(|row| matches!(row, ListRow::Header(head) if matches!(head.id, GroupId::HeldLane(_))));
+                let lead = 2 + ROW_INDENT + if sub { SUB_INDENT } else { 0 };
+                let text = format!("{}{} move {pr} here", " ".repeat(lead), t.sym("↳", "->"));
                 lines.push(Line::from(Span::styled(text, t.accent().add_modifier(Modifier::BOLD))));
                 continue;
             }

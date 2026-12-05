@@ -308,7 +308,8 @@ impl App {
             self.mouse.press = None;
             return;
         }
-        let in_list = self.mouse.list_line(x, y).is_some();
+        // A blank line (above a group) is no place to drop on, whatever the last move showed.
+        let in_list = self.mouse.list_line(x, y).is_some_and(|hit| *hit != Hit::Blank);
         if self.mouse.drag.as_ref().is_some_and(|d| d.at != (x, y) || !in_list) {
             self.retarget(x, y);
         }
@@ -545,6 +546,33 @@ mod tests {
         click(&mut app, 5, y(r813 + 1));
         assert_eq!((app.focus, app.fullscreen), (Focus::List, false));
         assert_eq!(app.selected_row(), Some(r813 + 1));
+    }
+
+    /// A release on a blank line drops nothing, though the last move there showed a target: a refresh drew a gap
+    /// where Proxy's header was. The same release on the header (the control) drops on Proxy.
+    #[test]
+    fn a_release_on_a_blank_line_drops_nothing() {
+        for blank in [false, true] {
+            let mut app = app();
+            app.handle_key(key('v'));
+            app.config_path = Some("/nonexistent/config.json".into());
+            let area = Rect::new(1, 3, 78, 30);
+            let shown = visible_lines(app.rows.len(), 0, 30, None, |r| app.gap_before(r));
+            app.mouse.list = Some((area, app.list_hits(&shown)));
+            let y = |row: usize| 3 + line_of(&shown, row);
+            let (r813, proxy) = (row_of(&app, "813"), header(&app, GroupId::Lane("Proxy".into())));
+            app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, y(r813)));
+            app.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 5, y(proxy)));
+            assert_eq!(app.mouse.drag.as_ref().unwrap().target, Some(DropTarget::Lane("Proxy".into())));
+            if blank {
+                let mut hits = app.list_hits(&shown);
+                hits[usize::from(y(proxy) - 3)] = Hit::Blank;
+                app.mouse.list = Some((area, hits));
+            }
+            app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, y(proxy)));
+            assert!(app.mouse.drag.is_none());
+            assert_eq!(app.effects.is_empty(), blank, "blank: {blank}");
+        }
     }
 
     /// Presses, drags and the wheel on the list as drawn: a click selects; a drag marks its target; esc cancels; the

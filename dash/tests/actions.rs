@@ -1081,6 +1081,33 @@ fn a_drop_on_the_marker_is_on_the_target_it_showed() {
     assert_eq!(organize_ops(&app), [Op::LaneSet { lane: "Proxy".into(), prs, create: false }]);
 }
 
+/// The marker under a held lane's sub-header (ON HOLD, the lane view) starts where that lane's rows do.
+#[test]
+fn the_marker_under_a_held_lane_lines_up_with_its_rows() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let dir = Dir::new("lane-drag-held-marker");
+    let mut app = app(&dir);
+    let event = |kind, y| MouseEvent { kind, column: 10, row: y, modifiers: KeyModifiers::NONE };
+    let draw = |app: &mut App| {
+        app.size = (160, 45);
+        let mut terminal = Terminal::new(TestBackend::new(160, 45)).unwrap();
+        terminal.draw(|f| ui::draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..45).map(|y| (0..160).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect::<String>()
+    };
+    press(&mut app, "v");
+    let frame = draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), line_of(&frame, "widgets #813")));
+    let frame = draw(&mut app);
+    app.handle_mouse(event(MouseEventKind::Drag(MouseButton::Left), line_of(&frame, "Docs: after the Q1 freeze")));
+    let frame = draw(&mut app);
+    let column = |needle: &str| {
+        let line = frame.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle}\n{frame}"));
+        line.chars().take_while(|c| *c == '│' || *c == ' ' || *c == '▌').count()
+    };
+    assert_eq!(column("move widgets#813 here"), column("docs    #142"), "{frame}");
+}
+
 /// A resize during a drag (wide to stacked): the release, where the last move left the pointer, is now over the
 /// detail; the drag is cancelled, and says so, not dropped on the held lane Docs it showed before.
 #[test]

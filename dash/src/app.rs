@@ -1004,16 +1004,26 @@ impl App {
         if top < self.list_offset {
             self.list_offset = top;
         }
-        while self.list_offset < sel && self.lines_from(self.list_offset, sel + 1) > self.list_height {
-            self.list_offset += 1;
+        // The selected row on the last line at most: the first row from which the lines up to it fit.
+        self.list_offset = self.list_offset.max(self.first_fitting(sel));
+        // No room below the last row, as far as the top line, never blank, allows: one line may stay empty.
+        self.list_offset = self.list_offset.min(self.first_fitting(self.rows.len().saturating_sub(1)));
+    }
+
+    /// The first row from which the rows up to `last` fit in the list's height (their blank lines too, but the top's):
+    /// counted back from `last`, within the height, not over the whole list.
+    fn first_fitting(&self, last: usize) -> usize {
+        let mut first = last;
+        let mut used = 1;
+        while first > 0 {
+            let more = 1 + usize::from(self.gap_before(first));
+            if used + more > self.list_height {
+                break;
+            }
+            used += more;
+            first -= 1;
         }
-        // No blank room below the last row: the first offset from which the rest fits.
-        let len = self.rows.len();
-        let mut max_offset = len;
-        while max_offset > 0 && self.lines_from(max_offset - 1, len) <= self.list_height {
-            max_offset -= 1;
-        }
-        self.list_offset = self.list_offset.min(max_offset);
+        first
     }
 
     /// Whether a blank line is drawn above the row `row`: a group's header, but not a held lane's sub-header right
@@ -1023,15 +1033,10 @@ impl App {
             Some(ListRow::Header(head)) => {
                 row > 0
                     && !(matches!(head.id, GroupId::HeldLane(_))
-                        && matches!(self.rows.get(row - 1), Some(ListRow::Header(..))))
+                        && matches!(self.rows.get(row - 1), Some(ListRow::Header(h)) if h.id == GroupId::OnHold))
             }
             _ => false,
         }
-    }
-
-    /// The lines the rows `from..to` take, from the top of the list at `from`: one each, and the blank lines between.
-    fn lines_from(&self, from: usize, to: usize) -> usize {
-        (from..to).map(|r| 1 + usize::from(r > from && self.gap_before(r))).sum()
     }
 
     /// The lines the list shows in `height` lines from its offset, with the drag's marker after the row `marker`.
@@ -1461,6 +1466,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grouping::Head;
     use crate::model::parse_status;
     use crate::theme::Mode as ThemeMode;
 
@@ -1500,26 +1506,46 @@ mod tests {
         let held = held.expect("the fixture's held lane");
         assert!(matches!(&app.rows[held - 1], ListRow::Header(h) if h.id == GroupId::OnHold));
         assert!(!app.gap_before(held), "a held lane right under ON HOLD");
+        // Two held lanes, the first folded: a blank line between them all the same.
+        let mut two = app.rows.clone();
+        let second = Head { id: GroupId::HeldLane("Other".into()), counts: Counts::default(), folded: false };
+        let first = match &two[held] {
+            ListRow::Header(h) => Head { folded: true, ..h.clone() },
+            ListRow::Pr(_) => unreachable!(),
+        };
+        two.truncate(held);
+        two.push(ListRow::Header(first));
+        two.push(ListRow::Header(second));
+        app.rows = two;
+        assert!(!app.gap_before(held) && app.gap_before(held + 1), "a sibling held lane after a folded one");
     }
 
     /// The list scrolls by the lines it draws, the blank ones too: the selected row stays in view, and the list's end
     /// leaves no room below it.
     #[test]
     fn the_list_scrolls_by_its_lines() {
-        let mut app = app();
-        let height = 8;
-        for _ in 0..app.rows.len() {
-            app.handle_key(key('j'));
+        use crate::mouse_app::ListLine::{Gap, Row};
+        for height in 3..24 {
+            let mut app = app();
+            for _ in 0..app.rows.len() {
+                app.handle_key(key('j'));
+                app.scroll_list_into_view(height);
+                let sel = app.selected_row().expect("a row");
+                let lines = app.list_lines(height, None);
+                assert!(lines.contains(&Row(sel)), "{height}: row {sel} in view: {lines:?}");
+                assert!(lines.len() <= height && lines.first() != Some(&Gap), "{height}: {lines:?}");
+            }
+            // At the end: the last row on the last line; the list full, but for one line when the top, never blank,
+            // can't be the row before a blank line (19 lines of the fixture's, as an 80×25 terminal has).
+            app.handle_key(key('G'));
             app.scroll_list_into_view(height);
-            let sel = app.selected_row().expect("a row");
             let lines = app.list_lines(height, None);
-            assert!(lines.contains(&crate::mouse_app::ListLine::Row(sel)), "row {sel} in view: {lines:?}");
-            assert!(lines.len() <= height);
+            assert_eq!(lines.last(), Some(&Row(app.rows.len() - 1)), "{height}");
+            assert!(lines.len() + 1 >= height, "{height}: {lines:?}");
+            if height == 19 {
+                assert_eq!(lines.len(), 18, "the fixture's case of an empty last line");
+            }
         }
-        // At the end: the last row on the last line, the list full.
-        let lines = app.list_lines(height, None);
-        assert_eq!(lines.last(), Some(&crate::mouse_app::ListLine::Row(app.rows.len() - 1)));
-        assert_eq!(lines.len(), height);
     }
 
     fn code(c: KeyCode) -> KeyEvent {
