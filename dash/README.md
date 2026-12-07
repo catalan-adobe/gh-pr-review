@@ -453,7 +453,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   than a week; then `→ #N` for a superseded PR, `draft`, and the title. Before the stage, in the row's indent, what
   marks it, one column each, the first two of: `•` unread (below), `⟳` while a job runs on it (`◌` queued), `✎` when
   shepherd drafts wait for it (`status`'s `shepherd_pending`; the detail's Shepherd line counts them). One sits a
-  column before the stage (`  ✎ NOW`), two start right after the selection bar (`▌•⟳ NOW`). In ON HOLD a row has
+  column before the stage (`  ✎ NOW`), two start right after the selection bar (`▌•⟳ NOW`); under a held lane
+  (the lane view), they follow its indent, as the row does. In ON HOLD a row has
   its repository before `#N`, and the hold's note instead of the next action: for a PR held through its lane, the lane's name and its note; without a note, the next action,
   gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
   `i` shows, before the title, the loop label (symbol and name), `@creator` (the PR's author on GitHub), the rounds, a
