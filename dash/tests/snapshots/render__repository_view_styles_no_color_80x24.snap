@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 382
 expression: "styles(&render(&mut app, 80, 24))"
 ---
  0   3-14  - - BOLD "gh pr-review"
@@ -11,7 +12,7 @@ expression: "styles(&render(&mut app, 80, 24))"
  3  63-68  - - BOLD "●3 NOW"
  4   5-8   - - BOLD "NOW"
  4  10-13  - - BOLD "#504"
- 4  48-77  - - BOLD "Validate webhook payload sign…"
+ 4  46-77  - - BOLD "Validate webhook payload signat…"
  5   5-8   - - BOLD "NOW"
  6   5-8   - - BOLD "NOW"
 10   3-9   - - BOLD "widgets"
@@ -19,8 +20,9 @@ expression: "styles(&render(&mut app, 80, 24))"
 10  62-68  - - BOLD "●1 HAND"
 11   5-8   - - BOLD "NOW"
 12   5-8   - - BOLD "HAND"
+14   1-4   - - DIM "  ✎"
 14   5-8   - - BOLD | DIM "NOW"
-14   9-77  - - DIM " #813 Run round 15                   ✎ → #823 Rework the widget expo…"
+14   9-77  - - DIM " #813 Run round 15                   → #823 Rework the widget export…"
 16   3-7   - - BOLD "infra"
 16  72-77  - - BOLD "●1 NOW"
 17   5-8   - - BOLD "NOW"

@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 1176
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#823  Streaming export writers, take two                         │
-│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │ Flags     ⚑ too-big                                                          │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │▌   NOW  #823 Run round 3                     Streaming export writers, take … │ Turn      yours: 2 commits since round 2                                     │
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Restart   of #813 (14 rounds, Churning)                                      │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
-│    NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │ Size      +2,939 -215 · 62 files · checks success                            │
+│  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Size      +2,939 -215 · 62 files · checks success                            │
 │                                                                               │ People    by mira-dev · you: author · as mira-dev                            │
 │  infra  platform  (git.example╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮s/pr-823/823                   │
 │    NOW   #57 Review           │ PR       acme/widgets#823  Streaming export writers, take two                                │                               │

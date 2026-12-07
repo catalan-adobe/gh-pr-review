@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 420
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -7,7 +8,7 @@ expression: "text(&render(&mut app, 160, 45))"
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  Widget export                                                         ●2 NOW │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
 │    NOW  widgets #823 Run round 3             Streaming export writers, take … │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│▌   NOW  widgets #813 Run round 15            ✎ → #823 Rework the widget expo… │                                                                              │
+│▌ ✎ NOW  widgets #813 Run round 15            → #823 Rework the widget export… │                                                                              │
 │                                                                               │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
 │  Audit log                                                    ●1 NOW  ●1 WAIT │ Flags     ⚑ approach-stuck · too-big                                         │
 │    NOW  api     #486 Merge                   Cache tenant lookups per request │ Approach  Questionable ×12 → Rethink → Questionable                          │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  Proxy                                                                      — │ Turn      yours: 2 commits since round 14                                    │
 │                                                                               │ Next      Settle the approach before the next round: answer the approach     │
 │  NO LANE                                             ●4 NOW  ●1 HAND  ●3 WAIT │           questions, or rethink                                              │
-│    NOW  api     #504 Review                  ✎ Validate webhook payload sign… │ Check     stop before round 15: churning in rounds 12 and 14                 │
+│  ✎ NOW  api     #504 Review                  Validate webhook payload signat… │ Check     stop before round 15: churning in rounds 12 and 14                 │
 │    NOW  api     #331 Review again            Add rate-limit headers to the p… │ Replaced  by #823 (2 rounds, Early)                                          │
 │    NOW  infra    #57 Review                  Rotate the staging certificates… │                                                                              │
 │    NOW  legacy   #12 Fix the checks · 5w     Port the importer to the new SDK │ Size      +4,512 -215 · 66 files · checks success                            │

@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 849
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮        by repository   / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
 │  api  acme                      │ j ↓               Next row                                                               │ipeline around streaming writers │
-│    NOW  #504 Review             │ k ↑               Previous row                                                           │ 5 Shepherd                      │
+│  ✎ NOW  #504 Review             │ k ↑               Previous row                                                           │ 5 Shepherd                      │
 │    NOW  #486 Merge              │ gg home           First row                                                              │                                 │
 │    NOW  #331 Review again       │ G end             Last row                                                               │9 → 10                           │
 │    WAIT #512 On noor-a: 1 open f│ ctrl+d pgdn       Half a page down                                                       │                                 │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │    NOW  #823 Run round 3        │ z                 Fold or unfold the group                                               │                                 │
 │    HAND #801 Ask kofi-r to revie│ tab               Focus list / detail                                                    │t round: answer the approach     │
 │    WAIT #790 On kofi-r: you aske│ shift+tab         Focus detail / list                                                    │                                 │
-│▌   NOW  #813 Run round 15       │ 1                 Detail: Overview                                                       │rounds 12 and 14                 │
+│▌ ✎ NOW  #813 Run round 15       │ 1                 Detail: Overview                                                       │rounds 12 and 14                 │
 │                                 │ 2                 Detail: Rounds                                                         │                                 │
 │  infra  platform  (git.example.c│ 3                 Detail: Findings                                                       │                                 │
 │    NOW   #57 Review             │ 4                 Detail: Threads                                                        │ccess                            │

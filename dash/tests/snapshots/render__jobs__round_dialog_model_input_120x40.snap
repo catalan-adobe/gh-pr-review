@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 1254
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme            ╭ Model of the rounds ─────────────────────────────────────────────────╮       ●3 NOW  ●2 WAIT │
-│    NOW  #504 Review   │ > github-copilot/claude-sonnet-5▏                                    │                       │
+│  ✎ NOW  #504 Review   │ > github-copilot/claude-sonnet-5▏                                    │                       │
 │    NOW  #486 Merge    │ enter saves it in dash.model                                         │                       │
 │    NOW  #331 Review ag│                                                                      │                       │
 │    WAIT #512 On noor-a│ <provider>/<model>, e.g. github-copilot/claude-sonnet-5              │                       │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │▌   NOW  #823 Run round 3                         Streaming export writers, take two                                  │
 │    HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                              │
 │    WAIT #7╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
-│    NOW  #8│ PR       acme/widgets#823  Streaming export writers, take two                                │ng writers │
+│  ✎ NOW  #8│ PR       acme/widgets#823  Streaming export writers, take two                                │ writers   │
 │           │ As       ana on github.com                                                                   │           │
 │  infra  pl│ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │    ●1 NOW │
 │    NOW   #│ Loop     Early · blocking 9 7                                                                │           │

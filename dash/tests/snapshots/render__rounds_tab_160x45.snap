@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 602
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │    # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source  │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │    NOW  #823 Run round 3                     Streaming export writers, take … │    4 11-24 13:48 92bb907  2 Questionable No     2  8  1  10 ● full   backfill│
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │    5 11-24 16:00 a6dd9e8  1 Questionable No     1  7  2   8 ● full   backfill│
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │    6 11-24 18:12 b9a6d13  4 Questionable No     1  7  3   8 ● full   backfill│
-│▌   NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │    7 11-24 20:24 cddd54c  3 Questionable No     2  6  2   8 ● full   backfill│
+│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │    7 11-24 20:24 cddd54c  3 Questionable No     2  6  2   8 ● full   backfill│
 │                                                                               │    8 11-24 22:36 d1feeec  2 Questionable No     2  7  1   9 ● full   backfill│
 │  infra  platform  (git.example.com)                                    ●1 NOW │    9 11-25 00:48 e4c736f  1 Questionable No     1  8  2   9 ● full   backfill│
 │    NOW   #57 Review                          Rotate the staging certificates… │   10 11-25 03:00 f8e8c15  4 Questionable No     1  6  4   7 ● full   backfill│

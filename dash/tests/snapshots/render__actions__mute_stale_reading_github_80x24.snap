@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 1668
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                   ●3 NOW  ●2 WAIT │
-│▌   NOW  #504 Review                         ✎ Validate webhook payload sign… │
+│▌ ✎ NOW  #504 Review                         Validate webhook payload signat… │
 │    NOW  #486 Merge                          Cache tenant lookups per request │
 │    NOW  #331 Review again                   Add rate-limit headers to the p… │
 │    WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint  │

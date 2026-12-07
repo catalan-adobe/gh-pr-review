@@ -141,14 +141,16 @@ fn the_unread_turn_dot_uses_the_theme_accent_and_has_an_ascii_fallback() {
         app.set_status(status);
         let buf = render(&mut app, 80, 24);
         let text = text(&buf);
+        // In the row's indent, a column before the stage (#823 has nothing else to mark).
         let (y, x) = text
             .lines()
             .enumerate()
             .find_map(|(y, line)| {
-                line.find(&format!("#823 {symbol}"))
-                    .map(|i| (y as u16, unicode_width::UnicodeWidthStr::width(&line[..i + 5]) as u16))
+                let i = line.find(symbol).filter(|i| line.find("#823").is_some_and(|n| i < &n))?;
+                Some((y as u16, unicode_width::UnicodeWidthStr::width(&line[..i]) as u16))
             })
             .unwrap();
+        assert_eq!(x, 3, "the dot starts the row's indent");
         assert_eq!(buf[(x, y)].symbol(), symbol);
         assert_eq!(buf[(x, y)].fg, fg);
     }
@@ -1135,6 +1137,26 @@ mod jobs {
         });
         app.push_toast(Toast { text: "Review of #88 failed · see the log".into(), level: Level::Bad });
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    }
+
+    /// Before the stage, the first two of what marks a row: unread, a job, shepherd drafts.
+    #[test]
+    fn a_row_marks_the_first_two_before_its_stage() {
+        let mut app = app("marks");
+        with_jobs(&mut app);
+        // Nothing read yet: every NOW row is unread, but a superseded one.
+        app.turn_reads = gh_pr_review_dash::turn_reads::TurnReads::new(Some(Default::default()));
+        let text = text(&render(&mut app, 160, 45));
+        let row = |n: &str| text.lines().find(|l| l.contains(&format!(" {n} "))).unwrap().to_string();
+        // Unread, a running job and drafts: the drafts give way; the title starts after the next action.
+        assert!(row("#504").starts_with("│▌•⟳ NOW  #504 Review     "), "{}", row("#504"));
+        assert!(!row("#504").contains('✎'), "{}", row("#504"));
+        // Unread and a queued job.
+        assert!(row("#823").starts_with("│ •◌ NOW  #823 "), "{}", row("#823"));
+        // Superseded (never unread): a running job and drafts.
+        assert!(row("#813").starts_with("│ ⟳✎ NOW  #813 "), "{}", row("#813"));
+        // Unread alone, in the indent.
+        assert!(row("#486").starts_with("│  • NOW  #486 "), "{}", row("#486"));
     }
 
     #[test]

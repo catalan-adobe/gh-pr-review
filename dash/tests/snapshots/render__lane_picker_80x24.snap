@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 523
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  ╭ Lane of widgets#813 ─────────────────────────────────────────╮2 WAIT │
-│    NOW│ > ▏                                                          │ sign… │
+│  ✎ NOW│ > ▏                                                          │ignat… │
 │    NOW│                                                              │equest │
 │    NOW│ ▌ Widget export                                     its lane │the p… │
 │    WAI│   Audit log                                                  │point  │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │    NOW│   New lane…                                                  │take … │
 │    HAN╰──────────────────────────────────────────────────────────────╯t on … │
 │    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
-│▌   NOW  #813 Run round 15                   ✎ → #823 Rework the widget expo… │
+│▌ ✎ NOW  #813 Run round 15                   → #823 Rework the widget export… │
 │                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
 │    NOW   #57 Review                         Rotate the staging certificates… │
