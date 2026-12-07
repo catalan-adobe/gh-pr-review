@@ -375,7 +375,8 @@ the code that posts them: a comment on the PR; for a nudge, then a review re-req
 the issue gets). The dashboard has no wording of its own for them. `j`/`k`
 move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. The keys' text always
 shows: focused on a wide screen, it shows full screen once the terminal is narrow. An empty inbox says how
-to get drafts. The header counts the drafts, and a PR's row is marked `✎`. **The Shepherd tab** (`5`) shows the selected
+to get drafts. The header counts the drafts, and a PR's row is marked `✎` (unless it is unread and has a job:
+a row shows two marks, see [Screen](#screen)). **The Shepherd tab** (`5`) shows the selected
 PR's newest draft the same way (and how many older ones wait), with the same keys.
 
 **`A`** approves the draft on screen, after a confirm: the PR, the account, the action and its risk, why, what it posts
@@ -506,6 +507,13 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `NOW` | My move, now: fix the checks, merge, answer, fix findings, run a round, review | yellow, bold |
 | `HAND` | My move, a hand-off: find a reviewer, ask one again, mark ready | magenta, bold |
 | `WAIT` | Someone else's move | gray |
+
+| Row mark (before the stage) | Symbol | ASCII |
+| --- | --- | --- |
+| Unread | `•` | `*` |
+| A job runs | `⟳` | `@` |
+| A job is queued | `◌` | `.` |
+| Shepherd drafts | `✎` | `%` |
 
 ## Keys
 

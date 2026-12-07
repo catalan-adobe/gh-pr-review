@@ -406,7 +406,8 @@ fn fit(spans: Vec<Span<'static>>, room: usize, ell: &str) -> Vec<Span<'static>> 
 
 /// What marks a row, before its stage, one column each, the first two of: unread, a job (running, or waiting in the
 /// queue), shepherd drafts (status's count; `I` lists them, `5` shows them, the detail counts them). They end a column
-/// before the stage, in the row's indent (`▌ ✎ NOW`); two start right after the bar (`▌⟳✎ NOW`).
+/// before the stage, in the row's indent (`▌ ✎ NOW`); two start right after the bar (`▌⟳✎ NOW`), a held lane's row's
+/// after its indent.
 fn lead_marks(app: &App, pr: &Pr) -> Vec<Span<'static>> {
     let t = &app.theme;
     let mut marks = Vec::new();
@@ -436,8 +437,9 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
 
     let bar_style = if focused { t.accent() } else { t.muted() };
     spans.push(if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") });
-    spans.extend(lead_marks(app, pr));
+    // A held lane's rows: their marks are indented with them, a column before their stage.
     spans.push(Span::raw(" ".repeat(indent(app, pr))));
+    spans.extend(lead_marks(app, pr));
     let stage = pr.stage();
     spans.push(Span::styled(pad(stage.name(), STAGE_WIDTH, ""), t.stage(stage)));
     spans.push(Span::raw(" "));

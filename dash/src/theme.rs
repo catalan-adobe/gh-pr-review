@@ -169,7 +169,8 @@ impl Theme {
         self.sym("✗", "x")
     }
     pub fn spinner(&self) -> &'static str {
-        self.sym("⟳", "*")
+        // Not `*`: that's unread's mark, in the same place on a row.
+        self.sym("⟳", "@")
     }
 }
 

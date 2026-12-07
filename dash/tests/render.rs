@@ -1159,6 +1159,52 @@ mod jobs {
         assert!(row("#486").starts_with("│  • NOW  #486 "), "{}", row("#486"));
     }
 
+    /// Two drafts: a single `✎` on the row, the count in the Overview.
+    #[test]
+    fn a_row_marks_drafts_without_their_count() {
+        let mut app = app("drafts");
+        with_jobs(&mut app);
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key.ends_with("widgets#813")).unwrap().shepherd_pending = 2;
+        app.set_status(status);
+        press(&mut app, ON_813);
+        let text = text(&render(&mut app, 160, 45));
+        let row = text.lines().find(|l| l.contains(" #813 Run round 15 ")).unwrap();
+        assert!(row.starts_with("│▌⟳✎ NOW  #813 "), "{row}");
+        assert!(!row.contains("✎2"), "{row}");
+        assert!(text.contains("2 drafts pending"), "{text}");
+    }
+
+    /// In ASCII, unread and a running job tell apart without styles.
+    #[test]
+    fn ascii_marks_tell_unread_from_a_running_job() {
+        let mut app = super::app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+        let (tx, _) = std::sync::mpsc::channel();
+        app.enable_jobs(PathBuf::from("/dev/null/jobs"), vec!["gh".into(), "pr-review".into()], tx);
+        let running = job(&app, "a", "api#512", JobKind::Round, JobState::Running, 60, None);
+        let queued = job(&app, "b", "api#477", JobKind::Round, JobState::Queued, 10, None);
+        app.jobs.jobs.extend([running, queued]);
+        app.turn_reads = gh_pr_review_dash::turn_reads::TurnReads::new(Some(Default::default()));
+        let text = text(&render(&mut app, 120, 40));
+        let row = |n: &str| text.lines().find(|l| l.contains(&format!(" {n} "))).unwrap().to_string();
+        assert!(row("#486").starts_with("|  * NOW  #486 "), "unread: {}", row("#486"));
+        assert!(row("#512").starts_with("|  @ WAIT #512 "), "running: {}", row("#512"));
+        assert!(row("#477").starts_with("|  . WAIT #477 "), "queued: {}", row("#477"));
+    }
+
+    /// Under a held lane (the lane view), a row's mark is indented with it, a column before its stage.
+    #[test]
+    fn a_held_lane_s_row_marks_before_its_stage() {
+        let mut app = app("held");
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key.ends_with("docs#142")).unwrap().shepherd_pending = 1;
+        app.set_status(status);
+        press(&mut app, "v");
+        let text = text(&render(&mut app, 160, 45));
+        let row = text.lines().find(|l| l.contains(" #142 ")).unwrap();
+        assert!(row.starts_with("│    ✎ WAIT docs "), "{row}");
+    }
+
     #[test]
     fn jobs_header_and_toast_80x24() {
         let mut app = app("header");
