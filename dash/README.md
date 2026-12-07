@@ -454,9 +454,9 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   marks it, one column each, the first two of: `•` unread (below), `⟳` while a job runs on it (`◌` queued), `✎` when
   shepherd drafts wait for it (`status`'s `shepherd_pending`; the detail's Shepherd line counts them). One sits a
   column before the stage (`  ✎ NOW`), two start right after the selection bar (`▌•⟳ NOW`); under a held lane
-  (the lane view), they follow its indent, as the row does. In ON HOLD a row has
-  its repository before `#N`, and the hold's note instead of the next action: for a PR held through its lane, the lane's name and its note; without a note, the next action,
-  gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
+  (the lane view), they follow its indent, as the row does. In ON HOLD a row has its repository before `#N`, and the
+  hold's note instead of the next action: for a PR held through its lane, the lane's name and its note; without a
+  note, the next action, gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
   `i` shows, before the title, the loop label (symbol and name), `@creator` (the PR's author on GitHub), the rounds, a
   sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
   value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way. They
