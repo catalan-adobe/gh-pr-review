@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 274
 expression: out
 ---
 +- gh pr-review --------------------------------- % 2 drafts - 3 accounts (x mira@git.example.com) - refreshed 2m ago -+
 | NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter |
 +----------------------------------------------------------------------------------------------------------------------+
 |  api  acme                                                                                             3 NOW  2 WAIT |
-|    NOW  #504 Review                              % Validate webhook payload signatures                               |
+|  % NOW  #504 Review                              Validate webhook payload signatures                                 |
 |    NOW  #486 Merge                               Cache tenant lookups per request                                    |
 |    NOW  #331 Review again                        Add rate-limit headers to the public API                            |
 |    WAIT #512 On noor-a: 1 open finding (round 7) Paginate the audit log endpoint                                     |
@@ -16,7 +17,7 @@ expression: out
 |    NOW  #823 Run round 3                         Streaming export writers, take two                                  |
 |    HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                              |
 |    WAIT #790 On kofi-r: you asked for changes    Move theme tokens into a shared package                             |
-|>   NOW  #813 Run round 15                        % -> #823 Rework the widget export pipeline around streaming write~ |
+|> % NOW  #813 Run round 15                        -> #823 Rework the widget export pipeline around streaming writers  |
 |                                                                                                                      |
 |  infra  platform  (git.example.com)                                                                            1 NOW |
 |    NOW   #57 Review                              Rotate the staging certificates automatically                       |

@@ -1,34 +1,35 @@
 ---
 source: tests/render.rs
+assertion_line: 459
 expression: "text(&render(&mut app, w, h))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                          by lane   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  Widget export                                                         ●2 NOW │ acme/cli#91  Bump the minimum Node version to 22                             │
-│    NOW  widgets #823 Run round… ◐ @mira-dev  2 █▆ ⚑big Streaming export writ… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│    NOW  widgets #813 Run round… ● @mira-dev 14 …▇ ✎ ⚑stuck,big → #823 Rework… │                                                                              │
+│    NOW  widgets #823 Run round… ◐ @mira-dev   2 █▆  ⚑big Streaming export wr… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  widgets #813 Run round… ● @mira-dev  14 … ▇ ⚑stuck,big → #823 Rework… │                                                                              │
 │                                                                               │ Loop      ◇ New · 0 rounds                                                   │
 │  Audit log                                                    ●1 NOW  ●1 WAIT │ Stage     NOW · Finish the draft · since 6h                                  │
-│    NOW  api     #486 Merge      ✓ @mira-wo…  4 …▁ Cache tenant lookups per r… │ Hold      on hold since 2026-11-24: after the CLI redesign                   │
-│    WAIT api     #512 On noor-a… ○ @noor-a    7 …▂ Paginate the audit log end… │ Turn      someone else's: draft                                              │
+│    NOW  api     #486 Merge      ✓ @mira-work  4 …▃▁ Cache tenant lookups per… │ Hold      on hold since 2026-11-24: after the CLI redesign                   │
+│    WAIT api     #512 On noor-a… ○ @noor-a     7 …▁▂ Paginate the audit log e… │ Turn      someone else's: draft                                              │
 │                                                                               │                                                                              │
 │  Proxy                                                                      — │ Size      +14 -14 · 3 files · checks pending · draft                         │
 │                                                                               │ People    by mira-dev · you: author · as mira-dev                            │
 │  NO LANE                                             ●4 NOW  ●1 HAND  ●3 WAIT │ Dates     updated 6h ago · opened 6h ago                                     │
-│    NOW  api     #504 Review     ◆ @lena-p    6 …█ ✎ Validate webhook payload… │ URL       https://github.com/acme/cli/pull/91                                │
-│    NOW  api     #331 Review ag… ◐ @jonas-w   2 ▅█ Add rate-limit headers to … │                                                                              │
-│    NOW  infra    #57 Review     ◇ @pat-l          Rotate the staging certifi… │ ✗ show --json: no fixture show/github.com_acme_cli_91.json                   │
-│    NOW  legacy   #12 Fix the c… … @mira-dev  1 █  ⚑big,ignored Port the impo… │                                                                              │
-│    HAND widgets #801 Ask kofi-… ◌ @mira-dev       Fix the flaky snapshot tes… │                                                                              │
-│    WAIT widgets #790 On kofi-r… ● @kofi-r    5 …█ Move theme tokens into a s… │                                                                              │
-│    WAIT api     #477 Waiting o… ○ @jonas-w   3 …▃ Remove the legacy v1 auth … │                                                                              │
-│    WAIT cli      #88 Waiting o… ? @sam-o     2 █? Add a --dry-run flag to th… │                                                                              │
+│  ✎ NOW  api     #504 Review     ◆ @lena-p     6 …██ Validate webhook payload… │ URL       https://github.com/acme/cli/pull/91                                │
+│    NOW  api     #331 Review ag… ◐ @jonas-w    2 ▅█  Add rate-limit headers t… │                                                                              │
+│    NOW  infra    #57 Review     ◇ @pat-l            Rotate the staging certi… │ ✗ show --json: no fixture show/github.com_acme_cli_91.json                   │
+│    NOW  legacy   #12 Fix the c… … @mira-dev   1 █   ⚑big,ignored Port the im… │                                                                              │
+│    HAND widgets #801 Ask kofi-… ◌ @mira-dev         Fix the flaky snapshot t… │                                                                              │
+│    WAIT widgets #790 On kofi-r… ● @kofi-r     5 …▇█ Move theme tokens into a… │                                                                              │
+│    WAIT api     #477 Waiting o… ○ @jonas-w    3 █▆▃ Remove the legacy v1 aut… │                                                                              │
+│    WAIT cli      #88 Waiting o… ? @sam-o      2 █?  Add a --dry-run flag to … │                                                                              │
 │                                                                               │                                                                              │
 │  ON HOLD                                                                    2 │                                                                              │
 │    Docs: after the Q1 freeze                                                1 │                                                                              │
-│      WAIT docs    #142 Waiting… ◇ @lena-p         Document the new export API │                                                                              │
-│▌   NOW  cli      #91 after the… ◇ @mira-dev       draft Bump the minimum Nod… │                                                                              │
+│      WAIT docs    #142 Waiting… ◇ @lena-p           Document the new export … │                                                                              │
+│▌   NOW  cli      #91 after the… ◇ @mira-dev         draft Bump the minimum N… │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │

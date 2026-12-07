@@ -1,35 +1,36 @@
 ---
 source: tests/render.rs
+assertion_line: 322
 expression: out
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  #504 Review                ◆  6 …█ ✎ Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
-│    NOW  #486 Merge                 ✓  4 …▁ Cache tenant lookups per request   │                                                                              │
-│    NOW  #331 Review again          ◐  2 ▅█ Add rate-limit headers to the pub… │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
-│    WAIT #512 On noor-a: 1 open fi… ○  7 …▂ Paginate the audit log endpoint    │ Flags     ⚑ approach-stuck · too-big                                         │
-│    WAIT #477 Waiting on noor-a     ○  3 …▃ Remove the legacy v1 auth middlew… │ Approach  Questionable ×12 → Rethink → Questionable                          │
+│  ✎ NOW  #504 Review                ◆ @lena-p   6 …█ Validate webhook payload… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│    NOW  #486 Merge                 ✓ @mira-w…  4 …▁ Cache tenant lookups per… │                                                                              │
+│    NOW  #331 Review again          ◐ @jonas-w  2 ▅█ Add rate-limit headers t… │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
+│    WAIT #512 On noor-a: 1 open fi… ○ @noor-a   7 …▂ Paginate the audit log e… │ Flags     ⚑ approach-stuck · too-big                                         │
+│    WAIT #477 Waiting on noor-a     ○ @jonas-w  3 …▃ Remove the legacy v1 aut… │ Approach  Questionable ×12 → Rethink → Questionable                          │
 │                                                                               │ Stage     NOW · Run round 15 · since 20h                                     │
 │  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Lane      Widget export                                                      │
-│    NOW  #823 Run round 3           ◐  2 █▆ ⚑big Streaming export writers, ta… │ Turn      yours: 2 commits since round 14                                    │
-│    HAND #801 Ask kofi-r to review… ◌       Fix the flaky snapshot test on Wi… │ Next      Settle the approach before the next round: answer the approach     │
-│    WAIT #790 On kofi-r: you asked… ●  5 …█ Move theme tokens into a shared p… │           questions, or rethink                                              │
-│▌   NOW  #813 Run round 15          ● 14 …▇ ✎ ⚑stuck,big → #823 Rework the wi… │ Check     stop before round 15: churning in rounds 12 and 14                 │
+│    NOW  #823 Run round 3           ◐ @mira-d…  2 █▆ ⚑big Streaming export wr… │ Turn      yours: 2 commits since round 14                                    │
+│    HAND #801 Ask kofi-r to review… ◌ @mira-d…       Fix the flaky snapshot t… │ Next      Settle the approach before the next round: answer the approach     │
+│    WAIT #790 On kofi-r: you asked… ● @kofi-r   5 …█ Move theme tokens into a… │           questions, or rethink                                              │
+│▌ ✎ NOW  #813 Run round 15          ● @mira-d… 14 …▇ ⚑stuck,big → #823 Rework… │ Check     stop before round 15: churning in rounds 12 and 14                 │
 │                                                                               │ Replaced  by #823 (2 rounds, Early)                                          │
 │  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
-│    NOW   #57 Review                ◇       Rotate the staging certificates a… │ Size      +4,512 -215 · 66 files · checks success                            │
+│    NOW   #57 Review                ◇ @pat-l         Rotate the staging certi… │ Size      +4,512 -215 · 66 files · checks success                            │
 │                                                                               │ People    by mira-dev · you: author · as mira-dev                            │
 │  legacy  acme                                                          ●1 NOW │ Threads   2 open · 1 outdated · 9 resolved                                   │
-│    NOW   #12 Fix the checks · 5w   …  1 █  ⚑big,ignored Port the importer to… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
+│    NOW   #12 Fix the checks · 5w   … @mira-d…  1 █  ⚑big,ignored Port the im… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
 │                                                                               │ Shepherd  1 draft pending                                                    │
 │  cli  acme                                                            ●1 WAIT │ Dates     updated 20h ago · opened 9d ago                                    │
-│    WAIT  #88 Waiting on others     ?  2 █? Add a --dry-run flag to the deplo… │ URL       https://github.com/acme/widgets/pull/813                           │
+│    WAIT  #88 Waiting on others     ? @sam-o    2 █? Add a --dry-run flag to … │ URL       https://github.com/acme/widgets/pull/813                           │
 │                                                                               │                                                                              │
 │  ON HOLD                                                                    2 │ Description                                                                  │
-│    NOW  design…  #91 after the CL… ◇       draft Bump the minimum Node versi… │ Moves the exporter to streaming writers so large exports stop running out of │
-│    WAIT docs    #142 Docs: after … ◇       Document the new export API        │ memory.                                                                      │
+│    NOW  design…  #91 after the CL… ◇ @mira-d…       draft Bump the minimum N… │ Moves the exporter to streaming writers so large exports stop running out of │
+│    WAIT docs    #142 Docs: after … ◇ @lena-p        Document the new export … │ memory.                                                                      │
 │                                                                               │                                                                              │
 │                                                                               │ - New StreamWriter trait                                                     │
 │                                                                               │ - CSV and JSON writers ported                                                │

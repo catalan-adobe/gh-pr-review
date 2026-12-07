@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 284
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -9,7 +10,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │    NOW  #823 Run round 3                    Streaming export writers, take … │
 │    HAND #801 Ask kofi-r to review again     Fix the flaky snapshot test on … │
 │    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
-│    NOW  #813 Run round 15                   ✎ → #823 Rework the widget expo… │
+│  ✎ NOW  #813 Run round 15                   → #823 Rework the widget export… │
 │                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
 │    NOW   #57 Review                         Rotate the staging certificates… │

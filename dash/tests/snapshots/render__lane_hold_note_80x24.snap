@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 593
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -7,7 +8,7 @@ expression: "text(&render(&mut app, 80, 24))"
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  W╭ Hold lane Audit log ─────────────────────────────────────────────────╮OW │
 │   │ > after the audit▏                                                   │ … │
-│   │ enter puts it on hold, with this note                                │o… │
+│  ✎│ enter puts it on hold, with this note                                │t… │
 │   │                                                                      │   │
 │▌ A│ Audit log  2 PRs                                                     │IT │
 │   │ Its PRs move to ON HOLD, never hidden as stale. H takes it off.      │st │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │  Proxy                                                                     — │
 │                                                                              │
 │  NO LANE                                            ●4 NOW  ●1 HAND  ●3 WAIT │
-│    NOW  api     #504 Review                 ✎ Validate webhook payload sign… │
+│  ✎ NOW  api     #504 Review                 Validate webhook payload signat… │
 │    NOW  api     #331 Review again           Add rate-limit headers to the p… │
 │    NOW  infra    #57 Review                 Rotate the staging certificates… │
 │    NOW  legacy   #12 Fix the checks · 5w    Port the importer to the new SDK │

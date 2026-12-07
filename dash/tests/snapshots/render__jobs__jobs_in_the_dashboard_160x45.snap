@@ -1,22 +1,23 @@
 ---
 source: tests/render.rs
+assertion_line: 1139
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ──────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago · ⟳ 2 jobs running · 1 queued ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  #504 Review                          ⟳ ✎ Validate webhook payload si… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│ ⟳✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │ Flags     ⚑ approach-stuck · too-big                                         │
 │    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Approach  Questionable ×12 → Rethink → Questionable                          │
 │                                                                               │ Stage     NOW · Run round 15 · since 20h                                     │
 │  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Lane      Widget export                                                      │
-│    NOW  #823 Run round 3                     ◌ Streaming export writers, tak… │ Turn      yours: 2 commits since round 14                                    │
+│  ◌ NOW  #823 Run round 3                     Streaming export writers, take … │ Turn      yours: 2 commits since round 14                                    │
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Next      Settle the approach before the next round: answer the approach     │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │           questions, or rethink                                              │
-│▌   NOW  #813 Run round 15                    ⟳ ✎ → #823 Rework the widget ex… │ Check     stop before round 15: churning in rounds 12 and 14                 │
+│▌⟳✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Check     stop before round 15: churning in rounds 12 and 14                 │
 │                                                                               │ Replaced  by #823 (2 rounds, Early)                                          │
 │  infra  platform  (git.example.com)                                    ●1 NOW │ Job       ⟳ round running · 4m 10s · Pass 2/2: code review (reading the diff)│
 │    NOW   #57 Review                          Rotate the staging certificates… │                                                                              │

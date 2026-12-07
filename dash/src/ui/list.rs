@@ -1,8 +1,9 @@
 //! The PR list: a header per group (a repository or a lane, NO LANE, ON HOLD), then a row per PR, for what to do next:
 //! its stage, its number and its next action, then its title.
 //!
-//! `▌ NOW  #823 • Run round 3 · 9d   ✎ → #823 Title`; with `i`, the label, creator, rounds, sparkline and flags before
-//! the title: `▌ NOW  #813   Run round 15   ● Churning  @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ✎ ⚑stuck,big → #823 Title`. On ON
+//! `▌•⟳ NOW  #823 Run round 3 · 9d   → #823 Title`: before the stage, what marks the row (unread, a job, shepherd
+//! drafts; the first two). With `i`, the label, creator, rounds, sparkline and flags before the title:
+//! `▌ ✎ NOW  #813 Run round 15   ● Churning  @mira-dev 14 …▅▆▅▅▅▆▆▄▅▅ ⚑stuck,big → #823 Title`. On ON
 //! HOLD's rows, the repository before the number, and the hold's note for the next action. In the lane view, every row
 //! has the repository (a lane crosses repositories); a held lane is a sub-header in ON HOLD, its rows indented under it.
 
@@ -66,7 +67,6 @@ struct Widths {
     number: usize,
     /// The repository before the number, on the rows that show it (0: none do).
     repo: usize,
-    unread: bool,
     /// The next action's column (on ON HOLD's rows: the repository, then the hold's note).
     next: usize,
     /// With `i`: the label, `@creator`, rounds and sparkline columns.
@@ -199,7 +199,6 @@ fn widths(app: &App, total: usize) -> Widths {
         Grouping::Lane => LANE_NEXT_MIN,
     };
     let max_rounds = prs.iter().map(|pr| pr.rounds.len()).max().unwrap_or(0);
-    let unread = prs.iter().any(|pr| app.turn_reads.unread(pr));
     // The title keeps the rest, at least three fifths of the row.
     let mut next = next.unwrap_or(0).min((total * 2 / 5).max(12));
     // A held lane's rows (the lane view) are indented inside the next action's column.
@@ -215,7 +214,7 @@ fn widths(app: &App, total: usize) -> Widths {
         };
         // The marks before the title and its start keep their room on the row.
         let flags = prs.iter().map(|pr| marks_width(app, pr)).max().unwrap_or(0);
-        let before = 2 + ROW_INDENT + STAGE_WIDTH + 1 + number + 1 + if unread { 2 } else { 0 };
+        let before = 2 + ROW_INDENT + STAGE_WIDTH + 1 + number + 1;
         // The rows with the repository before the number (ON HOLD's; every row in the lane view) keep its start, then
         // the start of their note (and of their lane's name before it), or in the lane view of their next action, after
         // a held lane's indent.
@@ -225,7 +224,7 @@ fn widths(app: &App, total: usize) -> Widths {
     });
     // The repository gives way to the note or the next action, down to its start.
     let repo = repo.min(HELD_REPO_MIN.max(next.saturating_sub(indented + 1 + after_repo)));
-    Widths { number, repo, unread, next, info }
+    Widths { number, repo, next, info }
 }
 
 /// With `i`, the next action and the columns after it share `room`: the sparkline shrinks first, then the next action,
@@ -255,16 +254,11 @@ fn fit_info(info: &mut Info, next: &mut usize, room: usize, least: usize) {
     }
 }
 
-/// The width of the marks a row shows with `i` before its title: shepherd drafts, flags, its replacement, draft.
+/// The width of the marks a row shows with `i` before its title: flags, its replacement, draft.
 fn marks_width(app: &App, pr: &Pr) -> usize {
-    let shepherd = match pr.shepherd_pending {
-        0 => 0,
-        1 => 2,
-        n => n.to_string().len() + 2,
-    };
     let flags = flags_text(app, pr).map_or(0, |f| width(&f));
     let next = pr.superseded_by.as_ref().map_or(0, |next| width(&link_ref(&pr.pr_ref(), next)) + 3);
-    shepherd + flags + next + if pr.draft { 6 } else { 0 }
+    flags + next + if pr.draft { 6 } else { 0 }
 }
 
 /// The flags as a row shows them with `i` (`⚑stuck,big `), if any.
@@ -410,6 +404,32 @@ fn fit(spans: Vec<Span<'static>>, room: usize, ell: &str) -> Vec<Span<'static>> 
     out
 }
 
+/// What marks a row, before its stage, one column each, the first two of: unread, a job (running, or waiting in the
+/// queue), shepherd drafts (status's count; `I` lists them, `5` shows them, the detail counts them). They end a column
+/// before the stage, in the row's indent (`▌ ✎ NOW`); two start right after the bar (`▌⟳✎ NOW`), a held lane's row's
+/// after its indent.
+fn lead_marks(app: &App, pr: &Pr) -> Vec<Span<'static>> {
+    let t = &app.theme;
+    let mut marks = Vec::new();
+    if app.turn_reads.unread(pr) {
+        marks.push(Span::styled(t.sym("•", "*"), t.accent().add_modifier(Modifier::BOLD)));
+    }
+    if let Some(job) = app.jobs.active_for(&pr.key) {
+        let running = job.state == crate::jobs::JobState::Running;
+        let style = if running { t.accent() } else { t.muted() };
+        marks.push(Span::styled(if running { t.spinner() } else { t.sym("◌", ".") }, style));
+    }
+    if pr.shepherd_pending > 0 {
+        marks.push(Span::styled(t.sym("✎", "%"), t.accent()));
+    }
+    marks.truncate(ROW_INDENT);
+    let used: usize = marks.iter().map(Span::width).sum();
+    let mut lead = vec![Span::raw(" ".repeat(ROW_INDENT - used.min(ROW_INDENT)))];
+    lead.extend(marks);
+    lead.push(Span::raw(" "));
+    lead
+}
+
 fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total: usize) -> Line<'static> {
     let t = &app.theme;
     let dim = pr.is_superseded() || pr.label == Label::Stale;
@@ -417,7 +437,9 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
 
     let bar_style = if focused { t.accent() } else { t.muted() };
     spans.push(if selected { Span::styled(t.bar(), bar_style) } else { Span::raw(" ") });
-    spans.push(Span::raw(" ".repeat(1 + ROW_INDENT + indent(app, pr))));
+    // A held lane's rows: their marks are indented with them, a column before their stage.
+    spans.push(Span::raw(" ".repeat(indent(app, pr))));
+    spans.extend(lead_marks(app, pr));
     let stage = pr.stage();
     spans.push(Span::styled(pad(stage.name(), STAGE_WIDTH, ""), t.stage(stage)));
     spans.push(Span::raw(" "));
@@ -432,14 +454,6 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
     let number = format!("#{}", r.number);
     spans.push(Span::styled(format!("{number:>width$}", width = w.number), reference_style));
     spans.push(Span::raw(" "));
-    if w.unread {
-        spans.push(if app.turn_reads.unread(pr) {
-            Span::styled(t.sym("•", "*"), t.accent().add_modifier(Modifier::BOLD))
-        } else {
-            Span::raw(" ")
-        });
-        spans.push(Span::raw(" "));
-    }
     let next: Vec<Span<'static>> =
         next_cell(app, pr, next_w).into_iter().map(|(s, style)| Span::styled(s, style)).collect();
     let next = fit(next, next_w, t.ellipsis());
@@ -479,17 +493,6 @@ fn pr_line(app: &App, pr: &Pr, w: &Widths, selected: bool, focused: bool, total:
         *room = room.saturating_sub(width(&text));
         spans.push(Span::styled(text, style));
     };
-    // A job on the PR: running, or waiting in the queue.
-    if let Some(job) = app.jobs.active_for(&pr.key) {
-        let style = if job.state == crate::jobs::JobState::Running { t.accent() } else { t.muted() };
-        let sym = if job.state == crate::jobs::JobState::Running { t.spinner() } else { t.sym("◌", ".") };
-        push(&mut spans, format!("{sym} "), style, &mut room);
-    }
-    // Shepherd drafts wait for the PR (status's count): `I` lists them, `5` shows them.
-    if pr.shepherd_pending > 0 {
-        let n = if pr.shepherd_pending > 1 { pr.shepherd_pending.to_string() } else { String::new() };
-        push(&mut spans, format!("{}{n} ", t.sym("✎", "%")), t.accent(), &mut room);
-    }
     if let Some(flags) = w.info.as_ref().and_then(|_| flags_text(app, pr)) {
         push(&mut spans, flags, t.warn(), &mut room);
     }

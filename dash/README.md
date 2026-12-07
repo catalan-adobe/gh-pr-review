@@ -228,8 +228,8 @@ detail) and shows a toast above the footer for a few seconds:
 At most three toasts show at once; more wait their turn, and a record is marked `notified` when its toast shows.
 `dash.notify` adds the terminal bell (`bell`) or a desktop notification through OSC 9 (`desktop`) to the toast.
 
-**Progress.** The header counts the running and queued jobs, a PR's row is marked `⟳` while its job runs (`◌`
-queued), and the detail's Overview has a Job line: the job, how long it has run, and its log's last line.
+**Progress.** The header counts the running and queued jobs, a PR's row is marked `⟳` before its stage while its
+job runs (`◌` queued), and the detail's Overview has a Job line: the job, how long it has run, and its log's last line.
 
 **The Jobs view** (`J`) lists running, queued and finished jobs: kind, PR, start, duration, state, and the log's last
 line. `enter` opens a job's log full screen, following its end while it runs (`F` follow on or off, `G` the end,
@@ -375,7 +375,8 @@ the code that posts them: a comment on the PR; for a nudge, then a review re-req
 the issue gets). The dashboard has no wording of its own for them. `j`/`k`
 move; `tab` (or `enter`) gives them to the text, which they scroll; `esc` goes back, `I` too. The keys' text always
 shows: focused on a wide screen, it shows full screen once the terminal is narrow. An empty inbox says how
-to get drafts. The header counts the drafts, and a PR's row is marked `✎`. **The Shepherd tab** (`5`) shows the selected
+to get drafts. The header counts the drafts, and a PR's row is marked `✎` (unless it is unread and has a job:
+a row shows two marks, see [Screen](#screen)). **The Shepherd tab** (`5`) shows the selected
 PR's newest draft the same way (and how many older ones wait), with the same keys.
 
 **`A`** approves the draft on screen, after a confirm: the PR, the account, the action and its risk, why, what it posts
@@ -449,19 +450,21 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   `HAND` bold magenta: my move, a hand-off, as finding a reviewer or asking one again; `WAIT` gray: someone else's), so
   `NO_COLOR` and `--ascii` keep the meaning; `#N`; the next action (`next.text`), with, dimmed after it, the age of
   the stage (`· 3w`, from `next.since`; none when the CLI can't tell, `since` `null`) of a draft or of a stage older
-  than a week; then `⟳` while a job runs on it
-  (`◌` queued), `✎` when shepherd drafts wait for it (`status`'s `shepherd_pending`; `✎2` for two), `→ #N` for a
-  superseded PR, `draft`, and the title. In ON HOLD a row has its repository before `#N`, and the hold's note instead
-  of the next action: for a PR held through its lane, the lane's name and its note; without a note, the next action,
-  gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
+  than a week; then `→ #N` for a superseded PR, `draft`, and the title. Before the stage, in the row's indent, what
+  marks it, one column each, the first two of: `•` unread (below), `⟳` while a job runs on it (`◌` queued), `✎` when
+  shepherd drafts wait for it (`status`'s `shepherd_pending`; the detail's Shepherd line counts them). One sits a
+  column before the stage (`  ✎ NOW`), two start right after the selection bar (`▌•⟳ NOW`); under a held lane
+  (the lane view), they follow its indent, as the row does. In ON HOLD a row has its repository before `#N`, and the
+  hold's note instead of the next action: for a PR held through its lane, the lane's name and its note; without a
+  note, the next action, gray. Superseded and stale rows are dim. At 80 columns a row keeps its stage cell, its number and its next action.
   `i` shows, before the title, the loop label (symbol and name), `@creator` (the PR's author on GitHub), the rounds, a
   sparkline of blocking findings per round (a gap for a Rethink round, `?` for an unknown count; green when the last
   value is lower than the first, red when not) and the flags (`⚑big,stuck`); they are in the detail either way. They
   share the row with the flags and the start of the title, which keep their room: as space runs short, the sparkline
   and the next action shrink, the label keeps its symbol only, the sparkline goes down to two columns (the latest
   round, after an ellipsis when there are more), then the creator is cut, then it goes. In ON HOLD the repository and the lane's name are cut before the note.
-- **Unread:** an accent-colored `•` (`*` in ASCII) by `#N` means something new waits for you there: a NOW stage whose
-  next action (`next.action`), its since (`next.since`), its head commit (`head`) or your turn's event (`turn.event`)
+- **Unread:** an accent-colored `•` (`*` in ASCII) before the stage means something new waits for you there: a NOW
+  stage whose next action (`next.action`), its since (`next.since`), its head commit (`head`) or your turn's event (`turn.event`)
   changed since you last opened it, held or not; holding doesn't change it. So a second review request on the same
   commit (a new since) or a push on a standing request (a new head: the review is dated by its request), even one
   another reviewer approved, brings it back. (An older CLI,
@@ -505,6 +508,13 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `NOW` | My move, now: fix the checks, merge, answer, fix findings, run a round, review | yellow, bold |
 | `HAND` | My move, a hand-off: find a reviewer, ask one again, mark ready | magenta, bold |
 | `WAIT` | Someone else's move | gray |
+
+| Row mark (before the stage) | Symbol | ASCII |
+| --- | --- | --- |
+| Unread | `•` | `*` |
+| A job runs | `⟳` | `@` |
+| A job is queued | `◌` | `.` |
+| Shepherd drafts | `✎` | `%` |
 
 ## Keys
 
@@ -664,7 +674,7 @@ Each PR:
 | `threads` | `{open, outdated_unresolved, resolved}` | Threads line |
 | `superseded_by`, `restart_of` | a PR key or `null` | `→ #N`, a dim row, last in its repository; Replaced and Restart lines |
 | `worktree` | path or `null` | Worktree line |
-| `shepherd_pending` | number: the PR's pending shepherd drafts | `✎` on its row; Shepherd line |
+| `shepherd_pending` | number: the PR's pending shepherd drafts | `✎` before its stage (when unread and a job leave room); Shepherd line |
 | `loop_check` | the object `gh pr-review <PR> --check --json` prints, or `null` without rounds | Check line (when not `run`); Next line: its `suggestion`, none when it is `null` |
 
 A round in `prs[].rounds[]`, a summary of its record: `round`, `at` (`posted_at`), `head` (short SHA),

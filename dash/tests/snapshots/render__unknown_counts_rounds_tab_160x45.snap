@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 625
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
-│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │    # Date        Commit  +c Approach     Ready  C  I  M Blk L Mode   Source  │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │    NOW  #823 Run round 3                     Streaming export writers, take … │ ? unknown count                                                              │
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ ⏎ shows the round's review                                                   │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
-│    NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │                                                                              │
+│  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │                                                                              │
 │                                                                               │                                                                              │
 │  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
 │    NOW   #57 Review                          Rotate the staging certificates… │                                                                              │

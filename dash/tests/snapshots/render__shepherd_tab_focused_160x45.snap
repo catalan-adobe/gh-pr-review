@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 664
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │ comment.loop-check · low risk · 34m ago · widgets-813-261126T084000          │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │    NOW  #823 Run round 3                     Streaming export writers, take … │ Posts     a comment on acme/widgets#813                                      │
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │                                                                              │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │ ── the comment on acme/widgets#813 ────────────────────────                  │
-│▌   NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7,  │
+│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Fourteen rounds in, the blocking count is not going down: 9, 7, 8, 7, 6, 7,  │
 │                                                                               │ 7, 8, 8, 6, 7, 7, 8, 7.                                                      │
 │  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
 │    NOW   #57 Review                          Rotate the staging certificates… │ What is settled. The streaming writer itself is fine; the open findings are  │

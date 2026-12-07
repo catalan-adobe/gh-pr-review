@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 869
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 4   HAND 1   WAIT 2   HOLD 1                                                   by repository   / api  esc clears │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                ╭ Commands ────────────────────────────────────────────────────╮           ●3 NOW  ●2 WAIT │
-│▌   NOW  #504 Review       │ : tab▏                                                       │                           │
+│▌ ✎ NOW  #504 Review       │ : tab▏                                                       │                           │
 │    NOW  #486 Merge        │                                                              │                           │
 │    NOW  #331 Review again │ ▌ Detail: Overview                                         1 │                           │
 │    WAIT #512 On noor-a: 1 │   Detail: Rounds                                           2 │                           │

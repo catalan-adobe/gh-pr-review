@@ -1,5 +1,6 @@
 ---
 source: tests/render.rs
+assertion_line: 449
 expression: "styles(&render(&mut app, 80, 24))"
 ---
  0   0-2   DarkGray - - "╭─"
@@ -34,8 +35,8 @@ expression: "styles(&render(&mut app, 80, 24))"
  7  71-77  DarkGray - - "●3 WAIT"
  7  79-79  DarkGray - - "│"
  8   0-0   DarkGray - - "│"
+ 8   3-3   Cyan - - "✎"
  8   5-8   Yellow - BOLD "NOW"
- 8  46-47  Cyan - - "✎"
  8  79-79  DarkGray - - "│"
  9   0-0   DarkGray - - "│"
  9   5-8   Yellow - BOLD "NOW"

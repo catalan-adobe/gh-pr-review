@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 1558
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                                                           ●3 NOW  ●2 WAIT │
-│▌   NOW  #504 Review                              ✎ Validate webhook payload signatures                               │
+│▌ ✎ NOW  #504 Review                              Validate webhook payload signatures                                 │
 │    NOW  #486 Merge                               Cache tenant lookups per request                                    │
 │    NOW  ╭ Mute stale PRs ──────────────────────────────────────────────────────────────────────────────────╮         │
 │    WAIT │ Checked PRs join the ignore list. Nothing is posted on GitHub.                                   │         │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │    NOW  │ Your stale PRs · 0 of 14 checked                                                                 │         │
 │    HAND │   [ ] demo-carousel#3  1312 d  Demo: a carousel for the landing page                             │         │
 │    WAIT │ ▌ [ ] scratch#41        847 d  Test PR, please ignore                                            │         │
-│    NOW  │   [ ] scratch#42        845 d  Test PR 2: does the bot comment on drafts?                        │ writers │
+│  ✎ NOW  │   [ ] scratch#42        845 d  Test PR 2: does the bot comment on drafts?                        │riters   │
 │         │   [ ] widgets#512       403 d  WIP: try the new date picker                                      │         │
 │  infra  │   [ ] dotfiles#7        260 d  Try zsh-autosuggestions                                           │  ●1 NOW │
 │    NOW  │   [ ] infra#88          190 d  Spike: Terraform 1.9 upgrade                                      │         │

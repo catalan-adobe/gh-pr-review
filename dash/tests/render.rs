@@ -141,14 +141,16 @@ fn the_unread_turn_dot_uses_the_theme_accent_and_has_an_ascii_fallback() {
         app.set_status(status);
         let buf = render(&mut app, 80, 24);
         let text = text(&buf);
+        // In the row's indent, a column before the stage (#823 has nothing else to mark).
         let (y, x) = text
             .lines()
             .enumerate()
             .find_map(|(y, line)| {
-                line.find(&format!("#823 {symbol}"))
-                    .map(|i| (y as u16, unicode_width::UnicodeWidthStr::width(&line[..i + 5]) as u16))
+                let i = line.find(symbol).filter(|i| line.find("#823").is_some_and(|n| i < &n))?;
+                Some((y as u16, unicode_width::UnicodeWidthStr::width(&line[..i]) as u16))
             })
             .unwrap();
+        assert_eq!(x, 3, "the dot starts the row's indent");
         assert_eq!(buf[(x, y)].symbol(), symbol);
         assert_eq!(buf[(x, y)].fg, fg);
     }
@@ -1135,6 +1137,72 @@ mod jobs {
         });
         app.push_toast(Toast { text: "Review of #88 failed · see the log".into(), level: Level::Bad });
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
+    }
+
+    /// Before the stage, the first two of what marks a row: unread, a job, shepherd drafts.
+    #[test]
+    fn a_row_marks_the_first_two_before_its_stage() {
+        let mut app = app("marks");
+        with_jobs(&mut app);
+        // Nothing read yet: every NOW row is unread, but a superseded one.
+        app.turn_reads = gh_pr_review_dash::turn_reads::TurnReads::new(Some(Default::default()));
+        let text = text(&render(&mut app, 160, 45));
+        let row = |n: &str| text.lines().find(|l| l.contains(&format!(" {n} "))).unwrap().to_string();
+        // Unread, a running job and drafts: the drafts give way; the title starts after the next action.
+        assert!(row("#504").starts_with("│▌•⟳ NOW  #504 Review     "), "{}", row("#504"));
+        assert!(!row("#504").contains('✎'), "{}", row("#504"));
+        // Unread and a queued job.
+        assert!(row("#823").starts_with("│ •◌ NOW  #823 "), "{}", row("#823"));
+        // Superseded (never unread): a running job and drafts.
+        assert!(row("#813").starts_with("│ ⟳✎ NOW  #813 "), "{}", row("#813"));
+        // Unread alone, in the indent.
+        assert!(row("#486").starts_with("│  • NOW  #486 "), "{}", row("#486"));
+    }
+
+    /// Two drafts: a single `✎` on the row, the count in the Overview.
+    #[test]
+    fn a_row_marks_drafts_without_their_count() {
+        let mut app = app("drafts");
+        with_jobs(&mut app);
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key.ends_with("widgets#813")).unwrap().shepherd_pending = 2;
+        app.set_status(status);
+        press(&mut app, ON_813);
+        let text = text(&render(&mut app, 160, 45));
+        let row = text.lines().find(|l| l.contains(" #813 Run round 15 ")).unwrap();
+        assert!(row.starts_with("│▌⟳✎ NOW  #813 "), "{row}");
+        assert!(!row.contains("✎2"), "{row}");
+        assert!(text.contains("2 drafts pending"), "{text}");
+    }
+
+    /// In ASCII, unread and a running job tell apart without styles.
+    #[test]
+    fn ascii_marks_tell_unread_from_a_running_job() {
+        let mut app = super::app(&Opts { mode: Mode::Dark, color: false, ascii: true });
+        let (tx, _) = std::sync::mpsc::channel();
+        app.enable_jobs(PathBuf::from("/dev/null/jobs"), vec!["gh".into(), "pr-review".into()], tx);
+        let running = job(&app, "a", "api#512", JobKind::Round, JobState::Running, 60, None);
+        let queued = job(&app, "b", "api#477", JobKind::Round, JobState::Queued, 10, None);
+        app.jobs.jobs.extend([running, queued]);
+        app.turn_reads = gh_pr_review_dash::turn_reads::TurnReads::new(Some(Default::default()));
+        let text = text(&render(&mut app, 120, 40));
+        let row = |n: &str| text.lines().find(|l| l.contains(&format!(" {n} "))).unwrap().to_string();
+        assert!(row("#486").starts_with("|  * NOW  #486 "), "unread: {}", row("#486"));
+        assert!(row("#512").starts_with("|  @ WAIT #512 "), "running: {}", row("#512"));
+        assert!(row("#477").starts_with("|  . WAIT #477 "), "queued: {}", row("#477"));
+    }
+
+    /// Under a held lane (the lane view), a row's mark is indented with it, a column before its stage.
+    #[test]
+    fn a_held_lane_s_row_marks_before_its_stage() {
+        let mut app = app("held");
+        let mut status = app.status.clone().unwrap();
+        status.prs.iter_mut().find(|p| p.key.ends_with("docs#142")).unwrap().shepherd_pending = 1;
+        app.set_status(status);
+        press(&mut app, "v");
+        let text = text(&render(&mut app, 160, 45));
+        let row = text.lines().find(|l| l.contains(" #142 ")).unwrap();
+        assert!(row.starts_with("│    ✎ WAIT docs "), "{row}");
     }
 
     #[test]

@@ -1,22 +1,23 @@
 ---
 source: tests/render.rs
+assertion_line: 1150
 expression: "text(&render(&mut app, 80, 24))"
 ---
 ╭─ gh pr-review ── ⟳ 2 jobs running · 1 queued · 3 accounts (✗ mira@git.exampl─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                   ●3 NOW  ●2 WAIT │
-│▌   NOW  #504 Review                         ⟳ ✎ Validate webhook payload si… │
+│▌⟳✎ NOW  #504 Review                         Validate webhook payload signat… │
 │    NOW  #486 Merge                          Cache tenant lookups per request │
 │    NOW  #331 Review again                   Add rate-limit headers to the p… │
 │    WAIT #512 On noor-a: 1 open finding (ro… Paginate the audit log endpoint  │
 │    WAIT #477 Waiting on noor-a              Remove the legacy v1 auth middl… │
 │                                                                              │
 │  widgets  acme                                      ●2 NOW  ●1 HAND  ●1 WAIT │
-│    NOW  #823 Run round 3                    ◌ Streaming export writers, tak… │
+│  ◌ NOW  #823 Run round 3                    Streaming export writers, take … │
 │    HAND #801 Ask kofi-r to review again     Fix the flaky snapshot test on … │
 │    WAIT #790 On kofi-r: you asked for chan… Move theme tokens into a shared… │
-│    NOW  #813 Run round 15                   ⟳ ✎ → #823 Rework the widget ex… │
+│ ⟳✎ NOW  #813 Run round 15                   → #823 Rework the widget export… │
 │                                                                              │
 │  infra  platform  (git.example.com)                                   ●1 NOW │
 │    NOW   #57 Review                         Rotate the staging certificates… │

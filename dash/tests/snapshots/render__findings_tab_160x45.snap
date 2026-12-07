@@ -1,12 +1,13 @@
 ---
 source: tests/render.rs
+assertion_line: 616
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
 │  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  #504 Review                          ✎ Validate webhook payload sign… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
 │    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                  │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
@@ -16,7 +17,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │    NOW  #823 Run round 3                     Streaming export writers, take … │   I F128 src/export/json.rs:319  The dry-run path still opens a connecti… r12│
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │   I F129 src/export/stream.rs:356  Two code paths build the column heade… r12│
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │   I F125 src/export/writer.rs:208  Pagination skips a row… not re-checked r12│
-│▌   NOW  #813 Run round 15                    ✎ → #823 Rework the widget expo… │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
+│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │   m F130 src/export/csv.rs:393  (no title in the record) r12                 │
 │                                                                               │   m F131 src/export/mod.rs:30  Unused generic parameter on the job type r12  │
 │  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
 │    NOW   #57 Review                          Rotate the staging certificates… │ NEW 5                                                                        │
