@@ -1955,6 +1955,7 @@ mod tests {
             app.size = (width, 45);
             app.handle_key(code(KeyCode::Down));
             let selected = app.selected.clone().unwrap();
+            let settled = app.selected_at.unwrap() + Duration::from_millis(150);
 
             app.handle_key(code(KeyCode::Right));
             assert_eq!(app.tab, Tab::Rounds);
@@ -1962,7 +1963,6 @@ mod tests {
             assert_eq!(app.selected.as_deref(), Some(selected.as_str()));
             assert!(app.effects.is_empty(), "switching tabs doesn't start a show");
 
-            let settled = app.selected_at.unwrap() + Duration::from_millis(150);
             app.tick(settled - Duration::from_millis(1));
             assert!(app.effects.is_empty(), "switching tabs doesn't bypass the settle delay");
             app.tick(settled);

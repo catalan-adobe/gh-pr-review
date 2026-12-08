@@ -520,10 +520,10 @@ pub struct Keymap {
     bindings: Vec<Binding>,
 }
 
-fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
+fn default_bindings() -> &'static [(&'static str, Action, Scope)] {
     use Action::*;
     use Scope::*;
-    vec![
+    &[
         ("j", MoveDown, Global),
         ("down", MoveDown, Global),
         ("k", MoveUp, Global),
@@ -587,7 +587,8 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
 impl Default for Keymap {
     fn default() -> Self {
         let bindings = default_bindings()
-            .into_iter()
+            .iter()
+            .copied()
             .map(|(k, action, scope)| Binding { keys: parse_sequence(k).expect("default keys parse"), action, scope })
             .collect();
         Keymap { bindings }
@@ -615,7 +616,8 @@ impl Keymap {
             if seqs.is_empty() {
                 continue;
             }
-            let scope = map.bindings.iter().find(|b| b.action == action).map_or(Scope::Global, |b| b.scope);
+            // Another override may have taken this action's first default key, or all of its keys.
+            let scope = default_bindings().iter().find(|b| b.1 == action).map_or(Scope::Global, |b| b.2);
             map.bindings.retain(|b| b.action != action && !seqs.contains(&b.keys));
             for keys in seqs {
                 map.bindings.push(Binding { keys, action, scope });
@@ -725,6 +727,22 @@ mod tests {
             }
             assert_eq!(map.lookup(&seq(letter), Focus::List), Lookup::None);
             assert_eq!(map.lookup(&seq(letter), Focus::Detail), Lookup::Action(action));
+        }
+    }
+
+    #[test]
+    fn tab_remaps_keep_detail_scope_when_another_action_takes_the_letter() {
+        for (name, letter, arrow, action) in
+            [("prev_tab", "h", "left", Action::PrevTab), ("next_tab", "l", "right", Action::NextTab)]
+        {
+            let overrides =
+                BTreeMap::from([("help".into(), KeySpec::One(letter.into())), (name.into(), KeySpec::One("b".into()))]);
+            let (map, warnings) = Keymap::with_overrides(&overrides);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(map.lookup(&seq(letter), Focus::List), Lookup::Action(Action::Help));
+            assert_eq!(map.lookup(&seq("b"), Focus::Detail), Lookup::Action(action));
+            assert_eq!(map.lookup(&seq("b"), Focus::List), Lookup::None, "{name}");
+            assert_eq!(map.lookup(&seq(arrow), Focus::Detail), Lookup::None);
         }
     }
 
