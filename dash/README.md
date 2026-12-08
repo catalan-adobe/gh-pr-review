@@ -488,7 +488,7 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
   `?` when `status` could not tell; nothing when there are none): on the dashboard 100 columns wide or more, the keys
   leave room for it; elsewhere it shows when they do.
 - **Layout:** 140 columns or more: list and detail side by side. 100 to 139: detail below the list. Less than 100
-  columns or 24 rows: the list only; Enter opens the detail full screen and `esc` goes back.
+  columns or 24 rows: the list only; Enter or `←`/`→` opens the selected PR's detail full screen and `esc` goes back.
 
 | Label | Symbol | ASCII | Color |
 | --- | --- | --- | --- |
@@ -531,7 +531,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `v` | The repository view ↔ the lane view (for the session); the mouse is the dashboard's in the lane view only |
 | `tab` `shift+tab` | Focus list ↔ detail |
 | `1`–`5` | Detail tab |
-| `h` `l` `←` `→` | Previous and next tab, in the detail |
+| `←` `→` | Previous and next tab for the highlighted PR, even from the list; when both panes are visible, focus stays where it is |
+| `h` `l` | Previous and next tab, when the detail has focus |
 | `enter` | Open the detail; in Rounds, the round's review; in Findings, the finding in `$EDITOR`; in Threads, fold resolved threads |
 | `esc` | Back, close, clear the filter |
 | `/` | Filter: fuzzy, over repo and number, title, author, label, stage (`now`, `hand`, `wait`), next action and lane. Each word must match one field. fzf syntax works: `'exact`, `^prefix`, `!not` |

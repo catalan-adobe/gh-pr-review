@@ -548,10 +548,11 @@ fn default_bindings() -> Vec<(&'static str, Action, Scope)> {
         ("3", TabFindings, Global),
         ("4", TabThreads, Global),
         ("5", TabShepherd, Global),
+        // Keep the detail-only bindings first: custom prev_tab/next_tab keys retain that scope.
         ("h", PrevTab, Detail),
-        ("left", PrevTab, Detail),
+        ("left", PrevTab, Dashboard),
         ("l", NextTab, Detail),
-        ("right", NextTab, Detail),
+        ("right", NextTab, Dashboard),
         ("enter", Open, Global),
         ("esc", Back, Global),
         ("/", Filter, Global),
@@ -710,6 +711,21 @@ mod tests {
         assert_eq!(map.lookup(&seq("ctrl+d"), Focus::List), Lookup::Action(Action::HalfPageDown));
         assert_eq!(map.lookup(&seq("3"), Focus::List), Lookup::Action(Action::TabFindings));
         assert_eq!(map.lookup(&seq("R"), Focus::Detail), Lookup::Action(Action::Refresh));
+    }
+
+    #[test]
+    fn tab_arrows_work_in_both_dashboard_panes_only() {
+        let map = Keymap::default();
+        for (arrow, letter, action) in [("left", "h", Action::PrevTab), ("right", "l", Action::NextTab)] {
+            for focus in [Focus::List, Focus::Detail] {
+                assert_eq!(map.lookup(&seq(arrow), focus), Lookup::Action(action));
+            }
+            for focus in [Focus::Jobs, Focus::Inbox] {
+                assert_eq!(map.lookup(&seq(arrow), focus), Lookup::None);
+            }
+            assert_eq!(map.lookup(&seq(letter), Focus::List), Lookup::None);
+            assert_eq!(map.lookup(&seq(letter), Focus::Detail), Lookup::Action(action));
+        }
     }
 
     #[test]

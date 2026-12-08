@@ -1150,6 +1150,7 @@ impl App {
             TabFindings => self.set_tab(Tab::Findings),
             TabThreads => self.set_tab(Tab::Threads),
             TabShepherd => self.set_tab(Tab::Shepherd),
+            PrevTab | NextTab if self.selected.is_none() => {}
             PrevTab => self.set_tab(Tab::ALL[(self.tab.index() + 4) % 5]),
             NextTab => self.set_tab(Tab::ALL[(self.tab.index() + 1) % 5]),
             Open => self.open(),
@@ -1948,6 +1949,64 @@ mod tests {
     }
 
     #[test]
+    fn list_arrows_switch_tabs_without_focusing_visible_detail_or_fetching_again() {
+        for width in [160, 120] {
+            let mut app = app();
+            app.size = (width, 45);
+            app.handle_key(code(KeyCode::Down));
+            let selected = app.selected.clone().unwrap();
+
+            app.handle_key(code(KeyCode::Right));
+            assert_eq!(app.tab, Tab::Rounds);
+            assert_eq!(app.focus, Focus::List);
+            assert_eq!(app.selected.as_deref(), Some(selected.as_str()));
+            assert!(app.effects.is_empty(), "switching tabs doesn't start a show");
+
+            let settled = app.selected_at.unwrap() + Duration::from_millis(150);
+            app.tick(settled - Duration::from_millis(1));
+            assert!(app.effects.is_empty(), "switching tabs doesn't bypass the settle delay");
+            app.tick(settled);
+            let req = last_request(&app);
+            assert_eq!(req.key, selected);
+            app.effects.clear();
+            app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result: Ok(show_of(&selected, "preview")) });
+            app.handle_key(code(KeyCode::Left));
+            assert_eq!(app.tab, Tab::Overview);
+            app.tick(settled);
+            assert!(app.effects.is_empty(), "switching tabs reuses the preview");
+
+            app.handle_key(code(KeyCode::Down));
+            assert_eq!(selected_short(&app), "api#331");
+        }
+    }
+
+    #[test]
+    fn list_arrows_open_detail_on_narrow_screens_only_for_a_pr() {
+        let mut app = app();
+        app.size = (80, 24);
+        app.handle_key(key('z'));
+        assert!(app.selected_header().is_some());
+        app.handle_key(code(KeyCode::Right));
+        assert_eq!(app.tab, Tab::Overview);
+        assert!(!app.fullscreen);
+
+        app.handle_key(key('z'));
+        assert!(app.selected_pr().is_some());
+        let settled = app.selected_at.unwrap() + Duration::from_millis(150);
+        app.tick(settled);
+        assert!(app.effects.is_empty(), "a narrow list alone doesn't fetch detail");
+        app.handle_key(code(KeyCode::Left));
+        assert_eq!(app.tab, Tab::Shepherd);
+        assert!(app.fullscreen);
+        assert_eq!(app.focus, Focus::Detail);
+        app.tick(settled);
+        assert!(matches!(&app.effects[..], [Effect::LoadShow(req)] if Some(&req.key) == app.selected.as_ref()));
+        app.handle_key(code(KeyCode::Esc));
+        assert!(!app.fullscreen);
+        assert_eq!(app.focus, Focus::List);
+    }
+
+    #[test]
     fn rounds_tab_opens_a_round() {
         let mut app = app();
         // widgets#813, 14 rounds: the last of the second group.
@@ -2069,6 +2128,7 @@ mod tests {
         app.set_show(&pr_key, Ok(show_of(&pr_key, "background peek")));
         app.handle_key(key('j'));
         app.handle_key(key('k'));
+        app.handle_key(code(KeyCode::Right));
         assert!(unread(&app));
 
         refreshed(&mut app);
