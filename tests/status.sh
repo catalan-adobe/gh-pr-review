@@ -361,9 +361,10 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(85; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}},
 		rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}}),
 	# A review of mine that asked for nothing, on a commit before the head: a comment, an approval of an approved PR, a
-	# Ready round. A push by the author asks for a look again all the same.
+	# Ready round. A push by the author asks for a look again all the same. #87 approved after the head commit was made,
+	# on the commit before it (made before the review, pushed after it): the commit tells, not the dates.
 	pr(86; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 60)]}}),
-	pr(87; bob + {roles: ["reviewed"], reviewDecision: "APPROVED", reviews: {nodes: [rv("me"; "APPROVED"; 60)]}}),
+	pr(87; bob + {roles: ["reviewed"], reviewDecision: "APPROVED", reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
 	pr(88; bob + {roles: ["reviewed"], reviews: {nodes: [round(60; 0; "yes")]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
