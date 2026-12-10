@@ -121,13 +121,13 @@ pub enum ShowState {
     Failed(String),
 }
 
-/// Whether a loaded detail is the one for the current list.
+/// Whether the loaded detail is still current for this PR and account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Freshness {
     Fresh,
-    /// Read before the last refresh of the list, and being read again.
+    /// The detail is being read again, after a list refresh or a posted round.
     Updating,
-    /// Read before the last refresh of the list: reading it again failed, with this error.
+    /// Reading the detail again failed, with this error.
     Stale(String),
 }
 
@@ -152,6 +152,8 @@ struct Pending {
     key: String,
     generation: u64,
     account: Option<String>,
+    /// A round posted while this read was queued or running. Let it finish, but don't use its answer.
+    invalidated: bool,
 }
 
 /// Work for the event loop to run in a worker thread.
@@ -592,6 +594,18 @@ impl App {
         self.answer_show(key, self.generation, account, result);
     }
 
+    /// A round just posted: read this PR again when shown, without waiting for the list refresh. Keep the last good
+    /// detail on screen, and keep the single `show` slot occupied until any read already using it has answered.
+    pub(crate) fn invalidate_show(&mut self, key: &str) {
+        if let Some(entry) = self.shows.get_mut(key) {
+            entry.answered = None;
+            entry.error = None;
+        }
+        if let Some(pending) = self.in_flight.as_mut().filter(|p| p.key == key) {
+            pending.invalidated = true;
+        }
+    }
+
     fn answer_show(&mut self, key: &str, generation: u64, account: Option<String>, result: Result<Show, String>) {
         let entry = self.shows.entry(key.to_string()).or_default();
         match result {
@@ -680,10 +694,11 @@ impl App {
             | WorkerMsg::Detached { .. }
             | WorkerMsg::Ignore { .. }) => self.actions_msg(msg),
             WorkerMsg::Show { id, key, result } => {
-                // Only the answer to the current request counts: not a late one to an earlier request. An answer to a
-                // request made before the last refresh is taken for that list: it is read again.
+                // Only the awaited request can free the slot. Its answer is for the list it was asked with, and is
+                // discarded if the PR has since had a round posted.
                 if self.in_flight.as_ref().is_some_and(|p| p.id == id && p.key == key)
                     && let Some(p) = self.in_flight.take()
+                    && !p.invalidated
                 {
                     self.answer_show(&key, p.generation, p.account, result);
                 }
@@ -736,7 +751,7 @@ impl App {
             return;
         }
         let Some(pr) = self.selected_pr() else { return };
-        // Asked already, or answered for this list and account (a failure is not retried before the next refresh).
+        // Asked already, or answered for this list and account (a failure is retried on the next invalidation).
         let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
         if self.in_flight.is_some() || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account) {
             return;
@@ -749,6 +764,7 @@ impl App {
             key: req.key.clone(),
             generation: self.generation,
             account: req.account.clone(),
+            invalidated: false,
         });
         self.effects.push(Effect::LoadShow(req));
     }
@@ -2229,6 +2245,31 @@ mod tests {
         assert_eq!(state(&app), "Some(Loading)");
         app.request_show(Instant::now(), Duration::ZERO);
         assert_eq!(last_request(&app).account.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_round_posted_during_a_read_does_not_take_its_answer() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        app.set_show(&key, Ok(show_of(&key, "last good")));
+        refreshed(&mut app);
+        app.request_show(Instant::now(), Duration::ZERO);
+        let before = last_request(&app);
+
+        app.invalidate_show(&key);
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert!(app.effects.is_empty(), "only one show may be in flight");
+        app.on_worker(WorkerMsg::Show { id: before.id, key: key.clone(), result: Ok(show_of(&key, "pre-post")) });
+        assert_eq!(description(&app).as_deref(), Some("last good"));
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Updating))));
+
+        app.request_show(Instant::now(), Duration::ZERO);
+        let after = last_request(&app);
+        assert_ne!(after.id, before.id);
+        app.on_worker(WorkerMsg::Show { id: after.id, key, result: Err("down".into()) });
+        assert_eq!(description(&app).as_deref(), Some("last good"));
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Stale(e))) if e == "down"));
     }
 
     /// One `show` at a time: browsing the list while it runs asks for nothing more, and once it answers, the PR selected

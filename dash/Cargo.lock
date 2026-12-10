@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "gh-pr-review-dash"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "crossterm",
  "insta",
