@@ -705,6 +705,7 @@ it came after the push); without the commit, when the review is a round of yours
 | --- | --- | --- | --- |
 | `now` | `review` | Review (or Review again) | your review is requested, and you have not reviewed since the last push, or it was requested again after your last review of the current head |
 | `now` | `review-again` | Review again | you have not reviewed since the last push, and your change request stands, or your last round left open blockers and is not Ready |
+| `now` | `review-again` | Review again | you reviewed an earlier commit (a comment, an approval, a Ready round, a reply in a thread) and have not reviewed since the last push: a push asks for another look, whether or not the author asks again |
 | `now` | `threads` | Answer N threads | review threads you started wait on you |
 | `wait` | `author` | On \<author>: you asked for changes | your change request stands |
 | `wait` | `author` | On \<author>: N open findings (round N) | your last round reviewed the head, left open blockers and is not Ready |

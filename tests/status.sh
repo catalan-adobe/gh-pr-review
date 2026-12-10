@@ -84,7 +84,7 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(11; {comments: {nodes: [{createdAt: ago(24), body: "hm", author: {__typename: "User", login: "carol"}}]}}),
 	pr(12; {reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head12"}}]}}),
 	pr(13; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "head13"}}]}}),
-	pr(14; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 0; "no")]}}),
+	pr(14; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 0; "no") + on(14)]}}),
 	pr(15; {reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]}}),
 	pr(16; {isDraft: true}),
 	pr(17; bob + {roles: ["reviewed"],
@@ -94,24 +94,28 @@ setup '[pr(1; {commits: {nodes: [{commit: {committedDate: ago(48), statusCheckRo
 	pr(20; {additions: 900, reviews: {nodes: [round(60; 2; "no")]}}),
 	pr(21; bob + {roles: ["reviewed"],
 		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "COMMENTED"; 24) + on(21)]}}),
-	pr(22; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "APPROVED"; 24)]}}),
-	pr(23; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "DISMISSED"; 30), rv("me"; "COMMENTED"; 24)]}}),
+	pr(22; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 30), rv("me"; "APPROVED"; 24) + on(22)]}}),
+	pr(23; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "DISMISSED"; 30), rv("me"; "COMMENTED"; 24) + on(23)]}}),
 	pr(24; bob + {roles: ["reviewed"],
 		reviews: {nodes: [round(30; 1; "no") + {state: "CHANGES_REQUESTED"}, rv("me"; "COMMENTED"; 24) + on(24)]}}),
 	pr(25; bob + {roles: ["reviewed"],
 		reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 60), rv("me"; "COMMENTED"; 24) + on(25)]}}),
 	pr(26; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
-		reviews: {nodes: [rv("me"; "APPROVED"; 24) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})}]}}),
+		reviews: {nodes: [rv("me"; "APPROVED"; 24) + on(26)
+			+ {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})}]}}),
 	pr(27; bob + {roles: ["reviewed"], reviewDecision: "APPROVED",
-		reviews: {nodes: [rv("me"; "APPROVED"; 24) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})}]}}),
+		reviews: {nodes: [rv("me"; "APPROVED"; 24) + on(27)
+			+ {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})}]}}),
 	pr(28; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
-		reviews: {nodes: [rv("me"; "APPROVED"; 30) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
+		reviews: {nodes: [rv("me"; "APPROVED"; 30) + on(28)
+			+ {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
 			rv("ann"; "APPROVED"; 24) + {body: gen(marker(0; "yes") + {round: 2, ready_overridden: false})}]}}),
 	pr(29; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
-		reviews: {nodes: [rv("me"; "APPROVED"; 30) + {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
+		reviews: {nodes: [rv("me"; "APPROVED"; 30) + on(29)
+			+ {body: gen(marker(1; "yes-with-fixes") + {ready_overridden: false})},
 			rv("ann"; "COMMENTED"; 24) + {body: gen(marker(2; "no") + {round: 2, ready_overridden: false})}]}}),
 	pr(30; bob + {roles: ["reviewed"], reviewDecision: "REVIEW_REQUIRED",
 		reviewRequests: {nodes: [{requestedReviewer: {login: "dave"}}]},
@@ -298,9 +302,9 @@ setup 'def who($l): {__typename: "User", login: $l};
 	pr(51; {reviewThreads: {nodes: [thread("carol"; who("me"); 50)]}}),
 	pr(52; {reviewThreads: {nodes: [thread("carol"; who("carol"); 50) + {isResolved: true}]}}),
 	pr(53; {reviewThreads: {nodes: [thread("carol"; who("carol"); 50) + {isOutdated: true}]}}),
-	pr(54; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+	pr(54; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24) + on(54)]},
 		reviewThreads: {nodes: [thread("me"; who("bob"); 20), thread("me"; who("bob"); 10)]}}),
-	pr(55; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24)]},
+	pr(55; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 24) + on(55)]},
 		reviewThreads: {nodes: [thread("carol"; who("bob"); 20)]}}),
 	pr(56; {reviews: {nodes: [rv("carol"; "CHANGES_REQUESTED"; 60)]}}),
 	pr(57; {reviews: {nodes: [rv("carol"; "CHANGES_REQUESTED"; 60)]},
@@ -355,10 +359,16 @@ setup 'def who($l): {__typename: "User", login: $l};
 		reviews: {nodes: [round(24; 2; "no") + {state: "CHANGES_REQUESTED", commit: {oid: "older"}}]}}),
 	pr(84; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}}),
 	pr(85; bob + {roles: ["reviewed"], reviews: {nodes: [round(24; 2; "no") + {commit: {oid: "older"}},
-		rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}})]'
+		rv("me"; "CHANGES_REQUESTED"; 12) + {commit: {oid: "older"}}]}}),
+	# A review of mine that asked for nothing, on a commit before the head: a comment, an approval of an approved PR, a
+	# Ready round. A push by the author asks for a look again all the same. #87 approved after the head commit was made,
+	# on the commit before it (made before the review, pushed after it): the commit tells, not the dates.
+	pr(86; bob + {roles: ["reviewed"], reviews: {nodes: [rv("me"; "COMMENTED"; 60)]}}),
+	pr(87; bob + {roles: ["reviewed"], reviewDecision: "APPROVED", reviews: {nodes: [rv("me"; "APPROVED"; 24)]}}),
+	pr(88; bob + {roles: ["reviewed"], reviews: {nodes: [round(60; 0; "yes")]}})]'
 status --json
 since() { jq -r ".[\"P$1\"] | $2" "$stub/prs.json"; }
-expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 36 ]]'
+expect "next: runs" '[[ $rc == 0 && $(jq ".prs | length" <<<"$out") == 39 ]]'
 while IFS='~' read -r n want; do
 	expect "next: #$n is $want" '[[ $(next "$n") == "$want" ]]'
 done <<'T'
@@ -398,7 +408,12 @@ done <<'T'
 83~now review-again: Review again
 84~now review-again: Review again
 85~now review-again: Review again
+86~now review-again: Review again
+87~now review-again: Review again
+88~now review-again: Review again
 T
+expect "next since: a review of mine that asked for nothing, then a push: from the push" \
+	'[[ $(field 87 ".next.since" | jq -r .) == $(since 87 ".commits.nodes[0].commit.committedDate") ]]'
 expect "next since: a round, then a change request of mine, both after the push on an older commit: from the first" \
 	'[[ $(field 85 ".next.since" | jq -r .) == $(since 85 ".reviews.nodes[0].submittedAt") ]]'
 expect "next since: a change request of mine after the push, on an older commit, from the review" \
