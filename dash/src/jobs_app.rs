@@ -3,7 +3,7 @@
 //!
 //! The jobs worker (`jobs_worker.rs`) owns the jobs folder and the processes: this side sends it commands and keeps
 //! what it tells (`JobsMsg`): the jobs, their ends, the open log. No file or process call for jobs runs on the UI
-//! thread. A job's end refreshes the status, so the PR's list row and its detail are read again; a posted round's toast
+//! thread. A job's end refreshes the status. A posted round refreshes the PR's detail independently; its toast still
 //! waits for a status started after the round ended, as its numbers come from there.
 
 use crate::Event;
@@ -477,6 +477,7 @@ impl App {
                 None => self.show_shepherd_toast(id, true),
             }
         } else if jobs::toast_needs_refresh(&job) {
+            self.invalidate_show(&job.record.pr);
             self.awaiting.push((id.to_string(), epoch));
         } else {
             self.show_job_toast(id, true);
@@ -994,9 +995,10 @@ fn dialog_own_key(k: &KeyChord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::WorkerMsg;
+    use crate::app::{Freshness, ShowState, WorkerMsg};
     use crate::config::Config;
     use crate::keys::Keymap;
+    use crate::model::{Label, Show, parse_show};
     use crate::theme::{Mode, Theme};
     use crossterm::event::KeyModifiers;
     use std::time::{Duration, Instant};
@@ -1035,10 +1037,10 @@ mod tests {
         }
     }
 
-    /// A posted round that ends while a refresh runs, one that started before its end: its toast waits for the refresh
-    /// after that one, which starts when it answers.
+    /// A posted round refreshes the detail even if the list is still refreshing. Its toast waits for the list read
+    /// after the round ended; that refresh does not take the already visible round away.
     #[test]
-    fn a_rounds_toast_waits_for_a_status_read_after_its_end() {
+    fn a_posted_round_updates_the_detail_before_its_toast() {
         let dir = std::env::temp_dir().join(format!("gh-pr-review-dash-jobs-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = crate::launcher::Store::open(dir.clone()).unwrap();
@@ -1062,6 +1064,13 @@ mod tests {
         store.save(&record).unwrap();
         std::fs::write(store.file("1-1-1", "exit"), "0\n").unwrap();
         let mut app = app();
+        let after_post = app.status.clone().unwrap();
+        let mut before_post = after_post.clone();
+        before_post.prs[0].rounds.clear();
+        before_post.prs[0].label = Label::New;
+        app.set_status(before_post.clone());
+        let key = record.pr.clone();
+        app.set_show(&key, Ok(Show { key: key.clone(), ..Show::default() }));
         app.start();
         // The refresh running began before the job ended.
         app.refresh_started_at = 0;
@@ -1070,11 +1079,42 @@ mod tests {
         pump(&mut app, &rx, |a| !a.awaiting.is_empty());
         assert_eq!(app.jobs.jobs[0].state, JobState::Done);
         assert!(app.toasts.is_empty());
-        let status = app.status.clone().unwrap();
-        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status.clone()) });
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Updating))));
+        app.tick(Instant::now() + Duration::from_secs(1));
+        let Some(Effect::LoadShow(req)) = app.effects.last() else { panic!("no detail read") };
+        assert_eq!(req.key, key);
+        let show = parse_show(
+            r#"{"schema":1,"key":"github.com/o/r#1",
+            "rounds":[{"round":1,"approach":"sound","counts":{"open_blocking":3}}],
+            "decision":{"label":"early","flags":["too-big"],"decision":"nothing-new",
+            "next_round":2,"reason":"no new commits since round 1"}}"#,
+        )
+        .unwrap();
+        app.on_worker(WorkerMsg::Show { id: req.id, key, result: Ok(show) });
+        assert_eq!(app.round_numbers(), [1]);
+        assert!(app.selected_pr().unwrap().rounds.is_empty());
+        assert!(app.refreshing && app.toasts.is_empty());
+
+        // The default Overview sees the posted round and decision too, while the list still has neither.
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+        let overview = term
+            .backend()
+            .buffer()
+            .content()
+            .chunks(160)
+            .map(|row| row.iter().skip(82).map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(overview.contains("Early · 1 round · blocking 3"), "{overview}");
+        assert!(overview.contains("Approach  Sound") && overview.contains("too-big"), "{overview}");
+        assert!(overview.contains("nothing-new before round 2: no new commits since round 1"), "{overview}");
+
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(before_post) });
+        assert_eq!(app.round_numbers(), [1]);
         assert!(app.toasts.is_empty(), "that status was read before the round ended");
         assert!(app.refreshing && app.effects.last() == Some(&Effect::Refresh));
-        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(after_post) });
         assert_eq!(app.toasts.len(), 1);
         assert_eq!(app.toasts[0].toast.text, "Round 1 posted · #1 · blocking 3 · early");
         let until = Instant::now() + Duration::from_secs(5);
@@ -1083,6 +1123,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_successful_round_on_this_pr_invalidates_its_detail() {
+        let key = "github.com/o/r#1";
+        for (pr, kind, state) in [
+            (key, JobKind::Preview, JobState::Done),
+            (key, JobKind::Round, JobState::NothingNew),
+            ("github.com/o/r#2", JobKind::Round, JobState::Done),
+        ] {
+            let mut app = app();
+            app.set_show(key, Ok(Show { key: key.into(), ..Show::default() }));
+            let job = Job {
+                record: JobRecord {
+                    id: "1-1-1".into(),
+                    kind,
+                    pr: pr.into(),
+                    url: String::new(),
+                    account: None,
+                    login: None,
+                    argv: vec![],
+                    started_at: 1,
+                    pid: 1,
+                    pgid: 1,
+                    proc_start: None,
+                    stop_requested: false,
+                    notified: false,
+                },
+                state,
+                ended_at: Some(2),
+                last_line: None,
+            };
+            app.on_worker(WorkerMsg::Jobs(JobsMsg::Jobs(vec![job])));
+            app.on_worker(WorkerMsg::Jobs(JobsMsg::Ended(vec!["1-1-1".into()])));
+            assert!(app.refreshing);
+            assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh))));
+        }
     }
 
     #[test]

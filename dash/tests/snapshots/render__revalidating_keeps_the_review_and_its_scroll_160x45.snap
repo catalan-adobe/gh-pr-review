@@ -1,36 +1,37 @@
 ---
 source: tests/render.rs
-assertion_line: 924
 expression: after
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd  ✗ stale             │
+│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813                                                             │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ Rework the widget export pipeline around streaming writers                   │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
-│    NOW  #331 Review again                    Add rate-limit headers to the p… │                                                                              │
-│    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
-│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
-│                                                                               │                                                                              │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Approach unchanged: Questionable                                             │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd  ✗ stale             │
+│    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │                                                                              │
+│                                                                               │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
 │    NOW  #823 Run round 3                     Streaming export writers, take … │                                                                              │
-│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ ### Issues                                                                   │
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Approach unchanged: Questionable                                             │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
-│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ ### Issues                                                                   │
 │                                                                               │                                                                              │
-│  infra  platform  (git.example.com)                                    ●1 NOW │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
-│    NOW   #57 Review                          Rotate the staging certificates… │ reports success.                                                             │
-│                                                                               │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
-│  legacy  acme                                                          ●1 NOW │ constant time.                                                               │
-│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
-│                                                                               │ path.                                                                        │
-│  cli  acme                                                            ●1 WAIT │                                                                              │
-│    WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │ #### ⚠ Important (Should Fix)                                                │
+│  infra  platform  (git.example.com)                                    ●1 NOW │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│    NOW   #57 Review                          Rotate the staging certificates… │                                                                              │
+│                                                                               │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
+│  legacy  acme                                                          ●1 NOW │ reports success.                                                             │
+│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
+│                                                                               │ constant time.                                                               │
+│  cli  acme                                                            ●1 WAIT │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
+│    WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │ path.                                                                        │
 │                                                                               │                                                                              │
-│  ON HOLD                                                                    2 │ - F126 · tests/export_roundtrip.rs:245 — Config default differs between the  │
-│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │ CLI and the docs.                                                            │
-│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ - F127 · docs/export.md:282 — Error message names the wrong option.          │
+│  ON HOLD                                                                    2 │ #### ⚠ Important (Should Fix)                                                │
+│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │                                                                              │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ - F126 · tests/export_roundtrip.rs:245 — Config default differs between the  │
+│                                                                               │ CLI and the docs.                                                            │
+│                                                                               │ - F127 · docs/export.md:282 — Error message names the wrong option.          │
 │                                                                               │ - F128 · src/export/json.rs:319 — The dry-run path still opens a connection. │
 │                                                                               │ - F129 · src/export/stream.rs:356 — Two code paths build the column header   │
 │                                                                               │ list differently.                                                            │
@@ -42,8 +43,6 @@ expression: after
 │                                                                               │ #### 💡 Minor (Nice to Have)                                                 │
 │                                                                               │                                                                              │
 │                                                                               │ - F130 · src/export/csv.rs:393 — The fix moved the problem to the caller.    │
-│                                                                               │ - F131 · src/export/mod.rs:30 — Unused generic parameter on the job type.    │
-│                                                                               │                                                                              │
 │ ✗ widgets#813: the detail could not be read again, it is the last one read: show: timed out after 90s                                                        │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                      gc: 3 worktrees │

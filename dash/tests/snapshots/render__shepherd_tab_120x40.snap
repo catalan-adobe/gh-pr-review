@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 656
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -22,7 +21,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
 │    NOW   #57 Review                              Rotate the staging certificates automatically                       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ acme/api#504  Validate webhook payload signatures                                                                    │
+│ acme/api#504                                                                                                         │
+│ Validate webhook payload signatures                                                                                  │
+│                                                                                                                      │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
 │ issue.follow-ups · low risk · 17h ago · api-504-261125T160500                                                        │
@@ -38,8 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │ - [ ] L1 src/webhooks/verify.ts:88 Log the rejected signature's key id, not only the delivery id.                    │
 │ - [ ] L2 src/webhooks/verify.ts:120 The tolerance window is a constant: make it a setting.                           │
-│ - [ ] F9 test/webhooks.test.ts:40 The replay test sleeps for a second; use a fake clock.                             │
-│                                                                                                                      │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  A approve  E edit  X reject  ⏎ open  s shepherd  I inbox  ? help  q quit                   gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

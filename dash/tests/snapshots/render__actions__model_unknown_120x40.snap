@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1707
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ──── model gh pr-review default · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -21,7 +20,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ acme/api#504  Validate webhook payload signatures                                                                    │
+│ acme/api#504                                                                                                         │
+│ Validate webhook payload signatures                                                                                  │
+│                                                                                                                      │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
 │ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
@@ -37,8 +38,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Shepherd  1 draft pending                                                                                            │
 │ Dates     updated 27m ago · opened 3d ago                                                                            │
 │ URL       https://github.com/acme/api/pull/504                                                                       │
-│                                                                                                                      │
-│ Description                                                                                                          │
 │ Could not read gh pr-review's default model: --default-model: Unknown option: --default-model  (try --help)          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  ⏎ open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree  d delta  gc: 3 worktrees │

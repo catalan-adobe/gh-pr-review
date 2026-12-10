@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 580
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -22,7 +21,9 @@ expression: "text(&render(&mut app, 120, 40))"
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
 │    NOW   #57 Review                              Rotate the staging certificates automatically                       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ acme/api#504  Validate webhook payload signatures                                                                    │
+│ acme/api#504                                                                                                         │
+│ Validate webhook payload signatures                                                                                  │
+│                                                                                                                      │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
 │ Loop      ◆ Nit loop · 6 rounds · blocking 1 → 3                                                                     │
@@ -38,8 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Shepherd  1 draft pending                                                                                            │
 │ Dates     updated 27m ago · opened 3d ago                                                                            │
 │ URL       https://github.com/acme/api/pull/504                                                                       │
-│                                                                                                                      │
-│ Description                                                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k move  r rename  d delete  K/J move up/down  n new  esc close                                     gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -1,20 +1,19 @@
 ---
 source: tests/render.rs
-assertion_line: 641
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
-│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88                                                                  │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ Add a --dry-run flag to the deploy command                                   │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
-│    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 2 · blocking ? · ? critical · ? important · ? minor                    │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
-│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ No reliable findings list: this round's record dropped it.                   │
-│                                                                               │ Its blocker count is unknown too.                                            │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │                                                                              │
-│    NOW  #823 Run round 3                     Streaming export writers, take … │                                                                              │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Round 2 · blocking ? · ? critical · ? important · ? minor                    │
+│                                                                               │                                                                              │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ No reliable findings list: this round's record dropped it.                   │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │ Its blocker count is unknown too.                                            │
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │                                                                              │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
 │  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │                                                                              │

@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1254
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -23,12 +22,14 @@ expression: "text(&render(&mut app, 120, 40))"
 │    NOW   #│ Loop     Early · blocking 9 7                                                                │           │
 ├───────────│ Check    run                                                                                 │───────────┤
 │ acme/widge│                                                                                              │           │
-│ 1 Overview│ It runs in the background and posts its review on the PR.                                    │           │
+│ Streaming │ It runs in the background and posts its review on the PR.                                    │           │
 │           │ Posts the review it writes; p previews it without posting.                                   │           │
-│ Loop      │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
-│ Flags     │                                                                                              │           │
-│ Approach  │  Start    Cancel                                                                             │           │
-│ Stage     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ 1 Overview│ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
+│           │                                                                                              │           │
+│ Loop      │  Start    Cancel                                                                             │           │
+│ Flags     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Approach  Questionable ×2                                                                                            │
+│ Stage     NOW · Run round 3 · since 1h                                                                               │
 │ Lane      Widget export                                                                                              │
 │ Turn      yours: 2 commits since round 2                                                                             │
 │ Restart   of #813 (14 rounds, Churning)                                                                              │
@@ -38,8 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                                                           │
 │ Dates     updated 1h ago · opened 2d ago                                                                             │
 │ URL       https://github.com/acme/widgets/pull/823                                                                   │
-│                                                                                                                      │
-│ Description                                                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ type <provider>/<model>  ⏎ save (empty: the CLI's)  esc cancel                                       gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

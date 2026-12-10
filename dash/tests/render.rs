@@ -13,7 +13,7 @@ use gh_pr_review_dash::theme::{Mode, Theme};
 use gh_pr_review_dash::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::style::{Color, Modifier};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -603,6 +603,92 @@ fn rounds_tab_160x45() {
 }
 
 #[test]
+fn pr_detail_reserves_two_title_rows_in_each_layout() {
+    let long = "feat(replica): Route egress page documents through the bridge layer and preserve original URLs across regional rollouts and retries";
+    for (w, h) in [(140, 24), (120, 40), (80, 24)] {
+        let mut app = app(&DARK);
+        app.size = (w, h);
+        press(&mut app, "\n2");
+        let key = app.selected.clone().unwrap();
+        let set_title = |app: &mut App, title: &str| {
+            app.status.as_mut().unwrap().prs.iter_mut().find(|p| p.key == key).unwrap().title = title.into();
+        };
+        let header = |app: &mut App| {
+            let buf = render(app, w, h);
+            let area = app.mouse.detail.unwrap();
+            (area.y..area.y + 4)
+                .map(|y| {
+                    (area.x..area.right()).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        set_title(&mut app, "Short title");
+        let short = header(&mut app);
+        assert_eq!(short[0], "acme/api#504");
+        assert_eq!(short[1], "Short title");
+        assert_eq!(short[2], "");
+        assert!(short[3].contains("2 Rounds"));
+
+        set_title(&mut app, long);
+        let wrapped = header(&mut app);
+        assert_eq!(wrapped[0], short[0]);
+        assert_eq!(format!("{} {}", wrapped[1], wrapped[2]), long);
+        assert_eq!(wrapped[3], short[3]);
+
+        // Ratatui gives halfwidth sound marks their own cell. The trailing Z wraps instead of being clipped.
+        let columns = app.mouse.detail.unwrap().width as usize;
+        let katakana = "ｶﾞ";
+        let full_row = format!("{}{katakana}", "A".repeat(columns - usize::from(katakana.cell_width())));
+        set_title(&mut app, &format!("{full_row}Z"));
+        let wrapped = header(&mut app);
+        assert_eq!(wrapped[1], full_row);
+        assert_eq!(wrapped[2], "Z");
+    }
+}
+
+#[test]
+fn overview_does_not_pair_a_zero_round_detail_with_the_first_rounds_label() {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    use gh_pr_review_dash::model::{parse_show, parse_status};
+    use std::time::{Duration, Instant};
+
+    let mut app = app(&DARK);
+    let key = "github.com/acme/api#504";
+    let status = |label: &str, rounds: &str| {
+        parse_status(&format!(r#"{{"schema":1,"prs":[{{"key":"{key}","label":"{label}","rounds":{rounds}}}]}}"#))
+            .unwrap()
+    };
+    app.set_status(status("new", "[]"));
+    let show = |rounds: &str, label: &str| {
+        parse_show(&format!(r#"{{"schema":1,"key":"{key}","rounds":{rounds},"decision":{{"label":{label}}}}}"#))
+            .unwrap()
+    };
+    app.set_show(key, Ok(show("[]", "null")));
+    let loop_line = |s: &str| {
+        s.lines()
+            .find_map(|l| l.split_once("Loop ").map(|(_, value)| value.trim_end_matches('│').trim()))
+            .unwrap()
+            .to_string()
+    };
+    assert!(loop_line(&text(&render(&mut app, 160, 45))).ends_with("New · 0 rounds"));
+
+    // Status comes back first: the detail is still the old, empty one.
+    let after = status("early", r#"[{"round":1,"blocking":3}]"#);
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(after) });
+    let updating = text(&render(&mut app, 160, 45));
+    assert!(updating.contains("⟳ updating"), "{updating}");
+    assert_eq!(loop_line(&updating), "0 rounds");
+
+    app.request_show(Instant::now(), Duration::ZERO);
+    let Some(Effect::LoadShow(req)) = app.effects.last().cloned() else { panic!("no detail read") };
+    let result = Ok(show(r#"[{"round":1,"counts":{"open_blocking":3}}]"#, r#""early""#));
+    app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result });
+    let current = text(&render(&mut app, 160, 45));
+    assert!(loop_line(&current).ends_with("Early · 1 round · blocking 3"), "{current}");
+}
+
+#[test]
 fn round_review_markdown_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("{ON_813}\n2G\n"));
@@ -911,16 +997,31 @@ fn revalidating_keeps_the_review_and_its_scroll_160x45() {
     assert_eq!(app.detail.scroll, scroll);
     // The review's lines are the same, from the same place: below the tab line (which says when the detail is being
     // read again), down to where an error line above the footer may take a row.
-    let body = |s: &str| s.lines().skip(5).take(34).map(|l| l.chars().skip(80).collect::<String>()).collect::<Vec<_>>();
-    assert_eq!(body(&during), body(&before));
-    assert!(during.lines().nth(4).unwrap().contains("⟳ updating"), "{during}");
+    let body = |s: &str| {
+        let mut lines = s.lines();
+        assert!(lines.find(|l| l.contains("1 Overview  2 Rounds")).is_some());
+        lines
+            .skip(1)
+            .take_while(|l| l.starts_with('│') && l.chars().nth(80) == Some('│'))
+            .map(|l| l.chars().skip(80).collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    let before_body = body(&before);
+    assert!(!before_body.is_empty());
+    // When the message is drawn, it takes space from the bottom of the body.
+    let assert_same_review = |s: &str| {
+        let visible = body(s);
+        assert!(!visible.is_empty() && before_body.starts_with(&visible), "{s}");
+    };
+    assert_eq!(body(&during), before_body);
+    assert!(during.lines().any(|l| l.contains("5 Shepherd  ⟳ updating")), "{during}");
     app.effects.clear();
     app.request_show(std::time::Instant::now(), std::time::Duration::ZERO);
     let Some(Effect::LoadShow(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
     app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result: Err("show: timed out after 90s".into()) });
     let after = text(&render(&mut app, 160, 45));
     assert_eq!(app.detail.scroll, scroll);
-    assert_eq!(body(&after), body(&before));
+    assert_same_review(&after);
     insta::assert_snapshot!(after);
 }
 

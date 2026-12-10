@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1715
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -22,10 +21,11 @@ expression: "text(&render(&mut app, 120, 40))"
 │  infra  platform  (git.example.com)                                                                           ●1 NOW │
 │    NOW   #57 Review                              Rotate the staging certificates automatically                       │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ acme/widgets#813  Rework the widget export pipeline around streaming writers                                         │
+│ acme/widgets#813                                                                                                     │
+│ Rework the widget export pipeline around streaming writers                                                           │
+│                                                                                                                      │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              │
 │                                                                                                                      │
-│ Round 14 · blocking 10 · 3 critical · 7 important · 2 minor                                                          │
 │                                                                                                                      │
 │ OPEN 7                                                                                                               │
 │   I F126 tests/export_roundtrip.rs:245  Config default differs between the CLI and the docs r12                      │
@@ -39,7 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ NEW 5                                                                                                                │
 │   C F132 src/cli/export.rs:67  Error from the writer is swallowed and the run reports success r14                    │
 │ ▌ C F133 src/export/writer.rs:104  Signature check compares strings with ==, not in constant time r14                │
-│   C F134 tests/export_roundtrip.rs:141  Temporary file is not removed on the error path r14                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ j/k finding  1-5 tab  e edit  esc back  tab list  ? help  q quit                                     gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -1,44 +1,43 @@
 ---
 source: tests/render.rs
-assertion_line: 849
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2╭ Keys ──────────────────────────────────────────────────────────────────────── esc closes ╮        by repository   / filter │
 ├─────────────────────────────────│ Move                                                                                     │─────────────────────────────────┤
-│  api  acme                      │ j ↓               Next row                                                               │ipeline around streaming writers │
-│  ✎ NOW  #504 Review             │ k ↑               Previous row                                                           │ 5 Shepherd                      │
+│  api  acme                      │ j ↓               Next row                                                               │                                 │
+│  ✎ NOW  #504 Review             │ k ↑               Previous row                                                           │eaming writers                   │
 │    NOW  #486 Merge              │ gg home           First row                                                              │                                 │
-│    NOW  #331 Review again       │ G end             Last row                                                               │9 → 10                           │
+│    NOW  #331 Review again       │ G end             Last row                                                               │ 5 Shepherd                      │
 │    WAIT #512 On noor-a: 1 open f│ ctrl+d pgdn       Half a page down                                                       │                                 │
-│    WAIT #477 Waiting on noor-a  │ ctrl+u pgup       Half a page up                                                         │ionable                          │
+│    WAIT #477 Waiting on noor-a  │ ctrl+u pgup       Half a page up                                                         │9 → 10                           │
 │                                 │ [                 Previous group                                                         │                                 │
-│  widgets  acme                  │ ]                 Next group                                                             │                                 │
+│  widgets  acme                  │ ]                 Next group                                                             │ionable                          │
 │    NOW  #823 Run round 3        │ z                 Fold or unfold the group                                               │                                 │
-│    HAND #801 Ask kofi-r to revie│ tab               Focus list / detail                                                    │t round: answer the approach     │
+│    HAND #801 Ask kofi-r to revie│ tab               Focus list / detail                                                    │                                 │
 │    WAIT #790 On kofi-r: you aske│ shift+tab         Focus detail / list                                                    │                                 │
-│▌ ✎ NOW  #813 Run round 15       │ 1                 Detail: Overview                                                       │rounds 12 and 14                 │
+│▌ ✎ NOW  #813 Run round 15       │ 1                 Detail: Overview                                                       │t round: answer the approach     │
 │                                 │ 2                 Detail: Rounds                                                         │                                 │
-│  infra  platform  (git.example.c│ 3                 Detail: Findings                                                       │                                 │
-│    NOW   #57 Review             │ 4                 Detail: Threads                                                        │ccess                            │
-│                                 │ 5                 Detail: Shepherd                                                       │a-dev                            │
-│  legacy  acme                   │ h ←               Previous detail tab                                                    │                                 │
-│    NOW   #12 Fix the checks · 5w│ l →               Next detail tab                                                        │ews/pr-813/813                   │
+│  infra  platform  (git.example.c│ 3                 Detail: Findings                                                       │rounds 12 and 14                 │
+│    NOW   #57 Review             │ 4                 Detail: Threads                                                        │                                 │
+│                                 │ 5                 Detail: Shepherd                                                       │                                 │
+│  legacy  acme                   │ h ←               Previous detail tab                                                    │ccess                            │
+│    NOW   #12 Fix the checks · 5w│ l →               Next detail tab                                                        │a-dev                            │
 │                                 │                                                                                          │                                 │
-│  cli  acme                      │ Views                                                                                    │                                 │
-│    WAIT  #88 Waiting on others  │ i                 Show the label, creator, rounds, sparkline and flags on each row       │ll/813                           │
+│  cli  acme                      │ Views                                                                                    │ews/pr-813/813                   │
+│    WAIT  #88 Waiting on others  │ i                 Show the label, creator, rounds, sparkline and flags on each row       │                                 │
 │                                 │ v                 By repository / by lane                                                │                                 │
-│  ON HOLD                        │ esc               Back, close, clear the filter                                          │                                 │
-│    NOW  cli   #91 after the CLI │ /                 Filter the list                                                        │arge exports stop running out of │
+│  ON HOLD                        │ esc               Back, close, clear the filter                                          │ll/813                           │
+│    NOW  cli   #91 after the CLI │ /                 Filter the list                                                        │                                 │
 │    WAIT docs #142 Docs: after th│ :                 Command palette                                                        │                                 │
-│                                 │ ?                 Help: every key                                                        │                                 │
+│                                 │ ?                 Help: every key                                                        │arge exports stop running out of │
 │                                 │ R                 Refresh now                                                            │                                 │
 │                                 │ q                 Quit                                                                   │                                 │
 │                                 │ m                 Set the rounds' model (dash.model)                                     │                                 │
 │                                 │ J                 Jobs: running, queued, finished                                        │                                 │
-│                                 │ I                 Shepherd inbox                                                         │irst.                            │
+│                                 │ I                 Shepherd inbox                                                         │                                 │
 │                                 │                                                                                          │                                 │
-│                                 │ Selected PR                                                                              │                                 │
+│                                 │ Selected PR                                                                              │irst.                            │
 │                                 │ ⏎                 Open the detail / the round                                            │                                 │
 │                                 │ r                 Run a review round                                                     │                                 │
 │                                 │ p                 Preview a round                                                        │                                 │

@@ -212,8 +212,11 @@ names its process group: "This job was started by another dashboard session (PID
 with `kill -TERM -4242` if it's still yours".
 
 **Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
-process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status (and so the PR's
-detail) and shows a toast above the footer for a few seconds:
+process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status.
+A posted round also refreshes that PR's detail when it is shown, without waiting for the status to finish. Overview
+and Rounds then use the new round data even if the PR list has not caught up. No detail read starts while the Jobs,
+Log or Inbox view is open. If a detail read is already running, it finishes before the next one. The posted-round toast
+still uses the status for its numbers. The toast shows above the footer for a few seconds:
 
 | Exit | State | Toast |
 | --- | --- | --- |
@@ -477,6 +480,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 - **An older CLI** without `next`: the stage comes from the turn (yours or ready to merge: NOW; else WAIT) and the
   next action from its reason, with no age. Without `lanes` it knows no holds nor lanes: `H`, `L` and `:lanes` write
   nothing and say to update it.
+- **Detail header:** `owner/repo#N` gets its own line. The title wraps into the next two reserved lines, with an
+  ellipsis if it needs more room. The tabs stay in the same place for short and long titles.
 - **Detail tabs:** 1 Overview (the loop, the stage with the next action and since when, the hold and the lane, the
   turn, the loop check…), 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:
@@ -698,7 +703,7 @@ and its `decision` and `ignored` stay as they are.
 | `key` | the PR key | not used: the detail is the one the dashboard asked for |
 | `description` | Markdown, or `null` for an empty one | Overview |
 | `rounds[]` | round records, oldest first, below | Rounds and Findings tabs, a round's review |
-| `decision` | as `loop_check` above; for a PR without rounds `label` is `null` and `next_round` 1 | the loop label of each round (`labels`) |
+| `decision` | as `loop_check` above; for a PR without rounds `label` is `null` and `next_round` 1 | the loop label of each round (`labels`); Overview's loop label, loop flags, and Next and Check rows |
 | `ignored[]` | `{login, association}` | "Ignored: N generated reviews by …" under the Rounds table |
 | `threads[]` | `{path, line, state: open \| outdated \| resolved, author, comments, body}`: `line` the original line when it is gone, `author` `null` for a deleted account | Threads tab |
 
