@@ -742,9 +742,9 @@ impl App {
         self.request_show(now, Duration::from_millis(150));
     }
 
-    /// Loads the selected PR's detail once the selection has settled, and no other `show` is running (`in_flight`).
+    /// Loads the visible PR's detail once the selection has settled, and no other `show` is running (`in_flight`).
     pub fn request_show(&mut self, now: Instant, settle: Duration) {
-        if !self.detail_visible() {
+        if self.view != View::Dashboard || !self.detail_visible() {
             return;
         }
         if self.selected_at.is_some_and(|t| now.duration_since(t) < settle) {
@@ -2270,6 +2270,22 @@ mod tests {
         app.on_worker(WorkerMsg::Show { id: after.id, key, result: Err("down".into()) });
         assert_eq!(description(&app).as_deref(), Some("last good"));
         assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Stale(e))) if e == "down"));
+    }
+
+    #[test]
+    fn a_posted_round_waits_to_reload_until_the_detail_is_visible() {
+        let mut app = app();
+        let key = app.selected.clone().unwrap();
+        app.set_show(&key, Ok(show_of(&key, "last good")));
+        app.invalidate_show(&key);
+        for view in [View::Jobs, View::Log, View::Inbox] {
+            app.view = view;
+            app.tick(Instant::now() + Duration::from_secs(1));
+            assert!(app.effects.is_empty(), "started a detail read in {view:?}");
+        }
+        app.view = View::Dashboard;
+        app.tick(Instant::now() + Duration::from_secs(1));
+        assert_eq!(last_request(&app).key, key);
     }
 
     /// One `show` at a time: browsing the list while it runs asks for nothing more, and once it answers, the PR selected

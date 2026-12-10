@@ -13,7 +13,7 @@ use gh_pr_review_dash::theme::{Mode, Theme};
 use gh_pr_review_dash::ui;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::style::{Color, Modifier};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -635,6 +635,15 @@ fn pr_detail_reserves_two_title_rows_in_each_layout() {
         assert_eq!(wrapped[0], short[0]);
         assert_eq!(format!("{} {}", wrapped[1], wrapped[2]), long);
         assert_eq!(wrapped[3], short[3]);
+
+        // Ratatui gives halfwidth sound marks their own cell. The trailing Z wraps instead of being clipped.
+        let columns = app.mouse.detail.unwrap().width as usize;
+        let katakana = "ｶﾞ";
+        let full_row = format!("{}{katakana}", "A".repeat(columns - usize::from(katakana.cell_width())));
+        set_title(&mut app, &format!("{full_row}Z"));
+        let wrapped = header(&mut app);
+        assert_eq!(wrapped[1], full_row);
+        assert_eq!(wrapped[2], "Z");
     }
 }
 

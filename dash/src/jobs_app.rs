@@ -998,7 +998,7 @@ mod tests {
     use crate::app::{Freshness, ShowState, WorkerMsg};
     use crate::config::Config;
     use crate::keys::Keymap;
-    use crate::model::{RoundRecord, Show};
+    use crate::model::{Label, Show, parse_show};
     use crate::theme::{Mode, Theme};
     use crossterm::event::KeyModifiers;
     use std::time::{Duration, Instant};
@@ -1067,6 +1067,7 @@ mod tests {
         let after_post = app.status.clone().unwrap();
         let mut before_post = after_post.clone();
         before_post.prs[0].rounds.clear();
+        before_post.prs[0].label = Label::New;
         app.set_status(before_post.clone());
         let key = record.pr.clone();
         app.set_show(&key, Ok(Show { key: key.clone(), ..Show::default() }));
@@ -1082,14 +1083,32 @@ mod tests {
         app.tick(Instant::now() + Duration::from_secs(1));
         let Some(Effect::LoadShow(req)) = app.effects.last() else { panic!("no detail read") };
         assert_eq!(req.key, key);
-        let show = Show {
-            key: key.clone(),
-            rounds: vec![RoundRecord { round: 1, ..RoundRecord::default() }],
-            ..Show::default()
-        };
+        let show = parse_show(
+            r#"{"schema":1,"key":"github.com/o/r#1",
+            "rounds":[{"round":1,"approach":"sound","counts":{"open_blocking":3}}],
+            "decision":{"label":"early","flags":["too-big"],"decision":"nothing-new",
+            "next_round":2,"reason":"no new commits since round 1"}}"#,
+        )
+        .unwrap();
         app.on_worker(WorkerMsg::Show { id: req.id, key, result: Ok(show) });
         assert_eq!(app.round_numbers(), [1]);
+        assert!(app.selected_pr().unwrap().rounds.is_empty());
         assert!(app.refreshing && app.toasts.is_empty());
+
+        // The default Overview sees the posted round and decision too, while the list still has neither.
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+        let overview = term
+            .backend()
+            .buffer()
+            .content()
+            .chunks(160)
+            .map(|row| row.iter().skip(82).map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(overview.contains("Early · 1 round · blocking 3"), "{overview}");
+        assert!(overview.contains("Approach  Sound") && overview.contains("too-big"), "{overview}");
+        assert!(overview.contains("nothing-new before round 2: no new commits since round 1"), "{overview}");
 
         app.on_worker(WorkerMsg::Status { cached: false, result: Ok(before_post) });
         assert_eq!(app.round_numbers(), [1]);

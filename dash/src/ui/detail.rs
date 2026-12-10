@@ -2,7 +2,7 @@
 
 use super::list::link_ref;
 use super::markdown;
-use super::{pad, truncate, width};
+use super::{pad, truncate};
 use crate::app::{App, Freshness, ShowState, Tab};
 use crate::grouping::GroupId;
 use crate::keys::Focus;
@@ -12,6 +12,7 @@ use crate::model::{
 };
 use crate::theme::Theme;
 use ratatui::Frame;
+use ratatui::buffer::CellWidth;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -154,7 +155,7 @@ fn title_lines(title: &str, columns: usize, ellipsis: &str) -> [String; 2] {
         let mut used = 0;
         let text = Span::raw(title);
         for g in text.styled_graphemes(Style::default()) {
-            let w = width(g.symbol);
+            let w = usize::from(g.symbol.cell_width());
             if g.symbol == " " {
                 space = end;
             }
@@ -184,7 +185,7 @@ fn title_lines(title: &str, columns: usize, ellipsis: &str) -> [String; 2] {
     let last = if fit(rest, columns).0 == rest.len() {
         rest.to_string()
     } else {
-        let (end, _) = fit(rest, columns.saturating_sub(width(ellipsis)));
+        let (end, _) = fit(rest, columns.saturating_sub(ellipsis.cell_width().into()));
         format!("{}{ellipsis}", rest[..end].trim_end())
     };
     [first.to_string(), last]
@@ -324,11 +325,28 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     let dot = format!(" {} ", t.dot());
     let mut lines = Vec::new();
 
+    // As in Rounds, use the detail when loaded (even if it has no rounds). A posted round's detail can arrive
+    // before the list refresh. The list's PR state (e.g. superseded) can still override the loop label.
+    let detail = show.as_ref().ok().and_then(Option::as_deref);
+    let round_count = detail.map_or(pr.rounds.len(), |s| s.rounds.len());
+    let decision = detail.and_then(|s| s.decision.as_deref());
+    let label = match decision {
+        Some(d) if !pr.is_superseded() && pr.label != Label::Stale => {
+            d.label.unwrap_or(if round_count > 0 { Label::InReview } else { pr.label })
+        }
+        _ => pr.label,
+    };
+    let flags = decision.map_or(pr.flags.as_slice(), |d| d.flags.as_slice());
+    let loop_check = if round_count > 0 { decision.or(pr.loop_check.as_ref()) } else { None };
+    let (blocking, approaches): (Vec<_>, Vec<_>) = match detail {
+        Some(s) => s.rounds.iter().map(|r| (r.blocking(), r.approach.as_deref())).unzip(),
+        None => pr.rounds.iter().map(|r| (r.blocking_value(), r.approach.as_deref())).unzip(),
+    };
     // Code-review rounds only: a Rethink has no count, an unknown count is `?`.
-    let reviewed: Vec<Blocking> = pr.blocking_series().into_iter().filter(|b| *b != Blocking::NoReview).collect();
+    let reviewed: Vec<_> = blocking.into_iter().filter(|b| *b != Blocking::NoReview).collect();
     let mut loop_spans = vec![
-        Span::styled(format!("{} {}", t.label_symbol(pr.label), pr.label.name()), t.label(pr.label)),
-        Span::raw(format!("{dot}{} round{}", pr.rounds.len(), if pr.rounds.len() == 1 { "" } else { "s" })),
+        Span::styled(format!("{} {}", t.label_symbol(label), label.name()), t.label(label)),
+        Span::raw(format!("{dot}{round_count} round{}", if round_count == 1 { "" } else { "s" })),
     ];
     match reviewed.as_slice() {
         [] => {}
@@ -341,12 +359,10 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
         ))),
     }
     lines.extend(kv(t, "Loop", loop_spans, width));
-    if !pr.flags.is_empty() {
-        let flags: Vec<String> = pr.flags.to_vec();
+    if !flags.is_empty() {
         lines.extend(kv(t, "Flags", vec![Span::styled(format!("{} {}", t.flag(), flags.join(&dot)), t.warn())], width));
     }
-    if !pr.rounds.is_empty() {
-        let approaches: Vec<Option<&str>> = pr.rounds.iter().map(|r| r.approach.as_deref()).collect();
+    if !approaches.is_empty() {
         lines.extend(kv(
             t,
             "Approach",
@@ -380,11 +396,11 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     let turn_style = if pr.turn.who == Who::Me { t.accent() } else { Style::new() };
     lines.extend(kv(t, "Turn", vec![Span::styled(turn_text(pr), turn_style)], width));
     // The CLI's advice for the next round, when it gives one: the dashboard makes up none.
-    if let Some(s) = pr.loop_check.as_ref().and_then(|lc| lc.suggestion.clone()).filter(|s| !s.trim().is_empty()) {
+    if let Some(s) = loop_check.and_then(|lc| lc.suggestion.clone()).filter(|s| !s.trim().is_empty()) {
         lines.extend(kv(t, "Next", vec![Span::raw(s)], width));
     }
     // A plain "run" says nothing the label does not.
-    if let Some(lc) = pr.loop_check.as_ref().filter(|lc| lc.decision.as_deref() != Some("run")) {
+    if let Some(lc) = loop_check.filter(|lc| lc.decision.as_deref() != Some("run")) {
         let mut v = Vec::new();
         if let Some(d) = &lc.decision {
             let style = match d.as_str() {

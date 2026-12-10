@@ -213,8 +213,9 @@ with `kill -TERM -4242` if it's still yours".
 
 **Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
 process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status.
-A posted round also refreshes that PR's detail when it is shown, without waiting for the status to finish. If a
-detail read is already running, the dashboard lets it finish before starting the next one. The posted-round toast
+A posted round also refreshes that PR's detail when it is shown, without waiting for the status to finish. Overview
+and Rounds then use the new round data even if the PR list has not caught up. No detail read starts while the Jobs,
+Log or Inbox view is open. If a detail read is already running, it finishes before the next one. The posted-round toast
 still uses the status for its numbers. The toast shows above the footer for a few seconds:
 
 | Exit | State | Toast |
