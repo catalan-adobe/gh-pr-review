@@ -130,6 +130,7 @@ Rule 12 is the limbo PR: Ready by the AI loop, or not reviewed yet, and nobody a
 | --- | --- | --- | --- |
 | 1 | my review is requested, and I haven't reviewed since the last push or it was requested again since my last review | NOW | `review` "Review" (or "Review again") |
 | 2 | my change request stands, and the author pushed since | NOW | `review-again` "Review again" |
+| 2b | I reviewed an earlier commit any other way (a comment, an approval, a Ready round), and the author pushed since | NOW | `review-again` "Review again" |
 | 3 | threads wait on me | NOW | `threads` "Answer N threads" |
 | 4 | my change request stands, or my last round left open blockers (not Ready) | WAIT | `author` "On \<author>: you asked for changes" |
 | 5 | approved | WAIT | `author-merge` "\<author> to merge" |

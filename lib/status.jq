@@ -109,7 +109,8 @@ def status_step($stage; $action; $text; $since):
 # it ran, and still reviewed the commit before it); without either, when it was posted after the last push. On
 # another's PR: my review requested and not given since the push (a review of mine on the head commit is one), or
 # requested again since my last review of the head; my change request standing, or my round's open blockers, and a push
-# since (since the push when the obligation stood then, else since the round);
+# since (since the push when the obligation stood then, else since the round); any other review of mine (a comment, an
+# approval, a Ready round) and a push since (since the push);
 # review threads waiting on me; then waiting on the author (my change request or my round's blockers), the author's
 # merge (approved), the reviewers requested, or others. since: when the PR entered the stage, as the data tells it (the
 # push, the round, the review, the request), or null; status_pr keeps it from before the PR's creation.
@@ -193,6 +194,9 @@ def status_next:
         if $due then $f.push else [(if $blocked then $myround.posted_at // empty else empty end),
           (if $f.opinion.state == "CHANGES_REQUESTED" then $f.opinion.submitted_at // empty else empty end)
           | [., $f.push] | max] | min // $f.push end)
+    # Any other review of mine (a comment, an approval, a Ready round, a reply in a thread) is due again once the head
+    # moves on from it: the author's push asks for a look at what changed, whether or not they ask for it again.
+    elif ($reviewed | not) and $f.my != null then status_step("now"; "review-again"; "Review again"; $f.push)
     elif $f.threads != [] then
       status_step("now"; "threads"; "Answer \(status_plural($f.threads | length; "thread"))"; $f.threads | max)
     elif $f.opinion.state == "CHANGES_REQUESTED" then
