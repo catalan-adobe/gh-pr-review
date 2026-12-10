@@ -703,7 +703,7 @@ and its `decision` and `ignored` stay as they are.
 | `key` | the PR key | not used: the detail is the one the dashboard asked for |
 | `description` | Markdown, or `null` for an empty one | Overview |
 | `rounds[]` | round records, oldest first, below | Rounds and Findings tabs, a round's review |
-| `decision` | as `loop_check` above; for a PR without rounds `label` is `null` and `next_round` 1 | the loop label of each round (`labels`) |
+| `decision` | as `loop_check` above; for a PR without rounds `label` is `null` and `next_round` 1 | the loop label of each round (`labels`); Overview's loop label, loop flags, and Next and Check rows |
 | `ignored[]` | `{login, association}` | "Ignored: N generated reviews by …" under the Rounds table |
 | `threads[]` | `{path, line, state: open \| outdated \| resolved, author, comments, body}`: `line` the original line when it is gone, `author` `null` for a deleted account | Threads tab |
 
