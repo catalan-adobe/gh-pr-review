@@ -648,6 +648,47 @@ fn pr_detail_reserves_two_title_rows_in_each_layout() {
 }
 
 #[test]
+fn overview_does_not_pair_a_zero_round_detail_with_the_first_rounds_label() {
+    use gh_pr_review_dash::app::{Effect, WorkerMsg};
+    use gh_pr_review_dash::model::{parse_show, parse_status};
+    use std::time::{Duration, Instant};
+
+    let mut app = app(&DARK);
+    let key = "github.com/acme/api#504";
+    let status = |label: &str, rounds: &str| {
+        parse_status(&format!(r#"{{"schema":1,"prs":[{{"key":"{key}","label":"{label}","rounds":{rounds}}}]}}"#))
+            .unwrap()
+    };
+    app.set_status(status("new", "[]"));
+    let show = |rounds: &str, label: &str| {
+        parse_show(&format!(r#"{{"schema":1,"key":"{key}","rounds":{rounds},"decision":{{"label":{label}}}}}"#))
+            .unwrap()
+    };
+    app.set_show(key, Ok(show("[]", "null")));
+    let loop_line = |s: &str| {
+        s.lines()
+            .find_map(|l| l.split_once("Loop ").map(|(_, value)| value.trim_end_matches('│').trim()))
+            .unwrap()
+            .to_string()
+    };
+    assert!(loop_line(&text(&render(&mut app, 160, 45))).ends_with("New · 0 rounds"));
+
+    // Status comes back first: the detail is still the old, empty one.
+    let after = status("early", r#"[{"round":1,"blocking":3}]"#);
+    app.on_worker(WorkerMsg::Status { cached: false, result: Ok(after) });
+    let updating = text(&render(&mut app, 160, 45));
+    assert!(updating.contains("⟳ updating"), "{updating}");
+    assert_eq!(loop_line(&updating), "0 rounds");
+
+    app.request_show(Instant::now(), Duration::ZERO);
+    let Some(Effect::LoadShow(req)) = app.effects.last().cloned() else { panic!("no detail read") };
+    let result = Ok(show(r#"[{"round":1,"counts":{"open_blocking":3}}]"#, r#""early""#));
+    app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result });
+    let current = text(&render(&mut app, 160, 45));
+    assert!(loop_line(&current).ends_with("Early · 1 round · blocking 3"), "{current}");
+}
+
+#[test]
 fn round_review_markdown_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("{ON_813}\n2G\n"));

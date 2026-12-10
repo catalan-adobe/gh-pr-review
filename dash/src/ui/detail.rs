@@ -325,18 +325,23 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     let dot = format!(" {} ", t.dot());
     let mut lines = Vec::new();
 
-    // As in Rounds, use the detail when loaded (even if it has no rounds). A posted round's detail can arrive
-    // before the list refresh. The list's PR state (e.g. superseded) can still override the loop label.
+    // As in Rounds, use the detail when loaded (even if it has no rounds). The detail and list refresh can arrive
+    // in either order. Keep explicit list-only labels, but a relationship to a replacement is not a label.
     let detail = show.as_ref().ok().and_then(Option::as_deref);
     let round_count = detail.map_or(pr.rounds.len(), |s| s.rounds.len());
     let decision = detail.and_then(|s| s.decision.as_deref());
-    let label = match decision {
-        Some(d) if !pr.is_superseded() && pr.label != Label::Stale => {
-            d.label.unwrap_or(if round_count > 0 { Label::InReview } else { pr.label })
-        }
-        _ => pr.label,
+    let label = match (detail, pr.label, round_count) {
+        (_, label @ (Label::Stale | Label::Superseded), _) | (None, label, _) => Some(label),
+        // The list may already have the first round. Don't pair its newer loop label with zero rounds.
+        (Some(_), label, 0) => matches!(label, Label::New | Label::InReview).then_some(label),
+        (Some(_), label, _) => Some(decision.map_or(label, |d| d.label.unwrap_or(Label::InReview))),
     };
-    let flags = decision.map_or(pr.flags.as_slice(), |d| d.flags.as_slice());
+    let mut flags: Vec<&str> =
+        decision.map_or(pr.flags.as_slice(), |d| d.flags.as_slice()).iter().map(String::as_str).collect();
+    // `ignored` comes from status's filtering, never from the loop decision in show.
+    if decision.is_some() && pr.flags.iter().any(|f| f == "ignored") && !flags.contains(&"ignored") {
+        flags.push("ignored");
+    }
     let loop_check = if round_count > 0 { decision.or(pr.loop_check.as_ref()) } else { None };
     let (blocking, approaches): (Vec<_>, Vec<_>) = match detail {
         Some(s) => s.rounds.iter().map(|r| (r.blocking(), r.approach.as_deref())).unzip(),
@@ -344,10 +349,12 @@ fn overview(app: &App, pr: &Pr, show: &Detail, width: usize) -> Text<'static> {
     };
     // Code-review rounds only: a Rethink has no count, an unknown count is `?`.
     let reviewed: Vec<_> = blocking.into_iter().filter(|b| *b != Blocking::NoReview).collect();
-    let mut loop_spans = vec![
-        Span::styled(format!("{} {}", t.label_symbol(label), label.name()), t.label(label)),
-        Span::raw(format!("{dot}{round_count} round{}", if round_count == 1 { "" } else { "s" })),
-    ];
+    let mut loop_spans = Vec::new();
+    if let Some(label) = label {
+        loop_spans.push(Span::styled(format!("{} {}", t.label_symbol(label), label.name()), t.label(label)));
+    }
+    let separator = if label.is_some() { dot.as_str() } else { "" };
+    loop_spans.push(Span::raw(format!("{separator}{round_count} round{}", if round_count == 1 { "" } else { "s" })));
     match reviewed.as_slice() {
         [] => {}
         [only] => loop_spans.push(Span::raw(format!("{dot}blocking {}", blocking_text(*only)))),
@@ -1145,14 +1152,42 @@ mod tests {
     }
 
     fn overview_text(status: &str) -> Vec<String> {
+        overview_with_detail(status, &Ok(None))
+    }
+
+    fn overview_with_detail(status: &str, show: &Detail) -> Vec<String> {
         use crate::config::Config;
         use crate::keys::Keymap;
         use crate::theme::{Mode, Theme};
         let mut app = App::new(Config::default(), Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
         app.set_status(crate::model::parse_status(status).unwrap());
-        let pr = app.status.as_ref().unwrap().prs[0].clone();
-        let text = overview(&app, &pr, &Ok(None), 100);
+        let pr = &app.status.as_ref().unwrap().prs[0];
+        let text = overview(&app, pr, show, 100);
         text.lines.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn overview_takes_the_detail_label_and_keeps_the_lists_relationship_and_ignored_flag() {
+        let status = |label: &str| {
+            format!(
+                r#"{{"schema":1,"prs":[{{"key":"h/o/r#1","label":"{label}","superseded_by":"h/o/r#2",
+                "flags":["approach-stuck","ignored"],"rounds":[{{"round":1,"blocking":3}}]}}]}}"#
+            )
+        };
+        let show = crate::model::parse_show(
+            r#"{"schema":1,"key":"h/o/r#1",
+            "decision":{"label":"ready","flags":["too-big"]},
+            "rounds":[{"round":1,"counts":{"open_blocking":3}},{"round":2,"counts":{"open_blocking":0}}]}"#,
+        )
+        .unwrap();
+        let detail = Ok(Some(Rc::new(show)));
+        for (label, expected) in [("early", "Ready"), ("stale", "Stale"), ("superseded", "Superseded")] {
+            let lines = overview_with_detail(&status(label), &detail);
+            assert!(lines[0].contains(&format!("{expected} · 2 rounds · blocking 3 → 0")), "{lines:?}");
+            assert!(lines.iter().any(|l| l.starts_with("Replaced") && l.ends_with("by #2")), "{lines:?}");
+            let flags = lines.iter().find(|l| l.starts_with("Flags")).unwrap();
+            assert!(flags.ends_with("too-big · ignored"), "{flags}");
+        }
     }
 
     /// The Next line is the CLI's `loop_check.suggestion`, never one the dashboard makes up from the label and flags.
