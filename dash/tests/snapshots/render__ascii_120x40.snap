@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 274
 expression: out
 ---
 +- gh pr-review --------------------------------- % 2 drafts - 3 accounts (x mira@git.example.com) - refreshed 2m ago -+
@@ -22,7 +21,9 @@ expression: out
 |  infra  platform  (git.example.com)                                                                            1 NOW |
 |    NOW   #57 Review                              Rotate the staging certificates automatically                       |
 +----------------------------------------------------------------------------------------------------------------------+
-| acme/widgets#813  Rework the widget export pipeline around streaming writers                                         |
+| acme/widgets#813                                                                                                     |
+| Rework the widget export pipeline around streaming writers                                                           |
+|                                                                                                                      |
 | 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                                                              |
 |                                                                                                                      |
 | Loop      ! Churning - 14 rounds - blocking 9 -> 10                                                                  |
@@ -38,8 +39,6 @@ expression: out
 | Size      +4,512 -215 - 66 files - checks success                                                                    |
 | People    by mira-dev - you: author - as mira-dev                                                                    |
 | Threads   2 open - 1 outdated - 9 resolved                                                                           |
-| Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                                                           |
-| Shepherd  1 draft pending                                                                                            |
 +----------------------------------------------------------------------------------------------------------------------+
 | j/k move  enter open  r round  p preview  a agent  J jobs  ? help  q quit  I inbox  w worktree       gc: 3 worktrees |
 +----------------------------------------------------------------------------------------------------------------------+

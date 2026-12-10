@@ -5,7 +5,9 @@ expression: "text(&render(&mut app, 80, 24))"
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ acme/widgets#823  Streaming export writers, take two                         │
+│ acme/widgets#823                                                             │
+│ Streaming export writers, take two                                           │
+│                                                                              │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │                                                                              │
 │ Loop      ◐ Early · 2 rounds · blocking 9 → 7                                │
@@ -21,8 +23,6 @@ expression: "text(&render(&mut app, 80, 24))"
 │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                   │
 │ Dates     updated 1h ago · opened 2d ago                                     │
 │ URL       https://github.com/acme/widgets/pull/823                           │
-│                                                                              │
-│ Description                                                                  │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit      gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────╯

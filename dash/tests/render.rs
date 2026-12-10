@@ -603,6 +603,42 @@ fn rounds_tab_160x45() {
 }
 
 #[test]
+fn pr_detail_reserves_two_title_rows_in_each_layout() {
+    let long = "feat(replica): Route egress page documents through the bridge layer and preserve original URLs across regional rollouts and retries";
+    for (w, h) in [(140, 24), (120, 40), (80, 24)] {
+        let mut app = app(&DARK);
+        app.size = (w, h);
+        press(&mut app, "\n2");
+        let key = app.selected.clone().unwrap();
+        let set_title = |app: &mut App, title: &str| {
+            app.status.as_mut().unwrap().prs.iter_mut().find(|p| p.key == key).unwrap().title = title.into();
+        };
+        let header = |app: &mut App| {
+            let buf = render(app, w, h);
+            let area = app.mouse.detail.unwrap();
+            (area.y..area.y + 4)
+                .map(|y| {
+                    (area.x..area.right()).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        set_title(&mut app, "Short title");
+        let short = header(&mut app);
+        assert_eq!(short[0], "acme/api#504");
+        assert_eq!(short[1], "Short title");
+        assert_eq!(short[2], "");
+        assert!(short[3].contains("2 Rounds"));
+
+        set_title(&mut app, long);
+        let wrapped = header(&mut app);
+        assert_eq!(wrapped[0], short[0]);
+        assert_eq!(format!("{} {}", wrapped[1], wrapped[2]), long);
+        assert_eq!(wrapped[3], short[3]);
+    }
+}
+
+#[test]
 fn round_review_markdown_160x45() {
     let mut app = app(&DARK);
     press(&mut app, &format!("{ON_813}\n2G\n"));
@@ -911,16 +947,31 @@ fn revalidating_keeps_the_review_and_its_scroll_160x45() {
     assert_eq!(app.detail.scroll, scroll);
     // The review's lines are the same, from the same place: below the tab line (which says when the detail is being
     // read again), down to where an error line above the footer may take a row.
-    let body = |s: &str| s.lines().skip(5).take(34).map(|l| l.chars().skip(80).collect::<String>()).collect::<Vec<_>>();
-    assert_eq!(body(&during), body(&before));
-    assert!(during.lines().nth(4).unwrap().contains("⟳ updating"), "{during}");
+    let body = |s: &str| {
+        let mut lines = s.lines();
+        assert!(lines.find(|l| l.contains("1 Overview  2 Rounds")).is_some());
+        lines
+            .skip(1)
+            .take_while(|l| l.starts_with('│') && l.chars().nth(80) == Some('│'))
+            .map(|l| l.chars().skip(80).collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    let before_body = body(&before);
+    assert!(!before_body.is_empty());
+    // When the message is drawn, it takes space from the bottom of the body.
+    let assert_same_review = |s: &str| {
+        let visible = body(s);
+        assert!(!visible.is_empty() && before_body.starts_with(&visible), "{s}");
+    };
+    assert_eq!(body(&during), before_body);
+    assert!(during.lines().any(|l| l.contains("5 Shepherd  ⟳ updating")), "{during}");
     app.effects.clear();
     app.request_show(std::time::Instant::now(), std::time::Duration::ZERO);
     let Some(Effect::LoadShow(req)) = app.effects.last().cloned() else { panic!("{:?}", app.effects) };
     app.on_worker(WorkerMsg::Show { id: req.id, key: req.key, result: Err("show: timed out after 90s".into()) });
     let after = text(&render(&mut app, 160, 45));
     assert_eq!(app.detail.scroll, scroll);
-    assert_eq!(body(&after), body(&before));
+    assert_same_review(&after);
     insta::assert_snapshot!(after);
 }
 

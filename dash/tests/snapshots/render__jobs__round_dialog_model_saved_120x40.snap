@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1281
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -22,14 +21,16 @@ expression: "text(&render(&mut app, 120, 40))"
 │  infra  pl│ Model    github-copilot/claude-sonnet-5 (dashboard default)  m changes it                    │    ●1 NOW │
 ├───────────│ Loop     Early · blocking 9 7                                                                │───────────┤
 │ acme/widge│ Check    run                                                                                 │           │
-│ 1 Overview│                                                                                              │           │
+│ Streaming │                                                                                              │           │
 │           │ It runs in the background and posts its review on the PR.                                    │           │
-│ Loop      │ Posts the review it writes; p previews it without posting.                                   │           │
-│ Flags     │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --model                    │           │
-│ Approach  │ github-copilot/claude-sonnet-5                                                               │           │
-│ Stage     │                                                                                              │           │
-│ Lane      │  Start    Cancel                                                                             │           │
-│ Turn      ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ 1 Overview│ Posts the review it writes; p previews it without posting.                                   │           │
+│           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --model                    │           │
+│ Loop      │ github-copilot/claude-sonnet-5                                                               │           │
+│ Flags     │                                                                                              │           │
+│ Approach  │  Start    Cancel                                                                             │           │
+│ Stage     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Lane      Widget export                                                                                              │
+│ Turn      yours: 2 commits since round 2                                                                             │
 │ Restart   of #813 (14 rounds, Churning)                                                                              │
 │                                                                                                                      │
 │ Size      +2,939 -215 · 62 files · checks success                                                                    │
@@ -37,8 +38,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-823/823                                                           │
 │ Dates     updated 1h ago · opened 2d ago                                                                             │
 │ URL       https://github.com/acme/widgets/pull/823                                                                   │
-│                                                                                                                      │
-│ Description                                                                                                          │
 │ Rounds run with github-copilot/claude-sonnet-5 (dashboard default), saved as dash.model                              │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  m model  esc cancel                                                       gc: 3 worktrees │

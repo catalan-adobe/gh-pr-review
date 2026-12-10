@@ -2,7 +2,7 @@
 
 use super::list::link_ref;
 use super::markdown;
-use super::{pad, truncate};
+use super::{pad, truncate, width};
 use crate::app::{App, Freshness, ShowState, Tab};
 use crate::grouping::GroupId;
 use crate::keys::Focus;
@@ -19,12 +19,15 @@ use ratatui::widgets::{Paragraph, Wrap};
 use std::rc::Rc;
 
 const KEY_WIDTH: usize = 10;
+const TITLE_ROWS: u16 = 2;
+const TAB_ROW: u16 = 1 + TITLE_ROWS;
+const BODY_ROW: u16 = TAB_ROW + 2;
 
 /// The selected PR's `show --json`: loaded, still loading (`None`), or failed.
 type Detail = Result<Option<Rc<Show>>, String>;
 
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
-    if area.height < 3 || area.width < 10 {
+    if area.height == 0 || area.width < 10 {
         return;
     }
     let t = app.theme.clone();
@@ -43,15 +46,21 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     };
     let focused = app.focus == Focus::Detail;
 
-    // Title: owner/repo#N and the title.
-    let r = pr.pr_ref();
-    let reference = r.full();
-    let title = Line::from(vec![
-        Span::styled(reference.clone(), t.bold()),
-        Span::raw("  "),
-        Span::raw(truncate(&pr.title, (area.width as usize).saturating_sub(reference.len() + 2), t.ellipsis())),
-    ]);
-    frame.render_widget(Paragraph::new(title), Rect { height: 1, ..area });
+    let reference = truncate(&pr.pr_ref().full(), area.width.into(), t.ellipsis());
+    frame.render_widget(Paragraph::new(Line::styled(reference, t.bold())), Rect { height: 1, ..area });
+    if area.height > 1 {
+        let title = title_lines(&pr.title, area.width.into(), t.ellipsis()).map(Line::raw);
+        let height = TITLE_ROWS.min(area.height - 1);
+        frame.render_widget(Paragraph::new(Text::from(Vec::from(title))), Rect { y: area.y + 1, height, ..area });
+    }
+    // In a very short terminal, show the part of the header that fits without drawing into the footer.
+    if area.height <= BODY_ROW {
+        app.detail.content_height = 0;
+        app.detail.view_height = 0;
+    }
+    if area.height <= TAB_ROW {
+        return;
+    }
 
     let state = app.selected_show();
     // Tabs, then whether the detail shown is the current list's: being read again, or kept after reading it failed.
@@ -76,9 +85,12 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         _ => {}
     }
-    frame.render_widget(Paragraph::new(Line::from(tabs)), Rect { y: area.y + 1, height: 1, ..area });
+    frame.render_widget(Paragraph::new(Line::from(tabs)), Rect { y: area.y + TAB_ROW, height: 1, ..area });
 
-    let body = Rect { y: area.y + 3, height: area.height.saturating_sub(3), ..area };
+    if area.height <= BODY_ROW {
+        return;
+    }
+    let body = Rect { y: area.y + BODY_ROW, height: area.height - BODY_ROW, ..area };
     let show = match state {
         Some(ShowState::Loaded(s, _)) => Ok(Some(s)),
         Some(ShowState::Failed(e)) => Err(e),
@@ -132,6 +144,50 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
         app.detail.scroll.min(max)
     };
     frame.render_widget(para.scroll((scroll, 0)), body);
+}
+
+/// Fit the title in two rows, preferring to break at whitespace. Split an overlong word on a grapheme boundary.
+fn title_lines(title: &str, columns: usize, ellipsis: &str) -> [String; 2] {
+    fn fit(title: &str, columns: usize) -> (usize, usize) {
+        let mut end = 0;
+        let mut space = 0;
+        let mut used = 0;
+        let text = Span::raw(title);
+        for g in text.styled_graphemes(Style::default()) {
+            let w = width(g.symbol);
+            if g.symbol == " " {
+                space = end;
+            }
+            if used + w > columns {
+                break;
+            }
+            used += w;
+            end += g.symbol.len();
+        }
+        (end, space)
+    }
+
+    let title: String = title.chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (end, space) = fit(&title, columns);
+    if end == title.len() {
+        return [title, String::new()];
+    }
+    // Prefer a word break, unless it would hide text that a hard break could fit on the second row.
+    let fits_from = |start| {
+        let rest = title[start..].trim_start();
+        fit(rest, columns).0 == rest.len()
+    };
+    let break_at = if space != 0 && (fits_from(space) || !fits_from(end)) { space } else { end };
+    let (first, rest) = title.split_at(break_at);
+    let rest = rest.trim_start();
+    let last = if fit(rest, columns).0 == rest.len() {
+        rest.to_string()
+    } else {
+        let (end, _) = fit(rest, columns.saturating_sub(width(ellipsis)));
+        format!("{}{ellipsis}", rest[..end].trim_end())
+    };
+    [first.to_string(), last]
 }
 
 /// Word-wraps styled spans into lines of at most `width` columns.
@@ -1059,6 +1115,18 @@ fn shepherd(app: &App, pr: &Pr, width: usize) -> Text<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_use_both_rows_before_truncating() {
+        assert_eq!(title_lines("Short title", 12, "…"), ["Short title", ""]);
+        assert_eq!(title_lines("Route edge documents", 10, "…"), ["Route edge", "documents"]);
+        assert_eq!(title_lines("Route edge documents through workers", 10, "…"), ["Route edge", "documents…"]);
+        assert_eq!(title_lines("Route edge documents through workers", 10, "~"), ["Route edge", "documents~"]);
+        assert_eq!(title_lines("abcdefghijklm", 8, "…"), ["abcdefgh", "ijklm"]);
+        assert_eq!(title_lines("Fix abcdefghi", 7, "…"), ["Fix abc", "defghi"]);
+        assert_eq!(title_lines("更新👩‍💻界面", 6, "…"), ["更新👩‍💻", "界面"]);
+        assert_eq!(title_lines("Route\n\t edge\x1b documents", 10, "…"), ["Route edge", "documents"]);
+    }
 
     fn overview_text(status: &str) -> Vec<String> {
         use crate::config::Config;

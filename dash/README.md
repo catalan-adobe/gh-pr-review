@@ -479,6 +479,8 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 - **An older CLI** without `next`: the stage comes from the turn (yours or ready to merge: NOW; else WAIT) and the
   next action from its reason, with no age. Without `lanes` it knows no holds nor lanes: `H`, `L` and `:lanes` write
   nothing and say to update it.
+- **Detail header:** `owner/repo#N` gets its own line. The title wraps into the next two reserved lines, with an
+  ellipsis if it needs more room. The tabs stay in the same place for short and long titles.
 - **Detail tabs:** 1 Overview (the loop, the stage with the next action and since when, the hold and the lane, the
   turn, the loop check…), 2 Rounds (date, commit, commits since (`?` when unknown), approach, ready, counts, the
   round's loop label, mode, source; Enter shows the round's facts and review), 3 Findings (the last code review's:

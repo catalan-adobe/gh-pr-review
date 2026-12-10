@@ -1,44 +1,43 @@
 ---
 source: tests/render.rs
-assertion_line: 633
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88  Add a --dry-run flag to the deploy command                      │
-│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/cli#88                                                                  │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ Add a --dry-run flag to the deploy command                                   │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
-│    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 2 · 11-25 18:40 · Sound · esc back                                     │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
-│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Review    full · source backfill · by mira-dev                               │
-│                                                                               │ Counts    blocking ? · ? critical · ? important · ? minor                    │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │           unknown, not 0: there is no reliable count for this round          │
-│    NOW  #823 Run round 3                     Streaming export writers, take … │ Loop      ? Unknown                                                          │
-│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Findings  list dropped: no reliable list for this round                      │
-│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │                                                                              │
-│  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ ### Approach                                                                 │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Round 2 · 11-25 18:40 · Sound · esc back                                     │
 │                                                                               │                                                                              │
-│  infra  platform  (git.example.com)                                    ●1 NOW │ The change follows the existing extension points. Nothing to settle before   │
-│    NOW   #57 Review                          Rotate the staging certificates… │ the code review.                                                             │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Review    full · source backfill · by mira-dev                               │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │ Counts    blocking ? · ? critical · ? important · ? minor                    │
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │           unknown, not 0: there is no reliable count for this round          │
+│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │ Loop      ? Unknown                                                          │
+│  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Findings  list dropped: no reliable list for this round                      │
 │                                                                               │                                                                              │
-│  legacy  acme                                                          ●1 NOW │ Approach: Sound                                                              │
+│  infra  platform  (git.example.com)                                    ●1 NOW │ ### Approach                                                                 │
+│    NOW   #57 Review                          Rotate the staging certificates… │                                                                              │
+│                                                                               │ The change follows the existing extension points. Nothing to settle before   │
+│  legacy  acme                                                          ●1 NOW │ the code review.                                                             │
 │    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │                                                                              │
-│                                                                               │ ### Issues                                                                   │
+│                                                                               │ Approach: Sound                                                              │
 │  cli  acme                                                            ●1 WAIT │                                                                              │
-│▌   WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │ #### ⚠ Important (Should Fix)                                                │
+│▌   WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │ ### Issues                                                                   │
 │                                                                               │                                                                              │
-│  ON HOLD                                                                    2 │ - src/commands/deploy.ts:88 — The plan is printed after the deploy starts.   │
+│  ON HOLD                                                                    2 │ #### ⚠ Important (Should Fix)                                                │
 │    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │                                                                              │
-│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ ### Assessment                                                               │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ - src/commands/deploy.ts:88 — The plan is printed after the deploy starts.   │
+│                                                                               │                                                                              │
+│                                                                               │ ### Assessment                                                               │
 │                                                                               │                                                                              │
 │                                                                               │ Ready to merge? No                                                           │
 │                                                                               │                                                                              │
 │                                                                               │ ---                                                                          │
 │                                                                               │                                                                              │
 │                                                                               │ Review generated by gh pr-review · model: provider/model-b                   │
-│                                                                               │                                                                              │
-│                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │

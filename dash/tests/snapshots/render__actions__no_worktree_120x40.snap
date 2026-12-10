@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1461
 expression: "text(&render(&mut app, 120, 40))"
 ---
 ╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
@@ -23,11 +22,13 @@ expression: "text(&render(&mut app, 120, 40))"
 │    NOW   #│ removes the worktree of a merged or closed PR).                                              │           │
 ├───────────│                                                                                              │───────────┤
 │ acme/widge│ p previews a round, which makes the worktree and posts nothing; r runs a round.              │           │
-│ 1 Overview│ Not run in the PR's state folder instead: it holds no code, and its files (the lock, the     │           │
+│ Rework the│ Not run in the PR's state folder instead: it holds no code, and its files (the lock, the     │           │
 │           │ records, the runs) are the CLI's.                                                            │           │
-│ Loop      │                                                                                              │           │
-│ Flags     │  Close                                                                                       │           │
-│ Approach  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ 1 Overview│                                                                                              │           │
+│           │  Close                                                                                       │           │
+│ Loop      ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Flags     ⚑ approach-stuck · too-big                                                                                 │
+│ Approach  Questionable ×12 → Rethink → Questionable                                                                  │
 │ Stage     NOW · Run round 15 · since 20h                                                                             │
 │ Lane      Widget export                                                                                              │
 │ Turn      yours: 2 commits since round 14                                                                            │
@@ -38,8 +39,6 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Size      +4,512 -215 · 66 files · checks success                                                                    │
 │ People    by mira-dev · you: author · as mira-dev                                                                    │
 │ Threads   2 open · 1 outdated · 9 resolved                                                                           │
-│ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                                                           │
-│ Shepherd  1 draft pending                                                                                            │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ⏎ choose  tab move  y yes  esc cancel                                                                gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

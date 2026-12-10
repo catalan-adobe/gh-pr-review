@@ -5,7 +5,9 @@ expression: "text(&render(&mut app, 80, 24))"
 ╭─ gh pr-review ────── 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                    by repository   / filter │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ platform/infra#57  Rotate the staging certificates automatically             │
+│ platform/infra#57                                                            │
+│ Rotate the staging certificates automatically                                │
+│                                                                              │
 │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │                                                                              │
 │ Loop      ◇ New · 0 rounds                                                   │
@@ -18,8 +20,6 @@ expression: "text(&render(&mut app, 80, 24))"
 │ URL       https://git.example.com/platform/infra/pull/57                     │
 │                                                                              │
 │ ✗ show --json: no fixture show/git.example.com_platform_infra_57.json        │
-│                                                                              │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 968
 expression: styles(&buf)
 ---
  0   3-14  - - BOLD "gh pr-review"
@@ -12,23 +11,23 @@ expression: styles(&buf)
  3  64-69  - - BOLD "●3 NOW"
  3  82-97  - - BOLD "acme/widgets#813"
  4   5-8   - - BOLD "NOW"
- 4  82-91  - - BOLD | UNDERLINED "1 Overview"
  5   5-8   - - BOLD "NOW"
  6   5-8   - - BOLD "NOW"
- 9  92-94  - - BOLD "NOW"
+ 6  82-91  - - BOLD | UNDERLINED "1 Overview"
 10   3-9   - - BOLD "widgets"
 10  55-60  - - BOLD "●2 NOW"
 10  63-69  - - BOLD "●1 HAND"
 11   5-8   - - BOLD "NOW"
+11  92-94  - - BOLD "NOW"
 12   5-8   - - BOLD "HAND"
 14   1-4   - - DIM "▌ ✎"
 14   5-8   - - BOLD | DIM "NOW"
 14  10-13  - - BOLD | DIM "#813"
 14  14-53  - - DIM " Run round 15                    → #823"
 14  54-78  - - BOLD | DIM "Rework the widget export…"
-14  92-95  - - BOLD "stop"
 16   3-7   - - BOLD "infra"
 16  73-78  - - BOLD "●1 NOW"
+16  92-95  - - BOLD "stop"
 17   5-8   - - BOLD "NOW"
 19   3-8   - - BOLD "legacy"
 19  73-78  - - BOLD "●1 NOW"
@@ -36,6 +35,6 @@ expression: styles(&buf)
 20   9-78  - - DIM "  #12 Fix the checks · 5w             Port the importer to the new SDK"
 22   3-5   - - BOLD "cli"
 25   3-9   - - BOLD "ON HOLD"
-25  82-92  - - BOLD "Description"
 26   5-8   - - BOLD "NOW"
-33  82-99  - - BOLD "Superseded by #823"
+27  82-92  - - BOLD "Description"
+35  82-99  - - BOLD "Superseded by #823"

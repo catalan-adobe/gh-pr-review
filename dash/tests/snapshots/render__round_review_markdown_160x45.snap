@@ -1,36 +1,37 @@
 ---
 source: tests/render.rs
-assertion_line: 609
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                    by repository   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  api  acme                                                    ●3 NOW  ●2 WAIT │ acme/widgets#813                                                             │
+│  ✎ NOW  #504 Review                          Validate webhook payload signat… │ Rework the widget export pipeline around streaming writers                   │
 │    NOW  #486 Merge                           Cache tenant lookups per request │                                                                              │
-│    NOW  #331 Review again                    Add rate-limit headers to the p… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
+│    NOW  #331 Review again                    Add rate-limit headers to the p… │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
 │    WAIT #512 On noor-a: 1 open finding (rou… Paginate the audit log endpoint  │                                                                              │
-│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Review    incremental (previous head is an ancestor of the head) · source    │
-│                                                                               │           model · by mira-dev                                                │
-│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Counts    blocking 10 · 3 critical · 7 important · 2 minor · 5 new · 2 fixed │
-│    NOW  #823 Run round 3                     Streaming export writers, take … │           · 1 declined · 2 for later · 1 not re-checked                      │
-│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Loop      ● Churning · ⚑ approach-stuck, too-big · check before it: stop ·   │
-│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │           forced past the stop (--force-round)                               │
-│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │                                                                              │
-│                                                                               │ ### Round 14 · since round 12                                                │
-│  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
-│    NOW   #57 Review                          Rotate the staging certificates… │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
-│                                                                               │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
-│  legacy  acme                                                          ●1 NOW │                                                                              │
-│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │ Approach unchanged: Questionable                                             │
+│    WAIT #477 Waiting on noor-a               Remove the legacy v1 auth middl… │ Round 14 · 11-25 11:48 · Questionable · esc back                             │
 │                                                                               │                                                                              │
-│  cli  acme                                                            ●1 WAIT │ ### Issues                                                                   │
+│  widgets  acme                                       ●2 NOW  ●1 HAND  ●1 WAIT │ Review    incremental (previous head is an ancestor of the head) · source    │
+│    NOW  #823 Run round 3                     Streaming export writers, take … │           model · by mira-dev                                                │
+│    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Counts    blocking 10 · 3 critical · 7 important · 2 minor · 5 new · 2 fixed │
+│    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │           · 1 declined · 2 for later · 1 not re-checked                      │
+│▌ ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Loop      ● Churning · ⚑ approach-stuck, too-big · check before it: stop ·   │
+│                                                                               │           forced past the stop (--force-round)                               │
+│  infra  platform  (git.example.com)                                    ●1 NOW │                                                                              │
+│    NOW   #57 Review                          Rotate the staging certificates… │ ### Round 14 · since round 12                                                │
+│                                                                               │                                                                              │
+│  legacy  acme                                                          ●1 NOW │ 2 fixed · 6 still open · 5 new (3 in the new commits) · 1 declined · 2 for   │
+│    NOW   #12 Fix the checks · 5w             Port the importer to the new SDK │ later · 1 not re-checked · open blocking: 10 (was 8) · loop: churning        │
+│                                                                               │                                                                              │
+│  cli  acme                                                            ●1 WAIT │ Approach unchanged: Questionable                                             │
 │    WAIT  #88 Waiting on others               Add a --dry-run flag to the dep… │                                                                              │
-│                                                                               │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│                                                                               │ ### Issues                                                                   │
 │  ON HOLD                                                                    2 │                                                                              │
-│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
-│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │ reports success.                                                             │
+│    NOW  cli   #91 after the CLI redesign     draft Bump the minimum Node ver… │ #### 🚨 Critical (Must Fix Before Merge)                                     │
+│    WAIT docs #142 Docs: after the Q1 freeze  Document the new export API      │                                                                              │
+│                                                                               │ - src/cli/export.rs:67 — Error from the writer is swallowed and the run      │
+│                                                                               │ reports success.                                                             │
 │                                                                               │ - src/export/writer.rs:104 — Signature check compares strings with ==, not in│
 │                                                                               │ constant time.                                                               │
 │                                                                               │ - tests/export_roundtrip.rs:141 — Temporary file is not removed on the error │
@@ -43,8 +44,6 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │ - F127 · docs/export.md:282 — Error message names the wrong option.          │
 │                                                                               │ - F128 · src/export/json.rs:319 — The dry-run path still opens a connection. │
 │                                                                               │ - F129 · src/export/stream.rs:356 — Two code paths build the column header   │
-│                                                                               │ list differently.                                                            │
-│                                                                               │ - docs/export.md:178 — The new --format flag bypasses the existing           │
 ├───────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┤
 │ j/k scroll  1-5 tab  esc back  tab list  ? help  q quit                                                                                      gc: 3 worktrees │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

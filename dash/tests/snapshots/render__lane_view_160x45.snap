@@ -1,35 +1,36 @@
 ---
 source: tests/render.rs
-assertion_line: 420
 expression: "text(&render(&mut app, 160, 45))"
 ---
 ╭─ gh pr-review ────────────────────────────────────── model github-copilot/gpt-5.6-sol · ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
 │ NOW 7   HAND 1   WAIT 4   HOLD 2                                                                                                          by lane   / filter │
 ├───────────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┤
-│  Widget export                                                         ●2 NOW │ acme/widgets#813  Rework the widget export pipeline around streaming writers │
-│    NOW  widgets #823 Run round 3             Streaming export writers, take … │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  Widget export                                                         ●2 NOW │ acme/widgets#813                                                             │
+│    NOW  widgets #823 Run round 3             Streaming export writers, take … │ Rework the widget export pipeline around streaming writers                   │
 │▌ ✎ NOW  widgets #813 Run round 15            → #823 Rework the widget export… │                                                                              │
-│                                                                               │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
-│  Audit log                                                    ●1 NOW  ●1 WAIT │ Flags     ⚑ approach-stuck · too-big                                         │
-│    NOW  api     #486 Merge                   Cache tenant lookups per request │ Approach  Questionable ×12 → Rethink → Questionable                          │
-│    WAIT api     #512 On noor-a: 1 open find… Paginate the audit log endpoint  │ Stage     NOW · Run round 15 · since 20h                                     │
+│                                                                               │ 1 Overview  2 Rounds  3 Findings  4 Threads  5 Shepherd                      │
+│  Audit log                                                    ●1 NOW  ●1 WAIT │                                                                              │
+│    NOW  api     #486 Merge                   Cache tenant lookups per request │ Loop      ● Churning · 14 rounds · blocking 9 → 10                           │
+│    WAIT api     #512 On noor-a: 1 open find… Paginate the audit log endpoint  │ Flags     ⚑ approach-stuck · too-big                                         │
+│                                                                               │ Approach  Questionable ×12 → Rethink → Questionable                          │
+│  Proxy                                                                      — │ Stage     NOW · Run round 15 · since 20h                                     │
 │                                                                               │ Lane      Widget export                                                      │
-│  Proxy                                                                      — │ Turn      yours: 2 commits since round 14                                    │
-│                                                                               │ Next      Settle the approach before the next round: answer the approach     │
-│  NO LANE                                             ●4 NOW  ●1 HAND  ●3 WAIT │           questions, or rethink                                              │
-│  ✎ NOW  api     #504 Review                  Validate webhook payload signat… │ Check     stop before round 15: churning in rounds 12 and 14                 │
-│    NOW  api     #331 Review again            Add rate-limit headers to the p… │ Replaced  by #823 (2 rounds, Early)                                          │
-│    NOW  infra    #57 Review                  Rotate the staging certificates… │                                                                              │
-│    NOW  legacy   #12 Fix the checks · 5w     Port the importer to the new SDK │ Size      +4,512 -215 · 66 files · checks success                            │
-│    HAND widgets #801 Ask kofi-r to review a… Fix the flaky snapshot test on … │ People    by mira-dev · you: author · as mira-dev                            │
-│    WAIT widgets #790 On kofi-r: you asked f… Move theme tokens into a shared… │ Threads   2 open · 1 outdated · 9 resolved                                   │
-│    WAIT api     #477 Waiting on noor-a       Remove the legacy v1 auth middl… │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
-│    WAIT cli      #88 Waiting on others       Add a --dry-run flag to the dep… │ Shepherd  1 draft pending                                                    │
-│                                                                               │ Dates     updated 20h ago · opened 9d ago                                    │
-│  ON HOLD                                                                    2 │ URL       https://github.com/acme/widgets/pull/813                           │
-│    Docs: after the Q1 freeze                                                1 │                                                                              │
-│      WAIT docs    #142 Waiting on kofi-r     Document the new export API      │ Description                                                                  │
-│    NOW  cli      #91 after the CLI redesign  draft Bump the minimum Node ver… │ Moves the exporter to streaming writers so large exports stop running out of │
+│  NO LANE                                             ●4 NOW  ●1 HAND  ●3 WAIT │ Turn      yours: 2 commits since round 14                                    │
+│  ✎ NOW  api     #504 Review                  Validate webhook payload signat… │ Next      Settle the approach before the next round: answer the approach     │
+│    NOW  api     #331 Review again            Add rate-limit headers to the p… │           questions, or rethink                                              │
+│    NOW  infra    #57 Review                  Rotate the staging certificates… │ Check     stop before round 15: churning in rounds 12 and 14                 │
+│    NOW  legacy   #12 Fix the checks · 5w     Port the importer to the new SDK │ Replaced  by #823 (2 rounds, Early)                                          │
+│    HAND widgets #801 Ask kofi-r to review a… Fix the flaky snapshot test on … │                                                                              │
+│    WAIT widgets #790 On kofi-r: you asked f… Move theme tokens into a shared… │ Size      +4,512 -215 · 66 files · checks success                            │
+│    WAIT api     #477 Waiting on noor-a       Remove the legacy v1 auth middl… │ People    by mira-dev · you: author · as mira-dev                            │
+│    WAIT cli      #88 Waiting on others       Add a --dry-run flag to the dep… │ Threads   2 open · 1 outdated · 9 resolved                                   │
+│                                                                               │ Worktree  /home/mira/repos/acme/widgets.reviews/pr-813/813                   │
+│  ON HOLD                                                                    2 │ Shepherd  1 draft pending                                                    │
+│    Docs: after the Q1 freeze                                                1 │ Dates     updated 20h ago · opened 9d ago                                    │
+│      WAIT docs    #142 Waiting on kofi-r     Document the new export API      │ URL       https://github.com/acme/widgets/pull/813                           │
+│    NOW  cli      #91 after the CLI redesign  draft Bump the minimum Node ver… │                                                                              │
+│                                                                               │ Description                                                                  │
+│                                                                               │ Moves the exporter to streaming writers so large exports stop running out of │
 │                                                                               │ memory.                                                                      │
 │                                                                               │                                                                              │
 │                                                                               │ - New StreamWriter trait                                                     │
@@ -37,8 +38,6 @@ expression: "text(&render(&mut app, 160, 45))"
 │                                                                               │ - Retries and progress in the writer                                         │
 │                                                                               │                                                                              │
 │                                                                               │ Superseded by #823, which lands the writer first.                            │
-│                                                                               │                                                                              │
-│                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
 │                                                                               │                                                                              │
