@@ -464,7 +464,9 @@ fn the_inbox_reads_as_the_dashboard_expects() {
     let link = follow_ups[1].body.as_deref().unwrap();
     assert!(
         link.contains(ISSUE_URL)
-            && link.contains("*Drafted by gh pr-review shepherd · Prepared with AI assistance · approved by a person before posting*")
+            && link.contains(
+                "*Drafted by gh pr-review shepherd · Prepared with AI assistance · approved by a person before posting*"
+            )
             && !link.contains("test/model"),
         "{link}"
     );
