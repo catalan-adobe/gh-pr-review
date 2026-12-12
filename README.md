@@ -436,7 +436,15 @@ record on GitHub, in an HTML comment right below the
 `<!-- gh-pr-review generated -->` line: the round number, the commits reviewed,
 the approach and "Ready to merge?" verdicts, and the findings (severity,
 `file:line`, a short title, an ID such as `F4` that later rounds keep). The same
-record is saved as `round.json`. The record on GitHub holds only what the
+record is saved as `round.json`. New review and shepherd footers show the model
+family and class when known (for example, `Prepared with AI assistance · GPT Astra`
+or `Prepared with AI assistance · Claude Opus`). If only the family is known,
+the footer shows just the family; if the family is unknown, it shows only
+`Prepared with AI assistance`. The exact Pi model ID stays in the local run or
+proposal record, not in the footer or GitHub's hidden review record. Previously
+posted reviews are unchanged and their history remains readable.
+
+The record on GitHub holds only what the
 review already says: a title or path the posted review does not show is left
 out of the marker, and the `--instructions` text and the prompts are never in
 it. `round.json` in the run folder is not filtered: it keeps everything the
