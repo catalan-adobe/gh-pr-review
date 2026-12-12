@@ -400,13 +400,15 @@ T
 # Markdown shows takes an ID after round 4's F27, F32, and the next finding is F33.
 sed -n 2p "$root/tests/fixtures/reviews/pr8-round5.md" | sed 's/^<!-- gh-pr-review:round //; s/ -->$//' |
 	jq '.findings[].title = "Round 5"' >"$stub/r5.json"
-sed 1,2d "$root/tests/fixtures/reviews/pr8-round5.md" >"$stub/review5.md"
+# The record keeps the old exact ID locally; a new review of this shape would publish only the footer's label.
+sed '1,2d; s/ · model: azure-openai-direct\/gpt-6.2-astra\*/ · Prepared with AI assistance · GPT Astra*/' \
+	"$root/tests/fixtures/reviews/pr8-round5.md" >"$stub/review5.md"
 open_counts() { jq -c '.[0] |= {open_blocking, critical, important, minor}' <<<"$1"; }
 full=""
 while IFS='~' read -r shape filter; do
-	want=$(jq -cS "$filter" "$stub/r5.json")
+	want=$(jq -cS ".model = \"GPT Astra\" | $filter" "$stub/r5.json")
 	# The review, padded so that header, marker and review are exactly 60,000 characters with this shape's marker.
-	jq -nj --rawfile r "$stub/review5.md" --argjson m "$(jq -c "$filter" "$stub/r5.json")" '
+	jq -nj --rawfile r "$stub/review5.md" --argjson m "$want" '
 		("<!-- gh-pr-review generated -->\n<!-- gh-pr-review:round " + ($m | tojson | gsub("--"; "-\\u002d")) + " -->\n") as $head
 		| $r + "\n" + ("x" * (60000 - ($head | length) - ($r | length) - 1))' >"$stub/body5.md"
 	line=$(LIB_DIR="$root/lib" bash -c 'source "$LIB_DIR/records.sh"; marker_line "$1" "$2"' _ "$stub/r5.json" "$stub/body5.md")
