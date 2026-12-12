@@ -1155,7 +1155,7 @@ its marker on GitHub when you approve. A nudge re-requests only reviewers who al
    "created_at": "2026-11-26T09:12:00Z", "state": "pending", "model": "…", "reviewers": [], "issue_title": null,
    "risk": "low",
    "preview": [{"kind": "comment", "target": "github.com/adobe/skills#813",
-     "body": "…\n\n---\n*Drafted by gh pr-review shepherd · model: … · approved by a person before posting*\n<!-- gh-pr-review shepherd id=skills-813-261126T091200 -->"}],
+     "body": "…\n\n---\n*Drafted by gh pr-review shepherd · Prepared with AI assistance · GPT Astra · approved by a person before posting*\n<!-- gh-pr-review shepherd id=skills-813-261126T091200 -->"}],
    "revision": "3f1c…(64 hex digits)",
    "md_path": "…/shepherd/20261126T091200Z-comment.loop-check.md", "json_path": "…"}]}
 ```
@@ -1186,9 +1186,10 @@ posts: <preview>, pr: <key>}`. Both are `null` when the draft's text can't be re
 - `reject <id> [--reason <text>]` keeps the proposal, rejected, with your reason.
 
 A proposal is `<state>/<host>/<owner>/<repo>/<N>/shepherd/<time>-<action>.json` (0600) and, but for `none`, a `.md`
-next to it: exactly what is posted. Its id is `<repo>-<N>-<yymmdd>T<HHMMSS>`. Its state is pending, applied, rejected
-or stale; a new proposal for a PR makes its older pending ones stale. Each model call keeps its prompt, context, reply
-and errors in `shepherd/run-<time>/`.
+next to it. Use `preview[].body` in `shepherd inbox --json` to see the text that will be posted, including the current
+footer. Older `.md` drafts may have the legacy footer; the preview and approval both replace it. The proposal's id
+is `<repo>-<N>-<yymmdd>T<HHMMSS>`. Its state is pending, applied, rejected or stale; a new proposal for a PR makes
+its older pending ones stale. Each model call keeps its prompt, context, reply and errors in `shepherd/run-<time>/`.
 
 ### Every weekday morning (macOS)
 

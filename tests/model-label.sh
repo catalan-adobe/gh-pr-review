@@ -25,6 +25,10 @@ github-copilot/claude-haiku-5.5|Claude Haiku
 github-copilot/gemini-4-neon|Gemini Neon
 provider/Gemini-4-Carbon|Gemini Carbon
 gemini-3.1-flash-lite-preview|Gemini Flash Lite
+google/gemini-2.5-flash-lite|Gemini Flash Lite
+google/gemini-2.5-flash-lite:high|Gemini Flash Lite
+gpt-6.2-astra:xhigh|GPT Astra
+github-copilot/gemini-4-neon:off|Gemini Neon
 provider/gpt-5.5-private|GPT
 provider/gpt-6-astral|GPT
 provider/claude-7-neon|Claude

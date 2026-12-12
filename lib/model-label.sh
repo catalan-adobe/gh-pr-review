@@ -2,8 +2,12 @@
 # Public attribution for a Pi model ID. Only fixed family and class names can be published: no provider, version,
 # deployment suffix or arbitrary alias. Pi can take unqualified IDs and IDs with more than one /.
 model_attribution() { # <model-id>
-	local id family class=""
-	id=$(printf '%s' "${1##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+	local id=${1##*/} family class=""
+	# Pi can attach a thinking level to --model. It does not change the model or its public label.
+	case "$id" in
+	*:off | *:minimal | *:low | *:medium | *:high | *:xhigh | *:max) id=${id%:*} ;;
+	esac
+	id=$(printf '%s' "$id" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 	case "$id" in
 	gpt | gpt-*)
 		family=GPT
