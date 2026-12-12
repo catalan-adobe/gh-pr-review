@@ -83,8 +83,8 @@ shepherd_save() { # <file> <content>
 shepherd_wrap() { # <id> <model> <body>
 	local body
 	body=$(shepherd_unwrap <<<"$3")
-	printf '%s\n\n---\n%s · model: %s · approved by a person before posting*\n%s%s -->\n' \
-		"$body" "$SHEPHERD_FOOTER" "$2" "$SHEPHERD_MARKER" "$1"
+	printf '%s\n\n---\n%s · %s · approved by a person before posting*\n%s%s -->\n' \
+		"$body" "$SHEPHERD_FOOTER" "$(model_attribution "$2")" "$SHEPHERD_MARKER" "$1"
 }
 
 # Prints the text on stdin without the marker lines and the footer shepherd_wrap adds (a `---` line, then the footer

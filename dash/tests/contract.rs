@@ -247,7 +247,8 @@ fn show_json_reads_as_the_dashboard_expects() {
     // The round the tool wrote: every field the Rounds and Findings tabs and the round's facts read.
     assert_eq!((r1.round, r1.source.as_deref(), r1.mode.as_deref()), (1, Some("model"), Some("full")));
     assert!(r1.mode_reason.is_some() && r1.reviewer.is_some() && r1.posted_at.is_some() && r1.head_sha.is_some());
-    assert!(r1.model.is_some() && r1.review_id.is_some() && r1.last_ids.is_some());
+    assert_eq!(r1.model.as_deref(), Some("Gemini Neon"));
+    assert!(r1.review_id.is_some() && r1.last_ids.is_some());
     assert_eq!((r1.approach.as_deref(), r1.ready.as_deref()), (Some("sound"), Some("no")));
     assert!(!r1.ready_overridden && !r1.forced && r1.is_code_review() && r1.has_findings_list());
     assert_eq!(r1.blocking(), Blocking::Count(1));
@@ -462,7 +463,11 @@ fn the_inbox_reads_as_the_dashboard_expects() {
     assert_eq!(follow_ups[0].title.as_deref(), Some("Follow-ups for #3"));
     let link = follow_ups[1].body.as_deref().unwrap();
     assert!(
-        link.contains(ISSUE_URL) && link.contains("*Drafted by gh pr-review shepherd · model: test/model"),
+        link.contains(ISSUE_URL)
+            && link.contains(
+                "*Drafted by gh pr-review shepherd · Prepared with AI assistance · approved by a person before posting*"
+            )
+            && !link.contains("test/model"),
         "{link}"
     );
     assert!(by("none").preview.as_ref().unwrap().is_empty());

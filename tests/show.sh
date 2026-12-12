@@ -33,6 +33,7 @@ find "$stub/state" -type f | sort >"$stub/state.before"
 
 run show https://h/o/r/pull/1 --json
 expect "show: runs, prints JSON only" '[[ $rc == 0 && -z $err ]] && jq -e . <<<"$out" >/dev/null'
+expect "show: reads only the public model label" '[[ $(jq -r .rounds[0].model <<<"$out") == "Gemini Neon" ]]'
 # The contract's types (dash/README.md, "show <PR> --json"; dash/src/model.rs).
 expect "show: top-level fields and types" '[[ $(jq -c "[.schema, .key, .description, (.rounds | type), (.decision | type),
 	(.ignored | type), (.threads | type)]" <<<"$out") == "[1,\"h/O/r#1\",\"The PR.\",\"array\",\"object\",\"array\",\"array\"]" ]]'
