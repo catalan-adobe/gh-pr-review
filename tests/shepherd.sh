@@ -42,7 +42,7 @@ prop() { # <N> <action> [<created_at>]
 	jq -n --argjson n "$1" --arg a "$2" --arg at "${3:-2026-11-26T09:12:00Z}" '
 		{pr: {key: "github.com/o/r#\($n)", url: "https://github.com/o/r/pull/\($n)", title: "PR \($n)",
 			host: "github.com", owner: "o", repo: "r", number: $n},
-		account: {host: "github.com", user: "me"}, model: "test/model",
+		account: {host: "github.com", user: "me"}, model: "azure-anthropic/claude-opus-5-5-fast",
 		change_key: {head: "head\($n)", rounds: 2, last_human_review: null, label: "churning"},
 		why: ["churning"], created_at: $at,
 		proposal: ({action: $a, reason: "because \($n)"}
@@ -69,7 +69,7 @@ md42=$(field "$f42" .md_path)
 expect "store: the .md next to it" '[[ $md42 == "${f42%.json}.md" && -f $md42 ]]'
 expect "store: the .md is the text, the footer, then the marker" \
 	'[[ $(head -n 1 "$md42") == "Hello **42**" && $(tail -n 1 "$md42") == "<!-- gh-pr-review shepherd id=r-42-261126T091200 -->" &&
-		$(tail -n 2 "$md42" | head -n 1) == "*Drafted by gh pr-review shepherd · model: test/model · approved by a person before posting*" ]]'
+		$(tail -n 2 "$md42" | head -n 1) == "*Drafted by gh pr-review shepherd · Prepared with AI assistance · Claude Opus · approved by a person before posting*" ]]'
 expect "store: files 0600, folder 0700" \
 	'[[ $(perms "$f42") == "-rw-------" && $(perms "$md42") == "-rw-------" && $(perms "${f42%/*}") == drwx------ ]]'
 store 43 none 091300
@@ -109,7 +109,7 @@ expect "inbox --json: a comment's preview: the PR comment, exactly as approve po
 expect "inbox --json: follow-ups' preview: the issue (title, body), then the PR comment that links it, the URL a placeholder" \
 	'[[ $(entry r-44-261126T091400 | jq -c ".preview | map(del(.body))") == "[{\"kind\":\"issue\",\"target\":\"github.com/o/r\",\"title\":\"Follow-ups for #44\"},{\"kind\":\"comment\",\"target\":\"github.com/o/r#44\"}]" &&
 		"$(entry r-44-261126T091400 | jq -r ".preview[0].body")" == "$(cat "$md44")" &&
-		"$(entry r-44-261126T091400 | jq -r ".preview[1].body")" == "The findings that can wait are follow-ups: <issue URL>"*"*Drafted by gh pr-review shepherd · model: test/model · approved by a person before posting*"*"<!-- gh-pr-review shepherd id=r-44-261126T091400 -->" ]]'
+		"$(entry r-44-261126T091400 | jq -r ".preview[1].body")" == "The findings that can wait are follow-ups: <issue URL>"*"*Drafted by gh pr-review shepherd · Prepared with AI assistance · Claude Opus · approved by a person before posting*"*"<!-- gh-pr-review shepherd id=r-44-261126T091400 -->" ]]'
 expect "inbox --json: none's preview: nothing posted" '[[ $(entry r-43-261126T091300 | jq -c .preview) == "[]" ]]'
 revs=$(jq -r ".proposals[].revision" <<<"$out")
 expect "inbox --json: a revision each, a SHA-256, one per draft" \
@@ -944,12 +944,21 @@ expect "preview: nudge: the comment, then the review request, as previewed" \
 		$(jq -sc ".[1].body.reviewers" "$stub/posts.log") == "$(jq -c ".[1].reviewers" <<<"$pv")" ]]'
 pi_reset
 mkp issue.follow-ups
+# A draft saved before the upgrade can still contain the old footer. Preview and approve must both replace it.
+draft_md=$(field "$pf" .md_path)
+{
+	printf '%s\n\n---\n' '- [ ] F1 a.sh:1 x'
+	printf '%s\n' '*Drafted by gh pr-review shepherd · model: azure-anthropic/claude-opus-5-5-fast · approved by a person before posting*'
+} >"$draft_md"
 prev "$pid"
 shep approve "$pid" --revision "$rev" -y
 expect "preview: follow-ups: the issue's title and body, then the comment, its placeholder the new issue's URL" \
 	'[[ $rc == 0 && $(posts) == 2 && "$(jq -sr ".[0].body.title" "$stub/posts.log")" == "$(jq -r ".[0].title" <<<"$pv")" &&
 		"$(jq -sr ".[0].body.body" "$stub/posts.log")" == "$(jq -r ".[0].body" <<<"$pv")" &&
 		"$(jq -sr ".[1].body.body" "$stub/posts.log")" == "$(jq -r ".[1].body | split(\"<issue URL>\") | join(\"https://github.com/o/r/issues/77\")" <<<"$pv")" ]]'
+expect "attribution: both follow-up bodies show Claude Opus, with the exact ID only in the local proposal" \
+	'jq -es "length == 2 and all(.[]; .body.body | contains(\"Prepared with AI assistance · Claude Opus\") and (contains(\"claude-opus-5-5-fast\") | not))" "$stub/posts.log" >/dev/null &&
+		[[ $(field "$pf" .model) == azure-anthropic/claude-opus-5-5-fast ]]'
 pi_reset
 mkp comment.loop-check
 prev "$pid"
