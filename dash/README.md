@@ -117,16 +117,19 @@ another a minute later, for a PR that GitHub's search finds only once it has ind
 request). A poll that fails is said on the message line, and the next one waits `dash.refresh_minutes` (a minute at
 least); an account that fails is said, and the others are still watched. Each is said once, until it changes (another
 account fails, or all of them) or a poll succeeds. Your own pushes and rounds make no notification:
-the refresh after a job and the periodic one cover them. A PR's detail comes from
-`show <PR-URL> --json -u <account>` once the selection rests on it, one `show` at a time (the PR selected when one ends
-is the next), as the account that listed the PR (without `-u` when gh stores no login for it: an environment token's,
-which the active account uses). A refresh keeps each detail on screen, and the reader's place in it, while it is read
-again (`⟳ updating` by the tabs); when that fails it stays, marked `✗ stale`, with the error on the message line. A
-failed or invalid call shows an error line and keeps the last good data on screen. Each call has a deadline (15 s for
-the cache, 180 s for `status`, 90 s for `show`): at the deadline, or when the dashboard quits, it is stopped with every
-process it started. A `status` run that exits 1 because an account failed still prints its JSON: the dashboard shows it,
-with the account marked `✗`. A file with another `"schema"` major version is refused with a message that names both
-versions.
+the refresh after a job and the periodic one cover them (a round posted from this machine shows in the refresh right
+after it: `status` reads its PR again, see [the cache](../README.md#the-cache)). A PR's detail comes from `show <PR-URL>
+--json -u <account>` once the selection rests on it, one `show` at a time (the PR selected when one ends is the next),
+as the account that listed the PR (without `-u` when gh stores no login for it: an environment token's, which the active
+account uses). A refresh keeps each detail on screen, and the reader's place in it, while it is read again (`⟳ updating`
+by the tabs); when that fails it stays, marked `✗ stale`, with the error on the message line. A PR whose rounds a
+refresh finds changed (a job's round, or anyone's) has its detail read in the background too, one at a time, in any view
+and beside the selected PR's (which never waits for it): once you select it, its new round is in the Rounds tab, with no
+wait (a `show` takes 10 s or more). A failed or invalid call shows an error line and keeps the last good data on screen.
+Each call has a deadline (15 s for the cache, 180 s for `status`, 90 s for `show`): at the deadline, or when the
+dashboard quits, it is stopped with every process it started. A `status` run that exits 1 because an account failed
+still prints its JSON: the dashboard shows it, with the account marked `✗`. A file with another `"schema"` major version
+is refused with a message that names both versions.
 
 ## Jobs
 
@@ -212,11 +215,12 @@ names its process group: "This job was started by another dashboard session (PID
 with `kill -TERM -4242` if it's still yours".
 
 **Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
-process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status.
-A posted round also refreshes that PR's detail when it is shown, without waiting for the status to finish. Overview
-and Rounds then use the new round data even if the PR list has not caught up. No detail read starts while the Jobs,
-Log or Inbox view is open. If a detail read is already running, it finishes before the next one. The posted-round toast
-still uses the status for its numbers. The toast shows above the footer for a few seconds:
+process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status. A
+posted round also refreshes that PR's detail when it is shown, without waiting for the status to finish. Overview and
+Rounds then use the new round data even if the PR list has not caught up. No read of the detail on screen starts while
+the Jobs, Log or Inbox view is open (a background read does: see above). If a detail read is already running, it
+finishes before the next one. The posted-round toast still uses the status for its numbers. The toast shows above the
+footer for a few seconds:
 
 | Exit | State | Toast |
 | --- | --- | --- |

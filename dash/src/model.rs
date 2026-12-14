@@ -470,6 +470,12 @@ pub struct RoundSummary {
     pub source: Option<String>,
 }
 
+/// Whether two lists of a PR's rounds name the same rounds: each the same number, time and head. A round posted
+/// since, or one GitHub no longer has, makes them differ.
+pub fn same_rounds(a: &[RoundSummary], b: &[RoundSummary]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.round == y.round && x.at == y.at && x.head == y.head)
+}
+
 impl RoundSummary {
     pub fn is_rethink(&self) -> bool {
         match self.code_review {
