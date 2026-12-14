@@ -622,6 +622,22 @@ impl App {
         }
     }
 
+    /// An older read's detail, which came after a newer read's answer: it is kept only when that answer left nothing
+    /// to show for its account (a failure on a PR never read as it), as the last good detail, marked `✗ stale` with
+    /// that failure. The newer answer stands: its error, and whether it is current.
+    fn fallback_show(&mut self, key: &str, account: Option<String>, show: Show) {
+        let Some(entry) = self.shows.get_mut(key) else { return };
+        let same_account = entry.answered.as_ref().is_some_and(|(_, a)| *a == account);
+        if !same_account || (entry.show.is_some() && entry.show_account == account) {
+            return;
+        }
+        entry.show = Some(Rc::new(show));
+        entry.show_account = account;
+        if self.selected.as_deref() == Some(key) {
+            self.clamp_detail_cursor();
+        }
+    }
+
     fn answer_show(&mut self, key: &str, generation: u64, account: Option<String>, result: Result<Show, String>) {
         let entry = self.shows.entry(key.to_string()).or_default();
         match result {
@@ -721,11 +737,14 @@ impl App {
                 if slot.as_ref().is_some_and(|p| p.id == id && p.key == key)
                     && let Some(p) = slot.take()
                     && !p.invalidated
-                    && self.shows.get(&key).is_none_or(|e| e.answered_id < id)
                 {
-                    self.answer_show(&key, p.generation, p.account, result);
-                    if let Some(entry) = self.shows.get_mut(&key) {
-                        entry.answered_id = id;
+                    if self.shows.get(&key).is_none_or(|e| e.answered_id < id) {
+                        self.answer_show(&key, p.generation, p.account, result);
+                        if let Some(entry) = self.shows.get_mut(&key) {
+                            entry.answered_id = id;
+                        }
+                    } else if let Ok(show) = result {
+                        self.fallback_show(&key, p.account, show);
                     }
                 }
             }
@@ -2494,6 +2513,39 @@ mod tests {
             app.effects.clear();
             app.request_show(Instant::now(), Duration::ZERO);
             assert!(app.effects.is_empty(), "nothing to read again: {:?}", app.effects);
+        }
+    }
+
+    /// A newer read that fails, and an older one that succeeds, on a PR never read before: in either order, the older
+    /// detail is on screen, marked stale with the newer failure, not lost.
+    #[test]
+    fn an_older_success_fills_in_for_a_newer_failure() {
+        for failure_first in [true, false] {
+            let (mut app, other) = refreshed_with_a_new_round();
+            app.view = View::Jobs;
+            app.request_show(Instant::now(), Duration::ZERO);
+            let bg = last_request(&app);
+            refreshed(&mut app);
+            app.view = View::Dashboard;
+            select(&mut app, &other);
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            let visible = last_request(&app);
+            let older = WorkerMsg::Show { id: bg.id, key: other.clone(), result: Ok(show_of(&other, "older")) };
+            let newer = WorkerMsg::Show { id: visible.id, key: other.clone(), result: Err("down".into()) };
+            if failure_first {
+                app.on_worker(newer);
+                app.on_worker(older);
+            } else {
+                app.on_worker(older);
+                app.on_worker(newer);
+            }
+            assert_eq!(description(&app).as_deref(), Some("older"), "failure first: {failure_first}");
+            assert!(
+                matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Stale(e))) if e == "down"),
+                "failure first: {failure_first}: {:?}",
+                app.selected_show()
+            );
         }
     }
 
