@@ -808,7 +808,9 @@ whose `updatedAt` moved (a push, a review, a comment, a review request, an edit 
 ago, for what may change without moving it (a resolved review thread), or that it read before the last round posted
 from here (the PR's highest `round-K` folder in the state folder, which a run gets once its review is posted): GitHub's
 search gives a PR's new `updatedAt` only once it has indexed the change, a minute or more after the round, and the
-round shows at once all the same. A check that finishes does not move `updatedAt`:
+round shows at once all the same. Not for a round whose number a folder already has (an earlier review of that number
+no longer counts, so the next post reuses it, and its run keeps its `run-*` name): that one shows once the search has
+indexed it, or with `--refresh`. A check that finishes does not move `updatedAt`:
 the checks come from the search, so they are current. A PR that more than one search finds (author and reviewed, say) is
 read again when they saw it with a different `updatedAt`, or with different checks (another last commit, or another
 state): the searches run at the same time, and none of them is known to be the latest. A PR's rounds are worked out
