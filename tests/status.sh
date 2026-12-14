@@ -1456,6 +1456,14 @@ warm=1 status --json
 expect "cache: checks that pass now, on a PR from the cache, read the older comments its turn needs" \
 	'[[ ! -s "$stub/nodes.log" && $(cut -d" " -f1 "$stub/pages.log") == P80 &&
 		$(turn 80) == "me: carol commented after your last push" ]]'
+# A repository whose name starts with a dot (.github): its round folder counts too.
+setup '[pr(81; {url: "https://github.com/o/.github/pull/81"})]'
+status --json
+mkdir -p "$stub/state/github.com/o/.github/81/round-1"
+warm=1 status --json
+expect "cache: a round posted from here on a .github repository reads its PR again" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P81" ]]'
+rm -rf "$stub/state/github.com/o/.github"
 # ── The cache: an account or PR entry of the wrong shape is not reused: a warning, and every PR read ──
 rm -rf "$stub/state"
 setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),

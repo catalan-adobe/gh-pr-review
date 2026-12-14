@@ -37,16 +37,22 @@ STATUS_CACHE_MAX_AGE=3600
 # {"<owner>/<repo>/<N>": K} in lowercase, as pr_state_dir names the folders: a run's folder becomes round-K once its
 # review is posted, so K is the last round posted from here. A PR whose cache entry was read before that round
 # (local_round, status_account) is read again: GitHub's search gives a PR's new updatedAt only once it has indexed the
-# change, a minute or more after a round posts. No folder: {}.
+# change, a minute or more after a round posts. No folder: {}. A name that starts with a dot is a repository's too
+# (.github): the scan matches it (dotglob, in its subshell).
 status_local_rounds() { # <host>
-	local dir d k n
+	local dir
 	dir="$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1")"
-	for d in "$dir"/*/*/*/round-*; do
-		n=${d##*/round-}
-		[[ "$n" =~ ^[0-9]+$ && -d "$d" ]] || continue
-		k=${d%/round-*}
-		printf '%s\t%s\n' "${k#"$dir"/}" "$n"
-	done | jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)})
+	(
+		shopt -s dotglob
+		for d in "$dir"/*/*/*/round-*; do
+			n=${d##*/round-}
+			[[ "$n" =~ ^[0-9]+$ && -d "$d" ]] || continue
+			k=${d%/round-*}
+			k=${k#"$dir"/}
+			[[ "/$k/" != */./* && "/$k/" != */../* ]] || continue
+			printf '%s\t%s\n' "$k" "$n"
+		done
+	) | jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)})
 		| group_by(.key) | map(max_by(.value)) | from_entries'
 }
 
