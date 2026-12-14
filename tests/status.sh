@@ -1346,6 +1346,24 @@ jq '(.accounts[0].prs[] | select(.node.id == "P4")) |= (.fetched_at = 0 | .recor
 warm=1 status --json
 expect "cache: a PR read over an hour ago is read again; its records stay while its reviews are the same" \
 	'[[ $(cat "$stub/nodes.log") == "P4" && $(field 4 ".rounds[0].approach") == "\"kept\"" ]]'
+# A round posted from here (its folder renamed round-K) that the cache entry was read before: GitHub's search can give
+# the PR's old updatedAt for a minute or more after it, so the entry does not hold.
+local_dirs=("$stub/state/github.com/o/r/4/round-2" "$stub/state/github.com/o/r/4/preview-1" "$stub/state/github.com/o/r/1/run-1")
+mkdir -p "${local_dirs[@]}"
+warm=1 status --json
+expect "cache: a PR with a round posted from here after it was read is read again, and only it" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P4" &&
+		$(jq "[.accounts[0].prs[] | select(.node.id == \"P4\") | .local_round] == [2]" "$cache") == true ]]'
+warm=1 status --json
+expect "cache: once read after that round, it holds again" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
+mkdir -p "$stub/state/github.com/o/r/4/round-1"
+warm=1 status --json
+expect "cache: an older round's folder does not read it again" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
+jq '(.accounts[0].prs[] | select(.node.id == "P4")) |= del(.local_round)' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "cache: an entry without local_round, from before it, is read again when a round was posted from here" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P4" ]]'
+rm -rf "${local_dirs[@]}" "$stub/state/github.com/o/r/4/round-1"
 warm=1 status --json --refresh
 expect "--refresh: every PR read again, the cache rewritten" \
 	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" && $(field 1 .title) == "\"PR 1, new\"" &&

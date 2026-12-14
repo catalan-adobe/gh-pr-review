@@ -33,6 +33,23 @@ STATUS_CACHE_SCHEMA=1
 # without moving it, as a resolved review thread may, shows that late at most.
 STATUS_CACHE_MAX_AGE=3600
 
+# Prints the highest round each PR of <host> (host_key's) has a folder for in the state folder, as one JSON object
+# {"<owner>/<repo>/<N>": K} in lowercase, as pr_state_dir names the folders: a run's folder becomes round-K once its
+# review is posted, so K is the last round posted from here. A PR whose cache entry was read before that round
+# (local_round, status_account) is read again: GitHub's search gives a PR's new updatedAt only once it has indexed the
+# change, a minute or more after a round posts. No folder: {}.
+status_local_rounds() { # <host>
+	local dir d k n
+	dir="$(state_root)/$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+	for d in "$dir"/*/*/*/round-*; do
+		n=${d##*/round-}
+		[[ "$n" =~ ^[0-9]+$ && -d "$d" ]] || continue
+		k=${d%/round-*}
+		printf '%s\t%s\n' "${k#"$dir"/}" "$n"
+	done | jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)})
+		| group_by(.key) | map(max_by(.value)) | from_entries'
+}
+
 # What status reads of each PR. Reviews past the first 100 are read with fetch_reviews instead (status_account). The
 # state leaves out a PR merged or closed since the search; the body tells a restart (status_relations in lib/status.jq).
 # shellcheck disable=SC2016 # $ids is a GraphQL variable
@@ -167,16 +184,17 @@ status_call() { # <command> [<arg>...]
 # keyhost (host_key's), me, source (where its token came from, status_credential's, or "ambient" for the active
 # account), failure (its error, or ""), roles ([{id, role}]: the open PRs that <user> authored, was asked to review
 # (directly, not through a team) or reviewed on <host>), prs (each {node, reviews, records, worktree, fetched_at: when
-# it was read, null for a PR read with an error on it, which is not reused)}. A step that fails is the account's error,
-# and what could be read is still printed. A PR whose entry in <cache> (a file: the content of a status_cache_state
-# ok, or nothing: none) has the updatedAt the search gives, and was read less than STATUS_CACHE_MAX_AGE ago, is not read
-# again: its entry is kept, with the checks the search gives and its worktree read again; the records of one read again
-# are kept when its reviews are the same. Runs as a background job, a process of its own (status_read): the account's
-# token stays in it, and every call it makes is to <host>. Its searches run at the same time, the rest one call after
-# the other. Its files are in <folder>, which the caller removes. A SIGTERM stops it: the gh calls it waits for
-# (STATUS_CALL), the searches too, then it exits 143; a call made in a command substitution (the login, the token, more
-# than 100 reviews) ends first. API calls: one for the login (none with <user>), one per role and 100 PRs found, and,
-# for the PRs read again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older
+# it was read, null for a PR read with an error on it, which is not reused, local_round: the last round posted from here
+# before it was read, status_local_rounds')}. A step that fails is the account's error, and what could be read is still
+# printed. A PR whose entry in <cache> (a file: the content of a status_cache_state ok, or nothing: none) has the
+# updatedAt the search gives, was read less than STATUS_CACHE_MAX_AGE ago, and after the last round posted from here, is
+# not read again: its entry is kept, with the checks the search gives and its worktree read again; the records of one
+# read again are kept when its reviews are the same. Runs as a background job, a process of its own (status_read): the
+# account's token stays in it, and every call it makes is to <host>. Its searches run at the same time, the rest one
+# call after the other. Its files are in <folder>, which the caller removes. A SIGTERM stops it: the gh calls it waits
+# for (STATUS_CALL), the searches too, then it exits 143; a call made in a command substitution (the login, the token,
+# more than 100 reviews) ends first. API calls: one for the login (none with <user>), one per role and 100 PRs found,
+# and, for the PRs read again, one per STATUS_BATCH PRs, one per PR with more than 100 reviews, and one per 100 older
 # comments a PR's answer needs (STATUS_OLDER).
 # A function with a { } body: a background job that runs one with a ( ) body is two processes, and its PID is the one
 # without the trap.
@@ -194,6 +212,9 @@ status_account() { # <host> <user, empty: the active account> <token source, fro
 	: >"$tmp/cached.jsonl"
 	: >"$tmp/nodes.jsonl"
 	: >"$tmp/prs.jsonl"
+	# The rounds posted from here, read before any PR is: a round posted after this is in a later run's.
+	status_local_rounds "$host" >"$tmp/local.json" 2>/dev/null && [[ -s "$tmp/local.json" ]] ||
+		echo '{}' >"$tmp/local.json"
 	if [[ -n "$me" ]]; then
 		if cred=$(status_credential "$host" "$me" "$source"); then
 			source=${cred%%$'\n'*}
@@ -250,17 +271,21 @@ status_account() { # <host> <user, empty: the active account> <token source, fro
 			: >"$tmp/cached.jsonl"
 		fi
 	fi
-	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. A PR
-	# that more than one search found is read again when they saw different updatedAt (it changed between them), or
-	# different checks (its last commit, or their state): checks change without moving updatedAt, and the searches run
-	# at once, so none of them is known to be the latest. Else its checks are the ones they saw. When the cache's
-	# entries can't be matched to the PRs found, none is used: a warning, and every PR is read.
+	# Each PR found: its cache entry when it still holds, with the search's checks, else {node: null} to read it. An entry
+	# read before the last round posted from here (local_round, status_local_rounds) does not hold: the search can give the
+	# updatedAt from before that round for a minute or more. A PR that more than one search found is read again when they
+	# saw different updatedAt (it changed between them), or different checks (its last commit, or their state): checks
+	# change without moving updatedAt, and the searches run at once, so none of them is known to be the latest. Else its
+	# checks are the ones they saw. When the cache's entries can't be matched to the PRs found, none is used: a warning,
+	# and every PR is read.
 	# shellcheck disable=SC2016 # $c etc. are jq variables
-	if ! jq -c -s --slurpfile c "$tmp/cached.jsonl" --argjson age "$STATUS_CACHE_MAX_AGE" '
+	if ! jq -c -s -L "${LIB_DIR:?}" --slurpfile c "$tmp/cached.jsonl" --slurpfile l "$tmp/local.json" \
+		--argjson age "$STATUS_CACHE_MAX_AGE" 'include "status";
 		(now - $age) as $since | (reduce $c[] as $e ({}; .[$e.node.id] = $e)) as $cached
 		| group_by(.id)[] | . as $seen | .[0] as $s | [$seen[].commits | select(. != null)] as $checks | $cached[$s.id]
 		| if . != null and all($seen[]; .updatedAt == $s.updatedAt) and .node.updatedAt == $s.updatedAt
 			and ($checks | unique | length) <= 1 and (.fetched_at // 0) > $since
+			and (.local_round // 0) >= ($l[0][.node | status_local_key] // 0)
 		then .node.commits = ($checks[0] // .node.commits)
 		else {id: $s.id, node: null} end' "$tmp/roles.jsonl" \
 		>"$tmp/found.jsonl" 2>/dev/null; then
@@ -346,9 +371,11 @@ status_account() { # <host> <user, empty: the active account> <token source, fro
 				continue
 			}
 			pr=$(printf '%s\n%s\n%s\n' "$entry" "$reviews" "$records" |
-				jq -c -s --arg wt "$worktree" '{node: .[0].node, reviews: .[1], records: .[2],
+				jq -c -s -L "${LIB_DIR:?}" --arg wt "$worktree" --slurpfile l "$tmp/local.json" 'include "status";
+					{node: .[0].node, reviews: .[1], records: .[2],
 					worktree: (if $wt == "" then null else $wt end),
-					fetched_at: (if .[0].partial then null else now | floor end)}') || {
+					fetched_at: (if .[0].partial then null else now | floor end),
+					local_round: ($l[0][.[0].node | status_local_key] // 0)}') || {
 				status_error "could not read the data of $o/$r#$n"
 				continue
 			}
@@ -670,7 +697,8 @@ status_cache_state() {
 			and (.node | type == "object" and (.id | str) and (.updatedAt | str) and (.url | str)
 				and (.number | type == "number"))
 			and (.reviews | type == "array") and (.records | type == "array")
-			and (.fetched_at | type == "number" or . == null) and (.worktree | . == null or str);
+			and (.fetched_at | type == "number" or . == null) and (.worktree | . == null or str)
+			and (.local_round | . == null or type == "number");
 		def account: type == "object" and (.host | str) and (.keyhost | str) and (.me | str) and (.failure | str)
 			and (.source | . == null or str)
 			and (.roles | type == "array" and all(.[]; type == "object" and (.id | str) and (.role | str)))

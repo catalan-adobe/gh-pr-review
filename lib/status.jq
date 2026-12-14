@@ -10,6 +10,9 @@ def status_user:
     type: (if .__typename == "Bot" then "Bot" else "User" end)}
   end;
 
+# A PR node's key in status_local_rounds' object: "<owner>/<repo>/<N>" from its URL, in lowercase.
+def status_local_key: .url | sub("^https?://[^/]+/"; "") | split("/") | "\(.[0])/\(.[1])/\(.[3])" | ascii_downcase;
+
 def status_bot: . != null and (.type == "Bot" or (.login // "" | endswith("[bot]")));
 
 # A person other than $login: not a bot, not GitHub's deleted-account placeholder.

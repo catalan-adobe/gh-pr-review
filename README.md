@@ -804,8 +804,11 @@ the binary.
 Each run keeps its result in the state folder, in `status-cache.json` (readable by you only, written whole or not at
 all: a temporary file next to it, then renamed; it holds no token, only where each account's token came from). The next
 run still searches, and the search gives each PR's `updatedAt` and its checks: it reads again only the PRs that are new,
-whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), or that it read over an hour
-ago, for what may change without moving it (a resolved review thread). A check that finishes does not move `updatedAt`:
+whose `updatedAt` moved (a push, a review, a comment, a review request, an edit move it), that it read over an hour
+ago, for what may change without moving it (a resolved review thread), or that it read before the last round posted
+from here (the PR's highest `round-K` folder in the state folder, which a run gets once its review is posted): GitHub's
+search gives a PR's new `updatedAt` only once it has indexed the change, a minute or more after the round, and the
+round shows at once all the same. A check that finishes does not move `updatedAt`:
 the checks come from the search, so they are current. A PR that more than one search finds (author and reviewed, say) is
 read again when they saw it with a different `updatedAt`, or with different checks (another last commit, or another
 state): the searches run at the same time, and none of them is known to be the latest. A PR's rounds are worked out
