@@ -1346,6 +1346,24 @@ jq '(.accounts[0].prs[] | select(.node.id == "P4")) |= (.fetched_at = 0 | .recor
 warm=1 status --json
 expect "cache: a PR read over an hour ago is read again; its records stay while its reviews are the same" \
 	'[[ $(cat "$stub/nodes.log") == "P4" && $(field 4 ".rounds[0].approach") == "\"kept\"" ]]'
+# A round posted from here (its folder renamed round-K) that the cache entry was read before: GitHub's search can give
+# the PR's old updatedAt for a minute or more after it, so the entry does not hold.
+local_dirs=("$stub/state/github.com/o/r/4/round-2" "$stub/state/github.com/o/r/4/preview-1" "$stub/state/github.com/o/r/1/run-1")
+mkdir -p "${local_dirs[@]}"
+warm=1 status --json
+expect "cache: a PR with a round posted from here after it was read is read again, and only it" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P4" &&
+		$(jq "[.accounts[0].prs[] | select(.node.id == \"P4\") | .local_round] == [2]" "$cache") == true ]]'
+warm=1 status --json
+expect "cache: once read after that round, it holds again" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
+mkdir -p "$stub/state/github.com/o/r/4/round-1"
+warm=1 status --json
+expect "cache: an older round's folder does not read it again" '[[ $rc == 0 && ! -s "$stub/nodes.log" ]]'
+jq '(.accounts[0].prs[] | select(.node.id == "P4")) |= del(.local_round)' "$cache" >"$stub/c" && mv "$stub/c" "$cache"
+warm=1 status --json
+expect "cache: an entry without local_round, from before it, is read again when a round was posted from here" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P4" ]]'
+rm -rf "${local_dirs[@]}" "$stub/state/github.com/o/r/4/round-1"
 warm=1 status --json --refresh
 expect "--refresh: every PR read again, the cache rewritten" \
 	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P1,P2,P3,P4,P5" && $(field 1 .title) == "\"PR 1, new\"" &&
@@ -1438,6 +1456,14 @@ warm=1 status --json
 expect "cache: checks that pass now, on a PR from the cache, read the older comments its turn needs" \
 	'[[ ! -s "$stub/nodes.log" && $(cut -d" " -f1 "$stub/pages.log") == P80 &&
 		$(turn 80) == "me: carol commented after your last push" ]]'
+# A repository whose name starts with a dot (.github): its round folder counts too.
+setup '[pr(81; {url: "https://github.com/o/.github/pull/81", repository: {nameWithOwner: "o/.github"}})]'
+status --json
+mkdir -p "$stub/state/github.com/o/.github/81/round-1"
+warm=1 status --json
+expect "cache: a round posted from here on a .github repository reads its PR again" \
+	'[[ $rc == 0 && $(cat "$stub/nodes.log") == "P81" && $(jq -r ".prs[0].key" <<<"$out") == "github.com/o/.github#81" ]]'
+rm -rf "$stub/state/github.com/o/.github"
 # ── The cache: an account or PR entry of the wrong shape is not reused: a warning, and every PR read ──
 rm -rf "$stub/state"
 setup '[pr(1; {}), pr(2; bob + {roles: ["reviewer"]}),

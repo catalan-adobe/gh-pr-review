@@ -143,6 +143,10 @@ pub struct DetailEntry {
     pub answered: Option<(u64, Option<String>)>,
     /// The last answer's error; none after a success.
     pub error: Option<String>,
+    /// The request whose answer this is (0: none, or set by `set_show`). Requests are numbered in the order they are
+    /// made, so an answer to an earlier one, which can come last (the visible and the background `show` run at once),
+    /// is from an older read, and is not taken.
+    pub answered_id: u64,
 }
 
 /// A `show` request whose answer is awaited.
@@ -337,7 +341,8 @@ pub struct App {
     /// `--fixtures`: the list is read from files, so the config's holds and lanes aren't edited (a refresh wouldn't
     /// show them).
     pub fixtures: bool,
-    /// Each PR's detail, by key. A status refresh keeps them: they are read again, one by one, as they are shown.
+    /// Each PR's detail, by key. A status refresh keeps them: they are read again, one by one, as they are shown, and
+    /// those whose rounds changed in the background (`prefetch`).
     pub shows: HashMap<String, DetailEntry>,
     /// Counts the status refreshes: a detail answered for an older one is read again.
     generation: u64,
@@ -345,6 +350,13 @@ pub struct App {
     /// calls and a CLI process tree, and browsing the list would otherwise start one per PR the selection rests on.
     /// While it runs, the selection may move: the PR selected when it answers is the one asked for next.
     in_flight: Option<Pending>,
+    /// The background `show` (`prefetch`) whose answer is awaited, one at a time too. A slot of its own: the PR the
+    /// selection rests on never waits for it.
+    background: Option<Pending>,
+    /// PRs whose rounds a refresh found changed (a job's round, anyone's), by key: their detail is read in the
+    /// background, in any view, so that it is current once they are shown. Queued after the refresh, so the list does
+    /// not make the answer stale at once.
+    prefetch: Vec<String>,
     next_show_id: u64,
     pub rows: Vec<ListRow>,
     /// How the list is grouped (`v`), and the groups folded (`z`), for the session.
@@ -473,6 +485,8 @@ impl App {
             shows: HashMap::new(),
             generation: 0,
             in_flight: None,
+            background: None,
+            prefetch: Vec::new(),
             next_show_id: 1,
             rows: Vec::new(),
             grouping: Grouping::default(),
@@ -601,8 +615,26 @@ impl App {
             entry.answered = None;
             entry.error = None;
         }
-        if let Some(pending) = self.in_flight.as_mut().filter(|p| p.key == key) {
-            pending.invalidated = true;
+        for pending in [self.in_flight.as_mut(), self.background.as_mut()].into_iter().flatten() {
+            if pending.key == key {
+                pending.invalidated = true;
+            }
+        }
+    }
+
+    /// An older read's detail, which came after a newer read's answer: it is kept only when that answer left nothing
+    /// to show for its account (a failure on a PR never read as it), as the last good detail, marked `✗ stale` with
+    /// that failure. The newer answer stands: its error, and whether it is current.
+    fn fallback_show(&mut self, key: &str, account: Option<String>, show: Show) {
+        let Some(entry) = self.shows.get_mut(key) else { return };
+        let same_account = entry.answered.as_ref().is_some_and(|(_, a)| *a == account);
+        if !same_account || (entry.show.is_some() && entry.show_account == account) {
+            return;
+        }
+        entry.show = Some(Rc::new(show));
+        entry.show_account = account;
+        if self.selected.as_deref() == Some(key) {
+            self.clamp_detail_cursor();
         }
     }
 
@@ -671,7 +703,8 @@ impl App {
                     Ok(status) => {
                         self.status_error = None;
                         // The detail may have changed with the list: each is read again when shown, and kept on
-                        // screen until then.
+                        // screen until then. Those whose rounds changed are read in the background too.
+                        self.queue_prefetch(&status);
                         self.generation += 1;
                         self.turn_reads.observe(&status);
                         self.set_status(status);
@@ -696,11 +729,23 @@ impl App {
             WorkerMsg::Show { id, key, result } => {
                 // Only the awaited request can free the slot. Its answer is for the list it was asked with, and is
                 // discarded if the PR has since had a round posted.
-                if self.in_flight.as_ref().is_some_and(|p| p.id == id && p.key == key)
-                    && let Some(p) = self.in_flight.take()
+                let slot = if self.in_flight.as_ref().is_some_and(|p| p.id == id && p.key == key) {
+                    &mut self.in_flight
+                } else {
+                    &mut self.background
+                };
+                if slot.as_ref().is_some_and(|p| p.id == id && p.key == key)
+                    && let Some(p) = slot.take()
                     && !p.invalidated
                 {
-                    self.answer_show(&key, p.generation, p.account, result);
+                    if self.shows.get(&key).is_none_or(|e| e.answered_id < id) {
+                        self.answer_show(&key, p.generation, p.account, result);
+                        if let Some(entry) = self.shows.get_mut(&key) {
+                            entry.answered_id = id;
+                        }
+                    } else if let Ok(show) = result {
+                        self.fallback_show(&key, p.account, show);
+                    }
                 }
             }
         }
@@ -742,8 +787,14 @@ impl App {
         self.request_show(now, Duration::from_millis(150));
     }
 
-    /// Loads the visible PR's detail once the selection has settled, and no other `show` is running (`in_flight`).
+    /// Loads the visible PR's detail once the selection has settled, and no other `show` is running (`in_flight`);
+    /// and the next detail of `prefetch` when no background `show` is running.
     pub fn request_show(&mut self, now: Instant, settle: Duration) {
+        self.request_visible_show(now, settle);
+        self.request_background_show();
+    }
+
+    fn request_visible_show(&mut self, now: Instant, settle: Duration) {
         if self.view != View::Dashboard || !self.detail_visible() {
             return;
         }
@@ -751,22 +802,73 @@ impl App {
             return;
         }
         let Some(pr) = self.selected_pr() else { return };
-        // Asked already, or answered for this list and account (a failure is retried on the next invalidation).
-        let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
-        if self.in_flight.is_some() || answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account) {
+        // Asked already, or answered for this list and account (a failure is retried on the next invalidation), or
+        // being read in the background for this list and account: its answer will do.
+        if self.in_flight.is_some() || self.answered_now(pr) || self.reading_in_background(pr) {
             return;
         }
-        let mut req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        let req = ShowRequest { id: 0, key: pr.key.clone(), url: pr.url.clone(), account: pr.account.clone() };
+        self.in_flight = Some(self.send_show(req));
+    }
+
+    /// The next PR of `prefetch` still on the list whose detail is not current, read in the background.
+    fn request_background_show(&mut self) {
+        while self.background.is_none() && !self.prefetch.is_empty() {
+            let key = self.prefetch.remove(0);
+            let Some(pr) = self.status.as_ref().and_then(|s| s.find(&key)) else { continue };
+            // The visible `show` of this PR, for this list and account, will do; one asked before is read again.
+            let reading = self.in_flight.as_ref().is_some_and(|p| {
+                p.key == key && p.generation == self.generation && p.account == pr.account && !p.invalidated
+            });
+            if self.answered_now(pr) || reading {
+                continue;
+            }
+            let req = ShowRequest { id: 0, key, url: pr.url.clone(), account: pr.account.clone() };
+            self.background = Some(self.send_show(req));
+        }
+    }
+
+    /// Whether the PR's detail was answered for this list and the account that lists it.
+    fn answered_now(&self, pr: &Pr) -> bool {
+        let answered = self.shows.get(&pr.key).and_then(|e| e.answered.as_ref());
+        answered.is_some_and(|(g, a)| *g == self.generation && *a == pr.account)
+    }
+
+    /// Whether the background `show` reads the PR for this list and the account that lists it.
+    fn reading_in_background(&self, pr: &Pr) -> bool {
+        self.background.as_ref().is_some_and(|p| {
+            p.key == pr.key && p.generation == self.generation && p.account == pr.account && !p.invalidated
+        })
+    }
+
+    /// Queues the detail of each PR whose rounds differ in `status` from the list on screen: a round posted since (by a
+    /// job, or by anyone). It is read as the account that lists it now, which the round can change (a PR of one
+    /// account that another reviews). A PR new to the list is read when it is shown.
+    fn queue_prefetch(&mut self, status: &Status) {
+        let Some(old) = self.status.as_ref() else { return };
+        let changed: Vec<String> = status
+            .prs
+            .iter()
+            .filter(|pr| old.find(&pr.key).is_some_and(|o| !crate::model::same_rounds(&o.rounds, &pr.rounds)))
+            .map(|pr| pr.key.clone())
+            .filter(|key| !self.prefetch.contains(key))
+            .collect();
+        self.prefetch.extend(changed);
+    }
+
+    /// Asks for a `show`, and returns what its answer is awaited as.
+    fn send_show(&mut self, mut req: ShowRequest) -> Pending {
         req.id = self.next_show_id;
         self.next_show_id += 1;
-        self.in_flight = Some(Pending {
+        let pending = Pending {
             id: req.id,
             key: req.key.clone(),
             generation: self.generation,
             account: req.account.clone(),
             invalidated: false,
-        });
+        };
         self.effects.push(Effect::LoadShow(req));
+        pending
     }
 
     pub fn selected_pr(&self) -> Option<&Pr> {
@@ -2245,6 +2347,262 @@ mod tests {
         assert_eq!(state(&app), "Some(Loading)");
         app.request_show(Instant::now(), Duration::ZERO);
         assert_eq!(last_request(&app).account.as_deref(), Some("other"));
+    }
+
+    /// Moves the selection to the PR `key`, settled.
+    fn select(app: &mut App, key: &str) {
+        app.selected = Some(key.to_string());
+        app.selected_at = None;
+    }
+
+    /// The `show` requests asked for since the effects were last cleared, by key.
+    fn requests(app: &App) -> Vec<ShowRequest> {
+        app.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::LoadShow(req) => Some(req.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The list on screen with a round posted on the PR `key` since: its number.
+    fn with_a_new_round(app: &App, key: &str) -> (Status, u32) {
+        let mut status = app.status.clone().unwrap();
+        let pr = status.prs.iter_mut().find(|p| p.key == key).unwrap();
+        let round = pr.rounds.last().map_or(1, |r| r.round + 1);
+        pr.rounds.push(crate::model::RoundSummary {
+            round,
+            at: Some("2026-12-14T19:00:15Z".into()),
+            ..Default::default()
+        });
+        (status, round)
+    }
+
+    /// The PR's detail with these rounds.
+    fn show_with_rounds(key: &str, rounds: &[u32]) -> Show {
+        let rounds = rounds.iter().map(|&round| crate::model::RoundRecord { round, ..Default::default() }).collect();
+        Show { key: key.to_string(), rounds, ..Show::default() }
+    }
+
+    /// The list after a refresh that finds a new round on a PR other than the selected one: the app and that PR's key.
+    fn refreshed_with_a_new_round() -> (App, String) {
+        let mut app = app();
+        let selected = app.selected.clone().unwrap();
+        let other = app.status.as_ref().unwrap().prs.iter().find(|p| p.key != selected).unwrap().key.clone();
+        let (status, _) = with_a_new_round(&app, &other);
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.effects.clear();
+        (app, other)
+    }
+
+    /// A refresh that finds a new round on a PR (a job's, or anyone's) reads that PR's detail in the background, beside
+    /// the selected PR's: once selected, it is current, with no wait and no `⟳ updating`. A PR whose rounds did not
+    /// change is read when it is shown.
+    #[test]
+    fn a_new_round_reads_the_detail_in_the_background() {
+        let mut app = app();
+        let selected = app.selected.clone().unwrap();
+        let other = app.status.as_ref().unwrap().prs.iter().find(|p| p.key != selected).unwrap().key.clone();
+        let (status, round) = with_a_new_round(&app, &other);
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let asked = requests(&app);
+        assert_eq!(asked.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), [selected.as_str(), other.as_str()]);
+        for req in asked {
+            let show = if req.key == other { show_with_rounds(&other, &[round]) } else { show_of(&req.key, "sel") };
+            app.on_worker(WorkerMsg::Show { id: req.id, key: req.key.clone(), result: Ok(show) });
+        }
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert!(app.effects.is_empty(), "no other PR changed: nothing more to read");
+
+        // Selected, its Rounds tab has the new round at once, current: no `⟳ updating`, no read.
+        select(&mut app, &other);
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh))));
+        assert_eq!(app.round_numbers(), [round]);
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert!(app.effects.is_empty());
+
+        // The same rounds in the next refresh: the selected PR is read again, nothing in the background.
+        refreshed(&mut app);
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(requests(&app).iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [other]);
+    }
+
+    /// A background read never holds up the PR the selection rests on: it has a slot of its own.
+    #[test]
+    fn a_background_read_does_not_delay_the_visible_detail() {
+        let (mut app, other) = refreshed_with_a_new_round();
+        let selected = app.selected.clone().unwrap();
+        app.request_show(Instant::now(), Duration::ZERO);
+        for r in requests(&app).into_iter().filter(|r| r.key == selected) {
+            app.on_worker(WorkerMsg::Show { id: r.id, key: r.key, result: Ok(show_of(&selected, "sel")) });
+        }
+        assert!(requests(&app).iter().any(|r| r.key == other), "the background read runs");
+        let status = app.status.clone().unwrap();
+        let third = status.prs.iter().find(|p| p.key != selected && p.key != other).unwrap().key.clone();
+        select(&mut app, &third);
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(last_request(&app).key, third, "the visible detail does not wait for the background one");
+    }
+
+    /// Background reads run in any view: a job's PR is read while its log is open, and is current back on the
+    /// dashboard. The visible detail is still not read outside it.
+    #[test]
+    fn a_background_read_runs_while_the_jobs_view_is_open() {
+        let (mut app, other) = refreshed_with_a_new_round();
+        app.view = View::Jobs;
+        app.request_show(Instant::now(), Duration::ZERO);
+        let asked = requests(&app);
+        assert_eq!(asked.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), [other.as_str()]);
+        app.on_worker(WorkerMsg::Show { id: asked[0].id, key: other.clone(), result: Ok(show_of(&other, "bg")) });
+        app.view = View::Dashboard;
+        select(&mut app, &other);
+        assert_eq!(description(&app).as_deref(), Some("bg"));
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh))));
+    }
+
+    /// Selecting the PR whose detail is being read in the background starts no second read: that answer serves.
+    #[test]
+    fn selecting_a_pr_read_in_the_background_waits_for_that_read() {
+        let (mut app, other) = refreshed_with_a_new_round();
+        app.view = View::Jobs;
+        app.request_show(Instant::now(), Duration::ZERO);
+        let bg = last_request(&app);
+        app.view = View::Dashboard;
+        select(&mut app, &other);
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert!(app.effects.is_empty(), "read twice: {:?}", app.effects);
+        app.on_worker(WorkerMsg::Show { id: bg.id, key: other.clone(), result: Ok(show_of(&other, "bg")) });
+        assert_eq!(description(&app).as_deref(), Some("bg"));
+        assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh))));
+    }
+
+    /// A background read that answers after a newer read of the same PR (a refresh came between, and the PR was then
+    /// selected) is from an older list: in either order, the newer read is the one on screen.
+    #[test]
+    fn a_late_background_answer_does_not_replace_a_newer_read() {
+        for background_last in [true, false] {
+            let (mut app, other) = refreshed_with_a_new_round();
+            app.view = View::Jobs;
+            app.request_show(Instant::now(), Duration::ZERO);
+            let bg = last_request(&app);
+            refreshed(&mut app);
+            app.view = View::Dashboard;
+            select(&mut app, &other);
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            let visible = last_request(&app);
+            assert_eq!(visible.key, other, "the background read is for an older list: the PR is read again");
+            let late = WorkerMsg::Show { id: bg.id, key: other.clone(), result: Ok(show_of(&other, "older")) };
+            let newer = WorkerMsg::Show { id: visible.id, key: other.clone(), result: Ok(show_of(&other, "newer")) };
+            if background_last {
+                app.on_worker(newer);
+                app.on_worker(late);
+            } else {
+                app.on_worker(late);
+                app.on_worker(newer);
+            }
+            assert_eq!(description(&app).as_deref(), Some("newer"), "background last: {background_last}");
+            assert!(matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh))));
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            assert!(app.effects.is_empty(), "nothing to read again: {:?}", app.effects);
+        }
+    }
+
+    /// A newer read that fails, and an older one that succeeds, on a PR never read before: in either order, the older
+    /// detail is on screen, marked stale with the newer failure, not lost.
+    #[test]
+    fn an_older_success_fills_in_for_a_newer_failure() {
+        for failure_first in [true, false] {
+            let (mut app, other) = refreshed_with_a_new_round();
+            app.view = View::Jobs;
+            app.request_show(Instant::now(), Duration::ZERO);
+            let bg = last_request(&app);
+            refreshed(&mut app);
+            app.view = View::Dashboard;
+            select(&mut app, &other);
+            app.effects.clear();
+            app.request_show(Instant::now(), Duration::ZERO);
+            let visible = last_request(&app);
+            let older = WorkerMsg::Show { id: bg.id, key: other.clone(), result: Ok(show_of(&other, "older")) };
+            let newer = WorkerMsg::Show { id: visible.id, key: other.clone(), result: Err("down".into()) };
+            if failure_first {
+                app.on_worker(newer);
+                app.on_worker(older);
+            } else {
+                app.on_worker(older);
+                app.on_worker(newer);
+            }
+            assert_eq!(description(&app).as_deref(), Some("older"), "failure first: {failure_first}");
+            assert!(
+                matches!(app.selected_show(), Some(ShowState::Loaded(_, Freshness::Stale(e))) if e == "down"),
+                "failure first: {failure_first}: {:?}",
+                app.selected_show()
+            );
+        }
+    }
+
+    /// A visible read asked before a refresh does not stand for a PR that refresh found a new round on, once the
+    /// selection has moved away from it: the PR is read again in the background.
+    #[test]
+    fn an_older_visible_read_does_not_take_the_place_of_a_background_one() {
+        let mut app = app();
+        let selected = app.selected.clone().unwrap();
+        let other = app.status.as_ref().unwrap().prs.iter().find(|p| p.key != selected).unwrap().key.clone();
+        select(&mut app, &other);
+        app.request_show(Instant::now(), Duration::ZERO);
+        let older = last_request(&app);
+        assert_eq!(older.key, other);
+        select(&mut app, &selected);
+        let (status, _) = with_a_new_round(&app, &other);
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let asked = requests(&app);
+        assert!(asked.iter().any(|r| r.key == other && r.id != older.id), "not read again: {asked:?}");
+    }
+
+    /// A round can change the account that lists a PR (a PR of one account that another reviews): it is read in the
+    /// background as the account that lists it now, and the old account's answer is not current.
+    #[test]
+    fn a_new_round_under_another_account_is_read_as_that_account() {
+        let mut app = app();
+        let selected = app.selected.clone().unwrap();
+        let other = app.status.as_ref().unwrap().prs.iter().find(|p| p.key != selected).unwrap().key.clone();
+        app.set_show(&other, Ok(show_of(&other, "as the old account")));
+        let (mut status, _) = with_a_new_round(&app, &other);
+        let pr = status.prs.iter_mut().find(|p| p.key == other).unwrap();
+        pr.account = Some("alt".into());
+        app.view = View::Jobs;
+        app.on_worker(WorkerMsg::Status { cached: false, result: Ok(status) });
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        let req = last_request(&app);
+        assert_eq!((req.key.as_str(), req.account.as_deref()), (other.as_str(), Some("alt")));
+    }
+
+    /// A round posted while its PR is read in the background: that answer is from before the round, and is not taken.
+    #[test]
+    fn a_round_posted_during_a_background_read_does_not_take_its_answer() {
+        let (mut app, other) = refreshed_with_a_new_round();
+        app.view = View::Jobs;
+        app.request_show(Instant::now(), Duration::ZERO);
+        let bg = last_request(&app);
+        app.invalidate_show(&other);
+        app.on_worker(WorkerMsg::Show { id: bg.id, key: other.clone(), result: Ok(show_of(&other, "pre-post")) });
+        app.view = View::Dashboard;
+        select(&mut app, &other);
+        assert_ne!(description(&app).as_deref(), Some("pre-post"));
+        app.effects.clear();
+        app.request_show(Instant::now(), Duration::ZERO);
+        assert_eq!(last_request(&app).key, other, "read again once shown");
     }
 
     #[test]
