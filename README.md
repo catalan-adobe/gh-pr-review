@@ -20,10 +20,19 @@ The code review judges severity by likelihood × impact, not by category.
 Critical is for failures likely in normal use, or exploitable by an outside
 attacker, that lose data, open a security hole or break core functionality.
 A defect that needs concurrent misuse, an unusual configuration, a local
-adversary or another bug first is Minor. Problems the PR did not introduce
-go under Recommendations, and at most 5 new Important findings are raised.
-Only an open Critical finding stops an approval: open Important and Minor
-findings are follow-ups.
+adversary or another bug first is Minor. At most 5 new Important findings are
+raised. Only an open Critical finding stops an approval: open Important and
+Minor findings are follow-ups.
+
+Every finding has an origin: `introduced` (the PR's changes cause it),
+`reachable` (code the PR did not change, whose failure the PR makes reachable)
+or `pre-existing` (it fails the same way without the PR). Only introduced
+problems are the PR's to fix. A reachable or pre-existing Important or Minor
+problem goes to a folded **Later** list, and posting the review files it in the
+PR's [follow-up issue](#the-follow-up-issue), so later rounds don't raise it
+again. A Critical problem is never Later, and neither is one on a line the PR
+changes: the tool lists those lines (`git diff -U0` from the merge base) and
+checks every Later item against them.
 
 > **Requires a GitHub Copilot subscription.** The review runs on Copilot
 > models through pi; without a Copilot seat the default setup will not work.
@@ -332,6 +341,7 @@ that names it.
   "accounts": [{"user": "my-login"}, {"host": "ghe.example.com", "user": "me"}],
   "ignore": ["owner/repo", "dependabot-org/*", "github.com/owner/other#12"],
   "shepherd": {"max_prs_per_run": 5, "min_days_between_comments": 3, "nudge_after_days": 7},
+  "follow_up_issues": {"off": ["owner/no-issues-here", "github.com/owner/repo#12"]},
   "hold": [
     {"pr": "github.com/owner/repo#813", "note": "after the storage migration", "since": "2026-12-04"}
   ],
@@ -344,7 +354,8 @@ that names it.
 
 `roots`: the folders the scan looks in, a list or one string; `[]` turns the scan off. `clones`: a clone per
 `<host>/<owner>/<repo>`, compared in lowercase. A leading `~` is your home folder. `accounts` and `ignore` are for
-[`status`](#status) and the shepherd; `shepherd` for [the shepherd](#shepherd); `hold` and `lanes` for [On hold and
+[`status`](#status) and the shepherd; `shepherd` for [the shepherd](#shepherd); `follow_up_issues` for [the
+follow-up issue](#the-follow-up-issue); `hold` and `lanes` for [On hold and
 lanes](#on-hold-and-lanes), which `gh pr-review hold` and `lane`, and the dashboard, edit for you. `gh pr-review --doctor` prints the state folder, the config file and the roots.
 
 ### Cleaning up
@@ -487,7 +498,7 @@ next round: stop · churning · approach-stuck too-big · Settle the approach be
 The Markdown is the cross-check for the model's findings block: it is parsed
 before the block is accepted, and a block that leaves out a blocker the Markdown
 shows, or has one where it says none, is rejected. A Later item that can't be
-Later (it is in what changed) is kept as a finding: the Markdown showing it in
+Later (it is in what changed, on a line the PR changes, or Critical) is kept as a finding: the Markdown showing it in
 its Later list instead of its severity section is no contradiction. The
 Markdown is also the source when the block is rejected, and for a review
 without a usable marker; when the rejected block had such an item, the
@@ -936,8 +947,15 @@ starting over:
    rebased.
 3. **Outside what changed, only Critical findings are raised.** Important and
    Minor issues there go to a folded **Later** list. Later items don't block
-   the PR, and can become follow-up issues. A Critical finding, or one in
-   what changed, is never Later.
+   the PR, and go to its [follow-up issue](#the-follow-up-issue). A Critical
+   finding, or one in what changed, is never Later.
+4. **What earlier rounds deferred stays deferred.** The reviewer gets every
+   earlier Later item and the follow-up issue that holds them, and raises one
+   again only when the PR now makes it worse.
+
+Rules 3 and 4 hold in a full round too, through the origin of each finding (see
+above): a reachable or pre-existing Important or Minor problem is Later in any
+round.
 
 The owner pass starts from its previous verdict, and keeps it in one line
 unless the changes or the discussion change it. After a Rethink it judges
@@ -948,8 +966,12 @@ not from the model's text:
 
 ```
 ### Round 3 · since round 2
-4 fixed · 2 still open · 3 new (1 in the new commits) · open blocking: 5 (was 6) · loop: converging
+4 fixed · 2 still open · 3 new (1 in the new commits) · open critical: 1 (was 2) · open important: 4 (was 4) · loop: converging
 ```
+
+Open Critical and Important findings are counted apart: only a Critical one
+blocks the PR, and an Important one is a follow-up. (Reviews posted before
+said `open blocking: 5`, the two together; the tool still reads that.)
 
 Fixed findings and the Later list follow the open ones, folded. "Ready to
 merge? Yes" (or "Yes with fixes") with a Critical finding still open posts as
@@ -957,7 +979,7 @@ a comment: the record wins. Open Important and Minor findings do not stop an
 approval: they are its follow-ups.
 
 A later round read back from its Markdown (no marker, or one without the full
-counts) takes its open blocking count from the progress line: its Markdown
+counts) takes its open Critical and Important count from the progress line: its Markdown
 leaves out the findings it carried without re-checking them. The IDs in its
 Fixed list are never open, and every ID it shows, and every Later item, keeps
 its number reserved.
@@ -970,6 +992,38 @@ the last round's record lost its findings to GitHub's size cap or could not be
 built. A later round whose record could not be built still posts a minimal
 marker that says so: read back, its blocker count is unknown, never 0. `--full` asks for one, for example after a
 rewrite.
+
+## The follow-up issue
+
+A posted review with Later items files them in the PR's follow-up issue: one
+issue per PR, opened by the first round that has one ("Follow-ups from the
+review of #42: …"), and added to by the next rounds. Each item is a checkbox
+with its ID, location, title, severity, origin and round:
+
+```
+- [ ] **L3** · `src/cache.ts:12` — Cache key ignores the tenant _(minor · pre-existing · round 2)_
+```
+
+The same answer that posts the review files them (`-y` too); the prompt says
+so before it asks. The review then says where they went, under its progress
+line:
+
+```
+**Follow-ups:** the Later items below are filed in #57: they do not block this PR.
+```
+
+The round's record keeps the issue (`follow_up`), and the next round adds to
+it. An issue is the PR's by a hidden marker in its body, so it is never opened
+twice: the one the last record names, while it is open, else the newest open
+issue of the account with the marker, else a new one. An item already in the
+issue (its hidden key, the Later ID) is not added again, so a repeated run adds
+nothing. A closed issue is left alone: the next Later items open a new one.
+
+When GitHub refuses (issues are off in the repository, say), the review is
+posted all the same, without the link. To keep the Later items in the review
+only, set `follow_up_issues` in [the config file](#the-config-file): `false`
+everywhere, or `{"off": [...]}` for some, with the patterns of its `ignore`
+list (`owner/repo`, `owner/*` or `owner/repo#N`, each with an optional host).
 
 ## Loop check
 
@@ -993,7 +1047,7 @@ Important) of each round:
 
   ```
   ### Round 4 · since round 3
-  2 fixed · 6 still open · 4 new · open blocking: 10 (was 8) · loop: churning
+  2 fixed · 6 still open · 4 new · open critical: 1 (was 1) · open important: 9 (was 7) · loop: churning
   **Next:** Split the PR: each part converges on its own
   ```
 

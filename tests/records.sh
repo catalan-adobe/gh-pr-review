@@ -280,16 +280,16 @@ for capped in "$(jq -c 'del(.findings) | .findings_dropped = true' <<<"$capped2"
 	check "capped previous ($what): nothing carried" "$(jq -c '[.findings, .counts.open_blocking, .counts.unverified]' \
 		<<<"$rec")" '[[],0,0]'
 	check "capped previous ($what): no 'was' in the progress line" \
-		"$(progress_line "$rec" "$capped" '{"label":null}' | tail -n 1)" "open blocking: 0"
+		"$(progress_line "$rec" "$capped" '{"label":null}' | tail -n 1)" "open critical: 0 · open important: 0"
 	rec=$(build_record "$meta2" '[{"id":"F1","status":"fixed"},{"id":"F2","status":"open","severity":"important","title":"t"}]' \
 		"$capped")
 	check "capped previous ($what): an ID it cannot know is new" "$(jq -c '[.findings[] | [.id, .status]]' <<<"$rec")" \
 		'[["F6","new"]]'
 done
-empty=$(jq -c '.findings = [] | .counts.open_blocking = 0' <<<"$prev2")
+empty=$(jq -c '.findings = [] | .counts = {open_blocking: 0, critical: 0, important: 0, minor: 0}' <<<"$prev2")
 rec=$(build_record "$meta2" '[]' "$empty")
 check "empty previous list: a known zero, kept in the progress line" \
-	"$(progress_line "$rec" "$empty" '{"label":null}' | tail -n 1)" "open blocking: 0 (was 0)"
+	"$(progress_line "$rec" "$empty" '{"label":null}' | tail -n 1)" "open critical: 0 (was 0) · open important: 0 (was 0)"
 
 # The Markdown fallback on a later-round body (no findings block): IDs kept, folded sections not open findings.
 f=$(parse_findings "$fixtures/later-round.md")
@@ -574,6 +574,51 @@ check "entry_outcome: the first entry for an ID is the one stored" \
 		[{id: "F1", status: "fixed"}, {id: "F1", status: "open"}] | stored_findings($base; null) | map(.status)')" \
 	'["fixed"]'
 
+# ── origin: Later for what the PR did not introduce, in any round ────────────────────────────────
+# The PR changes t.ts:10–20 and adds n.ts. Each entry: what the record stores it as, with its origin, in a full round
+# (round 1 here, so every entry is new or Later).
+changed='{"t.ts":[[10,20]],"n.ts":[[1,40]]}'
+origin_of() { # <entry> -> [status, origin] as build_record stores it, round 1, full, changed lines $changed
+	build_record "$(jq -c --argjson c "$changed" '.changed_lines = $c' <<<"$meta")" "[$1]" null |
+		jq -c '(.findings[] | [.status, .origin]), (.later[] | ["later", .origin])'
+}
+check "origin: a reachable Important off the changed lines is Later, in a full round" \
+	"$(origin_of '{"severity":"important","title":"x","file":"t.ts","line":30,"later":true,"origin":"reachable"}')" \
+	'["later","reachable"]'
+check "origin: pre-existing, written loosely, is Later too" \
+	"$(origin_of '{"severity":"minor","title":"x","file":"z.ts","line":3,"later":true,"origin":"Pre existing"}')" \
+	'["later","pre-existing"]'
+check "origin: a Critical is never Later, whatever its origin" \
+	"$(origin_of '{"severity":"critical","title":"x","file":"z.ts","line":3,"later":true,"origin":"pre-existing"}')" \
+	'["new","pre-existing"]'
+check "origin: on a line the PR changes it is introduced, and stays a finding" \
+	"$(origin_of '{"severity":"important","title":"x","file":"t.ts","line":12,"later":true,"origin":"pre-existing"}')" \
+	'["new","introduced"]'
+check "origin: no line, in a file the PR changes: introduced" \
+	"$(origin_of '{"severity":"minor","title":"x","file":"./n.ts","later":true,"origin":"reachable"}')" '["new","introduced"]'
+check "origin: an introduced one is no Later in a full round, even off the changed lines" \
+	"$(origin_of '{"severity":"minor","title":"x","file":"z.ts","line":3,"later":true,"origin":"introduced"}')" \
+	'["new","introduced"]'
+check "origin: Later needs a file" \
+	"$(origin_of '{"severity":"minor","title":"x","later":true,"origin":"reachable"}')" '["new","reachable"]'
+check "origin: not marked Later stays a finding, its origin kept" \
+	"$(origin_of '{"severity":"minor","title":"x","file":"z.ts","line":3,"origin":"reachable"}')" '["new","reachable"]'
+check "origin: an unknown one is left out, and the record does not change" \
+	"$(build_record "$meta" '[{"severity":"minor","title":"x","origin":"maybe"}]' null | jq -c '.findings[0] | has("origin")')" false
+check "origin: without the changed lines, a full round has no Later" \
+	"$(build_record "$meta" '[{"severity":"minor","title":"x","file":"z.ts","line":3,"later":true,"origin":"reachable"}]' null |
+		jq -c '[(.later | length), .findings[0].status]')" '[0,"new"]'
+check "origin: the block checks judge it as the record stores it" \
+	"$(jq -c -n -L "$LIB_DIR" --argjson c "$changed" 'include "records";
+		[{severity: "important", title: "x", file: "t.ts", line: 30, later: true, origin: "reachable"},
+			{severity: "important", title: "y", file: "t.ts", line: 11, later: true, origin: "reachable"}]
+		| stored_findings(null; later_scope("full"; null; $c)) | map([.title, .status, .origin])')" '[["y","new","introduced"]]'
+check "origin: an earlier finding keeps the origin it had" \
+	"$(r3 '[{"id":"F1","status":"open"}]' | jq -c '.findings[] | select(.id == "F1") | has("origin")')" false
+rec=$(build_record "$(jq -c '.round = 2 | .mode = "incremental"' <<<"$meta")" '[{"id":"F1","status":"open"}]' \
+	"$(build_record "$meta" '[{"severity":"minor","title":"x","origin":"reachable"}]' null)")
+check "origin: carried by ID into the next round" "$(jq -c '.findings[0] | [.id, .origin]' <<<"$rec")" '["F1","reachable"]'
+
 # ── normalize_ready ─────────────────────────────────────────────────────────
 for pair in "Yes=yes" "yes.=yes" "Yes with fixes=yes-with-fixes" "Yes, with fixes=yes-with-fixes" \
 	"Yes (with fixes)=yes-with-fixes" "yes — with fixes=yes-with-fixes" "No — see Critical=no" "no.=no" \
@@ -770,32 +815,39 @@ check "marker: near the cap, last ids and counts stay" \
 	"$(marker_record "$(generated "$line")" | jq -c '[.last_ids, .counts.unverified, has("later")]')" '[{"F":7,"L":7},1,false]'
 
 # ── progress_line ───────────────────────────────────────────────────────────
+# Open Critical and Important findings are counted apart, each with the previous round's count (prev2c: prev2 with
+# all its counts).
 dec='{"label":"converging"}'
-check "progress: all counts" "$(progress_line "$(cat "$tmp/round3.json")" "$prev2" "$dec")" \
+prev2c=$(jq -c '.counts = {open_blocking: 3, critical: 1, important: 2, minor: 1}' <<<"$prev2")
+check "progress: all counts" "$(progress_line "$(cat "$tmp/round3.json")" "$prev2c" "$dec")" \
 	"### Round 3 · since round 2
 1 fixed · 1 still open · 1 regressed · 2 new (1 in the new commits) · 1 declined · 1 for later · 1 not re-checked \
-· open blocking: 4 (was 3) · loop: converging"
+· open critical: 2 (was 1) · open important: 2 (was 2) · loop: converging"
+check "progress: a previous record with the blocking count only gives no 'was'" \
+	"$(progress_line "$(cat "$tmp/round3.json")" "$prev2" "$dec" | tail -n 1)" \
+	"1 fixed · 1 still open · 1 regressed · 2 new (1 in the new commits) · 1 declined · 1 for later · 1 not re-checked \
+· open critical: 2 · open important: 2 · loop: converging"
 rec=$(r3 '[{"id":"F1","status":"fixed"},{"id":"F4","status":"open"},{"id":"F5","status":"open"},
 	{"severity":"minor","title":"n"}]')
 check "progress: zero counts dropped" "$(progress_line "$rec" "$(jq -c 'del(.counts)' <<<"$prev2")" \
-	'{"label":"nit-loop"}' | tail -n 1)" "1 fixed · 2 still open · 1 new · open blocking: 1 · loop: nit loop"
-check "progress: unverified, no label" "$(progress_line "$(r3 '[]')" "$prev2" '{"label":null}' | tail -n 1)" \
-	"3 not re-checked · open blocking: 2 (was 3)"
-check "progress: still open excludes unverified" "$(progress_line "$(r3 '[{"id":"F1","status":"open"}]')" "$prev2" \
-	"$dec" | tail -n 1)" "1 still open · 2 not re-checked · open blocking: 2 (was 3) · loop: converging"
+	'{"label":"nit-loop"}' | tail -n 1)" "1 fixed · 2 still open · 1 new · open critical: 0 · open important: 1 · loop: nit loop"
+check "progress: unverified, no label" "$(progress_line "$(r3 '[]')" "$prev2c" '{"label":null}' | tail -n 1)" \
+	"3 not re-checked · open critical: 1 (was 1) · open important: 1 (was 2)"
+check "progress: still open excludes unverified" "$(progress_line "$(r3 '[{"id":"F1","status":"open"}]')" "$prev2c" \
+	"$dec" | tail -n 1)" "1 still open · 2 not re-checked · open critical: 1 (was 1) · open important: 1 (was 2) · loop: converging"
 rec=$(build_record "$(jq -c '.mode = "full" | .mode_reason = "the previous head is gone"' <<<"$meta2")" \
 	'[{"id":"F1","status":"fixed"},{"id":"F4","status":"fixed"},{"id":"F5","status":"fixed"}]' "$prev2")
-check "progress: full with a reason" "$(progress_line "$rec" "$prev2" '{"label":"ready"}' | tail -n 1)" \
-	"3 fixed · open blocking: 0 (was 3) · loop: ready · full review (the previous head is gone)"
-check "progress: full without a reason" "$(progress_line "$(jq -c '.mode_reason = null' <<<"$rec")" "$prev2" \
-	'{"label":"ready"}' | tail -n 1)" "3 fixed · open blocking: 0 (was 3) · loop: ready · full review"
+check "progress: full with a reason" "$(progress_line "$rec" "$prev2c" '{"label":"ready"}' | tail -n 1)" \
+	"3 fixed · open critical: 0 (was 1) · open important: 0 (was 2) · loop: ready · full review (the previous head is gone)"
+check "progress: full without a reason" "$(progress_line "$(jq -c '.mode_reason = null' <<<"$rec")" "$prev2c" \
+	'{"label":"ready"}' | tail -n 1)" "3 fixed · open critical: 0 (was 1) · open important: 0 (was 2) · loop: ready · full review"
 check "progress: no previous record, nothing" "$(progress_line "$rec" null "$dec")" ""
 # A later round parsed from a Markdown with no severity section: its counts are null, so the line says unknown, and
 # the reader takes no blocker count from it.
 rec=$(build_record "$(jq -c '.unknown_counts = true' <<<"$meta2")" '[]' "$prev2")
-unknown_line=$(progress_line "$rec" "$prev2" '{"label":"unknown"}')
-check "progress: no severity section, open blocking unknown, never 0" \
-	"$(tail -n 1 <<<"$unknown_line")" "3 not re-checked · open blocking: unknown (was 3) · loop: unknown"
+unknown_line=$(progress_line "$rec" "$prev2c" '{"label":"unknown"}')
+check "progress: no severity section, open critical unknown, never 0" \
+	"$(tail -n 1 <<<"$unknown_line")" "3 not re-checked · open critical: unknown (was 1) · loop: unknown"
 check "progress: an unknown count reads back as none" \
 	"$(printf '%s\n\nLooks fine.\n' "$unknown_line" | jq -c -Rs -L "$LIB_DIR" 'include "records"; [later_round_body, progress_blocking]')" \
 	'[true,null]'
@@ -902,8 +954,10 @@ check "backfill: a standalone review keeps its findings list" "$(has_list "$rec"
 # A round read back without a marker stores no override decision of its own: it is read with the rule of the reviews
 # posted before markers, a yes with any blocker open is overridden, whatever their severity. A progress line that
 # says its count is unknown keeps it unknown, whatever the Markdown shows.
-markerless() { # open-blocking
-	local b=$'### Round 2 · since round 1\n\n'"1 still open · open blocking: $1 · loop: early"
+markerless() { # open-blocking, or the counts as the progress line writes them ("open critical: 0 · open important: 2")
+	local counts="open blocking: $1"
+	[[ "$1" != open* ]] || counts=$1
+	local b=$'### Round 2 · since round 1\n\n'"1 still open · $counts · loop: early"
 	b+=$'\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
 	b+=$'- **F1 · `a.ts:1`** — One.\n\n#### 💡 Minor (Nice to Have)\n\n*(none found)*\n\n### Assessment\n\n**Ready to merge?** Yes\n'
 	backfill_record "$(jq -n --arg body "$b" '{body: $body, commit_id: "bbb", user: {login: "rev"}, state: "APPROVED"}')" \
@@ -914,6 +968,12 @@ check "markerless later round: one visible Important, 1 open blocker: overridden
 check "markerless later round: one visible Important, 2 open blockers: overridden" "$(markerless 2)" '[2,1,true]'
 check "markerless later round: open blocking unknown: counts unknown, not overridden (never ready)" \
 	"$(markerless unknown)" '[null,null,false]'
+check "markerless later round: Critical and Important counted apart: their sum is the blocking count" \
+	"$(markerless 'open critical: 1 (was 2) · open important: 2 (was 2)')" '[3,1,true]'
+check "markerless later round: open critical unknown: counts unknown" \
+	"$(markerless 'open critical: unknown (was 1)')" '[null,null,false]'
+check "markerless later round: a Critical count without an Important one is no count: the Markdown's stands" \
+	"$(markerless 'open critical: 1')" '[1,1,true]'
 quoted=$'### Round 2 · since round 1\n\n1 still open · open blocking: unknown (was 1) · loop: early\n\n### Strengths\n\n'
 quoted+=$'open blocking: 0\n\n### Issues\n\n#### 🚨 Critical (Must Fix Before Merge)\n\n*(none found)*\n\n#### ⚠️ Important (Should Fix)\n\n'
 quoted+=$'- **F1 · `a.ts:1`** — One.\n\n**Ready to merge?** Yes with fixes\n'

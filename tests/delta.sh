@@ -476,5 +476,31 @@ expect "shallow: the fetch and every git command get no token, and no prompt" \
 	'[[ $(jq -r .mode <<<"$out") == incremental ]] && grep -q " fetch --quiet " "$tmp/git.log" &&
 		[[ $(cut -d"|" -f1,2 "$tmp/git.log" | sort -u) == "|,,0" ]]'
 
+# ── changed_lines: the PR's new lines, base to head ──────────────────────────
+world
+commit m1 "a.txt=$(printf '%s\n' 1 2 3 4 5)" "sp ace.txt=x" "old.txt=$(printf '%s\n' r s)" gone.txt=gone
+printf '\0bin' >"$tmp/src/b.bin"
+src add -A
+src commit --quiet -m bin
+base=$(src rev-parse HEAD)
+printf '%s\n' 1 TWO 3 5 six >"$tmp/src/a.txt"
+printf '%s\n' x y >"$tmp/src/sp ace.txt"
+src mv old.txt moved.txt
+src rm --quiet gone.txt
+printf '\0bin2' >"$tmp/src/b.bin"
+commit f1 "n.txt=$(printf '%s\n' new file)"
+head=$(src rev-parse HEAD)
+out=$(changed_lines "$tmp/src" "$base" "$head")
+expect "changed_lines: a changed and an added line, not the removed one" '[[ $(jq -c ".[\"a.txt\"]" <<<"$out") == "[[2,2],[5,5]]" ]]'
+expect "changed_lines: a new file and a moved one are new all through" \
+	'[[ $(jq -c "[.[\"n.txt\"], .[\"moved.txt\"]]" <<<"$out") == "[[[1,2]],[[1,2]]]" ]]'
+expect "changed_lines: a name with a space (git ends it with a tab)" '[[ $(jq -c ".[\"sp ace.txt\"]" <<<"$out") == "[[2,2]]" ]]'
+expect "changed_lines: a binary file, or one with no new line, is changed whole" \
+	'[[ $(jq -c "[.[\"b.bin\"], .[\"gone.txt\"]]" <<<"$out") == "[[[1,2147483647]],[[1,2147483647]]]" ]]'
+expect "changed_lines: an untouched path is not listed" '[[ $(jq -r "has(\"c.txt\")" <<<"$out") == false ]]'
+commit f2 'q"t.txt=quoted'
+out=$(changed_lines "$tmp/src" "$base" "$(src rev-parse HEAD)") && rc=0 || rc=$?
+expect "changed_lines: a quoted name fails: an unknown scope is not an empty one" '[[ $rc != 0 && -z $out ]]'
+
 finished=true
 exit "$fail"

@@ -145,6 +145,37 @@ changed_files() { # <repo-dir> <delta-json>
 	esac
 }
 
+# Prints the lines the PR adds or changes, as one compact JSON object: each path the diff from <base> to <head> touches,
+# with the ranges of its new lines, [[first, last], ...] (head-side line numbers). A path with no such line (a removal
+# only, a binary file, a mode change) gets [[1, 2147483647]]: the whole file counts as changed, since its lines cannot
+# be told apart. No renames: a moved file is new, all of it. Fails when git does, or when a path comes quoted (a
+# control character, a quote or a backslash in it): an unknown scope is not an empty one.
+changed_lines() { # <repo-dir> <base> <head>
+	local names hunks
+	names=$(delta_names "$1" "$2" "$3") || return 1
+	hunks=$(
+		set -o pipefail
+		rgit -C "$1" -c core.quotePath=false diff --no-color --no-ext-diff --no-renames -U0 "$2" "$3" |
+			awk -v OFS='\t' '
+				/^\+\+\+ "/ { bad = 1; exit }
+				/^\+\+\+ \/dev\/null$/ { path = ""; next }
+				# git ends the name with a tab when it holds a space; a name with a tab of its own comes quoted.
+				/^\+\+\+ b\// { path = substr($0, 7); sub(/\t$/, "", path); next }
+				/^@@ / && path != "" {
+					split($3, n, ",")
+					start = substr(n[1], 2) + 0
+					count = (2 in n) ? n[2] + 0 : 1
+					if (count > 0) print path, start, start + count - 1
+				}
+				END { if (bad) exit 1 }'
+	) || return 1
+	jq -cn --arg names "$names" --arg hunks "$hunks" '
+		($hunks | split("\n") | map(select(. != "") | split("\t") | {p: .[0], r: [(.[1] | tonumber), (.[2] | tonumber)]})
+			| group_by(.p) | map({key: .[0].p, value: map(.r)}) | from_entries) as $ranges
+		| $names | split("\n") | map(select(. != "")) | unique
+		| map({key: ., value: ($ranges[.] // [[1, 2147483647]])}) | from_entries'
+}
+
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 delta_json() { # <mode> <reason> <prev-head> <prev-base> <head> <base> [command...]
