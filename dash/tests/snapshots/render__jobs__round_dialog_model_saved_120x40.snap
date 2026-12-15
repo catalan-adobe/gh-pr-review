@@ -14,16 +14,16 @@ expression: "text(&render(&mut app, 120, 40))"
 │                                                                                                                      │
 │  widgets  acme                                                                              ●2 NOW  ●1 HAND  ●1 WAIT │
 │▌   NOW  #823 Run round 3                         Streaming export writers, take two                                  │
-│    HAND #801 Ask kofi-r to review again          Fix the flaky snapshot test on Windows                              │
-│    WAIT #7╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
-│  ✎ NOW  #8│ PR       acme/widgets#823  Streaming export writers, take two                                │ writers   │
-│           │ As       ana on github.com                                                                   │           │
-│  infra  pl│ Model    github-copilot/claude-sonnet-5 (dashboard default)  m changes it                    │    ●1 NOW │
-├───────────│ Loop     Early · blocking 9 7                                                                │───────────┤
-│ acme/widge│ Check    run                                                                                 │           │
-│ Streaming │                                                                                              │           │
-│           │ It runs in the background and posts its review on the PR.                                    │           │
-│ 1 Overview│ Posts the review it writes; p previews it without posting.                                   │           │
+│    HAND #8╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
+│    WAIT #7│ PR       acme/widgets#823  Streaming export writers, take two                                │           │
+│  ✎ NOW  #8│ As       ana on github.com                                                                   │ writers   │
+│           │ Model    github-copilot/claude-sonnet-5 (dashboard default)  m changes it                    │           │
+│  infra  pl│ Loop     Early · blocking 9 7                                                                │    ●1 NOW │
+├───────────│ Check    run                                                                                 │───────────┤
+│ acme/widge│                                                                                              │           │
+│ Streaming │ It runs in the background and posts its review on the PR.                                    │           │
+│           │ Posts the review it writes; p previews it without posting.                                   │           │
+│ 1 Overview│ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │           │
 │           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --model                    │           │
 │ Loop      │ github-copilot/claude-sonnet-5                                                               │           │
 │ Flags     │                                                                                              │           │

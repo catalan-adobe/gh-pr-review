@@ -17,16 +17,16 @@ expression: "text(&render(&mut app, 160, 45))"
 │    HAND #801 Ask kofi-r to review again      Fix the flaky snapshot test on … │ Lane      Widget export                                                      │
 │    WAIT #790 On kofi-r: you asked for chang… Move theme tokens into a shared… │ Turn      yours: 2 commits since round 2                                     │
 │  ✎ NOW  #813 Run round 15                    → #823 Rework the widget export… │ Restart   of #813 (14 rounds, Churning)                                      │
-│                                                                               │                                                                              │
-│  infra  platform  (git.example╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮ess                            │
-│    NOW   #57 Review           │ PR       acme/widgets#823  Streaming export writers, take two                                │dev                            │
-│                               │ As       ana on github.com                                                                   │s/pr-823/823                   │
-│  legacy  acme                 │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │                               │
-│    NOW   #12 Fix the checks · │ Loop     Early · blocking 9 7                                                                │/823                           │
-│                               │ Check    run                                                                                 │                               │
-│  cli  acme                    │                                                                                              │                               │
-│    WAIT  #88 Waiting on others│ It runs in the background and posts its review on the PR.                                    │and the CSV writer only;       │
-│                               │ Posts the review it writes; p previews it without posting.                                   │                               │
+│                               ╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮                               │
+│  infra  platform  (git.example│ PR       acme/widgets#823  Streaming export writers, take two                                │ess                            │
+│    NOW   #57 Review           │ As       ana on github.com                                                                   │dev                            │
+│                               │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │s/pr-823/823                   │
+│  legacy  acme                 │ Loop     Early · blocking 9 7                                                                │                               │
+│    NOW   #12 Fix the checks · │ Check    run                                                                                 │/823                           │
+│                               │                                                                                              │                               │
+│  cli  acme                    │ It runs in the background and posts its review on the PR.                                    │                               │
+│    WAIT  #88 Waiting on others│ Posts the review it writes; p previews it without posting.                                   │and the CSV writer only;       │
+│                               │ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │                               │
 │  ON HOLD                      │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │                               │
 │    NOW  cli   #91 after the CL│                                                                                              │                               │
 │    WAIT docs #142 Docs: after │  Start    Cancel                                                                             │                               │

@@ -24,11 +24,11 @@ expression: "text(&render(&mut app, 120, 40))"
 │ acme/widge│                                                                                              │           │
 │ Streaming │ It runs in the background and posts its review on the PR.                                    │           │
 │           │ Posts the review it writes; p previews it without posting.                                   │           │
-│ 1 Overview│ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
-│           │                                                                                              │           │
-│ Loop      │  Start    Cancel                                                                             │           │
-│ Flags     ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
-│ Approach  Questionable ×2                                                                                            │
+│ 1 Overview│ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │           │
+│           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
+│ Loop      │                                                                                              │           │
+│ Flags     │  Start    Cancel                                                                             │           │
+│ Approach  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
 │ Stage     NOW · Run round 3 · since 1h                                                                               │
 │ Lane      Widget export                                                                                              │
 │ Turn      yours: 2 commits since round 2                                                                             │

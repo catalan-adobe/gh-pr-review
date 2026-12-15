@@ -1019,6 +1019,13 @@ issue of the account with the marker, else a new one. An item already in the
 issue (its hidden key, the Later ID) is not added again, so a repeated run adds
 nothing. A closed issue is left alone: the next Later items open a new one.
 
+The shepherd's `issue.follow-ups` writes the same issue: its draft starts with
+the PR's marker and keys each item by its finding ID (`- [ ] **L3** · …`), so
+approving it adds to the PR's open follow-up issue the items it does not hold,
+and opens one only when there is none. A round's post finds an issue the
+shepherd opened the same way. The dashboard's round dialog says that posting
+files the Later items.
+
 When GitHub refuses (issues are off in the repository, say), the review is
 posted all the same, without the link. To keep the Later items in the review
 only, set `follow_up_issues` in [the config file](#the-config-file): `false`
@@ -1195,7 +1202,7 @@ and kept in the run folder.
 | --- | --- |
 | `comment.loop-check` | A comment with the round trend, what is settled, and the one question to answer first |
 | `comment.nudge` | A comment that reminds whoever's turn it is; it may re-request a review from people already on the PR |
-| `issue.follow-ups` | A checklist issue in the PR's repo with the findings that can wait, then a comment on the PR that links it |
+| `issue.follow-ups` | A checklist issue in the PR's repo with the findings that can wait (or the items it lacks, in the PR's open [follow-up issue](#the-follow-up-issue)), then a comment on the PR that links it |
 | `none` | Nothing: the reason only. Applied at once, nothing posted |
 
 **What it can't do.** It never merges, pushes, approves, dismisses a review or closes anything: no code path does.

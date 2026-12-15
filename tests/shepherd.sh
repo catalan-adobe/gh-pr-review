@@ -77,8 +77,19 @@ f43=$out
 expect "store: none has no .md" '[[ $rc == 0 && $(field "$f43" .md_path) == null && ! -e "${f43%.json}.md" ]]'
 store 44 issue.follow-ups 091400
 f44=$out
-expect "store: issue.follow-ups: the .md is the issue's body" \
-	'[[ $(head -n 1 "$(field "$f44" .md_path)") == "- [ ] F1 a.sh:1 x" ]]'
+expect "store: issue.follow-ups: the .md is the issue's body, after the PR's follow-up marker" \
+	'[[ $(head -n 1 "$(field "$f44" .md_path)") == "<!-- gh-pr-review:follow-ups github.com/o/r#44 -->" &&
+		$(sed -n 2p "$(field "$f44" .md_path)") == "- [ ] F1 a.sh:1 x" ]]'
+lib 'shepherd_store "$1" "$2" "$3"' "$(prop 45 issue.follow-ups 2026-11-26T09:14:30Z |
+	jq '.proposal.issue.body = "Intro\n\n- [ ] **L1** · a.sh:1 — x\n- [ ] **F2** b.sh:2 y"')" 20261126T091430Z 261126T091430
+md45=$(field "$out" .md_path)
+expect "store: issue.follow-ups: an item that starts with its finding ID is keyed by it" \
+	'[[ $(sed -n 4,5p "$md45") == "- [ ] **L1** · a.sh:1 — x <!-- gh-pr-review:item L1 -->"$'"'"'\n'"'"'"- [ ] **F2** b.sh:2 y <!-- gh-pr-review:item F2 -->" ]]'
+lib 'shepherd_text issue.follow-ups github.com/o/r#45 r-45-261126T091430 azure-anthropic/claude-opus-5-5-fast "$(cat "$1")"' "$md45"
+expect "store: the text of issue.follow-ups is the same once made again (the preview, an edit)" '[[ "$out" == "$(cat "$md45")" ]]'
+# PR 45's proposal was only for these checks: the inbox below knows PRs 42 to 44.
+rm -rf "$stub/state/github.com/o/r/45"
+
 store 42 comment.nudge 091500
 f42b=$out
 expect "store: a new proposal makes the PR's older pending one stale" \
@@ -263,7 +274,8 @@ expect "off: the proposal unchanged" '[[ $(field "$f42b" .state) == pending ]]'
 # ── The stubs: status's gh (tests/lib/status-stub.sh) in $stub/gh, and in $stub/bin a gh in front of it ──
 # The front gh answers what the shepherd reads and posts, from status's test data (prs.json): pr view, the REST
 # reviews, the review threads; the PR's comments (comments.json) and the repo's issues (issues.json); and the posts,
-# logged in posts.log (method, path and the JSON sent) and added to comments.json or issues.json. view.<N>.json is
+# logged in posts.log (method, path and the JSON sent) and added to comments.json or issues.json; an issue's edit
+# (PATCH) is logged there too, with method PATCH, and replaces its body in issues.json. view.<N>.json is
 # merged over PR N's pr view (a state CLOSED), view.<N>.after replaces it after a read; fail.post fails every post,
 # fail.reviewers the review requests. Every call is logged in shep.log.
 # shellcheck source=/dev/null # tests/lib/status-stub.sh, linted on its own
@@ -317,6 +329,15 @@ case "$*" in
 		printf '%s\n' "$r" ;;
 	*) echo '{}' ;;
 	esac
+	;;
+*"--method PATCH"*)
+	[[ ! -e "$stub/fail.post" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
+	body=$(if [[ "$input" == - ]]; then cat; else cat "$input"; fi)
+	jq -nc --arg p "$path" --argjson b "$body" '{method: "PATCH", path: $p, body: $b}' >>"$stub/posts.log"
+	n=${path##*/}
+	jq -c --argjson n "$n" --argjson b "$body" 'map(if .number == $n then .body = $b.body else . end)' "$stub/issues.json" \
+		>"$stub/i.tmp" && mv "$stub/i.tmp" "$stub/issues.json"
+	echo '{}'
 	;;
 *"graphql"*"reviewThreads"*)
 	echo '{"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{"body":"The PR.","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"path":"a.sh","line":3,"originalLine":3,"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[{"author":{"login":"bob"},"body":"Why twice?"}]}}]}}}}}' ;;
@@ -914,6 +935,26 @@ jq -nc --arg m "<!-- gh-pr-review shepherd id=other -->" '[{number: 70, title: "
 	html_url: "https://github.com/o/r/issues/70"}]' >"$stub/issues.json"
 shep approve "$pid" -y
 expect "follow-ups (control): an issue with the title but another marker: a new one" '[[ $rc == 0 && $(posts) == 2 ]]'
+# The PR's follow-up issue, opened by a review's post (lib/followups.sh), is the shepherd's too: it gets the items it
+# does not hold, and the comment links it; no second issue.
+pi_reset
+mkp issue.follow-ups '.proposal.issue.body = "- [ ] **L1** · a.sh:1 — x\n- [ ] **F2** · b.sh:2 — y"'
+jq -nc '[{number: 80, title: "Follow-ups from the review of #1: PR 1", user: {login: "me"}, state: "open",
+	body: "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\nIntro\n\n- [ ] **L1** · `a.sh:1` — x <!-- gh-pr-review:item L1 -->",
+	html_url: "https://github.com/o/r/issues/80"}]' >"$stub/issues.json"
+shep approve "$pid" -y
+expect "follow-ups: the PR's follow-up issue gets the item it lacks, no second issue, and the comment links it" \
+	'[[ $rc == 0 && $(jq -sr "map(.path) | join(\" \")" "$stub/posts.log") == "repos/o/r/issues/80 repos/o/r/issues/1/comments" &&
+		$(jq -r ".[0].body" "$stub/issues.json") == *"item L1 -->"$'"'"'\n'"'"'"- [ ] **F2** · b.sh:2 — y <!-- gh-pr-review:item F2 -->" &&
+		$(grep -c "item L1" <<<"$(jq -r ".[0].body" "$stub/issues.json")") == 1 &&
+		$(field "$pf" .result.issue_url) == https://github.com/o/r/issues/80 ]]'
+pi_reset
+mkp issue.follow-ups
+jq -nc '[{number: 81, title: "x", user: {login: "me"}, state: "open",
+	body: "<!-- gh-pr-review:follow-ups github.com/o/r#2 -->", html_url: "https://github.com/o/r/issues/81"}]' >"$stub/issues.json"
+shep approve "$pid" -y
+expect "follow-ups (control): another PR's follow-up issue is not this one's: a new one" \
+	'[[ $rc == 0 && $(jq -sr "map(.path) | join(\" \")" "$stub/posts.log") == "repos/o/r/issues repos/o/r/issues/1/comments" ]]'
 pi_reset
 mkp issue.follow-ups
 touch "$stub/fail.post"
