@@ -892,7 +892,8 @@ if [[ "$DEFERRED_COUNT" -gt 0 ]]; then
 	jq -r -L "$LIB_DIR" 'include "records";
 		(follow_up_issue | if . then "Filed in the follow-up issue \(.url)" else empty end),
 		(deferred_items[] | [.id, .severity, ((.file // "(no file)") + (if .line then ":\(.line)" else "" end)),
-			(.title // ""), (.origin // "outside what changed"), "round \(.round)"] | join(" · "))' <<<"$RECORDS" \
+			(.title // ""), (.origin // "outside what changed"), "round \(.round)",
+			(if .filed == true then "filed" elif .filed == false then "not filed" else empty end)] | join(" · "))' <<<"$RECORDS" \
 		>"$CONTEXT_DIR/deferred.md" 2>/dev/null || DEFERRED_COUNT=0
 fi
 
@@ -1141,9 +1142,9 @@ origin_section() {
 	if [[ "$DEFERRED_COUNT" -gt 0 ]]; then
 		printf 'Earlier rounds deferred problems to the follow-ups (%s): %s/deferred.md lists them (ID · severity · ' \
 			"$DEFERRED_COUNT" "$CONTEXT_DIR"
-		printf 'file:line · title · origin · round), with the follow-up issue that holds them when there is one. They '
-		printf 'are settled for this PR: do not raise them again, under Issues '
-		printf 'or Later. Raise one again only when this PR now makes it worse, as a new finding, and say what changed.\n\n'
+		printf 'file:line · title · origin · round · filed or not filed in the follow-up issue, when the round says), with '
+		printf 'the follow-up issue when there is one. They are settled for this PR, filed or not: do not raise them '
+		printf 'again, under Issues or Later. Raise one again only when this PR now makes it worse, as a new finding, and say what changed.\n\n'
 	fi
 }
 
@@ -1399,7 +1400,8 @@ After the Assessment, end your reply with one fenced code block tagged `json fin
 one object per Critical, Important and Minor finding above, in the same order, then one per Later item:
 `{"severity": "critical" | "important" | "minor", "file": "<path>" or null, "line": <number> or null, "title": "<the
 finding in one short sentence>", "origin": "introduced" | "reachable" | "pre-existing", "later": true | false}`.
-`"later": true` is for a Later item only. Write `[]` when there are none. Keep the Markdown findings above exactly as
+`"later": true` is for a Later item only: give it the location and the words of its Later bullet, since the follow-up
+issue publishes only what the review shows. Write `[]` when there are none. Keep the Markdown findings above exactly as
 they are: the block is extra, read by tooling, and removed before the review is posted. For example:
 
 ```json findings
@@ -1471,7 +1473,8 @@ finding that came back (as open), then one per new finding and per Later item:
 "reason": "<the quoted reason>" or null}`. An earlier finding keeps its ID; a new finding or Later item has
 `"id": null` and `"status": "new"`. `"reason"` is for a declined finding: the quote from the discussion.
 `"later": true` is only for an Important or Minor finding: one outside what changed, or one of origin reachable or
-pre-existing (the Origin rule). Keep the Markdown above exactly as it is: the block is extra, read by tooling, and
+pre-existing (the Origin rule). Give a Later item the location and the words of its Later bullet: the follow-up issue
+publishes only what the review shows. Keep the Markdown above exactly as it is: the block is extra, read by tooling, and
 removed before the review is posted. For example:
 
 ```json findings
@@ -1815,7 +1818,10 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			. as $body | $r[0] | followup_items($body) + {promoted: promoted_shown($body)}' 2>/dev/null) ||
 			FOLLOWUP_VIEW='{"items": [], "hidden": [], "promoted": []}'
 		FOLLOWUP_ITEMS=$(jq -c '.items' <<<"$FOLLOWUP_VIEW")
-		FOLLOWUP_PROMOTED=$(jq -r '.promoted | join(", ")' <<<"$FOLLOWUP_VIEW")
+		# Each one as the reader finds it in the review: ID, severity and the location its Later bullet shows.
+		FOLLOWUP_PROMOTED=$(jq -r '.promoted | map("**\(.id)** · \(.severity // "" | (.[0:1] | ascii_upcase) + .[1:])"
+			+ (if (.file | type) == "string" then " · `\(.file)\(if .line then ":\(.line)" else "" end)`" else "" end))
+			| join("; ")' <<<"$FOLLOWUP_VIEW")
 		if [[ "$(jq '.hidden | length' <<<"$FOLLOWUP_VIEW")" -gt 0 ]]; then
 			echo "Not filed in a follow-up issue: $(jq -r '.hidden | join(", ")' <<<"$FOLLOWUP_VIEW"): the review does not" \
 				"show their titles (only the findings block, which is not posted, has them)." >&2
@@ -1911,7 +1917,7 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	# An entry the review shows under Later that the record keeps as a finding (a Critical, …): the review says it is
 	# open, so the Later list does not tell the author the opposite.
 	if [[ -n "$FOLLOWUP_PROMOTED" ]]; then
-		if [[ "$FOLLOWUP_PROMOTED" == *,* ]]; then
+		if [[ "$FOLLOWUP_PROMOTED" == *";"* ]]; then
 			review_note "**Still open:** ${FOLLOWUP_PROMOTED} are listed under Later below, but stay open findings of this PR: they are not follow-ups."
 		else
 			review_note "**Still open:** ${FOLLOWUP_PROMOTED} is listed under Later below, but stays an open finding of this PR: it is not a follow-up."
@@ -1925,7 +1931,8 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			echo "Warning: no login for this account: the Later items were not filed in a follow-up issue." >&2
 		elif FOLLOWUP=$(followups_file "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}" \
 			"$PR_TITLE" "$ME" "$FOLLOWUP_KNOWN" "$FOLLOWUP_ITEMS") &&
-			jq --argjson f "$FOLLOWUP" '.follow_up = ($f | {number, url})' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null &&
+			jq --argjson f "$FOLLOWUP" --argjson items "$FOLLOWUP_ITEMS" '.follow_up = ($f | {number, url})
+				+ {items: [$items[].id]}' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null &&
 			mv "$POSTED_RECORD.tmp" "$POSTED_RECORD"; then
 			# The items filed, by ID: what the Later list shows and the issue holds, nothing more.
 			review_note "**Follow-ups:** $(jq -r --arg n "$(jq -r .number <<<"$FOLLOWUP")" 'map(.id) as $ids

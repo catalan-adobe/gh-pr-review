@@ -45,7 +45,7 @@ followups_key_lines() {
 }
 
 # One Later item per line of the issue: a checkbox, its ID, location, title, and severity, origin and round, then its
-# hidden key: the ID and the checksum (cksum) of its file and title.
+# hidden key: the ID and the checksum (cksum) of its location (file and line, as the line shows them) and title.
 followups_lines() { # <items-json: [{id, severity, file, line, title, origin, round}]>
 	local item line sum
 	while IFS= read -r item; do
@@ -55,7 +55,8 @@ followups_lines() { # <items-json: [{id, severity, file, line, title, origin, ro
 			+ ([.severity, .origin, (if .round then "round \(.round)" else null end)] | map(strings) | join(" · ")
 				| if . == "" then "" else " _(\(.))_" end)' \
 			<<<"$item")
-		sum=$(jq -r '"\(.file // "")\n\(.title // "")"' <<<"$item" | cksum | cut -d' ' -f1)
+		sum=$(jq -r 'if (.file | type) == "string" then "\(.file):\(.line // "")" else "" end + "\n\(.title // "")"' \
+			<<<"$item" | cksum | cut -d' ' -f1)
 		printf '%s <!-- gh-pr-review:item %s sum=%s -->\n' "$line" "$(jq -r .id <<<"$item")" "$sum"
 	done < <(jq -c '.[] | select(.id | type == "string")' <<<"$1")
 }
@@ -70,17 +71,28 @@ followups_body() { # <pr-key> <pr-number> <items-json>
 
 # Prints the PR's open follow-up issue (GitHub's REST issue), or nothing: <known> (a number: the one the PR's rounds
 # last recorded, or "") while it is an open issue of the repo with the PR's marker, whoever opened it (another
-# reviewer of the PR may have); else the newest open issue of <me>'s with the marker. Fails, with a message, when GitHub cannot list the issues: an
-# unknown answer is not "none", and would open a second one.
+# reviewer of the PR may have); else the newest open issue of <me>'s with the marker. Fails, with a message, when
+# GitHub cannot say: <known> could not be read (other than gone: 404 or 410), or the issues could not be listed. An
+# unknown answer is not "none": it would open a second issue.
 followups_find() { # <api-host> <owner> <repo> <pr-key> <me> <known>
-	local marker json
+	local marker json err
 	marker=$(followups_marker "$4")
-	if [[ "$6" =~ ^[0-9]+$ ]] &&
-		json=$(gh api --hostname "$1" "repos/$2/$3/issues/$6" 2>/dev/null) &&
-		jq -e --arg m "$marker" '.state == "open" and .pull_request == null and ((.body // "") | contains($m))' \
-			<<<"$json" >/dev/null 2>&1; then
-		jq -c . <<<"$json"
-		return 0
+	if [[ "$6" =~ ^[0-9]+$ ]]; then
+		err=$(mktemp "${TMPDIR:-/tmp}/gh-pr-review-followups.XXXXXX") || return 1
+		if json=$(gh api --hostname "$1" "repos/$2/$3/issues/$6" 2>"$err"); then
+			rm -f "$err"
+			if jq -e --arg m "$marker" '.state == "open" and .pull_request == null and ((.body // "") | contains($m))' \
+				<<<"$json" >/dev/null 2>&1; then
+				jq -c . <<<"$json"
+				return 0
+			fi
+		elif grep -qE 'HTTP (404|410)|Not Found' "$err"; then
+			rm -f "$err"
+		else
+			rm -f "$err"
+			echo "Error: could not read the follow-up issue #$6 of $2/$3 that the PR's rounds name" >&2
+			return 1
+		fi
 	fi
 	if ! json=$(gh api --hostname "$1" --paginate \
 		"repos/$2/$3/issues?state=open&creator=$5&sort=created&direction=desc&per_page=100" 2>/dev/null) ||

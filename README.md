@@ -1017,8 +1017,9 @@ line:
 **Follow-ups:** L3 is filed in #57: it does not block this PR.
 ```
 
-The round's record keeps the issue (`follow_up`), and the next round adds to
-it. An issue is the PR's by a hidden marker in its body, so it is never opened
+The round's record keeps the issue and the IDs it filed (`follow_up`), and the
+next round adds to it; its reviewer sees each earlier Later item as filed or
+not filed. An issue is the PR's by a hidden marker in its body, so it is never opened
 twice: the one the last record names, while it is open (whoever opened it:
 the PR has one issue, not one per reviewer), else the newest open issue of the
 account with the marker, else a new one. An item already in the issue (its
@@ -1037,7 +1038,10 @@ holds (it is never posted) is not filed, and the run says so. Each item is
 keyed by its ID and a checksum of its path and title, so a review that was not
 posted cannot make a different finding under the same ID look filed: it is
 added, with a warning. An item listed under Later that the record keeps open
-(a Critical, say) is named in the review as still open.
+(a Critical, say) is named in the review as still open, by ID, severity and
+location. A Later item whose block title words it otherwise than its bullet
+is filed with the bullet's words, when that bullet shows its location and no
+other item's.
 
 When GitHub refuses (issues are off in the repository, say), the review is
 posted all the same, without the link. To keep the Later items in the review

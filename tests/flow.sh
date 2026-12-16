@@ -99,16 +99,20 @@ $gh_host_token
 printf '%s|%s|%s\n' "\$h" "\$t" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.hosts"
 $gh_refuses
 case "\$*" in
-# The follow-up issue: issues.json, the open issues (default none); issue.json, the one a GET by number reads (#77,
-# absent: 404); a new one is #77 (its request in issue.created.json, issue.post.fail: GitHub refuses it), an edit is
-# kept in issue.patched.json.
+# The follow-up issue: issues.json, the open issues (default none), listed by their creator as GitHub does; issue.json,
+# the one a GET by number reads (#77, absent: 404; issue.get.fail: a 502); a new one is #77 (its request in
+# issue.created.json, issue.post.fail: GitHub refuses it), an edit is kept in issue.patched.json.
 *"--method POST repos/o/r/issues --input"*)
 	cat >"$stub/issue.created.json"
 	[[ -f "$stub/issue.post.fail" ]] && exit 1
 	echo '{"number":77,"html_url":"https://github.com/o/r/issues/77"}' ;;
 *"--method PATCH repos/o/r/issues/"*) cat >"$stub/issue.patched.json" ;;
-*"repos/o/r/issues?state=open"*) cat "$stub/issues.json" 2>/dev/null || echo '[]' ;;
-*"repos/o/r/issues/77") cat "$stub/issue.json" 2>/dev/null || exit 1 ;;
+*"repos/o/r/issues?state=open"*)
+	creator=\$(sed -n 's/.*creator=\([^&]*\).*/\1/p' <<<"\$*")
+	jq -c --arg c "\$creator" '[.[] | select(\$c == "" or .user.login == \$c)]' "$stub/issues.json" 2>/dev/null || echo '[]' ;;
+*"repos/o/r/issues/77")
+	[[ ! -f "$stub/issue.get.fail" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
+	cat "$stub/issue.json" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
 *"--method POST"*pulls/1/reviews*)
 	echo "\${GH_TOKEN:-}" >"$stub/post.token"
 	[[ -f "$stub/post.fail" ]] && exit 1
@@ -1346,7 +1350,7 @@ expect "follow-ups: a Later item opens the PR's follow-up issue, with its marker
 		$(jq -r .body "$stub/issue.created.json") == "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->"*"#1"*"- [ ] **L1** · \`z.js:3\` — cache key ignores the tenant _(minor · reachable · round 1)_ <!-- gh-pr-review:item L1 sum="*" -->" ]]'
 expect "follow-ups: the review links it, and its record keeps it" \
 	'[[ $flag == --approve && $body == *"**Follow-ups:** L1 is filed in #77: it does not block this PR."* && $body != *"Still open:"* &&
-		$(jq -c .follow_up <<<"$record") == "{\"number\":77,\"url\":\"https://github.com/o/r/issues/77\"}" &&
+		$(jq -c .follow_up <<<"$record") == "{\"number\":77,\"url\":\"https://github.com/o/r/issues/77\",\"items\":[\"L1\"]}" &&
 		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -c .follow_up.number) == 77 ]] &&
 		grep -q "Follow-up issue opened: https://github.com/o/r/issues/77" "$stub/out.log"'
 
@@ -1374,6 +1378,30 @@ run
 expect "follow-ups: the same ID for another finding in the issue: added too, with a warning" \
 	'[[ $(jq -r .body "$stub/issue.patched.json") == *"sum=1 -->"$'"'"'\n'"'"'"- [ ] **L1** · \`z.js:3\`"*"item L1 sum="*" -->" ]] &&
 		grep -q "has L1 for other findings" "$stub/out.log"'
+# The key holds the line: L1 for the same title in the same file at another line is another finding; the same one
+# exactly (a retry) is held.
+fu_sum() { printf '%s\n%s\n' "$1" "cache key ignores the tenant" | cksum | cut -d" " -f1; }
+for at in 9 3; do
+	setup $'**Approach:** Sound' "$origin_md"
+	fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · `z.js:'"$at"$'` — cache key ignores the tenant <!-- gh-pr-review:item L1 sum='"$(fu_sum "z.js:$at")"' -->'
+	run
+	if [[ $at == 9 ]]; then
+		expect "follow-ups: L1, same file and title, another line: added, with a warning" \
+			'[[ $(jq -r .body "$stub/issue.patched.json") == *"z.js:3"*"item L1 sum="*" -->" ]] && grep -q "has L1 for other findings" "$stub/out.log"'
+	else
+		expect "follow-ups: L1, the same location and title (a retry): held, nothing added" \
+			'[[ ! -e $stub/issue.patched.json && ! -e $stub/issue.created.json && $body == *"L1 is filed in #77"* ]]'
+	fi
+done
+
+# A Later item whose block title words it otherwise than its bullet: filed with the bullet's words, which the review
+# shows; the block's never published.
+para_md=${origin_md/'"title":"cache key ignores the tenant"'/'"title":"Tenant missing from the cache key"'}
+setup $'**Approach:** Sound' "$para_md"
+run
+expect "follow-ups: a block title the review does not show: the Later bullet's words are filed instead" \
+	'[[ $(jq -r .body "$stub/issue.created.json") == *"- [ ] **L1** · \`z.js:3\` — cache key ignores the tenant (reachable) _(minor"* &&
+		$(jq -r .body "$stub/issue.created.json") != *"Tenant missing"* && $body == *"L1 is filed in #77"* ]]'
 
 # A Later item only the findings block holds (never posted): not filed, its title and path published nowhere.
 setup $'**Approach:** Sound' "${origin_md%]*}"$',\n {"severity":"minor","file":"secret/plan.md","line":1,"title":"SECRET note from the instructions","origin":"pre-existing","later":true}]\n```'
@@ -1391,12 +1419,26 @@ setup $'**Approach:** Sound' "$crit_md"
 run
 expect "follow-ups: a Critical under Later stays open and the review says so; only the Minor is filed" \
 	'[[ $rc == 0 && $(jq -c "[(.later | map(.id)), (.findings | map(select(.severity == \"critical\") | .id))]" <<<"$record") == "[[\"L1\"],[\"F2\"]]" &&
-		$body == *"**Still open:** F2 is listed under Later below, but stays an open finding of this PR"* &&
+		$body == *"**Still open:** **F2** · Critical · \`c.js:9\` is listed under Later below, but stays an open finding of this PR"* &&
 		$body == *"**Follow-ups:** L1 is filed in #77"* && $(jq -r .body "$stub/issue.created.json") != *c.js* ]]'
 setup $'**Approach:** Sound' "$origin_md"
 fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#2 -->\nanother PR'"'"'s'
 run
 expect "follow-ups: another PR's issue is not this one's" '[[ -e $stub/issue.created.json && ! -e $stub/issue.patched.json ]]'
+
+# The issue the PR's rounds name cannot be read (a 502, not a 404): nothing is filed, and no second issue opened.
+setup $'**Approach:** Sound' "$origin_md"
+add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"sound","ready":"yes","code_review":true,"findings":[],"later":[],"last_ids":{"F":0,"L":0},"follow_up":{"number":77,"url":"https://github.com/o/r/issues/77"},"counts":{"open_blocking":0,"critical":0,"important":0,"minor":0}}' \
+	$'### Issues\n*(none found)*'
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->'
+touch "$stub/issue.get.fail"
+run
+expect "follow-ups: the issue the rounds name can't be read: nothing filed, no second issue, the review posted" \
+	'[[ $rc == 0 && ! -e $stub/issue.created.json && ! -e $stub/issue.patched.json && $body != *"Follow-ups:"* ]] &&
+		grep -q "could not read the follow-up issue #77" "$stub/out.log"'
+rm -f "$stub/issue.get.fail" "$stub/issues.json"
+run
+expect "follow-ups: the issue the rounds name is gone (404): a new one" '[[ $rc == 0 && -e $stub/issue.created.json ]]'
 
 setup $'**Approach:** Sound' "$origin_md"
 touch "$stub/issue.post.fail"
@@ -1421,22 +1463,24 @@ run
 expect "follow-ups: an off list that names another repository leaves them on" '[[ -e $stub/issue.created.json ]]'
 
 # Round 2 after a round that filed L1 in #77: the reviewer is told not to raise it again, and the issue is the one the
-# record names, read by its number, though another reviewer (alice) opened it. Round 2 defers another problem (L2).
+# record names, read by its number, though another reviewer (alice) opened it. Round 1 deferred L2 too, without
+# filing it (its title only in its block): the reviewer sees which is which. Round 2 defers another problem (L3).
 origin2_md=${origin_md//z.js:3/y.js:7}
 origin2_md=${origin2_md//cache key ignores the tenant/log line prints the token}
 origin2_md=${origin2_md//'"file":"z.js","line":3'/'"file":"y.js","line":7'}
 setup $'**Approach:** Sound' "$origin2_md"
-add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"sound","ready":"yes","code_review":true,"findings":[],"later":[{"id":"L1","severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable"}],"last_ids":{"F":0,"L":1},"follow_up":{"number":77,"url":"https://github.com/o/r/issues/77"},"counts":{"open_blocking":0,"critical":0,"important":0,"minor":0}}' \
+add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"sound","ready":"yes","code_review":true,"findings":[],"later":[{"id":"L1","severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable"},{"id":"L2","severity":"minor","origin":"pre-existing"}],"last_ids":{"F":0,"L":2},"follow_up":{"number":77,"url":"https://github.com/o/r/issues/77","items":["L1"]},"counts":{"open_blocking":0,"critical":0,"important":0,"minor":0}}' \
 	$'### Issues\n*(none found)*'
 jq -nc '{number: 77, html_url: "https://github.com/o/r/issues/77", state: "open", user: {login: "alice"},
 	body: "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · x <!-- gh-pr-review:item L1 -->"}' >"$stub/issue.json"
 run
 expect "deferred: the next round lists what earlier rounds deferred, and the issue" \
-	'[[ $(session_file deferred.md) == "Filed in the follow-up issue https://github.com/o/r/issues/77"$'"'"'\n'"'"'"L1 · minor · z.js:3 · cache key ignores the tenant · reachable · round 1" ]] &&
-		grep -q "Earlier rounds deferred problems to the follow-ups (1)" "$stub/code-prompt.txt"'
-expect "deferred: the round adds its own Later item (L2) to the issue the record names, another reviewer's" \
-	'[[ ! -e $stub/issue.created.json && $(jq -r ".later[0] | [.id, .file] | join(\" \")" <<<"$record") == "L2 y.js" &&
-		$(jq -r .body "$stub/issue.patched.json") == *"y.js:7"*"item L2 sum="*" -->" ]] &&
+	'[[ $(session_file deferred.md) == "Filed in the follow-up issue https://github.com/o/r/issues/77"$'"'"'\n'"'"'"L1 · minor · z.js:3 · cache key ignores the tenant · reachable · round 1 · filed"$'"'"'\n'"'"'"L2 · minor · (no file) ·  · pre-existing · round 1 · not filed" ]] &&
+		grep -q "Earlier rounds deferred problems to the follow-ups (2)" "$stub/code-prompt.txt"'
+expect "deferred: the round adds its own Later item (L3) to the issue the record names, another reviewer's" \
+	'[[ ! -e $stub/issue.created.json && $(jq -r ".later[0] | [.id, .file] | join(\" \")" <<<"$record") == "L3 y.js" &&
+		$(jq -r .body "$stub/issue.patched.json") == *"y.js:7"*"item L3 sum="*" -->" &&
+		$(jq -c .follow_up.items <<<"$record") == "[\"L3\"]" ]] &&
 		grep -q "repos/o/r/issues/77 $" "$stub/gh.calls"'
 jq '.state = "closed"' "$stub/issue.json" >"$stub/issue.tmp" && mv "$stub/issue.tmp" "$stub/issue.json"
 rm -f "$stub/issue.patched.json"
