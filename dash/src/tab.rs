@@ -10,12 +10,11 @@
 //! the other: herdr is taken, and `dash.launcher.type` names the other.
 //!
 //! The new tab runs a script, `sh <script>` (`script`): a private file (0600) that removes itself, sets the agent's
-//! environment and runs `gh pr-review session <url> -- <agent>`, as the dashboard's own terminal would. So every
-//! launcher gets the same short command, which herdr types into the new tab's shell and AppleScript passes to iTerm2,
-//! whatever the user's shell and its quoting. Without `--error-file`: a session that can't start says why in the tab,
-//! which waits for Enter, as a tab that closes with its program would take the reason with it. herdr's tab runs that
-//! script in its shell, not `herdr agent start`: that one starts an agent kind's own executable, outside the session
-//! (its locks) and `dash.agent.command`.
+//! environment and runs `gh pr-review session <url> -- <agent>`, as the dashboard's own terminal would.
+//! herdr types `exec sh <script>` into the new tab's shell to replace it, so herdr
+//! closes the tab when the script exits instead of returning to a shell prompt. Without `--error-file`: a session
+//! that can't start says why in the tab, which waits for Enter before closing. We don't use `herdr agent start`:
+//! that starts an agent kind's own executable, outside the session (its locks) and `dash.agent.command`.
 
 use crate::actions::{shell_quote, substitute, which};
 use crate::config::LauncherType;
@@ -262,8 +261,12 @@ fn launch(req: &TabRequest, script: &Path) -> Result<(), String> {
         Launcher::Herdr { bin, .. } => {
             let out = run(&herdr_create_argv(&req.launcher, &req.worktree, &req.label), &[])?;
             let pane = herdr_pane(&out)?;
-            run(&[bin.display().to_string(), "pane".into(), "run".into(), pane.clone(), command], &[])
-                .map_err(|e| format!("{e} (the new tab's pane {pane} is left open)"))?;
+            // `pane run` types into a shell; replace that shell so the pane ends with the script.
+            run(
+                &[bin.display().to_string(), "pane".into(), "run".into(), pane.clone(), format!("exec {command}")],
+                &[],
+            )
+            .map_err(|e| format!("{e} (the new tab's pane {pane} is left open)"))?;
             Ok(())
         }
         Launcher::Command { template } => {

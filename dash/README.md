@@ -357,7 +357,7 @@ for the multiplexer or terminal it runs in, and uses its command:
 
 | `type` | Runs in, known by | The new tab |
 | --- | --- | --- |
-| `herdr` | herdr: `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "sh '<script>'"`: typed into the tab's shell, which stays open after the agent |
+| `herdr` | herdr: `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "exec sh '<script>'"`: the script replaces the tab's shell so the tab closes when the agent exits |
 | `tmux` | tmux: `$TMUX` | `tmux new-window -a -t <window> -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window: `<window>` is `$TMUX_PANE`'s, from `tmux display-message -p -t $TMUX_PANE '#{session_id}:#{window_index}'` (`new-window -t` takes no pane) |
 | `wezterm` | WezTerm: `$WEZTERM_PANE` | `wezterm cli spawn --cwd <worktree> -- sh <script>` |
 | `iterm2` | iTerm2: `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `tell application id "com.googlecode.iterm2"` (by name, `"iTerm2"` does not resolve `iTerm.app`), `create tab with default profile command "sh '<script>'"` in its current window |
@@ -384,9 +384,10 @@ folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json`
 nothing (`inline` runs it in the dashboard's terminal). The session holds the PR's locks while the agent runs, so
 a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
 until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
-run (126, 127) says why in the tab, which waits for Enter, as a tab closing with its program would take the reason
-with it. ctrl+c and ctrl+\ are the agent's. In herdr, the tab's shell runs the script rather than `herdr agent start`,
-which starts an agent kind's own executable: outside the session (its locks) and `dash.agent.command`.
+run (126, 127) says why in the tab and waits for Enter before the script exits. Tabs normally close on exit; a
+terminal's keep-open settings or a custom launcher may change that. ctrl+c and ctrl+\ are the agent's. In herdr, the
+script replaces the tab's shell rather than using `herdr agent start`, which starts an agent kind's own executable:
+outside the session (its locks) and `dash.agent.command`.
 
 `dash.launcher.agent` is the template for a terminal the dashboard does not know: a command line, through `sh -c`,
 that opens a tab running `{cmd}`, with `{cwd}` (the review worktree), `{title}` (`agent widgets#813`) and the agent's
