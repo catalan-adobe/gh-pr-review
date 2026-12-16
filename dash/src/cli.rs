@@ -579,6 +579,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
             let result = run_detached(&d.argv, d.stdin.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Detached { what: d.what, result }));
         }
+        Effect::Tab(req) => {
+            let result = crate::tab::open(&req);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::Tab { key: req.key, place: req.launcher.place(), result }));
+        }
     });
 }
 

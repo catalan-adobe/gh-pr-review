@@ -362,7 +362,7 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         Dialog::Session { key, need, path, .. } => {
             let r = PrRef::parse(key);
-            let v = vec![
+            let mut v = vec![
                 Line::from(vec![Span::raw(format!("{} in ", need.heading())), Span::styled(path.clone(), t.bold())]),
                 Line::raw(""),
                 Line::from(Span::styled(
@@ -376,6 +376,14 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
                     t.muted(),
                 )),
             ];
+            if *need == crate::actions_app::NeedsWorktree::Agent
+                && let Ok(Some(tab)) = app.agent_tab()
+            {
+                v.push(Line::from(Span::styled(
+                    format!("It opens in {}: the dashboard stays here.", tab.place()),
+                    t.muted(),
+                )));
+            }
             (format!(" {} ", r.short()), v)
         }
         Dialog::Approve { draft, .. } => super::inbox::approve_lines(app, draft, inner),

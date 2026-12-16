@@ -15,6 +15,7 @@ while IFS='|' read -r id label; do
 		fail=1
 	fi
 done <<'CASES'
+azure-openai/gpt-6.3-astra|GPT Astra
 azure-openai-direct/gpt-6.2-astra|GPT Astra
 github-copilot/gpt-5.6-luna|GPT Luna
 github-copilot/gpt-5.6-sol|GPT Sol

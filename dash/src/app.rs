@@ -179,6 +179,8 @@ pub enum Effect {
     Delta(DeltaRequest),
     /// `o`, `y`: a program detached from the terminal.
     Detached(Detached),
+    /// `a`: the agent in a new tab of the terminal the dashboard runs in.
+    Tab(crate::tab::TabRequest),
     /// `x`, `:unmute`, `:mute-stale`: the config's ignore list, read or edited.
     Ignore(IgnoreRequest),
     /// `:mute-stale`: `status --json --cached --all`, or `status --json --all` without a cache; the read `id`.
@@ -258,6 +260,12 @@ pub enum WorkerMsg {
     /// A detached program ended: an error when it could not start or failed.
     Detached {
         what: String,
+        result: Result<(), String>,
+    },
+    /// `a`'s new tab for the PR `key` is open in `place` ("a new herdr tab"), or why not.
+    Tab {
+        key: String,
+        place: &'static str,
         result: Result<(), String>,
     },
     /// The answer to the ignore-list request `id`.
@@ -725,6 +733,7 @@ impl App {
             msg @ (WorkerMsg::Brief { .. }
             | WorkerMsg::Delta { .. }
             | WorkerMsg::Detached { .. }
+            | WorkerMsg::Tab { .. }
             | WorkerMsg::Ignore { .. }) => self.actions_msg(msg),
             WorkerMsg::Show { id, key, result } => {
                 // Only the awaited request can free the slot. Its answer is for the list it was asked with, and is
