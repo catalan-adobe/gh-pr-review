@@ -21,6 +21,8 @@ trap 'rm -rf "$stubs"; [[ $finished == true ]] || { echo "FAIL stopped before th
 fail=0
 # The state folder is $stub/home/.local/state/gh-pr-review (HOME is $stub/home in every run): never the real one.
 unset XDG_STATE_HOME XDG_CONFIG_HOME GH_PR_REVIEW_STATE
+unset GH_PR_REVIEW_MODEL
+default=azure-openai/gpt-6.3-astra
 
 # What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
 # default one included ("error parsing `--hostname`: invalid hostname"). It takes capitals, and a --repo host with a
@@ -362,6 +364,8 @@ expect "sound: code prompt points to the discussion" 'grep -q "context/pr-discus
 expect "sound: code prompt says not to re-raise settled points" 'grep -q "new evidence" "$stub/code-prompt.txt"'
 expect "sound: posts approach then review" '[[ $body == *"**Approach:** Sound"*"**Ready to merge?** Yes"* ]]'
 expect "sound: approves on bare yes" '[[ $flag == --approve ]]'
+expect "sound: a review without a model override passes the default to pi" \
+	'[[ $(sed -n "3p" "$stub/code-flags.txt") == "$default" ]]'
 expect "sound: the reviewer's pi flags: its tools approved, not the shepherd's --no-tools" \
 	'[[ $(tr "\n" " " <"$stub/code-flags.txt") == "--print --model "*" --no-context-files --no-skills --no-extensions --approve --thinking high --name pr-review #1 o/r " ]]'
 
@@ -2555,14 +2559,13 @@ default_model() { # <GH_PR_REVIEW_MODEL, or - for unset> [extra args...]
 	collect
 }
 no_calls() { [[ $calls == 0 && ! -e "$stub/gh.calls" && ! -e "$stub/git.calls" && ! -e "$stub/home/.local/state" ]]; }
-default=$(sed -n 's/^MODEL="\${GH_PR_REVIEW_MODEL:-\(.*\)}"$/\1/p' "$root/gh-pr-review")
 cp "$stub/bin/gh" "$stub/gh.real"
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.calls"\nexit 1\n' "$stub" >"$stub/bin/gh"
 run --doctor
 expect "default model: a gh that fails stops --doctor (control)" '[[ $rc == 1 && -s "$stub/gh.calls" ]]'
 default_model -
 expect "default model: without GH_PR_REVIEW_MODEL, the built-in one, alone on one line, exit 0, with no gh, git or pi call and no state folder" \
-	'[[ $rc == 0 && -n $default && "$(cat "$stub/out.log")" == "$default" && $(wc -l <"$stub/out.log") -eq 1 && ! -s "$stub/err.log" ]] && no_calls'
+	'[[ $rc == 0 && "$(cat "$stub/out.log")" == "$default" && $(wc -l <"$stub/out.log") -eq 1 && ! -s "$stub/err.log" ]] && no_calls'
 default_model github-copilot/claude-sonnet-5
 expect "default model: GH_PR_REVIEW_MODEL's, as a run takes it" \
 	'[[ $rc == 0 && "$(cat "$stub/out.log")" == github-copilot/claude-sonnet-5 && ! -s "$stub/err.log" ]] && no_calls'
