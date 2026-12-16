@@ -431,8 +431,11 @@ fn the_inbox_reads_as_the_dashboard_expects() {
     let by = |action: &str| inbox.pending().into_iter().find(|p| p.action == action).unwrap();
     assert_eq!(by("comment.nudge").reviewers, ["ann"]);
     assert_eq!(by("issue.follow-ups").issue_title.as_deref(), Some("Follow-ups for #3"));
+    // The PR's follow-up issue's marker first (lib/followups.sh: a review's post writes the same issue), then the items.
     assert!(
-        std::fs::read_to_string(by("issue.follow-ups").md_path.as_deref().unwrap()).unwrap().starts_with("- [ ] F1")
+        std::fs::read_to_string(by("issue.follow-ups").md_path.as_deref().unwrap())
+            .unwrap()
+            .starts_with("<!-- gh-pr-review:follow-ups github.com/o/r#3 -->\n- [ ] F1")
     );
     assert!(by("comment.loop-check").issue_title.is_none());
     // The catalog's risks, exactly: Approve the default for each.

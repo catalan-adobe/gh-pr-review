@@ -267,12 +267,21 @@ def _last_number($prefix):
 
 def _severity_ok: . == "critical" or . == "important" or . == "minor";
 
+# Where a finding comes from, as the model says: "introduced" (the PR's changed lines cause it), "reachable" (code the
+# PR did not change, whose failure the PR makes reachable or newly likely) or "pre-existing" (the same trigger was
+# there before the PR). Null for anything else.
+def _origin:
+	if type == "string" then ascii_downcase | _trim | gsub("[\\s_]+"; "-")
+		| if . == "introduced" or . == "reachable" or . == "pre-existing" then . elif . == "preexisting" then "pre-existing"
+		else null end
+	else null end;
+
 # One entry of the model's array, typed: id and status as given (strings or null), the rest as normalize_findings.
 def _entry:
 	{id: (.id | _str | if . then _trim else null end), status: (.status | if type == "string" then ascii_downcase | _trim
 		else null end), severity: (.severity | if type == "string" then ascii_downcase | _trim else null end),
 		file: (.file | _str), line: (.line | _num), title: (.title | _str | _title100), in_delta: (.in_delta == true),
-		later: (.later == true), reason: (.reason | _str)};
+		later: (.later == true), reason: (.reason | _str), origin: (.origin | _origin)};
 
 # True when a record still has its findings list. A marker cut to fit GitHub's size cap can keep the counts but drop
 # the list (findings_dropped): an empty list is a round with no findings, a missing one is unknown.
@@ -284,10 +293,29 @@ def known_ids: if has_findings_list then [.findings[] | objects | .id | strings]
 # ── Writing: the model's findings block ──
 
 # The files Later may apply outside of: in an incremental or rebased round ($mode), the files the delta touched
-# ($delta_files), when that list is known (an array). Else null: Later does not apply.
+# ($delta_files), when that list is known (an array). Else null: Later does not apply there.
 def later_files($mode; $delta_files):
 	if ($mode == "incremental" or $mode == "rebased") and ($delta_files | type) == "array" then $delta_files
 	else null end;
+
+# Where Later may apply, in any round: {files: later_files($mode; $delta_files), changed: the lines the PR changes
+# (changed_lines in lib/delta.sh: {path: [[first, last], ...]}), or null when unknown}.
+def later_scope($mode; $delta_files; $changed):
+	{files: later_files($mode; $delta_files), changed: (if ($changed | type) == "object" then $changed else null end)};
+
+# A scope as the checks take it: later_scope's object, or later_files's array (or null) alone, as earlier callers pass.
+def _scope:
+	if type == "object" then {files: (.files | arrays // null), changed: (.changed | objects // null)}
+	else {files: (arrays // null), changed: null} end;
+
+# True for an entry ({file, line}) on a line the PR changes ($changed: later_scope's changed), or, without a line, in a
+# file the PR changes. A path is compared without a leading "./".
+def _in_changed($changed):
+	(.file | strings | ltrimstr("./")) as $file
+	| .line as $line
+	| ($changed[$file] // null) as $ranges
+	| $ranges != null
+		and ($line == null or any($ranges[]; ($line | type) == "number" and $line >= .[0] and $line <= .[1]));
 
 # A record's findings by ID, the first one for each; none without its findings list (has_findings_list).
 def _known_findings($record):
@@ -305,16 +333,21 @@ def _block_entries:
 	| .out;
 
 # What a block entry (_entry) is stored as: the one place that decides it, for the record builder (_track) and the
-# block checks (stored_findings). $known: _known_findings of the last code review. $later_files: later_files of the
-# round. Out: {status, severity, file, line, title} (and unverified: true), or null for a new entry without a known
-# severity. An entry with a known ID keeps the model's status when it is fixed, or declined with a reason; open or
-# regressed is regressed on an ID last marked fixed (or regressed and still said regressed), else open; anything else
-# (declined without a reason, no status, another status) is open and unverified, with the previous severity: it
-# cannot downgrade a blocker. What it leaves out comes from the previous finding. Any other entry is new, or later:
-# an Important or Minor finding marked later, not in the delta, with a file outside $later_files. A Critical one, one
-# marked in the delta, one in a touched file, one without a file, and any when Later does not apply stay new.
+# block checks (stored_findings). $known: _known_findings of the last code review. $later_files: later_scope of the
+# round (or later_files alone). Out: {status, severity, file, line, title} (and unverified: true, origin when known),
+# or null for a new entry without a known severity. An entry with a known ID keeps the model's status when it is fixed,
+# or declined with a reason; open or regressed is regressed on an ID last marked fixed (or regressed and still said
+# regressed), else open; anything else (declined without a reason, no status, another status) is open and unverified,
+# with the previous severity: it cannot downgrade a blocker. What it leaves out comes from the previous finding. Any
+# other entry is new, or later: an Important or Minor finding marked later, not in the delta, with a file, and either
+# outside the files the delta touched (an incremental or rebased round: earlier rounds reviewed them, so only Critical
+# blocks there, also on a line the PR changes, which earlier rounds missed) or, in any round, of origin reachable or
+# pre-existing and not on a line the PR changes. A Critical one, one marked in the delta, one without a file, one on a
+# line the PR changes in a full round, and any when Later does not apply stay new. On a line the PR changes, its
+# origin is introduced whatever the model said: the PR owns the lines it changes.
 def entry_outcome($known; $later_files):
-	if .id != null and $known[.id] != null then
+	($later_files | _scope) as $scope
+	| if .id != null and $known[.id] != null then
 		$known[.id] as $p
 		| (if .status == "fixed" or .status == "declined" and .reason != null then {status: .status}
 			elif .status == "open" or .status == "regressed" then
@@ -325,15 +358,23 @@ def entry_outcome($known; $later_files):
 			severity: (if (.severity | _severity_ok) and ($s.unverified | not) then .severity else $p.severity end),
 			file: (.file // $p.file), line: (.line // $p.line), title: (.title // $p.title)}
 			+ (if $s.unverified then {unverified: true} else {} end)
+			+ ((.origin // $p.origin) as $o | if $o != null then {origin: $o} else {} end)
 	elif (.severity | _severity_ok) | not then null
-	elif .later and (.severity == "important" or .severity == "minor") and (.in_delta | not)
-		and ($later_files | type) == "array" and (.file | type) == "string"
-		and (.file as $file | $later_files | index([$file | ltrimstr("./")]) == null) then
-		{status: "later", severity, file, line, title}
-	else {status: "new", severity, file, line, title} end;
+	else
+		(if (.file | type) == "string" and $scope.changed != null and _in_changed($scope.changed) then "introduced"
+			else .origin end) as $origin
+		| (if $origin != null then {origin: $origin} else {} end) as $o
+		| if .later and (.severity == "important" or .severity == "minor") and (.in_delta | not)
+			and (.file | type) == "string"
+			and ((($scope.files | type) == "array" and (.file as $file | $scope.files | index([$file | ltrimstr("./")]) == null))
+				or ($scope.changed != null and ($origin == "reachable" or $origin == "pre-existing"))) then
+			{status: "later", severity, file, line, title} + $o
+		else {status: "new", severity, file, line, title} + $o end
+	end;
 
 # stored_findings, each entry the model marked Later but entry_outcome stores as a finding (a Later that does not
-# apply: a file the delta touched, a Critical, no file, a full round) with promoted: true.
+# apply: a file the delta touched, a line the PR changes, a Critical, no file, an introduced one in a full round) with
+# promoted: true.
 def _stored($base; $later_files):
 	_known_findings($base) as $known
 	| [_block_entries[] | .later as $later | entry_outcome($known; $later_files)
@@ -393,15 +434,16 @@ def findings_block_ok($ids):
 
 # The findings of a code-review round, from the model's array and the previous record's findings.
 # Out: {findings, later, last_ids}. Each entry is stored as entry_outcome decides, the first entry for an ID only:
-# known IDs keep their ID and first round; new entries get F<n>, or L<n> when Later applies (later_files of $mode
-# and $delta_files, the files the delta touched). Previous open, new or regressed findings the reply leaves out are
-# carried, unverified. A previous record without its findings list (has_findings_list) knows no ID and carries
-# nothing. New IDs start after $floor ({F, L}: the highest numbers in the whole history) and the previous record's.
-def _track($findings; $prev; $round; $mode; $floor; $delta_files):
+# known IDs keep their ID and first round; new entries get F<n>, or L<n> when Later applies (later_scope of $mode,
+# $delta_files, the files the delta touched, and $changed, the lines the PR changes). Previous open, new or regressed
+# findings the reply leaves out are carried, unverified. A previous record without its findings list
+# (has_findings_list) knows no ID and carries nothing. New IDs start after $floor ({F, L}: the highest numbers in the
+# whole history) and the previous record's. A known origin stays on the finding or Later item.
+def _track($findings; $prev; $round; $mode; $floor; $delta_files; $changed):
 	(if $prev | has_findings_list then $prev.findings | map(objects | select(.id | type == "string")) else [] end)
 	as $old
 	| _known_findings($prev) as $known
-	| later_files($mode; $delta_files) as $later_files
+	| later_scope($mode; $delta_files; $changed) as $later_files
 	| ($findings | _block_entries) as $entries
 	| (reduce $entries[] as $e ({}; if $e.id != null then .[$e.id] = true else . end)) as $seen
 	| reduce $entries[] as $e (
@@ -412,19 +454,23 @@ def _track($findings; $prev; $round; $mode; $floor; $delta_files):
 		| if $o == null then .
 		elif $o.status == "later" then
 			.l += 1
-			| .later += [{id: "L\(.l)", severity: $o.severity, file: $o.file, line: $o.line, title: $o.title}]
+			| .later += [{id: "L\(.l)", severity: $o.severity, file: $o.file, line: $o.line, title: $o.title}
+				+ ($o | {origin} | with_entries(select(.value != null)))]
 		elif $o.status == "new" then
 			.f += 1
 			| .findings += [{id: "F\(.f)", severity: $o.severity, status: "new", first_round: $round,
-				in_delta: $e.in_delta, file: $o.file, line: $o.line, title: $o.title}]
+				in_delta: $e.in_delta, file: $o.file, line: $o.line, title: $o.title}
+				+ ($o | {origin} | with_entries(select(.value != null)))]
 		else
 			.findings += [{id: $e.id, severity: $o.severity, status: $o.status,
 				first_round: ($known[$e.id].first_round // $round), in_delta: $e.in_delta,
-				file: $o.file, line: $o.line, title: $o.title} + (if $o.unverified then {unverified: true} else {} end)]
+				file: $o.file, line: $o.line, title: $o.title} + (if $o.unverified then {unverified: true} else {} end)
+				+ ($o | {origin} | with_entries(select(.value != null)))]
 		end)
 	| {findings: (.findings + [$old[] | select(.status == "open" or .status == "new" or .status == "regressed")
 			| select($seen[.id] | not)
-			| {id, severity, status: "open", first_round, in_delta: false, file, line, title, unverified: true}]
+			| {id, severity, status: "open", first_round, in_delta: false, file, line, title, unverified: true}
+				+ ({origin} | with_entries(select(.value != null)))]
 			| reduce .[] as $f ({ids: {}, out: []}; if .ids[$f.id] then . else .ids[$f.id] = true | .out += [$f] end)
 			| .out),
 		later: .later, last_ids: {F: .f, L: .l}};
@@ -443,6 +489,23 @@ def recover_details($history):
 			| .title = (.title // first($same[] | .title | strings) // null)
 		else . end)
 	else . end;
+
+# The Later items of a history (an array of records, oldest first), each once by ID and with the round that deferred
+# it, in ID order: what earlier rounds sent to the follow-ups. A record cut to fit lost its list, and gives none.
+# Each with its round, and filed: whether its round's follow-up issue took it (follow_up.items, the IDs filed; [] for
+# a round that filed none), or null when the round does not say (it predates the list).
+def deferred_items:
+	[.[] | objects | .round as $round
+		| (if (.follow_up | type) == "object" and (.follow_up.items | type) == "array" then .follow_up.items else null end)
+			as $filed
+		| (.later // [])[]? | objects | select(.id | type == "string")
+		| . + {round: $round, filed: (if $filed == null then null else (.id as $id | $filed | index([$id]) != null) end)}]
+	| unique_by(.id) | sort_by(.id | ltrimstr("L") | tonumber? // 0);
+
+# The PR's follow-up issue, as the newest round that filed one recorded it ({number, url}), or null.
+def follow_up_issue:
+	[.[] | objects | .follow_up | objects | select((.number | type) == "number" and (.url | type) == "string")]
+	| last // null;
 
 # The ID floor of a history (an array of records): the highest F and L numbers any round used. Older markers have
 # no last_ids: their findings and later IDs seed it.
@@ -474,16 +537,18 @@ def reconcile_record($earlier; $position):
 	else . end;
 
 # round.json from the run's facts, the findings (block or parser) and the previous record (or null). Round 1
-# findings carry no id or status: all are new. From round 2, see _track. New findings are numbered after
+# findings carry no id or status: all are new, or Later. From round 2, see _track. New findings are numbered after
 # $meta.id_floor ({F, L}, from id_floor over the whole history) and the previous record. $meta.delta_files: the paths
-# the delta touched (changed_files), for Later. A code review whose blocker count is unknown ($meta.unknown_counts:
-# true; one read from a Markdown with no severity section, say) gets null counts, so its blocking is unknown, never 0.
+# the delta touched (changed_files), and $meta.changed_lines: the lines the PR changes (changed_lines), for Later. A
+# code review whose blocker count is unknown ($meta.unknown_counts: true; one read from a Markdown with no severity
+# section, say) gets null counts, so its blocking is unknown, never 0.
 def build_record($meta; $findings; $prev):
 	($meta.code_review != false) as $code_review
 	| ([($meta.id_floor // {}).F | numbers] + [($prev // {}) | _last_number("F")] | max) as $last
 	| ([($meta.id_floor // {}).L | numbers] + [($prev // {}) | _last_number("L")] | max) as $last_later
 	| ($meta.round | _num) as $round
-	| (if $code_review then _track($findings; $prev; $round; $meta.mode; {F: $last, L: $last_later}; $meta.delta_files)
+	| (if $code_review then _track($findings; $prev; $round; $meta.mode; {F: $last, L: $last_later}; $meta.delta_files;
+			$meta.changed_lines)
 		else {findings: [], later: [], last_ids: {F: $last, L: $last_later}} end) as $t
 	| $t.findings as $items
 	| def open: select(.status == "open" or .status == "new" or .status == "regressed");
@@ -528,7 +593,9 @@ def build_record($meta; $findings; $prev):
 # The progress line that opens a round 2 or later body, for a person. $prev: the previous code-review record, or
 # null (no line). $decision: loop_decide over the history with this record, so its label is this round's.
 #   ### Round 3 · since round 2
-#   4 fixed · 2 still open · 3 new (1 in the new commits) · open blocking: 5 (was 6) · loop: converging
+#   4 fixed · 2 still open · 3 new (1 in the new commits) · open critical: 1 (was 2) · open important: 4 · loop: converging
+# Only an open Critical finding blocks: an open Important one is a follow-up (the Ready rule), so the two are counted
+# apart. An unknown count says "open critical: unknown", and gives no Important count.
 def progress_line($prev; $decision):
 	. as $r
 	| if $prev == null then empty
@@ -546,9 +613,12 @@ def progress_line($prev; $decision):
 				+ part($unverified; "not re-checked")
 				# "was" only when the previous findings were there to re-check: else the two counts measure different things.
 				# An unknown count (no severity section: null) says so, never 0, so the reader never reads it as 0.
-				+ ["open blocking: " + ($r.counts.open_blocking | if type == "number" then tostring else "unknown" end)
-					+ (if ($prev.counts.open_blocking? | type) == "number" and ($prev | has_findings_list)
-					then " (was \($prev.counts.open_blocking))" else "" end)]
+				+ (def was($k): if ($prev.counts[$k]? | type) == "number" and ($prev | has_findings_list)
+					then " (was \($prev.counts[$k]))" else "" end;
+					if ($r.counts.critical | type) == "number" and ($r.counts.important | type) == "number" then
+						["open critical: \($r.counts.critical)" + was("critical"),
+							"open important: \($r.counts.important)" + was("important")]
+					else ["open critical: unknown" + was("critical")] end)
 				+ (if ($decision.label? | type) == "string"
 					then ["loop: " + (if $decision.label == "nit-loop" then "nit loop" else $decision.label end)]
 					else [] end)
@@ -565,23 +635,32 @@ def later_round_body:
 	| ($lines[0:8] | any(test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i")))
 		or ($lines | any(test("<summary>\\s*(fixed since|later\\b)"; "i")));
 
-# The open blocking field of a later-round body, as its progress line writes it: "3", "unknown", or null when there
-# is none. Read from that line only, the first non-empty one under the round heading ("### Round K · since round J"
-# in the first 8 lines), so a count quoted later in the review never stands in for it.
+# The open blocking count of a later-round body (Critical plus Important), as its progress line gives it: "3",
+# "unknown", or null when there is none. Read from that line only, the first non-empty one under the round heading
+# ("### Round K · since round J" in the first 8 lines), so a count quoted later in the review never stands in for it.
+# The line says "open critical: 1 (was 2) · open important: 2" (the sum, "3"), or "open critical: unknown"; a line
+# written before that says "open blocking: 3".
 def _progress_field:
 	(split("\n") | map(sub("\r$"; ""))) as $l
 	| ([range(0; [($l | length), 8] | min) | select($l[.] | test("^###\\s+Round\\s+\\d+\\s+·\\s+since\\s+round\\s+\\d+\\s*$"; "i"))]
 		| first) as $h
 	| if $h == null then null
 	else [$l[$h + 1:][] | select(test("\\S"))][0] // ""
-		| ([capture("(^|·)\\s*open blocking: (?<v>\\d+|unknown)\\b").v] | first) // null
+		| def field($name; $value): [capture("(^|·)\\s*" + $name + ": (?<v>" + $value + ")\\b").v] | first;
+		field("open blocking"; "\\d+|unknown") as $blocking
+		| field("open critical"; "\\d+|unknown") as $critical
+		| field("open important"; "\\d+") as $important
+		| if $blocking != null then $blocking
+		elif $critical == "unknown" then "unknown"
+		elif $critical != null and $important != null then ($critical | tonumber) + ($important | tonumber) | tostring
+		else null end
 	end;
 
 # True for a round 2 or later body whose progress line says its open blocking count is unknown.
 def progress_blocking_unknown: later_round_body and _progress_field == "unknown";
 
-# The open blocking count of a round 2 or later body's progress line ("· open blocking: 3 (was 4) ·"), or null. It
-# counts every open blocker, also the carried ones its Markdown leaves out.
+# The open blocking count of a round 2 or later body's progress line (_progress_field), or null. It counts every open
+# Critical and Important finding, also the carried ones its Markdown leaves out.
 def progress_blocking:
 	if later_round_body then _progress_field | if . == null or . == "unknown" then null else tonumber end
 	else null end;
@@ -659,11 +738,11 @@ def marker_counts_unknown: (.counts | type) == "object" and (.counts | has("open
 # visible text holds it after only the * and ` marks are removed and whitespace is collapsed, and then the marker gets
 # that visible form. A title cut to 100 characters may match part of a line. Otherwise the field is left out.
 # The whole body (header, newline, marker, newline, review) must fit in 60,000 characters, under GitHub's 65,536: it
-# drops titles, then file, line, first_round and in_delta, then later, then findings (findings_dropped: true; counts
+# drops titles, then file, line, first_round, in_delta and origin, then later, then findings (findings_dropped: true; counts
 # and last_ids stay). When even that does not fit: a minimal marker, {schema, round, findings_dropped: true} and
 # last_ids if it fits, so a later round knows the baseline is missing, with {counts: {open_blocking: null}} for a code
 # review whose blocker count is unknown (marker_counts_unknown). Nothing when even that does not fit.
-def marker_line($body):
+def _public($body):
 	($body | _visible) as $seen
 	| ($body | [scan("`([^`\n]+)`") | .[0] | sub(":\\d+.*$"; "") | _trim]) as $spans
 	| ($body | gsub("`[^`\n]+`"; "\u0001")) as $prose
@@ -672,20 +751,76 @@ def marker_line($body):
 	def title_shown: if type != "string" or (_trim == "") then null
 		elif (. as $t | $body | contains($t)) then .
 		else _visible as $t | if $t != "" and ($seen | contains($t)) then $t else null end end;
-	def public: if type == "array" then map(if type == "object" then
+	if type == "array" then map(if type == "object" then
 			(if has("title") and .title != null then
 				(.title | _title100 | title_shown) as $t | if $t != null then .title = $t else del(.title) end
 			else . end)
 			| (if has("file") and .file != null and (.file | file_shown | not) then del(.file) else . end)
 		else . end) else . end;
+
+# The located items of a review's folded Later list, as the reader sees them: {file, line, line_end, title}. The title
+# is what the line says of the problem: for a file-only location ("**`README.md`** — …"), the text after the bold part;
+# null when the line says nothing more (its words on the next line).
+def _later_bullets:
+	[_lines[] | select(.f == "later") | .l | select(test("^([-*+]|\\d+\\.)\\s+\\S") and (_none_line | not))
+		| . as $line | _finding(null) | select(.file != null)
+		| (if (.title | type) == "string" and (.title | gsub("[`\\[\\]*]"; "") | _trim) == .file then
+			[$line | sub("^\\s*([-*+]|\\d+\\.)\\s+"; "") | capture("^\\*\\*.*?\\*\\*(?<a>.*)$").a] | first // ""
+			| sub("^[\\s:—–-]+"; "") | _trim | if . == "" then null else . end
+		else .title end) as $title
+		| {file, line, line_end, title: $title}];
+
+# True for a Later bullet ($b, _later_bullets') that shows the entry {file, line}: the same file, at the same line (or a
+# range holding it) when both have one.
+def _bullet_shows($b):
+	(.file | strings | ltrimstr("./")) as $f | .line as $l
+	| $f == ($b.file | ltrimstr("./"))
+	and ($b.line == null or $l == null or $b.line == $l or ($b.line_end != null and $l >= $b.line and $l <= $b.line_end));
+
+# A list of Later items (the input) as the review $body lets them be published: marker_line's rules (_public: a title
+# or file only when $body shows it). An item with a title $body does not show takes the words of the one Later bullet
+# that shows its location, when that bullet shows no other item and says something (_later_bullets): the model's
+# block title often words it otherwise. Else its title is left out. Item by item: one that does not fit leaves the
+# others as they are.
+def _public_later($body):
+	. as $later
+	| ($body | _later_bullets) as $bullets
+	| _public($body) as $public
+	| [range(0; $later | length) as $i | $later[$i] as $item | $public[$i]
+		| if type != "object" or (.title | type) == "string" or ($item.title | type) != "string" then .
+		else [$bullets[] | . as $b | select($item | _bullet_shows($b))] as $shown
+			| if ($shown | length) == 1 and ($shown[0].title | type) == "string"
+				and ([$later[] | objects | select(_bullet_shows($shown[0]))] | length) == 1
+			then . + {title: ($shown[0].title | sub("\\.$"; "") | _title100), file: $shown[0].file}
+			else . end end];
+
+# A record's Later items as the PR's follow-up issue may publish them, for the review $body it is posted with: what the
+# marker publishes of them (_public_later), each with the round. An item without a title then is left out: a title
+# held only by the findings block, which is never posted, is never published. Out: {items, hidden: the IDs left out}.
+def followup_items($body):
+	.round as $round
+	| [(.later // [])[] | objects | select(.id | type == "string")] | _public_later($body)
+	| {items: map(select(.title | type == "string") | . + {round: $round}),
+		hidden: map(select(.title | type != "string") | .id)};
+
+# A record's new findings that the review $body shows in its folded Later list (later_items, _shown_later): entries the
+# model marked Later that the record keeps as findings (a Critical, a line the PR changes, …). The review then says
+# they stay open, by what the reader can find in it: {id, severity, file, line}.
+def promoted_shown($body):
+	($body | later_items) as $items
+	| [(.findings // [])[] | objects | select(.status == "new" and (.id | type) == "string" and _shown_later($items))
+		| {id, severity, file, line}];
+
+def marker_line($body):
+	def public: _public($body);
 	def line: "<!-- gh-pr-review:round " + (tojson | gsub("--"; "-\\u002d")) + " -->";
 	def fits: (generated_header + "\n" + line + "\n" + $body | length) <= 60000;
 	(if has("findings") then .findings |= public else . end)
-	| (if has("later") then .later |= public else . end)
+	| (if has("later") then .later |= (if type == "array" then _public_later($body) else . end) else . end)
 	| (if has("model") then .model = ($body | _review_model(false)) else . end)
 	| if fits then . else del(.findings[]?.title, .later[]?.title) end
 	| if fits then . else del(.findings[]?.file, .findings[]?.line, .findings[]?.first_round, .findings[]?.in_delta,
-		.later[]?.file, .later[]?.line, .later[]?.first_round, .later[]?.in_delta) end
+		.findings[]?.origin, .later[]?.file, .later[]?.line, .later[]?.first_round, .later[]?.in_delta, .later[]?.origin) end
 	| if fits then . else del(.later) end
 	| if fits then . else del(.findings) | .findings_dropped = true end
 	| if fits then . else {schema: 1, round, findings_dropped: true} + (if .last_ids then {last_ids} else {} end)

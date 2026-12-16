@@ -146,6 +146,20 @@ $gh_host_token
 printf '%s|%s|%s\n' "\$h" "\$t" "\$(tr '\n' ' ' <<<"\$*")" >>"$stub/gh.hosts"
 $gh_refuses
 case "\$*" in
+# The follow-up issue: issues.json, the open issues (default none), listed by their creator as GitHub does; issue.json,
+# the one a GET by number reads (#77, absent: 404; issue.get.fail: a 502); a new one is #77 (its request in
+# issue.created.json, issue.post.fail: GitHub refuses it), an edit is kept in issue.patched.json.
+*"--method POST repos/o/r/issues --input"*)
+	cat >"$stub/issue.created.json"
+	[[ -f "$stub/issue.post.fail" ]] && exit 1
+	echo '{"number":77,"html_url":"https://github.com/o/r/issues/77"}' ;;
+*"--method PATCH repos/o/r/issues/"*) cat >"$stub/issue.patched.json" ;;
+*"repos/o/r/issues?state=open"*)
+	creator=\$(sed -n 's/.*creator=\([^&]*\).*/\1/p' <<<"\$*")
+	jq -c --arg c "\$creator" '[.[] | select(\$c == "" or .user.login == \$c)]' "$stub/issues.json" 2>/dev/null || echo '[]' ;;
+*"repos/o/r/issues/77")
+	[[ ! -f "$stub/issue.get.fail" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
+	cat "$stub/issue.json" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
 *"--method POST"*pulls/1/reviews*)
 	echo "\${GH_TOKEN:-}" >"$stub/post.token"
 	[[ -f "$stub/post.fail" ]] && exit 1

@@ -534,6 +534,11 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     if l.kind.name() == "round" {
         // The review does not exist before the round writes it: a preview shows it first.
         lines.push(Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())));
+        // Posting also writes the PR's follow-up issue (lib/followups.sh): the confirmation says so.
+        lines.push(Line::from(Span::styled(
+            "Later items go to the PR's follow-up issue (config: follow_up_issues).",
+            t.muted(),
+        )));
     }
     let cmd = shell_line(&app.launch_argv(l));
     lines.push(Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(cmd, t.accent())]));

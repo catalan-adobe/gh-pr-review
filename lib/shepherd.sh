@@ -87,6 +87,19 @@ shepherd_wrap() { # <id> <model> <body>
 		"$body" "$SHEPHERD_FOOTER" "$(model_attribution "$2")" "$SHEPHERD_MARKER" "$1"
 }
 
+# The text a proposal posts first, as its .md keeps it: <body> with the footer and the marker (shepherd_wrap), and for
+# issue.follow-ups the PR's follow-up issue's identity (lib/followups.sh, which a review's post writes too): the PR's
+# marker first, and each item that starts with its finding ID keyed by it. The same text in gives the same text out,
+# so the .md, an edit of it and the preview always agree.
+shepherd_text() { # <action> <pr-key> <id> <model> <body>
+	local text
+	text=$(shepherd_wrap "$3" "$4" "$5") || return 1
+	if [[ "$1" == issue.follow-ups ]]; then
+		text="$(followups_marker "$2")"$'\n'"$(followups_key_lines <<<"$text")" || return 1
+	fi
+	printf '%s\n' "$text"
+}
+
 # Prints the text on stdin without the marker lines and the footer shepherd_wrap adds (a `---` line, then the footer
 # line), and without leading or trailing blank lines.
 shepherd_unwrap() {
@@ -155,7 +168,8 @@ shepherd_store() { # <proposal-json> <time: yyyymmddTHHMMSSZ> <id-time: yymmddTH
 		} && {
 			[[ -z "$md" ]] || {
 				text=$(jq -r '.proposal | .body // .issue.body' <<<"$p") &&
-					shepherd_save "$md" "$(shepherd_wrap "$id" "$(jq -r .model <<<"$p")" "$text")"
+					shepherd_save "$md" "$(shepherd_text "$action" "$(jq -r .pr.key <<<"$p")" "$id" "$(jq -r .model <<<"$p")" \
+						"$text")"
 			}
 		} && {
 			# The older pending ones: stale.
@@ -346,7 +360,8 @@ cmd_shepherd_edit() {
 	if [[ "$(jq -r .state "$file")" != pending ]]; then
 		echo "Error: the proposal is $(jq -r .state "$file") now, not pending: $id unchanged" >&2
 		rc=1
-	elif ! shepherd_save "$md" "$(shepherd_wrap "$id" "$(jq -r .model "$file")" "$body")" ||
+	elif ! shepherd_save "$md" "$(shepherd_text "$(jq -r .proposal.action "$file")" "$(jq -r .pr.key "$file")" "$id" \
+		"$(jq -r .model "$file")" "$body")" ||
 		! json=$(jq --arg at "$(shepherd_now %Y-%m-%dT%H:%M:%SZ)" '.edited_at = $at' "$file") ||
 		! shepherd_save "$file" "$json"; then
 		rc=1
@@ -941,7 +956,7 @@ shepherd_preview() { # <file>
 		echo "Error: could not read the text of $id: ${md:-no file}" >&2
 		return 1
 	fi
-	text=$(shepherd_wrap "$id" "$model" "$text") || return 1
+	text=$(shepherd_text "$action" "$(jq -r .pr.key "$1")" "$id" "$model" "$text") || return 1
 	[[ "$action" != issue.follow-ups ]] ||
 		link=$(shepherd_wrap "$id" "$model" "The findings that can wait are follow-ups: $SHEPHERD_ISSUE_URL") || return 1
 	jq -c --arg text "$text" --arg link "$link" '.pr.key as $pr | ($pr | sub("#[0-9]+$"; "")) as $repo
@@ -1054,12 +1069,15 @@ shepherd_apply_comment() { # <file> <comments-json> <preview-json>
 	jq -nc --arg u "$url" '{comment_url: $u, posted: true}'
 }
 
-# issue.follow-ups: the issue in the PR's repo, then a comment on the PR that links it. The issue is found again, not
-# opened twice: the one an earlier approve saved in the proposal, else one by this account with the same title and the
-# marker in its body. The issue's title and body, and the comment, are the preview's: the comment's placeholder
-# (SHEPHERD_ISSUE_URL) becomes the issue's URL.
+# issue.follow-ups: the PR's follow-up issue, then a comment on the PR that links it. The issue is the one an earlier
+# approve saved in the proposal, else one this account opened with the same title and the proposal's marker: this
+# proposal's, opened by an approve that stopped. Else a new one, with the preview's title and body, exactly as the
+# preview shows it: never an edit of another issue. So when the PR has a follow-up issue already (followups_find in
+# lib/followups.sh: the one its rounds recorded, whoever opened it, or this account's), nothing is posted: the rounds
+# file their Later items there. The comment is the preview's: its placeholder (SHEPHERD_ISSUE_URL) becomes the
+# issue's URL.
 shepherd_apply_issue_follow_ups() { # <file> <comments-json> <preview-json>
-	local file=$1 id marker title url me issues answer text comment
+	local file=$1 id marker title url me issues answer text comment issue reviews records known
 	id=$(jq -r .id "$file")
 	marker="$SHEPHERD_MARKER$id -->"
 	title=$(jq -r '[.[] | select(.kind == "issue")][0].title' <<<"$3")
@@ -1073,6 +1091,20 @@ shepherd_apply_issue_follow_ups() { # <file> <comments-json> <preview-json>
 		}
 		url=$(jq -r --arg t "$title" --arg m "$marker" '[.[] | select(.pull_request == null and .title == $t
 			and ((.body // "") | contains($m)))][0].html_url // empty' <<<"$issues")
+	fi
+	if [[ -z "$url" ]]; then
+		if ! reviews=$(fetch_reviews "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") ||
+			! records=$(round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" <<<"$reviews"); then
+			echo "Error: could not read the rounds of the PR, so its follow-up issue could not be looked for" >&2
+			return 1
+		fi
+		known=$(jq -r -L "${LIB_DIR:?}" 'include "records"; follow_up_issue.number // empty' <<<"$records") || known=""
+		issue=$(followups_find "$GH_API_HOST" "$OWNER" "$REPO" "$(jq -r .pr.key "$file")" "$me" "$known") || return 1
+		if [[ -n "$issue" ]]; then
+			echo "Not posted: the PR has a follow-up issue now, $(jq -r .html_url <<<"$issue"), which this proposal" \
+				"would not edit: its rounds file their Later items there. Reject it (gh pr-review shepherd reject $id)." >&2
+			return 1
+		fi
 	fi
 	if [[ -z "$url" ]]; then
 		answer=$(shepherd_post "$GH_API_HOST" "repos/$OWNER/$REPO/issues" \
@@ -1226,7 +1258,7 @@ shepherd_show() { # <file>
 			", then re-requests a review from \(join(", "))" end' "$1")"
 		;;
 	issue.follow-ups)
-		jq -r '"  posts   an issue in \(.pr.owner)/\(.pr.repo), \"\(.proposal.issue.title)\", then a comment on the PR that links it"' "$1"
+		jq -r '"  posts   an issue in \(.pr.owner)/\(.pr.repo), \"\(.proposal.issue.title)\", then a comment on the PR that links it (nothing when the PR has a follow-up issue)"' "$1"
 		;;
 	none) echo "  posts   nothing" ;;
 	esac

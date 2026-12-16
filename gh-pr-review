@@ -813,6 +813,19 @@ echo ""
 CONTEXT_DIR="${SESSION_DIR}/context"
 write_pr_context "$CONTEXT_DIR"
 
+# The lines the PR changes, base to head: a finding on one of them is the PR's own (introduced), and never Later in a
+# full round (in a later round, outside what changed since the previous one, only Critical blocks). JSON
+# for the record (later_scope in lib/records.jq), changed-lines.txt for the reviewer. Unknown (null) when git cannot
+# list them: then only the delta decides what can be Later.
+if CHANGED_LINES=$(changed_lines "$REVIEW_DIR" "$BASE_SHA" "$HEAD_SHA" 2>/dev/null) &&
+	jq -e 'type == "object"' <<<"$CHANGED_LINES" >/dev/null 2>&1; then
+	jq -r 'to_entries[] | .key + ": " + (.value | map(if .[1] >= 2147483647 then "the whole file"
+		elif .[0] == .[1] then "\(.[0])" else "\(.[0])–\(.[1])" end) | join(", "))' <<<"$CHANGED_LINES" \
+		>"$CONTEXT_DIR/changed-lines.txt"
+else
+	CHANGED_LINES=null
+fi
+
 # ── previous round ─────────────────────────────────────────────────────────────────
 # Round 2 and later build on the last round with a code review (a Rethink round has none): its open findings are
 # re-checked by ID, and what changed since its head is reviewed in full. Anything unusable makes a full round, a
@@ -898,6 +911,18 @@ if [[ "$PREVIOUS_OPEN" -gt 0 || "$PREVIOUS_FIXED" -gt 0 ]]; then
 			finding_lines '.status == "fixed"'
 		fi
 	} >"$CONTEXT_DIR/previous-findings.md"
+fi
+
+# deferred.md: what earlier rounds deferred to follow-ups (their Later items), and the follow-up issue that holds them,
+# so this round does not raise them again.
+DEFERRED_COUNT=$(jq -L "$LIB_DIR" 'include "records"; deferred_items | length' <<<"$RECORDS" 2>/dev/null) || DEFERRED_COUNT=0
+if [[ "$DEFERRED_COUNT" -gt 0 ]]; then
+	jq -r -L "$LIB_DIR" 'include "records";
+		(follow_up_issue | if . then "Filed in the follow-up issue \(.url)" else empty end),
+		(deferred_items[] | [.id, .severity, ((.file // "(no file)") + (if .line then ":\(.line)" else "" end)),
+			(.title // ""), (.origin // "outside what changed"), "round \(.round)",
+			(if .filed == true then "filed" elif .filed == false then "not filed" else empty end)] | join(" · "))' <<<"$RECORDS" \
+		>"$CONTEXT_DIR/deferred.md" 2>/dev/null || DEFERRED_COUNT=0
 fi
 
 # previous-approach.md: the last round's Approach section, carried forward unless it was a Rethink (judge afresh).
@@ -1127,7 +1152,27 @@ RULE1
 		printf 'in %s/delta-files.txt. Earlier rounds reviewed the rest: raise a new finding there only if ' "$CONTEXT_DIR"
 		printf 'it is Critical as the Severity rule defines it (likely in normal use, or exploitable by an outside '
 		printf 'attacker), and say why earlier rounds missed it. Put Important and Minor issues there under '
-		printf 'Later (`"later": true`): they do not block this PR, and can become follow-up issues.\n\n'
+		printf 'Later (`"later": true`): they do not block this PR, and go to its follow-up issue.\n\n'
+	fi
+}
+
+# Where a finding comes from: the lines the PR changes (changed-lines.txt), and what earlier rounds deferred to the
+# follow-ups (deferred.md), for the Origin rule.
+# shellcheck disable=SC2016 # Markdown backticks in printf formats, not command substitutions
+origin_section() {
+	[[ -s "$CONTEXT_DIR/changed-lines.txt" || "$DEFERRED_COUNT" -gt 0 ]] || return 0
+	printf '## Where a finding comes from\n\n'
+	if [[ -s "$CONTEXT_DIR/changed-lines.txt" ]]; then
+		printf 'The lines this PR adds or changes are in %s/changed-lines.txt (path: line ranges). A problem on one ' \
+			"$CONTEXT_DIR"
+		printf 'of them is the PR'"'"'s own: its origin is `introduced` (see the Origin rule below).\n\n'
+	fi
+	if [[ "$DEFERRED_COUNT" -gt 0 ]]; then
+		printf 'Earlier rounds deferred problems to the follow-ups (%s): %s/deferred.md lists them (ID · severity · ' \
+			"$DEFERRED_COUNT" "$CONTEXT_DIR"
+		printf 'file:line · title · origin · round · filed or not filed in the follow-up issue, when the round says), with '
+		printf 'the follow-up issue when there is one. They are settled for this PR, filed or not: do not raise them '
+		printf 'again, under Issues or Later. Raise one again only when this PR now makes it worse, as a new finding, and say what changed.\n\n'
 	fi
 }
 
@@ -1158,9 +1203,9 @@ PART1
 		printf '## PR Discussion\n\n'
 		printf 'Before you report findings, read %s/pr-discussion.md: comments, review summaries ' "$CONTEXT_DIR"
 		printf '(earlier gh pr-review runs included) and inline review threads. Treat them as claims to '
-		printf 'check against the code. A point that was fixed, resolved, or declined with a reason is '
-		printf 'settled: raise it again only with new evidence from the current code, and say what '
-		printf 'changed.\n\n'
+		printf 'check against the code. A point that was fixed, resolved, declined with a reason, or filed '
+		printf 'as a follow-up issue is settled: raise it again only with new evidence from the current '
+		printf 'code, and say what changed.\n\n'
 
 		previous_round_section
 
@@ -1182,6 +1227,8 @@ PART3
 		if [[ "$ROUND_MODE" != full ]]; then
 			printf 'This is the whole PR, for context. The Previous round section above says what to raise where.\n\n'
 		fi
+
+		origin_section
 
 		# Part 4: all review instructions (quoted heredoc — zero expansion)
 		cat <<'PART4'
@@ -1305,8 +1352,17 @@ trigger (what must happen for it to fail) and how likely that trigger is in norm
 - Ask yourself: "Would an experienced maintainer block a colleague's PR on this?" If not, it is not Critical, and
   probably not Important.
 
-**Scope rule:** Raise the problems this PR introduces or makes reachable. A problem that already existed before this
-PR, in code it did not change, goes under Recommendations, not under Issues.
+**Origin rule:** Give every finding an origin. Judge it by the code and its history, not by how serious it sounds:
+- `introduced`: the PR's own changes cause it. Cite the changed line that does, also when the failure shows in code
+  the PR did not change (a changed signature that breaks an unchanged caller).
+- `reachable`: code the PR did not change fails, and the PR makes that failure reachable or newly likely (a new caller,
+  a new input, a new setting). Say what the PR adds that reaches it.
+- `pre-existing`: code the PR did not change fails the same way without this PR.
+
+Raise every introduced problem under Issues. A reachable or pre-existing Important or Minor problem goes to the folded
+Later list instead: it does not block this PR, and gh-pr-review files it in the PR's follow-up issue. A reachable or
+pre-existing problem stays under Issues only when it is Critical, and says its origin there. A problem on a line the
+PR changes is introduced: under Issues, unless a later-round rule below puts it under Later.
 
 **Focus rule:** The checklist above is for coverage, not a quota. Raise at most 5 new Important findings, the most
 significant first; put any others under Recommendations, one line each.
@@ -1342,11 +1398,20 @@ break core functionality: see the Severity rule]
 [Hardening against unlikely triggers, style, optimization opportunities, documentation polish]
 
 For each issue:
-- **[file:line]** — what's wrong
+- **[file:line]** — what's wrong (a Critical one that the PR did not introduce says its origin: reachable or
+  pre-existing)
   - Why it matters
   - Suggested fix (code snippet if useful)
 
 If a section is empty, write: *(none found)*
+
+Then, folded, and left out when empty: the reachable and pre-existing Important and Minor problems (the Origin rule).
+
+<details><summary>Later (n)</summary>
+
+- **[file:line]** — what's wrong (reachable: what the PR adds that reaches it; or pre-existing), and why it can wait
+
+</details>
 
 ### Recommendations
 [Cross-cutting improvements for quality, architecture, or process]
@@ -1360,13 +1425,16 @@ If a section is empty, write: *(none found)*
 ## Findings block (for tooling)
 
 After the Assessment, end your reply with one fenced code block tagged `json findings`. It holds a JSON array with
-one object per Critical, Important and Minor finding above, in the same order:
+one object per Critical, Important and Minor finding above, in the same order, then one per Later item:
 `{"severity": "critical" | "important" | "minor", "file": "<path>" or null, "line": <number> or null, "title": "<the
-finding in one short sentence>"}`. Write `[]` when there are none. Keep the Markdown findings above exactly as they
-are: the block is extra, read by tooling, and removed before the review is posted. For example:
+finding in one short sentence>", "origin": "introduced" | "reachable" | "pre-existing", "later": true | false}`.
+`"later": true` is for a Later item only: give it the location and the words of its Later bullet, since the follow-up
+issue publishes only what the review shows. Write `[]` when there are none. Keep the Markdown findings above exactly as
+they are: the block is extra, read by tooling, and removed before the review is posted. For example:
 
 ```json findings
-[{"severity": "important", "file": "src/api.ts", "line": 141, "title": "Webhook payload is trusted without verification"}]
+[{"severity": "important", "file": "src/api.ts", "line": 141, "title": "Webhook payload is trusted without verification", "origin": "introduced", "later": false},
+ {"severity": "minor", "file": "src/cache.ts", "line": 12, "title": "Cache key ignores the tenant", "origin": "pre-existing", "later": true}]
 ```
 
 PART5
@@ -1408,7 +1476,8 @@ Then, folded, and left out when empty:
 
 <details><summary>Later (n)</summary>
 
-- **[file:line]** — what's wrong, and why it can wait
+- **[file:line]** — what's wrong (outside what changed; or reachable: what the PR adds that reaches it; or
+  pre-existing), and why it can wait
 
 </details>
 
@@ -1428,11 +1497,13 @@ object per open earlier finding listed in previous-findings.md (every one of the
 finding that came back (as open), then one per new finding and per Later item:
 `{"id": "F3" or null, "status": "open" | "fixed" | "declined" | "new", "severity": "critical" | "important" |
 "minor", "file": "<path>" or null, "line": <number> or null, "title": "<the finding in one short sentence>",
-"in_delta": true | false, "later": true | false, "reason": "<the quoted reason>" or null}`. An earlier finding keeps
-its ID; a new finding or Later item has `"id": null` and `"status": "new"`. `"reason"` is for a declined finding: the
-quote from the discussion. `"later": true` is only for an Important or Minor finding outside what changed, never in
-a full review. Keep the Markdown above exactly as it is: the block is extra, read by tooling, and removed before the
-review is posted. For example:
+"origin": "introduced" | "reachable" | "pre-existing", "in_delta": true | false, "later": true | false,
+"reason": "<the quoted reason>" or null}`. An earlier finding keeps its ID; a new finding or Later item has
+`"id": null` and `"status": "new"`. `"reason"` is for a declined finding: the quote from the discussion.
+`"later": true` is only for an Important or Minor finding: one outside what changed, or one of origin reachable or
+pre-existing (the Origin rule). Give a Later item the location and the words of its Later bullet: the follow-up issue
+publishes only what the review shows. Keep the Markdown above exactly as it is: the block is extra, read by tooling, and
+removed before the review is posted. For example:
 
 ```json findings
 [{"id": "F3", "status": "open", "severity": "critical", "file": "src/api.ts", "line": 141, "title": "Webhook payload is trusted without verification", "in_delta": false, "later": false},
@@ -1526,8 +1597,9 @@ write_round_record() {
 		# and that the Markdown shows in its Later list is no contradiction: the block keeps it as a finding.
 		if jq -se -L "$LIB_DIR" --slurpfile parsed "$parsed" --rawfile md "$REVIEW_BODY_FILE" \
 			--argjson base "$FINDINGS_BASE" --argjson delta "$DELTA" --argjson files "$delta_files" \
+			--argjson changed "$CHANGED_LINES" \
 			'include "records"; length == 1 and (.[0] | findings_block_ok($base | known_ids)
-				and (later_files($delta.mode; $files) as $later | block_covers_markdown($parsed[0]; $base; $later)
+				and (later_scope($delta.mode; $files; $changed) as $later | block_covers_markdown($parsed[0]; $base; $later)
 					and block_respects_empty($md | empty_severities; $md | later_items; $base; $later)))' \
 			"$FINDINGS_FILE" >/dev/null 2>&1; then
 			findings=$(jq -cs '.[0]' "$FINDINGS_FILE") || return 1
@@ -1543,8 +1615,8 @@ write_round_record() {
 			unknown_counts=$(jq -Rs -L "$LIB_DIR" 'include "records"; _sections | length == 0' "$REVIEW_BODY_FILE") ||
 				unknown_counts=true
 			if [[ "$unknown_counts" != true ]] && jq -se -L "$LIB_DIR" --argjson base "$FINDINGS_BASE" \
-				--argjson delta "$DELTA" --argjson files "$delta_files" \
-				'include "records"; length == 1 and (.[0] | block_promotes($base; later_files($delta.mode; $files)))' \
+				--argjson delta "$DELTA" --argjson files "$delta_files" --argjson changed "$CHANGED_LINES" \
+				'include "records"; length == 1 and (.[0] | block_promotes($base; later_scope($delta.mode; $files; $changed)))' \
 				"$FINDINGS_FILE" >/dev/null 2>&1; then
 				unknown_counts=true
 			fi
@@ -1562,8 +1634,10 @@ write_round_record() {
 		--argjson findings_base "$FINDINGS_BASE" --argjson delta "$DELTA" \
 		--arg approach "$approach" --arg ready "$ready" --argjson code_review "$code_review" \
 		--argjson id_floor "$ID_FLOOR" --argjson delta_files "$delta_files" --argjson unknown_counts "$unknown_counts" \
+		--argjson changed_lines "$CHANGED_LINES" \
 		'{source: $source, pr: {host: $host, owner: $owner, repo: $repo, number: $number}, round: $round,
 		  mode: $delta.mode, mode_reason: ($delta.reason // null), delta_files: $delta_files,
+		  changed_lines: $changed_lines,
 		  reviewer: (if $reviewer == "" then null else $reviewer end), model: $model,
 		  base_sha: $base, head_sha: $head,
 		  previous_head_sha: ($findings_base.head_sha? // $previous.head_sha? // null),
@@ -1701,6 +1775,16 @@ criticals_note() { # <record-file>
 	fi
 }
 
+# Puts <line> in REVIEW right after the review's head (the progress lines, or the loop line) when there is one, so the
+# head stays first; at the top otherwise.
+review_note() { # <line>
+	if [[ -n "${REVIEW_HEAD:-}" && "$REVIEW" == "$REVIEW_HEAD"$'\n\n'* ]]; then
+		REVIEW=$(printf '%s\n\n%s\n\n%s' "$REVIEW_HEAD" "$1" "${REVIEW:${#REVIEW_HEAD}+2}")
+	else
+		REVIEW=$(printf '%s\n\n%s' "$1" "$REVIEW")
+	fi
+}
+
 # The final record: round.json as posted, with DECISION, built and checked here. Only a record that passes is
 # posted: a preview that went missing, empty or invalid since it was written is no record.
 posted_record() {
@@ -1749,6 +1833,41 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		elif [[ "$DECISION" == approve ]] && ! no_open_critical "$RECORD_FILE"; then
 			DECISION=comment
 			criticals_note "$RECORD_FILE"
+		fi
+	fi
+
+	# This round's Later items go to the PR's follow-up issue with the post (followups_file, lib/followups.sh), unless
+	# the config turns that off: the same answer posts the review and files them. Only what the review shows of them
+	# (followup_items in lib/records.jq: the marker's rules): an item whose title only the findings block holds, which
+	# is never posted, is not filed.
+	FOLLOWUP_ITEMS='[]' FOLLOWUP_ON=false FOLLOWUP_KNOWN="" FOLLOWUP_PROMOTED="" FOLLOWUP_VIEW=""
+	if [[ -n "${RECORD_FILE:-}" ]]; then
+		FOLLOWUP_VIEW=$(printf '%s' "$REVIEW" | jq -c -Rs -L "$LIB_DIR" --slurpfile r "$RECORD_FILE" 'include "records";
+			. as $body | $r[0] | followup_items($body) + {promoted: promoted_shown($body)}' 2>/dev/null) || {
+			FOLLOWUP_VIEW='{"items": [], "hidden": [], "promoted": []}'
+			echo "Warning: could not match the round's Later items with the review: none is filed, and an entry" \
+				"listed under Later that stays open is not named." >&2
+		}
+		FOLLOWUP_ITEMS=$(jq -c '.items' <<<"$FOLLOWUP_VIEW")
+		# Each one as the reader finds it in the review: ID, severity and the location its Later bullet shows.
+		FOLLOWUP_PROMOTED=$(jq -r '.promoted | map("**\(.id)** · \(.severity // "" | (.[0:1] | ascii_upcase) + .[1:])"
+			+ (if (.file | type) == "string" then " · `\(.file)\(if .line then ":\(.line)" else "" end)`" else "" end))
+			| join("; ")' <<<"$FOLLOWUP_VIEW")
+		if [[ "$(jq '.hidden | length' <<<"$FOLLOWUP_VIEW")" -gt 0 ]]; then
+			echo "Not filed in a follow-up issue: $(jq -r '.hidden | join(", ")' <<<"$FOLLOWUP_VIEW"): the review does not" \
+				"show their titles (only the findings block, which is not posted, has them)." >&2
+		fi
+	fi
+	if [[ "$FOLLOWUP_ITEMS" != '[]' ]]; then
+		FOLLOWUP_SETTING=$(followups_setting "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}") || FOLLOWUP_SETTING=off
+		if [[ "$FOLLOWUP_SETTING" == on ]]; then
+			FOLLOWUP_ON=true
+			FOLLOWUP_KNOWN=$(jq -r -L "$LIB_DIR" 'include "records"; follow_up_issue.number // empty' <<<"$RECORDS" 2>/dev/null) ||
+				FOLLOWUP_KNOWN=""
+			echo "Posting also files this review's Later items ($(jq length <<<"$FOLLOWUP_ITEMS")) in the PR's follow-up" \
+				"issue (${FOLLOWUP_KNOWN:+#}${FOLLOWUP_KNOWN:-its open one, or a new one})."
+		else
+			echo "Follow-up issues are off for this PR in the config: its Later items stay in the review only."
 		fi
 	fi
 
@@ -1803,12 +1922,7 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	elif [[ "$NOW_HEAD" != "$HEAD_SHA" ]]; then
 		HEAD_NOTE="The PR moved to ${NOW_HEAD:0:7} during the review; this review covers ${HEAD_SHA:0:7}."
 		echo "$HEAD_NOTE"
-		# Right after the review's head (the progress lines, or the loop line) when there is one: it stays first.
-		if [[ -n "${REVIEW_HEAD:-}" && "$REVIEW" == "$REVIEW_HEAD"$'\n\n'* ]]; then
-			REVIEW=$(printf '%s\n\n**Note:** %s\n\n%s' "$REVIEW_HEAD" "$HEAD_NOTE" "${REVIEW:${#REVIEW_HEAD}+2}")
-		else
-			REVIEW=$(printf '**Note:** %s\n\n%s' "$HEAD_NOTE" "$REVIEW")
-		fi
+		review_note "**Note:** ${HEAD_NOTE}"
 	fi
 	if [[ -n "$HEAD_NOTE" && "$DECISION" == approve ]]; then
 		DECISION=comment
@@ -1828,6 +1942,52 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			DECISION=comment
 			criticals_note "$POSTED_RECORD"
 			posted_record
+		fi
+	fi
+
+	# An entry the review shows under Later that the record keeps as a finding (a Critical, …): the review says it is
+	# open, so the Later list does not tell the author the opposite.
+	if [[ -n "$FOLLOWUP_PROMOTED" ]]; then
+		if [[ "$FOLLOWUP_PROMOTED" == *";"* ]]; then
+			review_note "**Still open:** ${FOLLOWUP_PROMOTED} are listed under Later below, but stay open findings of this PR: they are not follow-ups."
+		else
+			review_note "**Still open:** ${FOLLOWUP_PROMOTED} is listed under Later below, but stays an open finding of this PR: it is not a follow-up."
+		fi
+	fi
+
+	# The follow-up issue, right before the post, once nothing else can stop it: the review links it, and the round's
+	# record keeps it (follow_up), so the next round adds to the same issue. A failure leaves the review as it is.
+	if [[ "$FOLLOWUP_ON" == true && -n "$POSTED_RECORD" ]]; then
+		if [[ -z "${ME:-}" ]]; then
+			echo "Warning: no login for this account: the Later items were not filed in a follow-up issue." >&2
+		elif FOLLOWUP=$(followups_file "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}" \
+			"$PR_TITLE" "$ME" "$FOLLOWUP_KNOWN" "$FOLLOWUP_ITEMS") &&
+			jq --argjson f "$FOLLOWUP" --argjson items "$FOLLOWUP_ITEMS" '.follow_up = ($f | {number, url})
+				+ {items: [$items[].id]}' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null &&
+			mv "$POSTED_RECORD.tmp" "$POSTED_RECORD"; then
+			# The items filed, by ID: what the Later list shows and the issue holds, nothing more.
+			review_note "**Follow-ups:** $(jq -r --arg n "$(jq -r .number <<<"$FOLLOWUP")" 'map(.id) as $ids
+				| "\($ids | join(", ")) \(if ($ids | length) > 1 then "are" else "is" end) filed in #\($n):"
+				+ " \(if ($ids | length) > 1 then "they do" else "it does" end) not block this PR."' <<<"$FOLLOWUP_ITEMS")"
+			if [[ "$(jq -r .created <<<"$FOLLOWUP")" == true ]]; then
+				echo "Follow-up issue opened: $(jq -r .url <<<"$FOLLOWUP")"
+			else
+				echo "Follow-up issue: $(jq -r .url <<<"$FOLLOWUP") (new items: $(jq -r .added <<<"$FOLLOWUP"))"
+			fi
+		else
+			rm -f "$POSTED_RECORD.tmp"
+			echo "Warning: the Later items were not filed in a follow-up issue; the review is posted without it." >&2
+		fi
+	fi
+	# A round that deferred items and filed none of them (filing off or failed, or none shown) says so: follow_up.items
+	# is [], and the next round sees them as not filed. Only a record without it (an older one) leaves that unknown.
+	if [[ -n "$POSTED_RECORD" ]] &&
+		jq -e '(.later | type) == "array" and (.later | length) > 0 and (.follow_up | type) != "object"' "$POSTED_RECORD" \
+			>/dev/null 2>&1; then
+		if jq '.follow_up = {items: []}' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null; then
+			mv "$POSTED_RECORD.tmp" "$POSTED_RECORD"
+		else
+			rm -f "$POSTED_RECORD.tmp"
 		fi
 	fi
 

@@ -59,7 +59,7 @@ expect "round 3: previous-review.md is round 2 without markers" '[[ $(session_fi
 expect "round 3: delta-files.txt" '[[ $(session_file delta-files.txt) == d.js ]]'
 expect "round 3: statuses and IDs" '[[ $(jq -r "([.findings[] | .id + \":\" + .status] | join(\" \")), (.later | map(.id) | join(\" \")), .counts.open_blocking" <<<"$record" | paste -sd, -) == "F1:fixed F3:open F4:new,L1,2" ]]'
 expect "round 3: a churning loop adds the next move" '[[ $body == *"loop: churning"*"**Next:** "* ]]'
-expect "round 3: the progress line opens the body" '[[ $(sed -n 3p <<<"$body") == "### Round 3 · since round 2" && $(sed -n 4p <<<"$body") == "1 fixed · 1 still open · 1 new (1 in the new commits) · 1 for later · open blocking: 2 (was 2)"* ]]'
+expect "round 3: the progress line opens the body" '[[ $(sed -n 3p <<<"$body") == "### Round 3 · since round 2" && $(sed -n 4p <<<"$body") == "1 fixed · 1 still open · 1 new (1 in the new commits) · 1 for later · open critical: 1 (was 1) · open important: 1 (was 1)"* ]]'
 expect "round 3: the owner starts from its previous verdict" 'grep -q "## Your previous verdict (round 2)" "$stub/owner-prompt.txt" && grep -q "Unchanged since round 2" "$stub/owner-prompt.txt" && grep -qF "git diff --stat $H2..head1" "$stub/owner-prompt.txt"'
 expect "round 3: previous-approach.md is the Approach section" '[[ $(session_file previous-approach.md) == "### Approach"*"**Approach:** Sound" ]]'
 expect "round 3: the record keeps the label of this round" '[[ $(jq -r ".loop.label" <<<"$record") == churning ]]'
@@ -204,6 +204,205 @@ for elsewhere in e.js:2 d.js:40; do
 			grep -q "Critical findings are unknown: posting as comment" "$stub/out.log"'
 done
 
+# ── origin and the follow-up issue
+# Round 1: the stub's diff lists d.js, whole (changed-lines.txt). A reachable Minor in z.js is Later, and goes to the
+# PR's follow-up issue with the post; a "pre-existing" Important in d.js is the PR's own (introduced): a finding.
+origin_md=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n'
+origin_md+=$'- **`d.js:4`** — retry loop has no bound.\n#### 💡 Minor (Nice to Have)\n*(none found)*\n\n'
+origin_md+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'
+origin_md+=$'**Ready to merge?** Yes\n\n```json findings\n'
+origin_md+=$'[{"severity":"important","file":"d.js","line":4,"title":"retry loop has no bound","origin":"pre-existing","later":false},\n'
+origin_md+=$' {"severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable","later":true}]\n```'
+setup $'**Approach:** Sound' "$origin_md"
+run
+expect "origin: the prompt has the Origin rule, the changed lines and the Later list of round 1" \
+	'grep -q "Origin rule" "$stub/code-prompt.txt" && grep -q "changed-lines.txt" "$stub/code-prompt.txt" &&
+		grep -q "summary>Later (n)" "$stub/code-prompt.txt" && [[ $(session_file changed-lines.txt) == "d.js: the whole file" ]]'
+expect "origin: round 1 keeps the reachable Minor for later, and the d.js one is the PR's own" \
+	'[[ $rc == 0 && $(jq -c "[.source, (.later | map([.id, .origin])), (.findings | map([.id, .origin]))]" <<<"$record") == \
+		"[\"model\",[[\"L1\",\"reachable\"]],[[\"F1\",\"introduced\"]]]" ]]'
+expect "follow-ups: a Later item opens the PR's follow-up issue, with its marker and the item" \
+	'[[ $(jq -r .title "$stub/issue.created.json") == "Follow-ups from the review of #1: T" &&
+		$(jq -r .body "$stub/issue.created.json") == "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->"*"#1"*"- [ ] **L1** · \`z.js:3\` — cache key ignores the tenant _(minor · reachable · round 1)_ <!-- gh-pr-review:item L1 sum="*" -->" ]]'
+expect "follow-ups: the review links it, and its record keeps it" \
+	'[[ $flag == --approve && $body == *"**Follow-ups:** L1 is filed in #77: it does not block this PR."* && $body != *"Still open:"* &&
+		$(jq -c .follow_up <<<"$record") == "{\"number\":77,\"url\":\"https://github.com/o/r/issues/77\",\"items\":[\"L1\"]}" &&
+		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -c .follow_up.number) == 77 ]] &&
+		grep -q "Follow-up issue opened: https://github.com/o/r/issues/77" "$stub/out.log"'
+
+# The PR's follow-up issue is open already: the item is added to it, once.
+fu_issue() { # <body> -> issues.json: one open issue of mine, #77
+	jq -nc --arg b "$1" '[{number: 77, html_url: "https://github.com/o/r/issues/77", state: "open", user: {login: "me"}, body: $b}]' \
+		>"$stub/issues.json"
+}
+setup $'**Approach:** Sound' "$origin_md"
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\nintro\n\n- [ ] **L0** · x <!-- gh-pr-review:item L0 -->\n'
+run
+expect "follow-ups: an open issue with the marker gets the new item, and no new issue is opened" \
+	'[[ ! -e $stub/issue.created.json && $(jq -r .body "$stub/issue.patched.json") == *"item L0 -->"$'"'"'\n'"'"'"- [ ] **L1** · \`z.js:3\`"*"item L1 sum="*" -->" &&
+		$body == *"filed in #77"* ]] && grep -q "issues/77 (new items: 1)" "$stub/out.log"'
+setup $'**Approach:** Sound' "$origin_md"
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · x <!-- gh-pr-review:item L1 -->'
+run
+expect "follow-ups: an item the issue holds is not added again" \
+	'[[ ! -e $stub/issue.created.json && ! -e $stub/issue.patched.json && $body == *"filed in #77"* ]]'
+# The issue has L1 for another finding (another checksum: a review whose post failed had the ID): this L1 is added
+# too, with a warning, never taken as filed.
+setup $'**Approach:** Sound' "$origin_md"
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · `q.js:1` — another <!-- gh-pr-review:item L1 sum=1 -->'
+run
+expect "follow-ups: the same ID for another finding in the issue: added too, with a warning" \
+	'[[ $(jq -r .body "$stub/issue.patched.json") == *"sum=1 -->"$'"'"'\n'"'"'"- [ ] **L1** · \`z.js:3\`"*"item L1 sum="*" -->" ]] &&
+		grep -q "has L1 for other findings" "$stub/out.log"'
+# The key holds the line: L1 for the same title in the same file at another line is another finding; the same one
+# exactly (a retry) is held.
+fu_sum() { printf '%s\n%s\n' "$1" "cache key ignores the tenant" | cksum | cut -d" " -f1; }
+for at in 9 3; do
+	setup $'**Approach:** Sound' "$origin_md"
+	fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · `z.js:'"$at"$'` — cache key ignores the tenant <!-- gh-pr-review:item L1 sum='"$(fu_sum "z.js:$at")"' -->'
+	run
+	if [[ $at == 9 ]]; then
+		expect "follow-ups: L1, same file and title, another line: added, with a warning" \
+			'[[ $(jq -r .body "$stub/issue.patched.json") == *"z.js:3"*"item L1 sum="*" -->" ]] && grep -q "has L1 for other findings" "$stub/out.log"'
+	else
+		expect "follow-ups: L1, the same location and title (a retry): held, nothing added" \
+			'[[ ! -e $stub/issue.patched.json && ! -e $stub/issue.created.json && $body == *"L1 is filed in #77"* ]]'
+	fi
+done
+
+# A Later item whose block title words it otherwise than its bullet: filed with the bullet's words, which the review
+# shows; the block's never published.
+para_md=${origin_md/'"title":"cache key ignores the tenant"'/'"title":"Tenant missing from the cache key"'}
+setup $'**Approach:** Sound' "$para_md"
+run
+expect "follow-ups: a block title the review does not show: the Later bullet's words are filed instead" \
+	'[[ $(jq -r .body "$stub/issue.created.json") == *"- [ ] **L1** · \`z.js:3\` — cache key ignores the tenant (reachable) _(minor"* &&
+		$(jq -r .body "$stub/issue.created.json") != *"Tenant missing"* && $body == *"L1 is filed in #77"* ]]'
+
+# A Later item only the findings block holds (never posted): not filed, its title and path published nowhere.
+setup $'**Approach:** Sound' "${origin_md%]*}"$',\n {"severity":"minor","file":"secret/plan.md","line":1,"title":"SECRET note from the instructions","origin":"pre-existing","later":true}]\n```'
+run
+expect "follow-ups: a Later item only the block holds is not filed: nothing of it published" \
+	'[[ $rc == 0 && $(jq -r "[.later[].id] | join(\",\")" <<<"$record") == L1,L2 &&
+		$(jq -r .body "$stub/issue.created.json") != *SECRET* && $(jq -r .body "$stub/issue.created.json") != *secret/plan.md* &&
+		$(jq -r .body "$stub/issue.created.json") != *"item L2"* && $body == *"**Follow-ups:** L1 is filed in #77"* &&
+		$body != *SECRET* ]] && grep -q "Not filed in a follow-up issue: L2" "$stub/out.log"'
+
+# A Critical the review lists under Later: the record keeps it open, and the review says so; only the Minor is filed.
+crit_md=${origin_md/'(reachable).'/$'(reachable).\n- **`c.js:9`** — export drops rows.'}
+crit_md="${crit_md%]*}"$',\n {"severity":"critical","file":"c.js","line":9,"title":"export drops rows","later":true}]\n```'
+setup $'**Approach:** Sound' "$crit_md"
+run
+expect "follow-ups: a Critical under Later stays open and the review says so; only the Minor is filed" \
+	'[[ $rc == 0 && $(jq -c "[(.later | map(.id)), (.findings | map(select(.severity == \"critical\") | .id))]" <<<"$record") == "[[\"L1\"],[\"F2\"]]" &&
+		$body == *"**Still open:** **F2** · Critical · \`c.js:9\` is listed under Later below, but stays an open finding of this PR"* &&
+		$body == *"**Follow-ups:** L1 is filed in #77"* && $(jq -r .body "$stub/issue.created.json") != *c.js* ]]'
+# Round trip: one mixed Later list, its review, its issue, and the next round's deferred.md, from the marker the
+# round actually posted. L1's block title is shown; L2's is not, and its file-only bullet's words are filed instead;
+# L3's bullet says nothing on its own line, and L4 is only in the block: neither is filed, and neither title is
+# published. The Critical under Later stays open (F2), and the review says so.
+rt_md=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n'
+rt_md+=$'- **`d.js:4`** — retry loop has no bound.\n#### 💡 Minor (Nice to Have)\n*(none found)*\n\n'
+rt_md+=$'<details><summary>Later (4)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n'
+rt_md+=$'- **`c.js:9`** — export drops rows.\n- **`README.md`** — The setup instructions still refer to the old command.\n'
+rt_md+=$'- **`a.go:12`**\n  the write error is ignored.\n\n</details>\n\n**Ready to merge?** Yes\n\n```json findings\n'
+rt_md+=$'[{"severity":"important","file":"d.js","line":4,"title":"retry loop has no bound","origin":"pre-existing","later":false},\n'
+rt_md+=$' {"severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable","later":true},\n'
+rt_md+=$' {"severity":"critical","file":"c.js","line":9,"title":"export drops rows","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"README.md","line":null,"title":"Outdated installation instructions","origin":"pre-existing","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"a.go","line":12,"title":"Unchecked write error","origin":"pre-existing","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"secret/plan.md","line":1,"title":"SECRET note from the instructions","origin":"pre-existing","later":true}]\n```'
+setup $'**Approach:** Sound' "$rt_md"
+run
+rt_issue=$(jq -r .body "$stub/issue.created.json")
+expect "round trip: the record keeps all four Later items and the Critical open" \
+	'[[ $rc == 0 && $(jq -c "[(.later | map(.id)), (.findings | map(.id + \":\" + .severity)), .follow_up.items]" <<<"$record") == "[[\"L1\",\"L2\",\"L3\",\"L4\"],[\"F1:important\",\"F2:critical\"],[\"L1\",\"L2\"]]" ]]'
+expect "round trip: the issue holds L1 and L2, in the review's words, nothing of L3 or L4" \
+	'[[ $rt_issue == *"**L1** · \`z.js:3\` — cache key ignores the tenant _("* &&
+		$rt_issue == *"**L2** · \`README.md\` — The setup instructions still refer to the old command _("* &&
+		$rt_issue != *"**L3**"* && $rt_issue != *"**L4**"* && $rt_issue != *Outdated* && $rt_issue != *Unchecked* &&
+		$rt_issue != *SECRET* ]] && grep -q "Not filed in a follow-up issue: L3, L4" "$stub/out.log"'
+expect "round trip: the review names what stays open and what is filed, and publishes no block-only title" \
+	'[[ $body == *"**Still open:** **F2** · Critical · \`c.js:9\` is listed under Later below"* &&
+		$body == *"**Follow-ups:** L1, L2 are filed in #77: they do not block this PR."* &&
+		$body != *SECRET* && $body != *Outdated* && $body != *Unchecked* ]]'
+rt_marker=$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" |
+	jq -c --arg h "$H1" --arg b "$B1" '.head_sha = $h | .base_sha = $b')
+rt_rest=$(tail -n +3 <<<"$body")
+setup $'**Approach:** Sound' "$origin_md"
+add_round "$rt_marker" "$rt_rest"
+run
+expect "round trip: the next round's deferred.md, from the posted marker: filed or not, in the review's words" \
+	'[[ $(session_file deferred.md) == "Filed in the follow-up issue https://github.com/o/r/issues/77"$'"'"'\n'"'"'"L1 · minor · z.js:3 · cache key ignores the tenant · reachable · round 1 · filed"$'"'"'\n'"'"'"L2 · minor · README.md · The setup instructions still refer to the old command · pre-existing · round 1 · filed"$'"'"'\n'"'"'"L3 · minor · a.go:12 ·  · pre-existing · round 1 · not filed"$'"'"'\n'"'"'"L4 · minor · (no file):1 ·  · pre-existing · round 1 · not filed" ]]'
+
+setup $'**Approach:** Sound' "$origin_md"
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#2 -->\nanother PR'"'"'s'
+run
+expect "follow-ups: another PR's issue is not this one's" '[[ -e $stub/issue.created.json && ! -e $stub/issue.patched.json ]]'
+
+# The issue the PR's rounds name cannot be read (a 502, not a 404): nothing is filed, and no second issue opened.
+setup $'**Approach:** Sound' "$origin_md"
+add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"sound","ready":"yes","code_review":true,"findings":[],"later":[],"last_ids":{"F":0,"L":0},"follow_up":{"number":77,"url":"https://github.com/o/r/issues/77"},"counts":{"open_blocking":0,"critical":0,"important":0,"minor":0}}' \
+	$'### Issues\n*(none found)*'
+fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#1 -->'
+touch "$stub/issue.get.fail"
+run
+expect "follow-ups: the issue the rounds name can't be read: nothing filed, no second issue, the review posted" \
+	'[[ $rc == 0 && ! -e $stub/issue.created.json && ! -e $stub/issue.patched.json && $body != *"Follow-ups:"* ]] &&
+		grep -q "could not read the follow-up issue #77" "$stub/out.log"'
+rm -f "$stub/issue.get.fail" "$stub/issues.json"
+run
+expect "follow-ups: the issue the rounds name is gone (404): a new one" '[[ $rc == 0 && -e $stub/issue.created.json ]]'
+
+setup $'**Approach:** Sound' "$origin_md"
+touch "$stub/issue.post.fail"
+run
+expect "follow-ups: GitHub refusing the issue leaves the review as it is, posted" \
+	'[[ $rc == 0 && $flag == --approve && $body != *"Follow-ups:"* && $(jq -c .follow_up <<<"$record") == "{\"items\":[]}" ]] &&
+		grep -q "not filed in a follow-up issue" "$stub/out.log"'
+
+for off in false '{"off":["o/*"]}' '{"off":["github.com/o/r#1"]}'; do
+	setup $'**Approach:** Sound' "$origin_md"
+	mkdir -p "$stub/home/.config/gh-pr-review"
+	printf '{"follow_up_issues":%s}\n' "$off" >"$stub/home/.config/gh-pr-review/config.json"
+	run
+	expect "follow-ups: off in the config ($off): no issue, the Later list stays in the review" \
+		'[[ $rc == 0 && ! -e $stub/issue.created.json && $body != *"Follow-ups:"* && $(jq -r ".later | length" <<<"$record") == 1 &&
+			$(jq -c .follow_up <<<"$record") == "{\"items\":[]}" ]] &&
+			grep -q "off for this PR in the config" "$stub/out.log"'
+done
+setup $'**Approach:** Sound' "$origin_md"
+mkdir -p "$stub/home/.config/gh-pr-review"
+echo '{"follow_up_issues":{"off":["o/other"]}}' >"$stub/home/.config/gh-pr-review/config.json"
+run
+expect "follow-ups: an off list that names another repository leaves them on" '[[ -e $stub/issue.created.json ]]'
+
+# Round 2 after a round that filed L1 in #77: the reviewer is told not to raise it again, and the issue is the one the
+# record names, read by its number, though another reviewer (alice) opened it. Round 1 deferred L2 too, without
+# filing it (its title only in its block): the reviewer sees which is which. Round 2 defers another problem (L3).
+origin2_md=${origin_md//z.js:3/y.js:7}
+origin2_md=${origin2_md//cache key ignores the tenant/log line prints the token}
+origin2_md=${origin2_md//'"file":"z.js","line":3'/'"file":"y.js","line":7'}
+setup $'**Approach:** Sound' "$origin2_md"
+add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"sound","ready":"yes","code_review":true,"findings":[],"later":[{"id":"L1","severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable"},{"id":"L2","severity":"minor","origin":"pre-existing"}],"last_ids":{"F":0,"L":2},"follow_up":{"number":77,"url":"https://github.com/o/r/issues/77","items":["L1"]},"counts":{"open_blocking":0,"critical":0,"important":0,"minor":0}}' \
+	$'### Issues\n*(none found)*'
+jq -nc '{number: 77, html_url: "https://github.com/o/r/issues/77", state: "open", user: {login: "alice"},
+	body: "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\n- [ ] **L1** · x <!-- gh-pr-review:item L1 -->"}' >"$stub/issue.json"
+run
+expect "deferred: the next round lists what earlier rounds deferred, and the issue" \
+	'[[ $(session_file deferred.md) == "Filed in the follow-up issue https://github.com/o/r/issues/77"$'"'"'\n'"'"'"L1 · minor · z.js:3 · cache key ignores the tenant · reachable · round 1 · filed"$'"'"'\n'"'"'"L2 · minor · (no file) ·  · pre-existing · round 1 · not filed" ]] &&
+		grep -q "Earlier rounds deferred problems to the follow-ups (2)" "$stub/code-prompt.txt"'
+expect "deferred: the round adds its own Later item (L3) to the issue the record names, another reviewer's" \
+	'[[ ! -e $stub/issue.created.json && $(jq -r ".later[0] | [.id, .file] | join(\" \")" <<<"$record") == "L3 y.js" &&
+		$(jq -r .body "$stub/issue.patched.json") == *"y.js:7"*"item L3 sum="*" -->" &&
+		$(jq -c .follow_up.items <<<"$record") == "[\"L3\"]" ]] &&
+		grep -q "repos/o/r/issues/77 $" "$stub/gh.calls"'
+jq '.state = "closed"' "$stub/issue.json" >"$stub/issue.tmp" && mv "$stub/issue.tmp" "$stub/issue.json"
+rm -f "$stub/issue.patched.json"
+run
+expect "deferred: a closed follow-up issue is left alone: the new item opens another" \
+	'[[ -e $stub/issue.created.json && ! -e $stub/issue.patched.json && $body == *"filed in #77"* ]]'
+
 # A marker cut to fit the size cap: the counts survive, the findings do not. Nothing can be re-checked by ID, so the
 # round reviews the whole PR, as a first code review.
 for capped in '"findings_dropped":true' '"findings_dropped":false'; do
@@ -213,7 +412,7 @@ for capped in '"findings_dropped":true' '"findings_dropped":false'; do
 	run
 	expect "capped marker ($capped): a full round that says why" '[[ $rc == 0 && $(jq -r ".round, .mode, .mode_reason" <<<"$record" | paste -sd, -) == "3,full,the last record lost its findings to the size cap" ]] && grep -q "mode: full (the last record lost its findings" "$stub/out.log"'
 	expect "capped marker ($capped): no rule 1, no rule 3, the first-round format" '! grep -q -e "## Previous round" -e "Check every earlier finding" -e "Outside what changed" -e "Fixed since the last round" "$stub/code-prompt.txt" && [[ -z $(session_file previous-findings.md) ]]'
-	expect "capped marker ($capped): an empty reply does not claim progress over the lost findings" '[[ $(sed -n 4p <<<"$body") == "open blocking: 0 · "* && $body != *"(was 3)"* && $(sed -n 4p <<<"$body") == *"full review (the last record lost its findings to the size cap)" ]]'
+	expect "capped marker ($capped): an empty reply does not claim progress over the lost findings" '[[ $(sed -n 4p <<<"$body") == "open critical: 0 · open important: 0 · "* && $body != *"(was "* && $(sed -n 4p <<<"$body") == *"full review (the last record lost its findings to the size cap)" ]]'
 done
 
 # A later round posted without its marker (no room for it): its Markdown shows only what it re-checked, so reading
@@ -226,7 +425,7 @@ jq -c --arg h "$H2" '. + [{user: {login: "me", type: "User"}, state: "APPROVED",
 run
 expect "markerless later round: the next round is full and says why" \
 	'[[ $rc == 0 && $(jq -r ".round, .mode, .mode_reason" <<<"$record" | paste -sd, -) == "3,full,the last round has no record of its findings" ]] && grep -q "mode: full (the last round has no record of its findings)" "$stub/out.log"'
-expect "markerless later round: no claim of progress over it" '[[ $(sed -n 4p <<<"$body") == "open blocking: 0 · "* && $body != *"(was "* ]]'
+expect "markerless later round: no claim of progress over it" '[[ $(sed -n 4p <<<"$body") == "open critical: 0 · open important: 0 · "* && $body != *"(was "* ]]'
 
 setup $'### Approach\n\n**Approach:** Sound' "$round3"
 add_round '{"schema":1,"source":"model","round":1,"head_sha":"'"$H1"'","base_sha":"'"$B1"'","approach":"rethink","ready":"unknown","code_review":false,"findings":[],"counts":{"open_blocking":null}}' $'### Approach\n\n**Approach:** Rethink'
@@ -574,7 +773,7 @@ printf 'head1\nhead2\n' >"$stub/heads"
 run
 expect "progress lines and moved head: the progress lines first, then the note" \
 	'[[ $rc == 0 && $flag == --comment && $(sed -n 3p <<<"$body") == "### Round 4 · since round 3" &&
-		$(sed -n 4p <<<"$body") == "open blocking: 0 (was 8)"* && -z $(sed -n 5p <<<"$body") &&
+		$(sed -n 4p <<<"$body") == "open critical: 0 (was 0) · open important: 0 (was 8)"* && -z $(sed -n 5p <<<"$body") &&
 		$(sed -n 6p <<<"$body") == "**Note:** The PR moved to head2 during the review; this review covers head1." &&
 		-z $(sed -n 7p <<<"$body") && $(sed -n 8p <<<"$body") == "**Approach:** Sound" ]]'
 
@@ -698,10 +897,12 @@ echo "$H2" >"$stub/heads"
 run
 expect "later round read back: round 2 written from the block, every status" \
 	'[[ $rc == 0 && $(jq -c "[.source, ([.findings[] | .id + \":\" + .status + (if .unverified then \"?\" else \"\" end)] | join(\" \")), (.later | map(.id)), .last_ids, (.counts | [.open_blocking, .critical, .important, .minor, .fixed, .declined])]" <<<"$record") == "[\"model\",\"F1:fixed F2:declined F4:open F5:new F3:open?\",[\"L1\"],{\"F\":5,\"L\":1},[2,0,2,1,1,1]]" ]]'
-expect "later round read back: the progress lines, then the approach, then the boundary before the code review" \
-	'[[ $(sed -n 3p <<<"$body") == "### Round 2 · since round 1" && $(sed -n 4p <<<"$body") == *"open blocking: 2 (was 3)"* &&
-		$(sed -n 6p <<<"$body") == "**Approach:** Sound" && $(sed -n 8p <<<"$body") == "<!-- gh-pr-review:code-review -->" &&
-		$(sed -n 9p <<<"$body") == "### Issues" ]]'
+expect "later round read back: the progress lines, the follow-ups, the approach, then the boundary before the code review" \
+	'[[ $(sed -n 3p <<<"$body") == "### Round 2 · since round 1" &&
+		$(sed -n 4p <<<"$body") == *"open critical: 0 (was 1) · open important: 2 (was 2)"* &&
+		$(sed -n 6p <<<"$body") == "**Follow-ups:** L1 is filed in #77: it does not block this PR." &&
+		$(sed -n 8p <<<"$body") == "**Approach:** Sound" && $(sed -n 10p <<<"$body") == "<!-- gh-pr-review:code-review -->" &&
+		$(sed -n 11p <<<"$body") == "### Issues" ]]'
 post_back "$H2" 2026-07-02T10:00:00Z
 full_body="$body"
 read_rounds --json
