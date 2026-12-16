@@ -3,6 +3,12 @@
 # Sourced by tests/flow.sh, which supplies the fixture, helpers and assertion state.
 # shellcheck disable=SC2016,SC2034,SC2154,SC2329 # assertions in single quotes; shared fixture and eval helpers
 
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${stubs:-}" ] || [[ ${BASH_SOURCE[0]:-} == "$0" ]]; then
+	printf 'Run this scenario through tests/flow.sh.\n' >&2
+	# shellcheck disable=SC2317 # return fails when invoked directly, rather than sourced
+	return 2 2>/dev/null || exit 2
+fi
+
 # ── loop check
 comment_by() { # login type -> one issue comment after the last round
 	jq -n --arg login "$1" --arg type "$2" '[{user: {login: $login, type: $type}, created_at: "2026-02-01T00:00:00Z", body: "a reply"}]'

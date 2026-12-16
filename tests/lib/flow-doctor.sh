@@ -3,6 +3,12 @@
 # Sourced by tests/flow.sh, which supplies the fixture, helpers and assertion state.
 # shellcheck disable=SC2016,SC2034,SC2154,SC2329 # assertions in single quotes; shared fixture and eval helpers
 
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${stubs:-}" ] || [[ ${BASH_SOURCE[0]:-} == "$0" ]]; then
+	printf 'Run this scenario through tests/flow.sh.\n' >&2
+	# shellcheck disable=SC2317 # return fails when invoked directly, rather than sourced
+	return 2 2>/dev/null || exit 2
+fi
+
 # A git that ignores GIT_CONFIG_COUNT can't keep the reviewer read-only: --doctor says so, and a run stops before pi.
 setup $'**Approach:** Sound' "$clean"
 touch "$stub/git.old"
@@ -16,9 +22,8 @@ rm "$stub/git.old"
 run --doctor
 expect "old git: --doctor passes the check with a git that reads GIT_CONFIG_COUNT (control)" \
 	'[[ $rc == 0 ]] && grep -q "^✓ git reads config from the environment" "$stub/out.log"'
-# The config folder in this fixture’s private home.
-cfg="${XDG_CONFIG_HOME:-$stub/home/.config}/gh-pr-review"
-rm -rf "$cfg"
+# The fresh fixture's private config folder, never the caller's XDG_CONFIG_HOME.
+cfg="$stub/home/.config/gh-pr-review"
 run --doctor
 expect "doctor: the state folder, no config file, the default clone roots" \
 	'grep -qxF "  state folder: $stub/home/.local/state/gh-pr-review" "$stub/out.log" &&

@@ -3,6 +3,12 @@
 # Sourced by tests/flow.sh, which supplies the fixture, helpers and assertion state.
 # shellcheck disable=SC2016,SC2034,SC2154,SC2329 # assertions in single quotes; shared fixture and eval helpers
 
+if [ -z "${BASH_VERSION:-}" ] || [ -z "${stubs:-}" ] || [[ ${BASH_SOURCE[0]:-} == "$0" ]]; then
+	printf 'Run this scenario through tests/flow.sh.\n' >&2
+	# shellcheck disable=SC2317 # return fails when invoked directly, rather than sourced
+	return 2 2>/dev/null || exit 2
+fi
+
 # ── a local clone, with real git ──
 # The stub git goes: https://github.com/o/r.git is a local bare repo (insteadOf), and ~/repos/r its clone.
 # The PR's state folder stays from run to run, as on a real machine: a later round finds its worktree in pr.json.

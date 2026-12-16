@@ -64,7 +64,7 @@ trap 'rm -rf "$stubs"; [[ $finished == true ]] || { echo "FAIL stopped before th
 fail=0
 # The state folder is $stub/home/.local/state/gh-pr-review (HOME is $stub/home in every run): never the real one.
 unset XDG_STATE_HOME XDG_CONFIG_HOME GH_PR_REVIEW_STATE
-unset GH_PR_REVIEW_MODEL
+unset GH_PR_REVIEW_MODEL GH_PR_REVIEW_PI_EXTENSION
 default=azure-openai/gpt-6.3-astra
 
 # What gh 2.97 itself refuses before any request, for the stub gh to refuse it too: a --hostname with a port, https's
