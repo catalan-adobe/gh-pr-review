@@ -2431,21 +2431,21 @@ fn ask_an_agent_in_a_new_herdr_tab() {
     assert!(tab_scripts().is_empty(), "{:?}", tab_scripts());
 }
 
-/// `dash.agent.open` names a terminal the dashboard does not run in: said before the brief, nothing runs. `here`, in
-/// herdr: the agent takes the dashboard's terminal, as before.
+/// `dash.launcher.type` names a terminal the dashboard does not run in: said before the brief, nothing runs. `inline`,
+/// in herdr: the agent takes the dashboard's terminal, as before.
 #[test]
 fn a_named_terminal_that_is_not_there() {
     let dir = Dir::new("open-named");
     let mut app = app(&dir);
     app.tools.path = Some(fake_herdr(&dir).into_os_string());
     app.tools.term = gh_pr_review_dash::tab::TermContext { herdr: true, ..Default::default() };
-    app.config.agent.open = gh_pr_review_dash::config::AgentOpen::Tmux;
+    app.config.launcher.kind = gh_pr_review_dash::config::LauncherType::Tmux;
     press(&mut app, &format!("{ON_813}a\n"));
     assert!(app.dialog.is_none() && app.effects.is_empty() && app.handover.is_none());
-    assert_eq!(message(&app), "dash.agent.open is tmux, but the dashboard does not run in tmux ($TMUX is not set)");
+    assert_eq!(message(&app), "dash.launcher.type is tmux, but the dashboard does not run in tmux ($TMUX is not set)");
     assert!(!dir.path("state").exists(), "a brief was written");
 
-    app.config.agent.open = gh_pr_review_dash::config::AgentOpen::Here;
+    app.config.launcher.kind = gh_pr_review_dash::config::LauncherType::Inline;
     app.message = None;
     let mut screen = TestScreen::new();
     press(&mut app, "a");
@@ -2456,10 +2456,10 @@ fn a_named_terminal_that_is_not_there() {
     assert!(!dir.path("herdr.0").exists(), "herdr was not asked");
 }
 
-/// tmux, and `dash.agent.tab_command`: one command opens the tab, given the script to run (`sh '<script>'`); with
+/// tmux, and the template `dash.launcher.agent`: one command opens the tab, given the script to run (`sh '<script>'`); with
 /// `--fixtures` (no CLI) the script goes to the worktree itself.
 #[test]
-fn ask_an_agent_in_a_new_tmux_window_or_a_tab_command() {
+fn ask_an_agent_in_a_new_tmux_window_or_a_launcher_template() {
     let dir = Dir::new("tmux");
     let mut app = app(&dir);
     let bin = dir.path("bin");
@@ -2484,18 +2484,14 @@ fn ask_an_agent_in_a_new_tmux_window_or_a_tab_command() {
     assert_eq!(dir.read("agent.out.args"), "813\n");
     assert_eq!(dir.read("agent.out.cwd").trim(), wt, "the script goes to the worktree");
 
-    // tab_command, before tmux: its placeholders from the environment.
+    // The agent template, before tmux: its placeholders, the agent's too, from the environment.
     std::fs::remove_file(dir.path("agent.out.args")).unwrap();
-    app.config.agent.tab_command =
-        Some(format!("printf '%s\\n' {{label}} {{worktree}} >'{d}/tab.args'; eval {{command}} </dev/null"));
+    app.config.launcher.agent =
+        Some(format!("printf '%s\\n' {{title}} {{cwd}} {{number}} >'{d}/tab.args'; eval {{cmd}} </dev/null"));
     app.message = None;
     press(&mut app, "a\n");
     pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
-    assert!(
-        message(&app).starts_with("The agent is open in a new tab (dash.agent.tab_command): "),
-        "{}",
-        message(&app)
-    );
-    assert_eq!(dir.read("tab.args"), format!("agent widgets#813\n{wt}\n"));
+    assert!(message(&app).starts_with("The agent is open in a new tab (dash.launcher.agent): "), "{}", message(&app));
+    assert_eq!(dir.read("tab.args"), format!("agent widgets#813\n{wt}\n813\n"));
     assert_eq!(dir.read("agent.out.args"), "813\n");
 }

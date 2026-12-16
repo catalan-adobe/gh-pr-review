@@ -313,10 +313,22 @@ get their own command, for example `claude "Read {brief}, then answer its questi
 
 ## Launchers (phase D5, optional)
 
-The default `inline` launcher needs nothing but a terminal. A launcher only changes *where* a job or an agent runs;
+The `inline` launcher needs nothing but a terminal. A launcher only changes *where* a job or an agent runs;
 the `.log`, `.exit` and `.json` files stay the same, so the Jobs view and the toasts work with every launcher.
 
-- `inline` (default): jobs as background processes; agents, the shell and the editor take over the terminal.
+**Built so far: the agent's half (`a`), with `auto` as its default.** The original design made `inline` the default
+for both jobs and agents. That changed for the agent at the author's request: `a` should open in a new tab whenever the
+terminal the dashboard runs in can open one, and take over the terminal only where it can't. No
+terminal-independent way to open a tab exists, so `auto` reads the environment: the `agent` template when set, else
+herdr (`HERDR_ENV=1`), tmux (`$TMUX`), WezTerm (`$WEZTERM_PANE`) and iTerm2 (`TERM_PROGRAM=iTerm.app`, macOS, not
+over SSH), the first that is there with its program on `PATH`; else `inline`. tmux, WezTerm and iTerm2 are built-in
+presets beside herdr, so that the common cases need no template. `type` still names one launcher (`inline` restores
+the original behaviour), and jobs stay `inline` whatever it says: their half, panes in a "reviews" tab, is not built.
+Every launcher runs the same script in the new tab: `gh pr-review session <url> -- <dash.agent.command>`, so the
+session's locks and the configured agent apply as in the dashboard's own terminal (dash/README, "Where the agent
+opens").
+
+- `inline`: jobs as background processes; agents, the shell and the editor take over the terminal.
 - `command`: templates for other multiplexers, with the same placeholders plus `{cmd}`, `{cwd}` and `{title}`:
 
   ```json
@@ -331,9 +343,11 @@ the `.log`, `.exit` and `.json` files stay the same, so the Jobs view and the to
   - Jobs go to panes in a "reviews" tab (`herdr tab create --label reviews --no-focus`, then `herdr pane split
     --no-focus --cwd <worktree>`, `herdr pane rename`, `herdr pane run`), at most `dash.max_job_panes` panes. Enter
     on a job focuses its pane.
-  - `a` makes a tab in the review worktree and starts the agent there (`herdr agent start pr-823 --kind pi --pane
-    <root>`, then `herdr agent prompt pr-823 "Read <brief>, then answer its question."`), or focuses that agent if
-    it is already alive.
+  - `a` makes a tab in the review worktree (`herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label
+    "agent <repo>#<N>" --focus`) and runs the session script in its shell (`herdr pane run <root> "sh '<script>'"`).
+    Built so. The first design used `herdr agent start pr-823 --kind pi --pane <root>`, then `herdr agent prompt`:
+    that starts the agent kind's own executable, outside `gh pr-review session` (the PR's locks) and
+    `dash.agent.command`. Focusing an agent already alive for the PR is not built.
   - A job's end also shows a herdr notification (`herdr notification show … --sound done|request`).
   - The dashboard reports `status --short` as workspace metadata (`--token reviews=…`) for a sidebar row.
   - Starting it: a popup binding in `~/.config/herdr/config.toml`, and `gh pr-review dash --tab`, which runs it in a
@@ -362,7 +376,7 @@ The dashboard reads the `dash` section of the shared config file
   "max_jobs": 3,
   "notify": "toast",
   "agent": { "command": "pi \"Read {brief}, then answer its question.\"" },
-  "launcher": { "type": "inline" },
+  "launcher": { "type": "auto" },
   "theme": { "mode": "auto", "accent": "cyan" },
   "keys": { "run_round": "r", "ask_agent": "a" }
 }
@@ -376,7 +390,7 @@ The dashboard reads the `dash` section of the shared config file
 | D2 | Actions and jobs, inline launcher: `r`, `p`, `a`, `w`, `d`, `e`, `o`, `y`, `x`; Jobs view, log view, toasts | D1; tracking phases 2 and 3 |
 | D3 | Inbox and shepherd keys. Done: `s` (a job), `I` and the Shepherd tab, `A` (a confirm with the exact text; Cancel the default for a high-risk action), `E`, `X`; dash/README's "The shepherd's drafts" | D1; tracking phase 5 |
 | D4 | `dash --install` with release binaries; `status --short` recipes for a shell prompt and tmux. Done: [Entry point and install](#entry-point-and-install), the README's "In a shell prompt or a status bar" | D2 |
-| D5 | Optional launchers: `command` templates and the `herdr` preset | D2 |
+| D5 | Optional launchers: `command` templates and the `herdr` preset. Done for the agent (`a`): `auto` by default, the `herdr`, `tmux`, `wezterm` and `iterm2` presets, the `agent` template ([Launchers](#launchers-phase-d5-optional)). Left: jobs | D2 |
 
 D1 can start before tracking phase 4 ships: it is built and tested against synthetic `status --json` and
 `show --json` fixtures that follow the schema above. Phase 4 then has to produce that schema.
@@ -411,4 +425,5 @@ Left for phase D5, when the herdr launcher is built:
 
 1. Does `herdr tab focus` from a popup close the popup?
 2. The shape of a `tab_bar_right` entry of type `command` (its fields, its refresh interval).
-3. `herdr worktree open` or a plain tab for the worktree?
+3. `herdr worktree open` or a plain tab for the worktree? For the agent: a plain tab, its cwd the review worktree,
+   which the CLI owns.

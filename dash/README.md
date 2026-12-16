@@ -349,24 +349,27 @@ placeholder in single quotes, where the shell would not expand it, or in backquo
 `$(…)`), is a config error. Another agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in
 the review worktree with your rights: the reviewer's read-only rules do not apply to it.
 
-<a id="where-the-agent-opens"></a>**Where the agent opens**, `dash.agent.open`. No terminal-independent way to open a tab
-exists, so the dashboard reads its environment for the multiplexer or terminal it runs in, and uses its command:
+<a id="where-the-agent-opens"></a>**Where the agent opens**, `dash.launcher` (the design's phase D5, for the agent; jobs
+stay background processes). No terminal-independent way to open a tab exists, so the dashboard reads its environment
+for the multiplexer or terminal it runs in, and uses its command:
 
-| Runs in | Known by | The new tab |
+| `type` | Runs in, known by | The new tab |
 | --- | --- | --- |
-| herdr | `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "sh '<script>'"`: typed into the tab's shell, which stays open after the agent |
-| tmux | `$TMUX` | `tmux new-window -a -t $TMUX_PANE -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window |
-| WezTerm | `$WEZTERM_PANE` | `wezterm cli spawn --cwd <worktree> -- sh <script>` |
-| iTerm2 | `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `create tab with default profile command "sh '<script>'"` in iTerm2's current window |
-| anything else | `dash.agent.tab_command` | that command line, through `sh -c` |
+| `herdr` | herdr: `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "sh '<script>'"`: typed into the tab's shell, which stays open after the agent |
+| `tmux` | tmux: `$TMUX` | `tmux new-window -a -t $TMUX_PANE -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window |
+| `wezterm` | WezTerm: `$WEZTERM_PANE` | `wezterm cli spawn --cwd <worktree> -- sh <script>` |
+| `iterm2` | iTerm2: `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `create tab with default profile command "sh '<script>'"` in iTerm2's current window |
+| `command` | anything else | the template `dash.launcher.agent`, through `sh -c` |
+| `inline` | any terminal | none: the agent takes the dashboard's terminal |
 
-`auto` (the default) takes the first of `dash.agent.tab_command`, herdr, tmux, WezTerm and iTerm2 that is there (its
+`auto` (the default) takes the first of `dash.launcher.agent`, herdr, tmux, WezTerm and iTerm2 that is there (its
 program on `PATH` too), so a multiplexer before the terminal around it; with none, the agent takes the dashboard's
-terminal, as before. With both herdr and tmux, the environment can't tell which runs inside the other: herdr is taken.
-`here`: always the dashboard's terminal. `herdr`, `tmux`, `wezterm`, `iterm2` or `command`: that one only; when the
-dashboard does not run in it (or its program is not on `PATH`), `a` says why before writing the brief, and nothing
-runs. The dialog before the brief says where the agent opens, and the message line says when the tab is open, or why
-it could not be (a herdr pane left open when `pane run` failed is named).
+terminal, as `inline` does. With both herdr and tmux, the environment can't tell which runs inside the other: herdr is
+taken. `herdr`, `tmux`, `wezterm` or `iterm2`: that one only; when the dashboard does not run in it (or its program is
+not on `PATH`), `a` says why before writing the brief, and nothing runs. `command` without an `agent` template (a `job`
+one only, which the dashboard does not read yet): the dashboard's terminal. The dialog before the brief says where the
+agent opens, and the message line says when the tab is open, or why it could not be (a herdr pane left open when
+`pane run` failed is named).
 
 Every launcher runs the same script, `sh <script>`: a private file (0600) in the temporary folder that removes itself,
 sets the placeholders' variables and runs `gh pr-review session <PR-URL> -- sh -c <dash.agent.command>`, as the
@@ -374,14 +377,16 @@ dashboard's terminal would; a launcher that fails removes it. The session holds 
 a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
 until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
 run (126, 127) says why in the tab, which waits for Enter, as a tab closing with its program would take the reason
-with it. ctrl+c and ctrl+\ are the agent's.
+with it. ctrl+c and ctrl+\ are the agent's. In herdr, the tab's shell runs the script rather than `herdr agent start`,
+which starts an agent kind's own executable: outside the session (its locks) and `dash.agent.command`.
 
-`dash.agent.tab_command` is for a terminal the dashboard does not know: a command line, through `sh -c`, that opens a
-tab running `{command}`, with `{worktree}` and `{label}` (`agent widgets#813`) if it wants them, as references to
-environment variables, as in `dash.agent.command` (`GH_PR_REVIEW_TAB_COMMAND`, `GH_PR_REVIEW_WORKTREE`,
-`GH_PR_REVIEW_TAB_LABEL`). `{command}` is one shell word (`sh '<script>'`): `kitten @ launch --type=tab --cwd
-{worktree} sh -c {command}` for kitty (with `allow_remote_control`). Without `{command}`, or with a placeholder in
-single quotes, it is a config error. `auto` takes it before the terminals it knows.
+`dash.launcher.agent` is the template for a terminal the dashboard does not know: a command line, through `sh -c`,
+that opens a tab running `{cmd}`, with `{cwd}` (the review worktree), `{title}` (`agent widgets#813`) and the agent's
+placeholders (`{brief}`, `{worktree}`, `{pr}`, `{url}`, `{number}`) if it wants them, as references to environment
+variables, as in `dash.agent.command` (`GH_PR_REVIEW_CMD`, `GH_PR_REVIEW_CWD`, `GH_PR_REVIEW_TITLE`, …). `{cmd}` is one
+shell word (`sh '<script>'`): `kitten @ launch --type=tab --cwd {cwd} sh -c {cmd}` for kitty (with
+`allow_remote_control`), or the design's `tmux new-window -c {cwd} -n {title} {cmd}`. Without `{cmd}`, or with a
+placeholder in single quotes, it is a config error. `auto` takes it before the terminals it knows.
 
 **The ignore list.** `x`, `:mute-stale` and `:unmute` change only the `ignore` value of the config file: the rest of its
 text stays as it is, byte for byte, and the list is written on one line (`["owner/repo",
@@ -622,7 +627,7 @@ In the Jobs view and a job's log:
 ## Config
 
 The dashboard reads the `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`. The file is
-optional and every key has a default. Keys for later phases (`launcher`) are ignored.
+optional and every key has a default. Keys for later phases (`launcher.job`) are ignored.
 
 ```json
 {
@@ -650,8 +655,8 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
 | `agent.command` | `pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."` | `a`'s agent: a command line for `sh -c`, run in the review worktree, with `{brief}`, `{worktree}`, `{pr}`, `{url}` and `{number}` read from environment variables (see [Actions on a PR](#actions-on-a-pr)) |
-| `agent.open` | `auto` | Where `a`'s agent opens: `auto` (a new tab when the terminal allows it: `agent.tab_command`, herdr, tmux, WezTerm, iTerm2, else the dashboard's terminal), `here`, or one of `herdr`, `tmux`, `wezterm`, `iterm2`, `command` (see [Where the agent opens](#where-the-agent-opens)) |
-| `agent.tab_command` | — | A command line for `sh -c` that opens a new tab running `{command}` (`{worktree}`, `{label}` too), for a terminal the dashboard does not know |
+| `launcher.type` | `auto` | Where `a`'s agent opens: `auto` (a new tab when the terminal allows it: `launcher.agent`, herdr, tmux, WezTerm, iTerm2, else the dashboard's terminal), `inline` (the dashboard's terminal), `herdr`, `tmux`, `wezterm`, `iterm2`, or `command` (`launcher.agent`); see [Where the agent opens](#where-the-agent-opens). Jobs stay background processes |
+| `launcher.agent` | — | A template for `sh -c` that opens a new tab running `{cmd}` (`{cwd}`, `{title}` and the agent's placeholders too), for a terminal the dashboard does not know |
 
 Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `up`, `pageup`, `f5`; a sequence is
 `gg` or `g g`.

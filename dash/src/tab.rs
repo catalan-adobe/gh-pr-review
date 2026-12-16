@@ -1,34 +1,42 @@
 //! `a`'s agent in a new tab of the terminal the dashboard runs in, when that terminal says how to open one
-//! (`dash.agent.open`): a herdr tab, a tmux window, a WezTerm tab, an iTerm2 tab, or what the command of
-//! `dash.agent.tab_command` opens. The dashboard then stays on screen; else the agent takes its terminal, as before.
+//! (`dash.launcher`, the design's phase D5, for the agent): a herdr tab, a tmux window, a WezTerm tab, an iTerm2 tab, or
+//! what the template `dash.launcher.agent` opens. The dashboard then stays on screen; else the agent takes its
+//! terminal, as the `inline` launcher does.
 //!
 //! No terminal-independent way to open a tab exists (no escape sequence, no common API): the environment tells which
 //! multiplexer or terminal the dashboard runs in (`TermContext`), and each has its own command. `auto` takes the first
-//! of `dash.agent.tab_command`, herdr, tmux, WezTerm and iTerm2 that is there, so the innermost of a multiplexer and
-//! the terminal around it (herdr or tmux in iTerm2). With both herdr and tmux, the environment can't tell which is
-//! inside the other: herdr is taken, and `dash.agent.open` names the other.
+//! of `dash.launcher.agent`, herdr, tmux, WezTerm and iTerm2 that is there, so the innermost of a multiplexer and the
+//! terminal around it (herdr or tmux in iTerm2). With both herdr and tmux, the environment can't tell which is inside
+//! the other: herdr is taken, and `dash.launcher.type` names the other.
 //!
 //! The new tab runs a script, `sh <script>` (`script`): a private file (0600) that removes itself, sets the agent's
 //! environment and runs `gh pr-review session <url> -- <agent>`, as the dashboard's own terminal would. So every
 //! launcher gets the same short command, which herdr types into the new tab's shell and AppleScript passes to iTerm2,
 //! whatever the user's shell and its quoting. Without `--error-file`: a session that can't start says why in the tab,
-//! which waits for Enter, as a tab that closes with its program would take the reason with it.
+//! which waits for Enter, as a tab that closes with its program would take the reason with it. herdr's tab runs that
+//! script in its shell, not `herdr agent start`: that one starts an agent kind's own executable, outside the session
+//! (its locks) and `dash.agent.command`.
 
 use crate::actions::{shell_quote, substitute, which};
-use crate::config::AgentOpen;
+use crate::config::LauncherType;
 use crate::handover::Program;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// `dash.agent.tab_command`'s placeholders, and the environment variable each one reads (as `dash.agent.command`'s):
-/// `{command}`, what the new tab runs (one shell word: `sh '<script>'`), `{worktree}` and `{label}` (`agent
-/// widgets#813`).
-pub const TAB_PLACEHOLDERS: [(&str, &str); 3] = [
-    ("command", "GH_PR_REVIEW_TAB_COMMAND"),
+/// `dash.launcher.agent`'s placeholders, and the environment variable each one reads (as `dash.agent.command`'s):
+/// the agent's (`actions::PLACEHOLDERS`), then `{cmd}`, what the new tab runs (one shell word: `sh '<script>'`),
+/// `{cwd}` (the review worktree) and `{title}` (`agent widgets#813`).
+pub const LAUNCHER_PLACEHOLDERS: [(&str, &str); 8] = [
+    ("brief", "GH_PR_REVIEW_BRIEF"),
     ("worktree", "GH_PR_REVIEW_WORKTREE"),
-    ("label", "GH_PR_REVIEW_TAB_LABEL"),
+    ("pr", "GH_PR_REVIEW_PR"),
+    ("url", "GH_PR_REVIEW_URL"),
+    ("number", "GH_PR_REVIEW_NUMBER"),
+    ("cmd", "GH_PR_REVIEW_CMD"),
+    ("cwd", "GH_PR_REVIEW_CWD"),
+    ("title", "GH_PR_REVIEW_TITLE"),
 ];
 
 /// What the environment says about the terminal the dashboard runs in.
@@ -81,7 +89,7 @@ pub enum Launcher {
     Wezterm { bin: PathBuf },
     /// `osascript`: iTerm2's `create tab with default profile command`.
     Iterm2 { bin: PathBuf },
-    /// `dash.agent.tab_command`, through `sh -c`.
+    /// `dash.launcher.agent`, through `sh -c`.
     Command { template: String },
 }
 
@@ -93,77 +101,73 @@ impl Launcher {
             Launcher::Tmux { .. } => "a new tmux window",
             Launcher::Wezterm { .. } => "a new WezTerm tab",
             Launcher::Iterm2 { .. } => "a new iTerm2 tab",
-            Launcher::Command { .. } => "a new tab (dash.agent.tab_command)",
+            Launcher::Command { .. } => "a new tab (dash.launcher.agent)",
         }
     }
 }
 
-/// Where `a`'s agent runs, as `dash.agent.open` says: `None`, the dashboard's terminal (`here`, or `auto` where no tab
-/// can be opened); else how to open a tab. An error when `open` names a launcher the dashboard can't use here (not in
-/// that terminal, its program not on `path`): nothing runs, rather than in another place than the config says.
+/// Where `a`'s agent runs, as `dash.launcher` says: `None`, the dashboard's terminal (`inline`, `command` without an
+/// agent template, or `auto` where no tab can be opened); else how to open a tab. An error when the type names a
+/// terminal the dashboard can't use here (not in it, its program not on `path`): nothing runs, rather than in another
+/// place than the config says.
 pub fn choose(
-    open: AgentOpen,
-    tab_command: Option<&str>,
+    kind: LauncherType,
+    template: Option<&str>,
     term: &TermContext,
     os: &str,
     path: Option<&OsStr>,
 ) -> Result<Option<Launcher>, String> {
-    match open {
-        AgentOpen::Here => Ok(None),
-        AgentOpen::Command => match tab_command {
-            Some(t) => Ok(Some(Launcher::Command { template: t.to_string() })),
-            None => Err("dash.agent.open is command, but dash.agent.tab_command is not set".into()),
-        },
-        AgentOpen::Auto => {
-            if let Some(t) = tab_command {
-                return Ok(Some(Launcher::Command { template: t.to_string() }));
-            }
-            Ok([AgentOpen::Herdr, AgentOpen::Tmux, AgentOpen::Wezterm, AgentOpen::Iterm2]
+    let command = || template.map(|t| Launcher::Command { template: t.to_string() });
+    match kind {
+        LauncherType::Inline => Ok(None),
+        LauncherType::Command => Ok(command()),
+        LauncherType::Auto => Ok(command().or_else(|| {
+            [LauncherType::Herdr, LauncherType::Tmux, LauncherType::Wezterm, LauncherType::Iterm2]
                 .into_iter()
-                .find_map(|kind| detect(kind, term, os, path).ok()))
-        }
+                .find_map(|kind| detect(kind, term, os, path).ok())
+        })),
         kind => detect(kind, term, os, path)
             .map(Some)
-            .map_err(|why| format!("dash.agent.open is {}, but {why}", name(kind))),
+            .map_err(|why| format!("dash.launcher.type is {}, but {why}", name(kind))),
     }
 }
 
-fn name(kind: AgentOpen) -> &'static str {
+fn name(kind: LauncherType) -> &'static str {
     match kind {
-        AgentOpen::Auto => "auto",
-        AgentOpen::Here => "here",
-        AgentOpen::Herdr => "herdr",
-        AgentOpen::Tmux => "tmux",
-        AgentOpen::Wezterm => "wezterm",
-        AgentOpen::Iterm2 => "iterm2",
-        AgentOpen::Command => "command",
+        LauncherType::Auto => "auto",
+        LauncherType::Inline => "inline",
+        LauncherType::Herdr => "herdr",
+        LauncherType::Tmux => "tmux",
+        LauncherType::Wezterm => "wezterm",
+        LauncherType::Iterm2 => "iterm2",
+        LauncherType::Command => "command",
     }
 }
 
 /// The launcher `kind`, when the dashboard runs in it and its program is on `path`; else why not.
-fn detect(kind: AgentOpen, term: &TermContext, os: &str, path: Option<&OsStr>) -> Result<Launcher, String> {
+fn detect(kind: LauncherType, term: &TermContext, os: &str, path: Option<&OsStr>) -> Result<Launcher, String> {
     let bin = |name: &str| which(name, path).ok_or_else(|| format!("{name} is not on PATH"));
     match kind {
-        AgentOpen::Herdr if !term.herdr => {
+        LauncherType::Herdr if !term.herdr => {
             Err("the dashboard does not run in a herdr pane (HERDR_ENV is not 1)".into())
         }
-        AgentOpen::Herdr => Ok(Launcher::Herdr { bin: bin("herdr")?, workspace: term.herdr_workspace.clone() }),
-        AgentOpen::Tmux if !term.tmux => Err("the dashboard does not run in tmux ($TMUX is not set)".into()),
-        AgentOpen::Tmux => Ok(Launcher::Tmux { bin: bin("tmux")?, pane: term.tmux_pane.clone() }),
-        AgentOpen::Wezterm if !term.wezterm => {
+        LauncherType::Herdr => Ok(Launcher::Herdr { bin: bin("herdr")?, workspace: term.herdr_workspace.clone() }),
+        LauncherType::Tmux if !term.tmux => Err("the dashboard does not run in tmux ($TMUX is not set)".into()),
+        LauncherType::Tmux => Ok(Launcher::Tmux { bin: bin("tmux")?, pane: term.tmux_pane.clone() }),
+        LauncherType::Wezterm if !term.wezterm => {
             Err("the dashboard does not run in WezTerm ($WEZTERM_PANE is not set)".into())
         }
-        AgentOpen::Wezterm => Ok(Launcher::Wezterm { bin: bin("wezterm")? }),
-        AgentOpen::Iterm2 if os != "macos" => Err("iTerm2 runs on macOS only".into()),
-        AgentOpen::Iterm2 if !term.iterm => {
+        LauncherType::Wezterm => Ok(Launcher::Wezterm { bin: bin("wezterm")? }),
+        LauncherType::Iterm2 if os != "macos" => Err("iTerm2 runs on macOS only".into()),
+        LauncherType::Iterm2 if !term.iterm => {
             Err("the dashboard does not run in iTerm2 (TERM_PROGRAM is not iTerm.app)".into())
         }
-        AgentOpen::Iterm2 if term.ssh => {
+        LauncherType::Iterm2 if term.ssh => {
             Err("the dashboard runs over SSH: AppleScript would open the tab on this machine, not the terminal's"
                 .into())
         }
-        AgentOpen::Iterm2 => Ok(Launcher::Iterm2 { bin: bin("osascript")? }),
-        AgentOpen::Auto | AgentOpen::Here | AgentOpen::Command => Err("not a terminal".into()),
+        LauncherType::Iterm2 => Ok(Launcher::Iterm2 { bin: bin("osascript")? }),
+        LauncherType::Auto | LauncherType::Inline | LauncherType::Command => Err("not a terminal".into()),
     }
 }
 
@@ -236,10 +240,14 @@ fn launch(req: &TabRequest, script: &Path) -> Result<(), String> {
             Ok(())
         }
         Launcher::Command { template } => {
-            let line = substitute(template, &TAB_PLACEHOLDERS).map_err(|e| format!("dash.agent.tab_command: {e}"))?;
-            let values = [command, req.worktree.display().to_string(), req.label.clone()];
-            let env: Vec<(String, String)> =
-                TAB_PLACEHOLDERS.iter().zip(values).map(|((_, var), v)| (var.to_string(), v)).collect();
+            let line = substitute(template, &LAUNCHER_PLACEHOLDERS).map_err(|e| format!("dash.launcher.agent: {e}"))?;
+            // The agent's placeholders are in its environment already.
+            let mut env = req.program.env.clone();
+            env.extend([
+                ("GH_PR_REVIEW_CMD".to_string(), command),
+                ("GH_PR_REVIEW_CWD".to_string(), req.worktree.display().to_string()),
+                ("GH_PR_REVIEW_TITLE".to_string(), req.label.clone()),
+            ]);
             run(&["sh".into(), "-c".into(), line], &env).map(|_| ())
         }
         launcher => {
@@ -270,7 +278,7 @@ pub fn herdr_pane(answer: &str) -> Result<String, String> {
 }
 
 /// The one command of tmux, WezTerm and iTerm2 that opens the tab and runs `sh <script>` in it (`command`, as one
-/// string, for iTerm2). `None` for herdr and `tab_command`.
+/// string, for iTerm2). `None` for herdr and `launcher.agent`.
 pub fn single_argv(
     launcher: &Launcher,
     script: &Path,
@@ -398,7 +406,7 @@ mod tests {
             iterm: true,
             ssh: false,
         };
-        let pick = |t: &TermContext, os: &str| choose(AgentOpen::Auto, None, t, os, path).unwrap();
+        let pick = |t: &TermContext, os: &str| choose(LauncherType::Auto, None, t, os, path).unwrap();
         assert_eq!(pick(&all, "macos"), Some(Launcher::Herdr { bin: dir.join("herdr"), workspace: Some("w1".into()) }));
         let t = TermContext { herdr: false, ..all.clone() };
         assert_eq!(pick(&t, "macos"), Some(Launcher::Tmux { bin: dir.join("tmux"), pane: Some("%3".into()) }));
@@ -412,15 +420,21 @@ mod tests {
         // A program that is not on PATH: the next.
         let few = bins("auto-few", &["tmux"]);
         assert!(matches!(
-            choose(AgentOpen::Auto, None, &all, "macos", Some(few.as_os_str())).unwrap(),
+            choose(LauncherType::Auto, None, &all, "macos", Some(few.as_os_str())).unwrap(),
             Some(Launcher::Tmux { .. })
         ));
-        // tab_command first.
+        // The agent template first.
         assert_eq!(
-            choose(AgentOpen::Auto, Some("x {command}"), &all, "macos", path).unwrap(),
-            Some(Launcher::Command { template: "x {command}".into() })
+            choose(LauncherType::Auto, Some("x {cmd}"), &all, "macos", path).unwrap(),
+            Some(Launcher::Command { template: "x {cmd}".into() })
         );
-        assert_eq!(choose(AgentOpen::Here, Some("x {command}"), &all, "macos", path).unwrap(), None);
+        assert_eq!(choose(LauncherType::Inline, Some("x {cmd}"), &all, "macos", path).unwrap(), None);
+        // command: the template; none (a job template only): the dashboard's terminal.
+        assert!(matches!(
+            choose(LauncherType::Command, Some("x {cmd}"), &all, "macos", path).unwrap(),
+            Some(Launcher::Command { .. })
+        ));
+        assert_eq!(choose(LauncherType::Command, None, &all, "macos", path).unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(few);
     }
@@ -431,22 +445,18 @@ mod tests {
         let path = Some(dir.as_os_str());
         let t = TermContext { herdr: true, tmux: true, ..TermContext::default() };
         // Named, tmux wins over herdr.
-        assert!(matches!(choose(AgentOpen::Tmux, None, &t, "linux", path).unwrap(), Some(Launcher::Tmux { .. })));
+        assert!(matches!(choose(LauncherType::Tmux, None, &t, "linux", path).unwrap(), Some(Launcher::Tmux { .. })));
         assert_eq!(
-            choose(AgentOpen::Herdr, None, &t, "linux", path).unwrap_err(),
-            "dash.agent.open is herdr, but herdr is not on PATH"
+            choose(LauncherType::Herdr, None, &t, "linux", path).unwrap_err(),
+            "dash.launcher.type is herdr, but herdr is not on PATH"
         );
         assert_eq!(
-            choose(AgentOpen::Wezterm, None, &t, "linux", path).unwrap_err(),
-            "dash.agent.open is wezterm, but the dashboard does not run in WezTerm ($WEZTERM_PANE is not set)"
+            choose(LauncherType::Wezterm, None, &t, "linux", path).unwrap_err(),
+            "dash.launcher.type is wezterm, but the dashboard does not run in WezTerm ($WEZTERM_PANE is not set)"
         );
         assert_eq!(
-            choose(AgentOpen::Iterm2, None, &t, "linux", path).unwrap_err(),
-            "dash.agent.open is iterm2, but iTerm2 runs on macOS only"
-        );
-        assert_eq!(
-            choose(AgentOpen::Command, None, &t, "linux", path).unwrap_err(),
-            "dash.agent.open is command, but dash.agent.tab_command is not set"
+            choose(LauncherType::Iterm2, None, &t, "linux", path).unwrap_err(),
+            "dash.launcher.type is iterm2, but iTerm2 runs on macOS only"
         );
         let _ = std::fs::remove_dir_all(dir);
     }

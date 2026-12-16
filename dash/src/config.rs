@@ -21,6 +21,8 @@ pub struct Config {
     pub keys: BTreeMap<String, KeySpec>,
     /// `a`: the agent's command line.
     pub agent: AgentConfig,
+    /// Where `a`'s agent runs: a new tab of the terminal the dashboard runs in, or that terminal (`tab.rs`).
+    pub launcher: LauncherConfig,
     /// Polls GitHub's notifications (`gh pr-review poll`, as often as GitHub allows: a 304 costs nothing) and reads the
     /// status again when one comes, between the refreshes of `refresh_minutes`.
     pub watch_notifications: bool,
@@ -30,32 +32,41 @@ pub struct Config {
 
 /// `dash.agent`: `command` runs in the review worktree, through `sh -c`, with `{brief}`, `{worktree}`, `{pr}`, `{url}`
 /// and `{number}` replaced by references to environment variables that hold their values (`actions::substitute`).
-/// `open` says where: a new tab of the terminal the dashboard runs in, or that terminal (`tab.rs`).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AgentConfig {
     pub command: String,
-    pub open: AgentOpen,
-    /// A command line, for `sh -c`, that opens a new tab running `{command}` (`tab::TAB_PLACEHOLDERS`): for a terminal
-    /// the dashboard does not know. `auto` takes it before the ones it knows.
-    pub tab_command: Option<String>,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        AgentConfig { command: crate::actions::DEFAULT_AGENT.into(), open: AgentOpen::Auto, tab_command: None }
+        AgentConfig { command: crate::actions::DEFAULT_AGENT.into() }
     }
 }
 
-/// `dash.agent.open`: where `a`'s agent runs. `auto`: a new tab when the terminal the dashboard runs in can open one
-/// (`dash.agent.tab_command`, herdr, tmux, WezTerm, iTerm2, the first there), else the dashboard's terminal; `here`:
-/// the dashboard's terminal; a launcher's name: that one, or an error saying why it can't.
+/// `dash.launcher` (the design's phase D5): where `a`'s agent runs. Jobs stay background processes: `job`, the
+/// design's template for them, is not read yet.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct LauncherConfig {
+    #[serde(rename = "type")]
+    pub kind: LauncherType,
+    /// `command`'s template for the agent: a command line, for `sh -c`, that opens a tab running `{cmd}`, with
+    /// `{cwd}`, `{title}` and the agent's placeholders (`tab::LAUNCHER_PLACEHOLDERS`). `auto` takes it before the
+    /// terminals it knows.
+    pub agent: Option<String>,
+}
+
+/// `dash.launcher.type`. `auto`: a new tab when the terminal the dashboard runs in can open one (`launcher.agent`,
+/// herdr, tmux, WezTerm, iTerm2, the first there), else the dashboard's terminal; `inline`: the dashboard's terminal;
+/// `command`: `launcher.agent` (none: the dashboard's terminal); a terminal's name: that one, or an error saying why it
+/// can't.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum AgentOpen {
+pub enum LauncherType {
     #[default]
     Auto,
-    Here,
+    Inline,
     Herdr,
     Tmux,
     Wezterm,
@@ -73,6 +84,7 @@ impl Default for Config {
             theme: ThemeConfig::default(),
             keys: BTreeMap::new(),
             agent: AgentConfig::default(),
+            launcher: LauncherConfig::default(),
             watch_notifications: true,
             mouse: true,
         }
@@ -231,18 +243,15 @@ pub fn parse(text: &str) -> Result<Config, String> {
             }
             crate::actions::substitute(&cfg.agent.command, &crate::actions::PLACEHOLDERS)
                 .map_err(|e| format!("dash.agent.command: {e}"))?;
-            if let Some(t) = &cfg.agent.tab_command {
+            if let Some(t) = &cfg.launcher.agent {
                 if t.trim().is_empty() {
-                    return Err("dash.agent.tab_command must be a command line".into());
+                    return Err("dash.launcher.agent must be a command line".into());
                 }
-                crate::actions::substitute(t, &crate::tab::TAB_PLACEHOLDERS)
-                    .map_err(|e| format!("dash.agent.tab_command: {e}"))?;
-                if !t.contains("{command}") {
-                    return Err("dash.agent.tab_command must run {command} in the new tab".into());
+                crate::actions::substitute(t, &crate::tab::LAUNCHER_PLACEHOLDERS)
+                    .map_err(|e| format!("dash.launcher.agent: {e}"))?;
+                if !t.contains("{cmd}") {
+                    return Err("dash.launcher.agent must run {cmd} in the new tab".into());
                 }
-            }
-            if cfg.agent.open == AgentOpen::Command && cfg.agent.tab_command.is_none() {
-                return Err("dash.agent.open is command: dash.agent.tab_command must be set".into());
             }
             Ok(cfg)
         }
@@ -325,41 +334,43 @@ mod tests {
         assert!(parse("{").is_err());
     }
 
-    /// `dash.agent.open` and `tab_command`: `auto` and none by default; a tab command must run `{command}`, its
-    /// placeholders where the shell expands them; `command` needs one.
+    /// `dash.launcher`: `auto` and no template by default; the design's `inline` and `command` (a `job` template is
+    /// not read yet, and needs no `agent` one); an agent template must run `{cmd}`, its placeholders where the shell
+    /// expands them.
     #[test]
     fn where_the_agent_opens() {
         let cfg = parse(r#"{"dash": {}}"#).unwrap();
-        assert_eq!((cfg.agent.open, cfg.agent.tab_command), (AgentOpen::Auto, None));
-        for (name, open) in [
-            ("here", AgentOpen::Here),
-            ("herdr", AgentOpen::Herdr),
-            ("tmux", AgentOpen::Tmux),
-            ("wezterm", AgentOpen::Wezterm),
-            ("iterm2", AgentOpen::Iterm2),
+        assert_eq!(cfg.launcher, LauncherConfig { kind: LauncherType::Auto, agent: None });
+        for (name, kind) in [
+            ("inline", LauncherType::Inline),
+            ("herdr", LauncherType::Herdr),
+            ("tmux", LauncherType::Tmux),
+            ("wezterm", LauncherType::Wezterm),
+            ("iterm2", LauncherType::Iterm2),
+            ("command", LauncherType::Command),
         ] {
-            let cfg = parse(&format!(r#"{{"dash": {{"agent": {{"open": "{name}"}}}}}}"#)).unwrap();
-            assert_eq!(cfg.agent.open, open);
-            assert_eq!(cfg.agent.command, crate::actions::DEFAULT_AGENT, "the command stays the default");
+            let cfg = parse(&format!(r#"{{"dash": {{"launcher": {{"type": "{name}"}}}}}}"#)).unwrap();
+            assert_eq!(cfg.launcher.kind, kind);
         }
-        assert!(parse(r#"{"dash": {"agent": {"open": "kitty"}}}"#).is_err());
-        let cfg =
-            parse(r#"{"dash": {"agent": {"open": "command", "tab_command": "mux new-tab -- {command}"}}}"#).unwrap();
-        assert_eq!(cfg.agent.tab_command.as_deref(), Some("mux new-tab -- {command}"));
+        assert!(parse(r#"{"dash": {"launcher": {"type": "kitty"}}}"#).is_err());
+        // The design's example.
+        let cfg = parse(
+            r#"{"dash": {"launcher": {"type": "command", "job": "tmux new-window -d -c {cwd} -n {title} {cmd}",
+                "agent": "tmux new-window -c {cwd} -n {title} {cmd}"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.launcher.agent.as_deref(), Some("tmux new-window -c {cwd} -n {title} {cmd}"));
         assert_eq!(
-            parse(r#"{"dash": {"agent": {"open": "command"}}}"#).unwrap_err(),
-            "dash.agent.open is command: dash.agent.tab_command must be set"
+            parse(r#"{"dash": {"launcher": {"agent": "mux new-tab {cwd}"}}}"#).unwrap_err(),
+            "dash.launcher.agent must run {cmd} in the new tab"
         );
         assert_eq!(
-            parse(r#"{"dash": {"agent": {"tab_command": "mux new-tab {worktree}"}}}"#).unwrap_err(),
-            "dash.agent.tab_command must run {command} in the new tab"
+            parse(r#"{"dash": {"launcher": {"agent": " "}}}"#).unwrap_err(),
+            "dash.launcher.agent must be a command line"
         );
-        assert_eq!(
-            parse(r#"{"dash": {"agent": {"tab_command": " "}}}"#).unwrap_err(),
-            "dash.agent.tab_command must be a command line"
-        );
-        let err = parse(r#"{"dash": {"agent": {"tab_command": "mux '{command}'"}}}"#).unwrap_err();
-        assert!(err.starts_with("dash.agent.tab_command: {command} is inside single quotes"), "{err}");
+        let err = parse(r#"{"dash": {"launcher": {"agent": "mux '{cmd}'"}}}"#).unwrap_err();
+        assert!(err.starts_with("dash.launcher.agent: {cmd} is inside single quotes"), "{err}");
+        assert!(parse(r#"{"dash": {"launcher": {"agent": "mux {cmd} {brief} {pr}"}}}"#).is_ok());
     }
 
     /// A bare model ID saved before the pattern (`gpt-5`): the config keeps it and all its other settings.

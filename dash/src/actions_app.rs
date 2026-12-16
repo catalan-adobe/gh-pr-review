@@ -245,13 +245,13 @@ impl App {
         Handover { program: Program { argv: full, ..Program::default() }, what, error_file, ..Handover::default() }
     }
 
-    /// Where `a`'s agent opens (`dash.agent.open`): `None`, this terminal; else the new tab's launcher. An error when
-    /// the config names a launcher that is not there.
+    /// Where `a`'s agent opens (`dash.launcher`): `None`, this terminal; else the new tab's launcher. An error when
+    /// the config names a terminal that is not there.
     pub fn agent_tab(&self) -> Result<Option<crate::tab::Launcher>, String> {
-        let agent = &self.config.agent;
+        let launcher = &self.config.launcher;
         crate::tab::choose(
-            agent.open,
-            agent.tab_command.as_deref(),
+            launcher.kind,
+            launcher.agent.as_deref(),
             &self.tools.term,
             &self.tools.os,
             self.tools.path.as_deref(),
