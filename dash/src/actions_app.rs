@@ -342,8 +342,18 @@ impl App {
                 }
             }
         }
-        if let Some(path) = self.tools.path.as_ref().and_then(|p| p.to_str()) {
-            program.env.push(("PATH".into(), path.into()));
+        // A PATH that is not UTF-8 can't go in the script: said, rather than the tab using its server's.
+        match self.tools.path.as_ref().map(|p| p.to_str()) {
+            Some(Some(path)) => program.env.push(("PATH".into(), path.into())),
+            Some(None) => {
+                self.warn(format!(
+                    "Could not open the agent in {}: the dashboard's PATH is not UTF-8 (dash.launcher.type \"inline\" \
+                     runs it here)",
+                    launcher.place()
+                ));
+                return;
+            }
+            None => {}
         }
         if let Some(root) = &self.state_root {
             program.env.push(("GH_PR_REVIEW_STATE".into(), root.display().to_string()));

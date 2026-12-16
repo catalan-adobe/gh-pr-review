@@ -2206,6 +2206,7 @@ fn session_cli(dir: &Dir) -> Vec<String> {
         r#"d='{d}'
 printf '%s\n' "$@" >"$d/session.args"
 printf '%s\n' "${{GH_PR_REVIEW_STATE-unset}}" >"$d/session.state"
+printf '%s\n' "${{PATH-unset}}" >"$d/session.path"
 pwd -P >"$d/session.cwd"
 [ "$1" = session ] || exit 9
 err=; [ "$3" = --error-file ] && err=$4
@@ -2337,8 +2338,8 @@ fn edit_a_draft_hands_the_terminal_to_shepherd_edit() {
 
 /// A fake `herdr`: logs each call's arguments to `<dir>/herdr.<n>`; `tab create` answers its new pane, as herdr does
 /// (unless `<dir>/herdr-fail` is there: an error, JSON on stderr); `pane run` runs the command it would type into the
-/// new tab's shell, with none of the dashboard's environment (as a multiplexer's server may start it). In `<dir>/bin`,
-/// for the app's `PATH`.
+/// new tab's shell: in the folder `tab create` was given (`--cwd`, the worktree), with none of the dashboard's
+/// environment (as a multiplexer's server may start it). In `<dir>/bin`, for the app's `PATH`.
 fn fake_herdr(dir: &Dir) -> PathBuf {
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -2353,8 +2354,10 @@ case "$1 $2" in
         echo '{{"error":{{"code":"not_found","message":"workspace w7 not found"}}}}' >&2
         exit 1
     fi
+    while [ "$1" != --cwd ]; do shift; done
+    printf '%s' "$2" >"$d/tab.cwd"
     echo '{{"id":"1","result":{{"tab":{{"tab_id":"w7:t3"}},"root_pane":{{"pane_id":"w7:p12"}}}}}}' ;;
-"pane run") [ "$3" = w7:p12 ] && env -i /bin/sh -c "$4" </dev/null ;;
+"pane run") [ "$3" = w7:p12 ] && cd "$(cat "$d/tab.cwd")" && env -i /bin/sh -c "$4" </dev/null ;;
 *) exit 2 ;;
 esac"#
     );
@@ -2424,8 +2427,11 @@ fn ask_an_agent_in_a_new_herdr_tab() {
     // The tab's environment is not the dashboard's: the session gets its state folder, and starts in its folder
     // (where a relative CLI path is the dashboard's), not in the worktree the tab starts in.
     assert_eq!(dir.read("session.state").trim(), dir.path("state").display().to_string());
+    assert_eq!(dir.read("tab.cwd"), wt, "the tab starts in the worktree");
     let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_ne!(cwd.display().to_string(), wt);
     assert_eq!(dir.read("session.cwd").trim(), cwd.display().to_string());
+    assert_eq!(dir.read("session.path").trim(), format!("{}:/usr/bin:/bin", bin.display()), "the dashboard's PATH");
     let brief =
         std::fs::read_dir(dir.path("state/github.com/acme/widgets/813")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(dir.read("agent.out.args"), format!("Read {}\n{KEY_813}\nN=813\n{URL_813}\n{wt}\n", brief.display()));
@@ -2516,4 +2522,28 @@ cd /
     assert!(message(&app).starts_with("The agent is open in a new tab (dash.launcher.agent): "), "{}", message(&app));
     assert_eq!(dir.read("tab.args"), format!("agent widgets#813\n{wt}\n813\n"));
     assert_eq!(dir.read("agent.out.args"), "813\n");
+}
+
+/// A dashboard PATH that is not UTF-8 (valid on Unix) can't go in the tab's script: `a` says so, rather than the tab
+/// using its server's PATH; nothing opens.
+#[test]
+fn a_path_that_is_not_utf8_is_said() {
+    use std::os::unix::ffi::OsStringExt;
+    let _scripts = TAB_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Dir::new("path-utf8");
+    let mut app = app(&dir);
+    let bin = fake_herdr(&dir);
+    let mut path = format!("{}:/usr/bin:/bin:/opt/", bin.display()).into_bytes();
+    path.push(0xff);
+    app.tools.path = Some(std::ffi::OsString::from_vec(path));
+    app.tools.term = gh_pr_review_dash::tab::TermContext { herdr: true, ..Default::default() };
+    press(&mut app, &format!("{ON_813}a\n"));
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(app.handover.is_none() && app.effects.is_empty());
+    assert_eq!(
+        message(&app),
+        "Could not open the agent in a new herdr tab: the dashboard's PATH is not UTF-8 (dash.launcher.type \"inline\" \
+         runs it here)"
+    );
+    assert!(!dir.path("herdr.0").exists(), "herdr was not asked");
 }

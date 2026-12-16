@@ -377,7 +377,9 @@ dashboard's terminal would; a launcher that fails removes it. The new tab's shel
 (herdr and WezTerm: the worktree) and with its server's environment, not the dashboard's, so the script first goes to
 the dashboard's folder (a relative CLI path, `GH_PR_REVIEW_BIN=./gh-pr-review`, is then the dashboard's, never a file
 of the PR's worktree; the session goes to the worktree under its locks) and sets the dashboard's `PATH` and its state
-folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json` and locks where the dashboard does. The session holds the PR's locks while the agent runs, so
+folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json` and locks where the dashboard does. A
+`PATH` that is not UTF-8 can't go in the script: `a` says so and opens nothing (`inline` runs it in the dashboard's
+terminal). The session holds the PR's locks while the agent runs, so
 a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
 until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
 run (126, 127) says why in the tab, which waits for Enter, as a tab closing with its program would take the reason

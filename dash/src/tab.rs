@@ -511,6 +511,7 @@ mod tests {
             single_argv(&Launcher::Iterm2 { bin: "/usr/bin/osascript".into() }, script, "sh '/tmp/s'", wt).unwrap();
         assert_eq!(iterm.last().unwrap(), "sh '/tmp/s'");
         assert!(iterm[4].starts_with(r#"tell application id "com.googlecode.iterm2" to "#), "{}", iterm[4]);
+        assert!(iterm[4].ends_with("create tab with default profile command (item 1 of argv)"), "{}", iterm[4]);
         let herdr = Launcher::Herdr { bin: "/b/herdr".into(), workspace: Some("w1".into()) };
         assert!(single_argv(&herdr, script, "", wt).is_none());
         assert!(single_argv(&Launcher::Tmux { bin: tmux.into(), pane: None }, script, "", wt).is_none());
