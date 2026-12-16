@@ -35,8 +35,9 @@ gh extension install catalan-adobe/gh-pr-review
 gh pr-review --doctor
 ```
 
-`--doctor` checks every prerequisite and tells you exactly how to fix
-anything missing. Once it's all ✓:
+`--doctor` checks CLI prerequisites and whether Pi lists the selected `azure-openai` model with extensions disabled.
+It doesn't send an inference request or verify that the deployment grants you access. Once the checks pass and your
+model access is set up:
 
 ```
 gh pr-review https://github.com/owner/repo/pull/42
@@ -60,10 +61,11 @@ after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 
 ### Set up the default model
 
-In pi, register the `gpt-6.3-astra` deployment on the `azure-openai` provider using the `openai-responses` API.
+In Pi's user-level `~/.pi/agent/models.json`, register the `gpt-6.3-astra` deployment on the `azure-openai` provider
+using the `openai-responses` API.
 Configure the provider to reach `https://ec-dev-ai-foundry-resource.services.ai.azure.com/openai/v1` (or your
 local proxy for that endpoint) and authenticate with credentials that have inference access to the deployment.
-Verify that `pi --list-models gpt-6.3-astra` shows `azure-openai` and `gpt-6.3-astra`.
+Verify that `pi --no-extensions --list-models gpt-6.3-astra` shows `azure-openai` and `gpt-6.3-astra` on the same row.
 
 If you use GitHub Copilot instead, sign in with `pi` → `/login` → GitHub Copilot and set
 `GH_PR_REVIEW_MODEL=github-copilot/gpt-5.6-sol` in your environment. If you previously set a dashboard model (for
@@ -1241,7 +1243,7 @@ It only drafts: `gh pr-review shepherd inbox` shows what waits for you.
 ## Troubleshooting
 
 - **Empty review** — pi may have failed or timed out; retry with
-  `--model github-copilot/gpt-5.5` (or any other model from `pi --list-models`).
+  `--model github-copilot/gpt-5.5` (or any other model from `pi --no-extensions --list-models`).
 - **`gh not authenticated`** — `gh auth login`. A run checks `gh`'s login on the PR URL's host by reading the account
   there (`gh api --hostname <host> user`) with the token the run uses: with `--user`, that login's, else the one `gh`
   reads for the host (an environment token's, or the stored login's), so another login's expired token on that host

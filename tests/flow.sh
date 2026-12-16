@@ -75,6 +75,8 @@ setup() { # approach-output code-review-output [discussion-exit-code] [failing-p
 	stub=$(mktemp -d "$stubs/stub.XXXXXX")
 	mkdir -p "$stub/bin" "$stub/home/.pi/agent" "$stub/work"
 	: >"$stub/pi.calls"
+	printf '%s\n' 'provider model context max-out thinking images' 'azure-openai gpt-6.3-astra 1.1M 128K yes yes' \
+		>"$stub/pi.models"
 	echo '{"github-copilot":{}}' >"$stub/home/.pi/agent/auth.json"
 	printf '%s' "$1" >"$stub/approach.out"
 	printf '%s' "$2" >"$stub/review.out"
@@ -229,6 +231,11 @@ esac
 S
 	cat >"$stub/bin/pi" <<S
 #!/usr/bin/env bash
+if [[ "\${*: -1}" == --list-models ]]; then
+	printf '%s\n' "\$*" >>"$stub/pi.models.calls"
+	cat "$stub/pi.models"
+	exit
+fi
 echo call >>"$stub/pi.calls"
 pwd >"$stub/pi.pwd"
 # pi.evil: each pass logs its folder and tries git stash (refused); the code review then tries git checkout -b evil
@@ -321,7 +328,7 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 fresh() { # each run starts with no model calls, nothing posted and no session
 	: >"$stub/pi.calls"
 	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/gh.hosts" \
-		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token"
+		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token" "$stub/pi.models.calls"
 	# lock.pid: a run of this PR holds the lock with that PID.
 	if [[ -f "$stub/lock.pid" ]]; then
 		mkdir -p "$(prdir)/lock"
@@ -2485,6 +2492,31 @@ expect "doctor: gh's login on the PR's host, as gh api reads it with the run's t
 	'grep -qxF "✓ gh authenticated on github.com as me" "$stub/out.log" &&
 		grep -qx "api --hostname github.com user --jq .login " "$stub/gh.calls" &&
 		! grep -q "auth status" "$stub/gh.calls"'
+expect "doctor: lists the exact Foundry deployment without extensions or inference" \
+	'[[ $rc == 0 && $calls == 0 ]] && grep -qxF "✓ pi lists $default (inference not checked)" "$stub/out.log" &&
+		grep -qxF -- "--no-context-files --no-skills --no-extensions --no-mcp --no-approve --list-models" "$stub/pi.models.calls"'
+cp "$stub/pi.models" "$stub/pi.models.ok"
+printf '%s\n' 'provider model context max-out thinking images' 'azure-openai-direct gpt-6.3-astra 1.1M 128K yes yes' \
+	'azure-openai gpt-6.3-astra-preview 1.1M 128K yes yes' >"$stub/pi.models"
+run --doctor
+expect "doctor: a missing Foundry deployment fails with setup advice even when Pi lists near matches" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep -qxF "✗ pi did not list $default with extensions disabled" "$stub/out.log" &&
+		grep -qF "GH_PR_REVIEW_MODEL" "$stub/out.log" && ! grep -q "All checks passed" "$stub/out.log"'
+run --doctor --model github-copilot/gpt-5.6-sol
+expect "doctor: a Copilot override checks Copilot credentials instead of listing models" \
+	'[[ $rc == 0 && $calls == 0 && ! -e "$stub/pi.models.calls" ]] && grep -qxF "✓ pi has GitHub Copilot credentials" "$stub/out.log"'
+mv "$stub/pi.models.ok" "$stub/pi.models"
+run --doctor --model "$default:high"
+expect "doctor: a thinking suffix does not change the Foundry deployment ID" \
+	'[[ $rc == 0 && $calls == 0 ]] && grep -qxF "✓ pi lists $default (inference not checked)" "$stub/out.log"'
+unknown_thinking=Azure-OpenAI/gpt-6.3-astra:bogus
+run --doctor --model "$unknown_thinking"
+expect "doctor: a mixed-case provider is checked and an unrecognized thinking suffix does not match the unsuffixed ID" \
+	'[[ $rc == 1 && $calls == 0 ]] && grep -qxF "✗ pi did not list $unknown_thinking with extensions disabled" "$stub/out.log"'
+printf '%s\n' 'azure-openai deployment:2026 1.1M 128K yes yes' >>"$stub/pi.models"
+run --doctor --model azure-openai/DEPLOYMENT:2026
+expect "doctor: a literal model ID containing a colon is matched case-insensitively" \
+	'[[ $rc == 0 && $calls == 0 ]] && grep -qxF "✓ pi lists azure-openai/deployment:2026 (inference not checked)" "$stub/out.log"'
 mkdir -p "$cfg"
 echo '{"roots": ["~/src", "/work"], "clones": {"github.com/o/r": "~/src/r"}}' >"$cfg/config.json"
 run --doctor
@@ -2558,7 +2590,7 @@ default_model() { # <GH_PR_REVIEW_MODEL, or - for unset> [extra args...]
 	) && rc=0 || rc=$?
 	collect
 }
-no_calls() { [[ $calls == 0 && ! -e "$stub/gh.calls" && ! -e "$stub/git.calls" && ! -e "$stub/home/.local/state" ]]; }
+no_calls() { [[ $calls == 0 && ! -e "$stub/pi.models.calls" && ! -e "$stub/gh.calls" && ! -e "$stub/git.calls" && ! -e "$stub/home/.local/state" ]]; }
 cp "$stub/bin/gh" "$stub/gh.real"
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.calls"\nexit 1\n' "$stub" >"$stub/bin/gh"
 run --doctor

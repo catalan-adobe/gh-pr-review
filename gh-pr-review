@@ -410,6 +410,29 @@ pf_fail() {
 	PREFLIGHT_FAILURES=$((PREFLIGHT_FAILURES + 1))
 }
 
+# Check Pi's locally available models, without an inference call. Like Pi, match the full ID first, then try the
+# ID without a recognized thinking suffix. A row from another provider or with a similar name is not a match.
+doctor_azure_model() {
+	local without_thinking="" listed
+	case "${MODEL##*:}" in
+	off | minimal | low | medium | high | xhigh | max) without_thinking=${MODEL%:*} ;;
+	esac
+	if listed=$(pi --no-context-files --no-skills --no-extensions --no-mcp --no-approve --list-models 2>/dev/null |
+		awk -v model="$MODEL" -v alternate="$without_thinking" '
+			tolower($1) == "azure-openai" {
+				id = $1 "/" $2
+				if (tolower(id) == tolower(model)) exact = id
+				else if (tolower(id) == tolower(alternate)) fallback = id
+			}
+			END { if (exact != "") print exact; else if (fallback != "") print fallback; else exit 1 }
+		'); then
+		pf_ok "pi lists $listed (inference not checked)"
+	else
+		pf_fail "pi did not list $MODEL with extensions disabled" \
+			"check the deployment and credentials in pi's configuration (README: Set up the default model), or set GH_PR_REVIEW_MODEL to another model"
+	fi
+}
+
 # 0 when the run may send a token to <host> (as gh_api_host gives it), which the PR's URL names: a host bound to the
 # token apart from that URL. github.com; the host -u found the account's login on (use_gh_user stops the run without
 # one); the host GH_HOST names, for a token in the environment; or a host gh stores a login for, which gh config get
@@ -486,6 +509,11 @@ run_preflight() {
 			pf_fail "pi is not logged in to GitHub Copilot (model: ${MODEL})" \
 				"run pi, then /login and pick GitHub Copilot — requires an active Copilot subscription"
 		fi
+	elif [[ "$DOCTOR" == "true" ]] && (
+		shopt -s nocasematch
+		[[ "$MODEL" == azure-openai/* ]]
+	) && command -v pi &>/dev/null; then
+		doctor_azure_model
 	fi
 }
 
