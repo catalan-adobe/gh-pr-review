@@ -347,7 +347,8 @@ opens").
     --no-focus --cwd <worktree>`, `herdr pane rename`, `herdr pane run`), at most `dash.max_job_panes` panes. Enter
     on a job focuses its pane.
   - `a` makes a tab in the review worktree (`herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label
-    "agent <repo>#<N>" --focus`) and runs the session script in its shell (`herdr pane run <root> "sh '<script>'"`).
+    "agent <repo>#<N>" --focus`) and replaces its shell with the session script (`herdr pane run <root> "exec sh
+    '<script>'"`), so the tab closes when the agent exits. On startup failure, the script waits for Enter first.
     Built so. The first design used `herdr agent start pr-823 --kind pi --pane <root>`, then `herdr agent prompt`:
     that starts the agent kind's own executable, outside `gh pr-review session` (the PR's locks) and
     `dash.agent.command`. Focusing an agent already alive for the PR is not built.

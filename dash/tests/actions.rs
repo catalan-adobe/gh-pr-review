@@ -2339,7 +2339,8 @@ fn edit_a_draft_hands_the_terminal_to_shepherd_edit() {
 /// A fake `herdr`: logs each call's arguments to `<dir>/herdr.<n>`; `tab create` answers its new pane, as herdr does
 /// (unless `<dir>/herdr-fail` is there: an error, JSON on stderr); `pane run` runs the command it would type into the
 /// new tab's shell: in the folder `tab create` was given (`--cwd`, the worktree), with none of the dashboard's
-/// environment (as a multiplexer's server may start it). In `<dir>/bin`, for the app's `PATH`.
+/// environment (as a multiplexer's server may start it). If the shell survives the command, it records that it
+/// would show a prompt again. In `<dir>/bin`, for the app's `PATH`.
 fn fake_herdr(dir: &Dir) -> PathBuf {
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -2358,7 +2359,9 @@ case "$1 $2" in
     [ $# -ge 2 ] || {{ echo 'tab create: no --cwd' >&2; exit 2; }}
     printf '%s' "$2" >"$d/tab.cwd"
     echo '{{"id":"1","result":{{"tab":{{"tab_id":"w7:t3"}},"root_pane":{{"pane_id":"w7:p12"}}}}}}' ;;
-"pane run") [ "$3" = w7:p12 ] && cd "$(cat "$d/tab.cwd")" && env -i /bin/sh -c "$4" </dev/null ;;
+"pane run")
+    [ "$3" = w7:p12 ] && cd "$(cat "$d/tab.cwd")" || exit 2
+    env -i /bin/sh -c "$4"'; : >"$1"' sh "$d/tab.prompt" </dev/null ;;
 *) exit 2 ;;
 esac"#
     );
@@ -2382,9 +2385,9 @@ fn tab_scripts() -> Vec<PathBuf> {
 }
 
 /// `a` in a herdr pane: the dialog says where it opens; the brief, then a new herdr tab in the dashboard's workspace,
-/// in the worktree, named for the PR, focused, whose shell runs the script: the session (without an error file: the
-/// tab shows why it did not start) and the agent, its placeholders set. The dashboard keeps its terminal and says so.
-/// herdr failing: said, and the script removed.
+/// in the worktree, named for the PR, focused. The shell is replaced by the script (the pane ends when it does):
+/// the session (without an error file: the tab shows why it did not start) and the agent, its placeholders set.
+/// The dashboard keeps its terminal. herdr failing: said, and the script removed.
 #[test]
 fn ask_an_agent_in_a_new_herdr_tab() {
     let _scripts = TAB_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -2412,6 +2415,7 @@ fn ask_an_agent_in_a_new_herdr_tab() {
         message(&app),
         "The agent is open in a new herdr tab: a round or preview of widgets#813 is refused until it ends"
     );
+    assert!(!dir.path("tab.prompt").exists(), "the agent's shell must not return to a prompt");
 
     let worktree = dir.path("worktree");
     let wt = worktree.display().to_string();
@@ -2421,7 +2425,7 @@ fn ask_an_agent_in_a_new_herdr_tab() {
     );
     let run = dir.read("herdr.1");
     let typed = run.strip_prefix("pane\nrun\nw7:p12\n").expect(&run).trim_end();
-    let script = typed.strip_prefix("sh '").and_then(|s| s.strip_suffix('\'')).expect(typed);
+    let script = typed.strip_prefix("exec sh '").and_then(|s| s.strip_suffix('\'')).expect(typed);
     assert!(!PathBuf::from(script).exists(), "the script removes itself");
     let session = dir.read("session.args");
     assert!(session.starts_with(&format!("session\n{URL_813}\n--\nsh\n-c\n")), "no error file: {session}");
