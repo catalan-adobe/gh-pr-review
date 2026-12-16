@@ -248,10 +248,15 @@ pub fn copy_argv(on_path: impl Fn(&str) -> bool) -> Option<Vec<String>> {
 
 /// Whether `name` is an executable file in one of `path`'s folders.
 pub fn on_path(name: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    which(name, path).is_some()
+}
+
+/// The first executable file `name` in `path`'s folders.
+pub fn which(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let Some(path) = path else { return false };
-    std::env::split_paths(path)
-        .any(|dir| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    std::env::split_paths(path?)
+        .map(|dir| dir.join(name))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
 /// OSC 52: the terminal puts `text` in the clipboard (where it supports it).

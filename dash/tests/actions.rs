@@ -2332,3 +2332,170 @@ fn edit_a_draft_hands_the_terminal_to_shepherd_edit() {
     hand_over(&mut app, &mut screen);
     assert_eq!(dir.read("gh-pr-review.out.args"), "shepherd\nedit\nwidgets-813-261126T084000\n");
 }
+
+/// A fake `herdr`: logs each call's arguments to `<dir>/herdr.<n>`; `tab create` answers its new pane, as herdr does
+/// (unless `<dir>/herdr-fail` is there: an error, JSON on stderr); `pane run` runs the command it would type into the
+/// new tab's shell. In `<dir>/bin`, for the app's `PATH`.
+fn fake_herdr(dir: &Dir) -> PathBuf {
+    let bin = dir.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let d = dir.0.display().to_string().replace('\'', r"'\''");
+    let body = format!(
+        r#"d='{d}'
+n=$(ls "$d" | grep -c '^herdr\.')
+printf '%s\n' "$@" >"$d/herdr.$n"
+case "$1 $2" in
+"tab create")
+    if [ -e "$d/herdr-fail" ]; then
+        echo '{{"error":{{"code":"not_found","message":"workspace w7 not found"}}}}' >&2
+        exit 1
+    fi
+    echo '{{"id":"1","result":{{"tab":{{"tab_id":"w7:t3"}},"root_pane":{{"pane_id":"w7:p12"}}}}}}' ;;
+"pane run") [ "$3" = w7:p12 ] && sh -c "$4" </dev/null ;;
+*) exit 2 ;;
+esac"#
+    );
+    let path = bin.join("herdr");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// The tab scripts this process left in the temporary folder.
+fn tab_scripts() -> Vec<PathBuf> {
+    let prefix = format!("gh-pr-review-dash-tab-{}-", std::process::id());
+    std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix)))
+        .collect()
+}
+
+/// `a` in a herdr pane: the dialog says where it opens; the brief, then a new herdr tab in the dashboard's workspace,
+/// in the worktree, named for the PR, focused, whose shell runs the script: the session (without an error file: the
+/// tab shows why it did not start) and the agent, its placeholders set. The dashboard keeps its terminal and says so.
+/// herdr failing: said, and the script removed.
+#[test]
+fn ask_an_agent_in_a_new_herdr_tab() {
+    let dir = Dir::new("herdr");
+    let mut app = app(&dir);
+    app.cli = Some(session_cli(&dir));
+    let bin = fake_herdr(&dir);
+    app.tools.path = Some(bin.clone().into_os_string());
+    app.tools.term =
+        gh_pr_review_dash::tab::TermContext { herdr: true, herdr_workspace: Some("w7".into()), ..Default::default() };
+    let agent = dir.fake("agent", 0, false);
+    app.config.agent.command = format!(
+        "{} \"Read {{brief}}\" {{pr}} N={{number}} {{url}} \"{{worktree}}\"",
+        actions::shell_quote(&agent.display().to_string())
+    );
+    press(&mut app, ON_813);
+    press(&mut app, "a");
+    let mut screen = TestScreen::new();
+    let frame = screen.draw(&mut app);
+    assert!(frame.contains("It opens in a new herdr tab: the dashboard stays here."), "{frame}");
+    press(&mut app, "\n");
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(app.handover.is_none(), "the dashboard keeps its terminal");
+    assert_eq!(
+        message(&app),
+        "The agent is open in a new herdr tab: a round or preview of widgets#813 is refused until it ends"
+    );
+
+    let worktree = dir.path("worktree");
+    let wt = worktree.display().to_string();
+    assert_eq!(
+        dir.read("herdr.0"),
+        format!("tab\ncreate\n--workspace\nw7\n--cwd\n{wt}\n--label\nagent widgets#813\n--focus\n")
+    );
+    let run = dir.read("herdr.1");
+    let typed = run.strip_prefix("pane\nrun\nw7:p12\n").expect(&run).trim_end();
+    let script = typed.strip_prefix("sh '").and_then(|s| s.strip_suffix('\'')).expect(typed);
+    assert!(!PathBuf::from(script).exists(), "the script removes itself");
+    let session = dir.read("session.args");
+    assert!(session.starts_with(&format!("session\n{URL_813}\n--\nsh\n-c\n")), "no error file: {session}");
+    let brief =
+        std::fs::read_dir(dir.path("state/github.com/acme/widgets/813")).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(dir.read("agent.out.args"), format!("Read {}\n{KEY_813}\nN=813\n{URL_813}\n{wt}\n", brief.display()));
+    assert_eq!(dir.read("agent.out.cwd").trim(), wt);
+
+    // herdr refuses: said; nothing left behind.
+    std::fs::write(dir.path("herdr-fail"), "").unwrap();
+    app.message = None;
+    press(&mut app, "a\n");
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert_eq!(
+        message(&app),
+        "Could not open the agent in a new herdr tab: herdr exited with code 1: workspace w7 not found"
+    );
+    assert!(tab_scripts().is_empty(), "{:?}", tab_scripts());
+}
+
+/// `dash.agent.open` names a terminal the dashboard does not run in: said before the brief, nothing runs. `here`, in
+/// herdr: the agent takes the dashboard's terminal, as before.
+#[test]
+fn a_named_terminal_that_is_not_there() {
+    let dir = Dir::new("open-named");
+    let mut app = app(&dir);
+    app.tools.path = Some(fake_herdr(&dir).into_os_string());
+    app.tools.term = gh_pr_review_dash::tab::TermContext { herdr: true, ..Default::default() };
+    app.config.agent.open = gh_pr_review_dash::config::AgentOpen::Tmux;
+    press(&mut app, &format!("{ON_813}a\n"));
+    assert!(app.dialog.is_none() && app.effects.is_empty() && app.handover.is_none());
+    assert_eq!(message(&app), "dash.agent.open is tmux, but the dashboard does not run in tmux ($TMUX is not set)");
+    assert!(!dir.path("state").exists(), "a brief was written");
+
+    app.config.agent.open = gh_pr_review_dash::config::AgentOpen::Here;
+    app.message = None;
+    let mut screen = TestScreen::new();
+    press(&mut app, "a");
+    assert!(!screen.draw(&mut app).contains("It opens in"));
+    press(&mut app, "\n");
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(app.handover.is_some(), "{}", message(&app));
+    assert!(!dir.path("herdr.0").exists(), "herdr was not asked");
+}
+
+/// tmux, and `dash.agent.tab_command`: one command opens the tab, given the script to run (`sh '<script>'`); with
+/// `--fixtures` (no CLI) the script goes to the worktree itself.
+#[test]
+fn ask_an_agent_in_a_new_tmux_window_or_a_tab_command() {
+    let dir = Dir::new("tmux");
+    let mut app = app(&dir);
+    let bin = dir.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let d = dir.0.display().to_string().replace('\'', r"'\''");
+    // The fake tmux logs its arguments and runs the last two: `sh <script>`.
+    let tmux =
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >'{d}/tmux.args'\nshift $(($# - 2))\ncd /\n\"$@\" </dev/null\n");
+    std::fs::write(bin.join("tmux"), tmux).unwrap();
+    std::fs::set_permissions(bin.join("tmux"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    app.tools.path = Some(bin.into_os_string());
+    app.tools.term =
+        gh_pr_review_dash::tab::TermContext { tmux: true, tmux_pane: Some("%4".into()), ..Default::default() };
+    let agent = dir.fake("agent", 0, false);
+    app.config.agent.command = format!("{} {{number}}", actions::shell_quote(&agent.display().to_string()));
+    press(&mut app, &format!("{ON_813}a\n"));
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(message(&app).starts_with("The agent is open in a new tmux window: "), "{}", message(&app));
+    let wt = dir.path("worktree").display().to_string();
+    let args = dir.read("tmux.args");
+    assert!(args.starts_with(&format!("new-window\n-a\n-t\n%4\n-c\n{wt}\n-n\nagent widgets#813\nsh\n")), "{args}");
+    assert_eq!(dir.read("agent.out.args"), "813\n");
+    assert_eq!(dir.read("agent.out.cwd").trim(), wt, "the script goes to the worktree");
+
+    // tab_command, before tmux: its placeholders from the environment.
+    std::fs::remove_file(dir.path("agent.out.args")).unwrap();
+    app.config.agent.tab_command =
+        Some(format!("printf '%s\\n' {{label}} {{worktree}} >'{d}/tab.args'; eval {{command}} </dev/null"));
+    app.message = None;
+    press(&mut app, "a\n");
+    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
+    assert!(
+        message(&app).starts_with("The agent is open in a new tab (dash.agent.tab_command): "),
+        "{}",
+        message(&app)
+    );
+    assert_eq!(dir.read("tab.args"), format!("agent widgets#813\n{wt}\n"));
+    assert_eq!(dir.read("agent.out.args"), "813\n");
+}
