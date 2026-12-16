@@ -205,30 +205,30 @@ pub fn script_path_var(path: Option<&OsStr>) -> Result<Option<String>, String> {
     }
 }
 
-/// The script the new tab runs as `sh <script>`: it removes itself, goes to `cwd` (with the CLI, none: the session goes
-/// to the worktree, under the locks), exports `env`, runs `argv`, and, when that did not start (125: the session, a run
-/// holding the PR's lock or no worktree; 126, 127: the program), says so and waits for Enter. ctrl+c and ctrl+\ are the
-/// program's: caught here with a handler that does nothing (in the program, back to their default), so the script goes
-/// on to say how it ended.
+/// The script the new tab runs as `sh <script>`: it removes itself, goes to `cwd`, exports `env`, and runs `argv`.
+/// On a failed `cd`, a session that could not start (125), or a program that could not run (126, 127), it waits for
+/// Enter before exiting with that status. ctrl+c and ctrl+\ are the program's: caught here with a handler that does
+/// nothing (in the program, back to their default), so the script goes on to say how it ended.
 pub fn script(program: &Program, what: &str) -> String {
     let one_line = |s: &str| s.replace(['\n', '\r'], " ");
     let mut s = String::from("#!/bin/sh\n");
     s.push_str(&format!("# gh-pr-review dash: {}, in a new tab. This file removes itself.\n", one_line(what)));
     s.push_str("rm -f -- \"$0\"\ntrap : INT QUIT\n");
+    s.push_str(&format!(
+        "startup_failure() {{\n\tprintf '\\n%s did not start (exit %s). Press Enter to close.\\n' {} \"$1\" >&2\n\tread -r _ || :\n\texit \"$1\"\n}}\n",
+        shell_quote(&one_line(what))
+    ));
     if let Some(cwd) = &program.cwd {
-        s.push_str(&format!("cd -- {} || exit 1\n", shell_quote(&cwd.display().to_string())));
+        s.push_str(&format!("cd -- {} || startup_failure \"$?\"\n", shell_quote(&cwd.display().to_string())));
     }
     for (k, v) in &program.env {
         s.push_str(&format!("{k}={}\nexport {k}\n", shell_quote(v)));
     }
     let argv: Vec<String> = program.argv.iter().map(|a| shell_quote(a)).collect();
     s.push_str(&argv.join(" "));
-    s.push_str("\nstatus=$?\ncase $status in\n125 | 126 | 127)\n");
-    s.push_str(&format!(
-        "\tprintf '\\n%s did not start (exit %s). Press Enter to close.\\n' {} \"$status\" >&2\n\tread -r _ || :\n\t;;\n",
-        shell_quote(&one_line(what))
-    ));
-    s.push_str("esac\nexit \"$status\"\n");
+    s.push_str(
+        "\nstatus=$?\ncase $status in\n125 | 126 | 127) startup_failure \"$status\" ;;\nesac\nexit \"$status\"\n",
+    );
     s
 }
 
@@ -684,6 +684,37 @@ mod tests {
         assert_eq!(out.status.code(), Some(127));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("the agent did not start (exit 127). Press Enter to close."), "{stderr}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_missing_script_folder_waits_for_enter() {
+        use std::io::{BufRead, BufReader};
+
+        let dir = bins("script-cd", &[]);
+        let path = dir.join("script");
+        let program =
+            Program { cwd: Some(dir.join("missing folder")), argv: vec!["true".into()], ..Program::default() };
+        std::fs::write(&path, script(&program, "the agent")).unwrap();
+        let mut child = Command::new("sh").arg(&path).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let mut line = String::new();
+        let mut diagnostic = String::new();
+        while stderr.read_line(&mut line).unwrap() != 0 {
+            diagnostic.push_str(&line);
+            if line.contains("Press Enter to close.") {
+                break;
+            }
+            line.clear();
+        }
+        assert!(diagnostic.contains("missing folder"), "{diagnostic}");
+        assert!(line.contains("the agent did not start (exit "), "{diagnostic}");
+        assert!(child.try_wait().unwrap().is_none(), "the tab must stay open until Enter");
+        child.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        let status = child.wait().unwrap().code().unwrap();
+        assert_ne!(status, 0);
+        assert!(line.contains(&format!("(exit {status}).")), "{diagnostic}");
+        assert!(!path.exists(), "the script removes itself");
         let _ = std::fs::remove_dir_all(dir);
     }
 

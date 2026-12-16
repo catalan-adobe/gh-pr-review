@@ -383,8 +383,8 @@ folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json`
 `PATH` or a dashboard folder that is not UTF-8 can't go in the script: `a` says so before writing the brief, and opens
 nothing (`inline` runs it in the dashboard's terminal). The session holds the PR's locks while the agent runs, so
 a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
-until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
-run (126, 127) says why in the tab and waits for Enter before the script exits. Tabs normally close on exit; a
+until the agent ends. If the starting folder is unavailable, the session can't start (exit 125), or the program can't
+run (126, 127), the tab shows the error and waits for Enter before the script exits. Tabs normally close on exit; a
 terminal's keep-open settings or a custom launcher may change that. ctrl+c and ctrl+\ are the agent's. In herdr, the
 script replaces the tab's shell rather than using `herdr agent start`, which starts an agent kind's own executable:
 outside the session (its locks) and `dash.agent.command`.
