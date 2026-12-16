@@ -2,8 +2,8 @@
 
 AI code review for any GitHub pull request, as a `gh` CLI extension.
 Clones the PR, hands the full checkout to a headless
-[pi](https://github.com/earendil-works/pi) agent running a GitHub Copilot
-model, and prints a structured review — optionally posting it as a PR
+[pi](https://github.com/earendil-works/pi) agent running GPT‑6.3 Astra on Azure Foundry by default,
+and prints a structured review — optionally posting it as a PR
 review.
 
 A review has two passes. First, the agent acts as the repository's
@@ -25,8 +25,8 @@ go under Recommendations, and at most 5 new Important findings are raised.
 Only an open Critical finding stops an approval: open Important and Minor
 findings are follow-ups.
 
-> **Requires a GitHub Copilot subscription.** The review runs on Copilot
-> models through pi; without a Copilot seat the default setup will not work.
+> **The default model requires Azure Foundry access.** If you don't have it, use `--model` or
+> `GH_PR_REVIEW_MODEL` to select another model configured in pi.
 
 ## Install
 
@@ -35,8 +35,9 @@ gh extension install catalan-adobe/gh-pr-review
 gh pr-review --doctor
 ```
 
-`--doctor` checks every prerequisite and tells you exactly how to fix
-anything missing. Once it's all ✓:
+`--doctor` checks CLI prerequisites and whether Pi lists the selected `azure-openai` model with extensions disabled.
+It doesn't send an inference request or verify that the deployment grants you access. Once the checks pass and your
+model access is set up:
 
 ```
 gh pr-review https://github.com/owner/repo/pull/42
@@ -56,7 +57,19 @@ after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 | `git` 2.31+, `jq` | clone + JSON plumbing (the reviewer's read-only git needs `GIT_CONFIG_COUNT`, git 2.31) | `brew install jq` |
 | Node 22+ | runtime for pi | https://nodejs.org |
 | `pi` | headless review agent | `npm install -g @earendil-works/pi-coding-agent` |
-| GitHub Copilot subscription | model access | run `pi`, then `/login` → GitHub Copilot |
+| Access to a model configured in pi | model inference | See [Set up the default model](#set-up-the-default-model), or select another pi model |
+
+### Set up the default model
+
+In Pi's user-level `~/.pi/agent/models.json`, register the `gpt-6.3-astra` deployment on the `azure-openai` provider
+using the `openai-responses` API.
+Configure the provider to reach `https://ec-dev-ai-foundry-resource.services.ai.azure.com/openai/v1` (or your
+local proxy for that endpoint) and authenticate with credentials that have inference access to the deployment.
+Verify that `pi --no-extensions --list-models gpt-6.3-astra` shows `azure-openai` and `gpt-6.3-astra` on the same row.
+
+If you use GitHub Copilot instead, sign in with `pi` → `/login` → GitHub Copilot and set
+`GH_PR_REVIEW_MODEL=github-copilot/gpt-5.6-sol` in your environment. If you previously set a dashboard model (for
+example, 6.2 Astra), press `m` in the dashboard and clear it to use the CLI's default.
 
 ## Usage
 
@@ -98,7 +111,7 @@ default), one line and nothing else: the dashboard shows it.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--model <id>` | `github-copilot/gpt-5.6-sol` | Any pi model ID |
+| `--model <id>` | `azure-openai/gpt-6.3-astra` | Any pi model ID |
 | `-u`, `--user <login>` | active `gh` account | Use another logged-in `gh` account for this run only, a login of the PR URL's host (see GitHub Enterprise below); global `gh auth` is not changed |
 | `--no-post` | posting on (with confirm) | Print the review only |
 | `--instructions <text>` | none | Extra guidance for both passes, for example `"Focus on db/; skip style nits"`. For a file: `--instructions "$(cat notes.md)"`. The tool does not post them, and the reviewer is told not to quote them, but the review can still reflect them: use `--no-post` to preview a review shaped by sensitive notes |
@@ -1230,7 +1243,7 @@ It only drafts: `gh pr-review shepherd inbox` shows what waits for you.
 ## Troubleshooting
 
 - **Empty review** — pi may have failed or timed out; retry with
-  `--model github-copilot/gpt-5.5` (or any other model from `pi --list-models`).
+  `--model github-copilot/gpt-5.5` (or any other model from `pi --no-extensions --list-models`).
 - **`gh not authenticated`** — `gh auth login`. A run checks `gh`'s login on the PR URL's host by reading the account
   there (`gh api --hostname <host> user`) with the token the run uses: with `--user`, that login's, else the one `gh`
   reads for the host (an environment token's, or the stored login's), so another login's expired token on that host
