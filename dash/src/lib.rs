@@ -31,6 +31,7 @@ pub mod organize_app;
 pub mod poll_app;
 pub mod run_model;
 pub mod sys;
+pub mod tab;
 pub mod theme;
 pub mod turn_reads;
 pub mod ui;

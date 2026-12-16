@@ -25,6 +25,8 @@ pub struct Tools {
     pub pager: Option<String>,
     pub os: String,
     pub path: Option<OsString>,
+    /// The terminal the dashboard runs in, for `a`'s new tab.
+    pub term: crate::tab::TermContext,
 }
 
 impl Tools {
@@ -36,6 +38,7 @@ impl Tools {
             pager: var("PAGER"),
             os: std::env::consts::OS.into(),
             path: std::env::var_os("PATH"),
+            term: crate::tab::TermContext::from_env(),
         }
     }
 }
@@ -213,8 +216,16 @@ impl App {
     }
 
     /// The program `argv` in the PR's review worktree, through `gh pr-review session` (under the PR's locks, the
-    /// worktree checked under them), or, with `--fixtures` (no CLI), in the worktree directly.
-    fn session_handover(&self, pr: &Pr, worktree: PathBuf, argv: Vec<String>, what: String) -> Handover {
+    /// worktree checked under them), or, with `--fixtures` (no CLI), in the worktree directly. `error_file`: the
+    /// session says why it did not start in a file, for the message line; else on its stderr (a new tab's).
+    fn session_handover(
+        &self,
+        pr: &Pr,
+        worktree: PathBuf,
+        argv: Vec<String>,
+        what: String,
+        error_file: bool,
+    ) -> Handover {
         let Some(cli) = &self.cli else {
             return Handover {
                 program: Program { argv, cwd: Some(worktree), ..Program::default() },
@@ -223,7 +234,7 @@ impl App {
             };
         };
         let url = if pr.url.is_empty() { crate::cli::pr_url(&pr.key) } else { pr.url.clone() };
-        let error_file = actions::session_error_file();
+        let error_file = if error_file { actions::session_error_file() } else { None };
         let mut full = cli.clone();
         full.extend(["session".to_string(), url]);
         if let Some(f) = &error_file {
@@ -234,11 +245,39 @@ impl App {
         Handover { program: Program { argv: full, ..Program::default() }, what, error_file, ..Handover::default() }
     }
 
-    /// The agent's brief: `show --json`, then the file, behind a dialog. None for a command that can't run.
+    /// Where `a`'s agent opens (`dash.launcher`): `None`, this terminal; else the new tab's launcher. An error when
+    /// the config names a terminal that is not there.
+    pub fn agent_tab(&self) -> Result<Option<crate::tab::Launcher>, String> {
+        let launcher = &self.config.launcher;
+        crate::tab::choose(
+            launcher.kind,
+            launcher.agent.as_deref(),
+            &self.tools.term,
+            &self.tools.os,
+            self.tools.path.as_deref(),
+        )
+    }
+
+    /// The agent's brief: `show --json`, then the file, behind a dialog. None for a command that can't run, or a
+    /// place it can't open in.
     fn write_brief_for(&mut self, key: &str) {
         if let Err(e) = actions::substitute(&self.config.agent.command, &actions::PLACEHOLDERS) {
             self.warn(format!("dash.agent.command: {e}"));
             return;
+        }
+        // Before the brief: a tab that can't open is said at once, with no brief written for it.
+        match self.agent_tab() {
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+            Ok(Some(tab)) => {
+                if let Err(e) = self.tab_context(tab.place()) {
+                    self.warn(e);
+                    return;
+                }
+            }
+            Ok(None) => {}
         }
         let Some((pr, _)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
         let Some(root) = self.state_root.clone() else {
@@ -264,7 +303,7 @@ impl App {
         self.effects.push(Effect::Brief(BriefRequest { id, pr: Box::new(pr), dir, now }));
     }
 
-    /// The brief is written (or not): the agent takes the terminal, in the review worktree.
+    /// The brief is written (or not): the agent, in the review worktree, takes the terminal or opens in a new tab.
     fn brief_written(&mut self, id: u64, key: &str, result: Result<PathBuf, String>) {
         if !self.working_on(id) {
             return;
@@ -286,10 +325,73 @@ impl App {
                 return;
             }
         };
+        let tab = match self.agent_tab() {
+            Ok(tab) => tab,
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+        };
         let what = format!("the agent (brief: {})", brief.display());
-        let mut h = self.session_handover(&pr, worktree, argv, what);
+        let mut h = self.session_handover(&pr, worktree.clone(), argv, what, tab.is_none());
         h.program.env = env;
-        self.handover = Some(h);
+        let Some(launcher) = tab else {
+            self.handover = Some(h);
+            return;
+        };
+        // The new tab's shell starts where its terminal says (herdr, WezTerm: the worktree) and with its server's
+        // environment, not the dashboard's: the session starts as it would here, in the dashboard's folder (a relative
+        // CLI path is the dashboard's, not a file of the PR's worktree), with its PATH and its state folder.
+        let (cwd, path) = match self.tab_context(launcher.place()) {
+            Ok(c) => c,
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+        };
+        let mut program = h.program;
+        if program.cwd.is_none() {
+            program.cwd = cwd;
+        }
+        if let Some(path) = path {
+            program.env.push(("PATH".into(), path));
+        }
+        if let Some(root) = &self.state_root {
+            program.env.push(("GH_PR_REVIEW_STATE".into(), root.display().to_string()));
+        }
+        self.effects.push(Effect::Tab(crate::tab::TabRequest {
+            launcher,
+            program,
+            label: format!("agent {}", pr.pr_ref().short()),
+            worktree,
+            key: pr.key.clone(),
+            what: "the agent".into(),
+        }));
+    }
+
+    /// What the new tab's script sets that the dashboard has and the tab may not: with the CLI, the dashboard's folder,
+    /// where the session starts (without, the agent goes to the worktree itself); and the dashboard's PATH. An error,
+    /// for the message line, when one of them is not UTF-8: the script, text, can't hold it.
+    fn tab_context(&self, place: &str) -> Result<(Option<PathBuf>, Option<String>), String> {
+        let fail = |why: String| {
+            format!("Could not open the agent in {place}: {why} (dash.launcher.type \"inline\" runs it here)")
+        };
+        let cwd = match &self.cli {
+            None => None,
+            Some(_) => Some(crate::tab::script_folder(std::env::current_dir()).map_err(fail)?),
+        };
+        let path = crate::tab::script_path_var(self.tools.path.as_deref()).map_err(fail)?;
+        Ok((cwd, path))
+    }
+
+    /// The new tab is open (or not): say where, and that the PR's rounds wait for the agent.
+    fn tab_opened(&mut self, key: &str, place: &str, result: Result<(), String>) {
+        let short = PrRef::parse(key).short();
+        match result {
+            Ok(()) => self
+                .info(format!("The agent is open in {place}: a round or preview of {short} is refused until it ends")),
+            Err(e) => self.warn(format!("Could not open the agent in {place}: {e}")),
+        }
     }
 
     /// Whether the dialog on screen waits for the worker's answer `id`.
@@ -308,7 +410,7 @@ impl App {
     fn start_shell(&mut self, key: &str) {
         let Some((pr, worktree)) = self.worktree_or_say(key, NeedsWorktree::Shell) else { return };
         let argv = actions::shell_argv(self.tools.shell.as_deref());
-        self.handover = Some(self.session_handover(&pr, worktree, argv, "the shell".into()));
+        self.handover = Some(self.session_handover(&pr, worktree, argv, "the shell".into(), true));
     }
 
     /// The finding the Findings tab's cursor is on.
@@ -346,7 +448,7 @@ impl App {
             }
         };
         let argv = actions::editor_argv(self.tools.editor.as_deref(), &real.display().to_string(), finding.line);
-        let mut h = self.session_handover(&pr, worktree, argv, "the editor".into());
+        let mut h = self.session_handover(&pr, worktree, argv, "the editor".into(), true);
         h.note = Some(EDITOR_NOTE.into());
         self.handover = Some(h);
     }
@@ -540,6 +642,7 @@ impl App {
             WorkerMsg::Delta { id, result } => self.delta_read(id, result),
             WorkerMsg::Detached { what, result: Err(e) } => self.warn(format!("Could not {what}: {e}")),
             WorkerMsg::Ignore { id, op, result } => self.ignore_answered(id, op, result),
+            WorkerMsg::Tab { key, place, result } => self.tab_opened(&key, place, result),
             _ => {}
         }
     }

@@ -257,8 +257,10 @@ the config is left alone): the message line says so.
 
 ## Actions on a PR
 
-The selected PR's keys, on the list and in the detail. `a`, `w`, `d` and `e` hand the terminal over to a program and
-take it back when it exits.
+The selected PR's keys, on the list and in the detail. `w`, `d` and `e` hand the terminal over to a program and take it
+back when it exits. So does `a` where it opens no new tab: with `dash.launcher.type` `inline`, or `auto` in a terminal
+that can't open one; else the agent opens in a new tab and the dashboard stays on screen (see [Where the agent
+opens](#where-the-agent-opens)).
 
 **Handing the terminal over.** The dashboard leaves its screen (the alternate screen, raw mode), runs the program in
 the same terminal, waits for it, then restores its screen and draws it again, whole, with a line that says how the
@@ -283,14 +285,14 @@ They run through `gh pr-review session <PR-URL> --error-file <file> -- <program>
 README](../README.md#a-session-in-the-review-worktree)): it takes the PR's lock and the clone's lock for the PR, as a
 round does, checks the worktree under them, and holds them until the program ends. A round, preview or `gc` of the PR
 started meanwhile (by a job, or another terminal) is refused; a session is refused while one of them runs, and the
-message line says why. The worktree is the tool's: the next round or preview resets it (a forced checkout and a
+message line says why (in a new tab, `a`'s session says it there, without `--error-file`). The worktree is the tool's: the next round or preview resets it (a forced checkout and a
 clean), so what you change there does not stay; commit and push from your own clone. `a` and `w` say so in a dialog
 first (Open, or Cancel); after `e`, the message line says it. With `--fixtures` (no CLI) they run in the worktree
 directly.
 
 | Key | Does |
 | --- | --- |
-| `a` | Asks an agent what should happen next. `gh pr-review show <PR> --json -u <account>` (the account that listed the PR) gives the history; the dashboard writes a brief, `<state>/<host>/<owner>/<repo>/<N>/brief-<UTC time>.md` (0600; the folder 0700), then runs `dash.agent.command` in the review worktree. A dialog shows while the brief is written; Cancel drops it. |
+| `a` | Asks an agent what should happen next. `gh pr-review show <PR> --json -u <account>` (the account that listed the PR) gives the history; the dashboard writes a brief, `<state>/<host>/<owner>/<repo>/<N>/brief-<UTC time>.md` (0600; the folder 0700), then runs `dash.agent.command` in the review worktree: in a new tab of the terminal the dashboard runs in (herdr, tmux, WezTerm, iTerm2) when it can open one, else in the dashboard's terminal (see [Where the agent opens](#where-the-agent-opens)). A dialog shows while the brief is written; Cancel drops it. |
 | `w` | `$SHELL` (else `/bin/sh`) in the review worktree. |
 | `d` | The delta since the last round in `$PAGER` (else `less -R`), from `gh pr-review delta <PR-URL> --color` ([the CLI's README](../README.md#the-delta-since-the-last-round)): the diff (or range-diff after a rebase) from the last round's head to the PR's head, read from the refs the PR's clone keeps. It reads only, and fetches nothing: its head is the one the last round or preview fetched (a new one fetches the newest). Git's output goes as it is (bytes: a hunk of a Latin-1 file too) into a private file (0600, in the temporary folder), the pager's stdin, removed once the pager ends. No round, no clone or no round ref: a message. |
 | `e` | The selected finding in `$EDITOR` (else `vi`) at its file and line, in the review worktree: `$EDITOR +<line> <file>` (the file's real path), through `sh -c` (an `$EDITOR` with options works). vi, vim, nvim, nano, emacs and micro take `+N`; for another editor (`code -g file:line`), set `$EDITOR` to a script that turns `+N file` into its form. From the Findings tab only (`3`, then `tab` and `j`/`k` select a finding; `enter` opens it too); a finding without a file, or whose path leaves the worktree (absolute, or with `..`), is not opened, nor one that is not a regular file beneath the worktree's real path once symlinks are resolved (a file or a folder on the way that is a symlink out of it): the editor would write elsewhere. |
@@ -348,6 +350,51 @@ quotes, `${GH_PR_REVIEW_BRIEF}`, part of the string. So `agent "$(cat {brief})"`
 placeholder in single quotes, where the shell would not expand it, or in backquotes inside double quotes (write
 `$(…)`), is a config error. Another agent: `"claude \"Read {brief}, then answer its question.\""`. The agent works in
 the review worktree with your rights: the reviewer's read-only rules do not apply to it.
+
+<a id="where-the-agent-opens"></a>**Where the agent opens**, `dash.launcher` (the design's phase D5, for the agent; jobs
+stay background processes). No terminal-independent way to open a tab exists, so the dashboard reads its environment
+for the multiplexer or terminal it runs in, and uses its command:
+
+| `type` | Runs in, known by | The new tab |
+| --- | --- | --- |
+| `herdr` | herdr: `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "sh '<script>'"`: typed into the tab's shell, which stays open after the agent |
+| `tmux` | tmux: `$TMUX` | `tmux new-window -a -t <window> -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window: `<window>` is `$TMUX_PANE`'s, from `tmux display-message -p -t $TMUX_PANE '#{session_id}:#{window_index}'` (`new-window -t` takes no pane) |
+| `wezterm` | WezTerm: `$WEZTERM_PANE` | `wezterm cli spawn --cwd <worktree> -- sh <script>` |
+| `iterm2` | iTerm2: `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `tell application id "com.googlecode.iterm2"` (by name, `"iTerm2"` does not resolve `iTerm.app`), `create tab with default profile command "sh '<script>'"` in its current window |
+| `command` | anything else | the template `dash.launcher.agent`, through `sh -c` |
+| `inline` | any terminal | none: the agent takes the dashboard's terminal |
+
+`auto` (the default) takes the first of `dash.launcher.agent`, herdr, tmux, WezTerm and iTerm2 that is there (its
+program on `PATH` too), so a multiplexer before the terminal around it; with none, the agent takes the dashboard's
+terminal, as `inline` does. With both herdr and tmux, the environment can't tell which runs inside the other: herdr is
+taken. `herdr`, `tmux`, `wezterm` or `iterm2`: that one only; when the dashboard does not run in it (or its program is
+not on `PATH`), `a` says why before writing the brief, and nothing runs. `command` without an `agent` template (a `job`
+one only, which the dashboard does not read yet): the dashboard's terminal. The dialog before the brief says where the
+agent opens, and the message line says when the tab is open, or why it could not be (a herdr pane left open when
+`pane run` failed is named).
+
+Every launcher runs the same script, `sh <script>`: a private file (0600) in the temporary folder that removes itself,
+sets the placeholders' variables and runs `gh pr-review session <PR-URL> -- sh -c <dash.agent.command>`, as the
+dashboard's terminal would; a launcher that fails removes it. The new tab's shell starts where its terminal puts it
+(herdr and WezTerm: the worktree) and with its server's environment, not the dashboard's, so the script first goes to
+the dashboard's folder (a relative CLI path, `GH_PR_REVIEW_BIN=./gh-pr-review`, is then the dashboard's, never a file
+of the PR's worktree; the session goes to the worktree under its locks) and sets the dashboard's `PATH` and its state
+folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json` and locks where the dashboard does. A
+`PATH` or a dashboard folder that is not UTF-8 can't go in the script: `a` says so before writing the brief, and opens
+nothing (`inline` runs it in the dashboard's terminal). The session holds the PR's locks while the agent runs, so
+a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
+until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
+run (126, 127) says why in the tab, which waits for Enter, as a tab closing with its program would take the reason
+with it. ctrl+c and ctrl+\ are the agent's. In herdr, the tab's shell runs the script rather than `herdr agent start`,
+which starts an agent kind's own executable: outside the session (its locks) and `dash.agent.command`.
+
+`dash.launcher.agent` is the template for a terminal the dashboard does not know: a command line, through `sh -c`,
+that opens a tab running `{cmd}`, with `{cwd}` (the review worktree), `{title}` (`agent widgets#813`) and the agent's
+placeholders (`{brief}`, `{worktree}`, `{pr}`, `{url}`, `{number}`) if it wants them, as references to environment
+variables, as in `dash.agent.command` (`GH_PR_REVIEW_CMD`, `GH_PR_REVIEW_CWD`, `GH_PR_REVIEW_TITLE`, …). `{cmd}` is one
+shell word (`sh '<script>'`): `kitten @ launch --type=tab --cwd {cwd} sh -c {cmd}` for kitty (with
+`allow_remote_control`), or the design's `tmux new-window -c {cwd} -n {title} {cmd}`. Without `{cmd}`, or with a
+placeholder in single quotes, it is a config error. `auto` takes it before the terminals it knows.
 
 **The ignore list.** `x`, `:mute-stale` and `:unmute` change only the `ignore` value of the config file: the rest of its
 text stays as it is, byte for byte, and the list is written on one line (`["owner/repo",
@@ -588,7 +635,7 @@ In the Jobs view and a job's log:
 ## Config
 
 The dashboard reads the `dash` section of `${XDG_CONFIG_HOME:-~/.config}/gh-pr-review/config.json`. The file is
-optional and every key has a default. Keys for later phases (`launcher`) are ignored.
+optional and every key has a default. Keys for later phases (`launcher.job`) are ignored.
 
 ```json
 {
@@ -616,6 +663,8 @@ optional and every key has a default. Keys for later phases (`launcher`) are ign
 | `theme.accent` | `cyan` | A color name, `#rrggbb`, or a 256-color index |
 | `keys` | — | Action name → key or list of keys. An entry replaces the action's default keys; a key taken from another action moves |
 | `agent.command` | `pi --no-context-files --no-skills --no-extensions "Read {brief}, then answer its question."` | `a`'s agent: a command line for `sh -c`, run in the review worktree, with `{brief}`, `{worktree}`, `{pr}`, `{url}` and `{number}` read from environment variables (see [Actions on a PR](#actions-on-a-pr)) |
+| `launcher.type` | `auto` | Where `a`'s agent opens: `auto` (a new tab when the terminal allows it: `launcher.agent`, herdr, tmux, WezTerm, iTerm2, else the dashboard's terminal), `inline` (the dashboard's terminal), `herdr`, `tmux`, `wezterm`, `iterm2`, or `command` (`launcher.agent`); see [Where the agent opens](#where-the-agent-opens). Jobs stay background processes |
+| `launcher.agent` | — | A template for `sh -c` that opens a new tab running `{cmd}` (`{cwd}`, `{title}` and the agent's placeholders too), for a terminal the dashboard does not know |
 
 Key syntax: `j`, `G`, `ctrl+d`, `alt+x`, `shift+tab`, `enter`, `esc`, `space`, `up`, `pageup`, `f5`; a sequence is
 `gg` or `g g`.

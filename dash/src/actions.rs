@@ -41,6 +41,12 @@ pub const PLACEHOLDERS: [(&str, &str); 5] = [
 /// in single quotes (the shell would not expand it) and one in backquotes inside double quotes (whose quoting rules
 /// vary between shells: `$(…)` does the same). Other braces stay as they are.
 pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, String> {
+    substitute_used(template, vars).map(|(line, _)| line)
+}
+
+/// `substitute`, and the placeholders it replaced: a `{name}` in a comment is not one, as the shell would not read it.
+pub fn substitute_used<'a>(template: &str, vars: &[(&'a str, &str)]) -> Result<(String, Vec<&'a str>), String> {
+    let mut used = Vec::new();
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         /// Unquoted, at the top or in `$(…)` (with its open parentheses).
@@ -74,6 +80,9 @@ pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, Strin
                 }
                 Ctx::Double => out.push_str(&format!("${{{var}}}")),
                 Ctx::Plain(_) | Ctx::Back(false) => out.push_str(&format!("\"${var}\"")),
+            }
+            if !used.contains(name) {
+                used.push(*name);
             }
             rest = &rest[name.len() + 2..];
             prev = Some('}');
@@ -127,7 +136,7 @@ pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, Strin
         prev = rest[..len].chars().last();
         rest = &rest[len..];
     }
-    Ok(out)
+    Ok((out, used))
 }
 
 /// A command line and the environment variables it gets: (name, value).
@@ -181,12 +190,17 @@ pub fn worktree_file(path: &str) -> Option<String> {
 /// A new empty file, 0600 (made with O_EXCL, never one that was there), in the temporary folder:
 /// `gh-pr-review-dash-<what>-<pid>-<nanoseconds>-<n>`. Its path, and the file open for writing.
 pub fn private_temp_file(what: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    private_temp_file_in(&std::env::temp_dir(), what)
+}
+
+/// `private_temp_file`, in the folder `dir`.
+pub fn private_temp_file_in(dir: &Path, what: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let mut last = None;
     for _ in 0..10 {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("gh-pr-review-dash-{what}-{}-{nanos}-{n}", std::process::id()));
+        let path = dir.join(format!("gh-pr-review-dash-{what}-{}-{nanos}-{n}", std::process::id()));
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(f) => return Ok((path, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
@@ -248,10 +262,15 @@ pub fn copy_argv(on_path: impl Fn(&str) -> bool) -> Option<Vec<String>> {
 
 /// Whether `name` is an executable file in one of `path`'s folders.
 pub fn on_path(name: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    which(name, path).is_some()
+}
+
+/// The first executable file `name` in `path`'s folders.
+pub fn which(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let Some(path) = path else { return false };
-    std::env::split_paths(path)
-        .any(|dir| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    std::env::split_paths(path?)
+        .map(|dir| dir.join(name))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
 /// OSC 52: the terminal puts `text` in the clipboard (where it supports it).
