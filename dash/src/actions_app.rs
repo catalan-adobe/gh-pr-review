@@ -325,17 +325,37 @@ impl App {
         let what = format!("the agent (brief: {})", brief.display());
         let mut h = self.session_handover(&pr, worktree.clone(), argv, what, tab.is_none());
         h.program.env = env;
-        match tab {
-            None => self.handover = Some(h),
-            Some(launcher) => self.effects.push(Effect::Tab(crate::tab::TabRequest {
-                launcher,
-                program: h.program,
-                label: format!("agent {}", pr.pr_ref().short()),
-                worktree,
-                key: pr.key.clone(),
-                what: "the agent".into(),
-            })),
+        let Some(launcher) = tab else {
+            self.handover = Some(h);
+            return;
+        };
+        // The new tab's shell starts where its terminal says (herdr, WezTerm: the worktree) and with its server's
+        // environment, not the dashboard's: the session starts as it would here, in the dashboard's folder (a relative
+        // CLI path is the dashboard's, not a file of the PR's worktree), with its PATH and its state folder.
+        let mut program = h.program;
+        if program.cwd.is_none() {
+            match std::env::current_dir() {
+                Ok(cwd) => program.cwd = Some(cwd),
+                Err(e) => {
+                    self.warn(format!("Could not open the agent in {}: the dashboard's folder: {e}", launcher.place()));
+                    return;
+                }
+            }
         }
+        if let Some(path) = self.tools.path.as_ref().and_then(|p| p.to_str()) {
+            program.env.push(("PATH".into(), path.into()));
+        }
+        if let Some(root) = &self.state_root {
+            program.env.push(("GH_PR_REVIEW_STATE".into(), root.display().to_string()));
+        }
+        self.effects.push(Effect::Tab(crate::tab::TabRequest {
+            launcher,
+            program,
+            label: format!("agent {}", pr.pr_ref().short()),
+            worktree,
+            key: pr.key.clone(),
+            what: "the agent".into(),
+        }));
     }
 
     /// The new tab is open (or not): say where, and that the PR's rounds wait for the agent.

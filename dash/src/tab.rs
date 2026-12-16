@@ -250,11 +250,44 @@ fn launch(req: &TabRequest, script: &Path) -> Result<(), String> {
             ]);
             run(&["sh".into(), "-c".into(), line], &env).map(|_| ())
         }
+        Launcher::Tmux { bin, pane } => {
+            // `new-window -t` takes a window, not a pane (tmux: "can't specify pane here"): the pane's window first.
+            let target = match pane {
+                Some(p) => {
+                    let out = run(&tmux_window_argv(bin, p), &[])?;
+                    let target = out.trim().to_string();
+                    if target.is_empty() {
+                        return Err(format!("tmux gave no window for the pane {p}"));
+                    }
+                    Some(target)
+                }
+                None => None,
+            };
+            run(&tmux_argv(bin, target.as_deref(), script, &req.worktree, &req.label), &[]).map(|_| ())
+        }
         launcher => {
-            let argv = single_argv(launcher, script, &command, &req.worktree, &req.label).ok_or("no command")?;
+            let argv = single_argv(launcher, script, &command, &req.worktree).ok_or("no command")?;
             run(&argv, &[]).map(|_| ())
         }
     }
+}
+
+/// `tmux display-message`: the window of the dashboard's pane, as `new-window -t` takes it (`$1:3`).
+pub fn tmux_window_argv(bin: &Path, pane: &str) -> Vec<String> {
+    let mut argv = vec![bin.display().to_string()];
+    argv.extend(["display-message", "-p", "-t", pane, "#{session_id}:#{window_index}"].map(String::from));
+    argv
+}
+
+/// `tmux new-window`: after the window `target` (the dashboard's), in its session; none, where tmux puts it.
+pub fn tmux_argv(bin: &Path, target: Option<&str>, script: &Path, worktree: &Path, label: &str) -> Vec<String> {
+    let mut argv = vec![bin.display().to_string(), "new-window".into()];
+    if let Some(t) = target {
+        argv.extend(["-a".into(), "-t".into(), t.to_string()]);
+    }
+    argv.extend(["-c".into(), worktree.display().to_string(), "-n".into(), label.into(), "sh".into()]);
+    argv.push(script.display().to_string());
+    argv
 }
 
 /// `herdr tab create`: in the dashboard's workspace, in the worktree, named `label`, focused.
@@ -277,45 +310,39 @@ pub fn herdr_pane(answer: &str) -> Result<String, String> {
         .ok_or_else(|| format!("herdr tab create answered no pane: {}", clip(answer)))
 }
 
-/// The one command of tmux, WezTerm and iTerm2 that opens the tab and runs `sh <script>` in it (`command`, as one
-/// string, for iTerm2). `None` for herdr and `launcher.agent`.
-pub fn single_argv(
-    launcher: &Launcher,
-    script: &Path,
-    command: &str,
-    worktree: &Path,
-    label: &str,
-) -> Option<Vec<String>> {
+/// The AppleScript that opens iTerm2's tab, `item 1 of argv` its command. The application by its bundle ID: by name,
+/// `"iTerm2"` does not resolve where the app is installed as `iTerm.app` (the script does not compile).
+pub const ITERM_SCRIPT: [&str; 3] = [
+    "on run argv",
+    r#"tell application id "com.googlecode.iterm2" to tell current window to create tab with default profile command (item 1 of argv)"#,
+    "end run",
+];
+
+/// The one command of WezTerm and iTerm2 that opens the tab and runs `sh <script>` in it (`command`, as one string,
+/// for iTerm2). `None` for herdr, tmux and `launcher.agent`.
+pub fn single_argv(launcher: &Launcher, script: &Path, command: &str, worktree: &Path) -> Option<Vec<String>> {
     let s = |x: &str| x.to_string();
-    let script = script.display().to_string();
-    let worktree = worktree.display().to_string();
     Some(match launcher {
-        Launcher::Tmux { bin, pane } => {
-            let mut argv = vec![bin.display().to_string(), s("new-window")];
-            // After the dashboard's window, in its session.
-            if let Some(p) = pane {
-                argv.extend([s("-a"), s("-t"), p.clone()]);
+        Launcher::Wezterm { bin } => vec![
+            bin.display().to_string(),
+            s("cli"),
+            s("spawn"),
+            s("--cwd"),
+            worktree.display().to_string(),
+            s("--"),
+            s("sh"),
+            script.display().to_string(),
+        ],
+        // The command as an argument of the script, not in its source: no AppleScript quoting.
+        Launcher::Iterm2 { bin } => {
+            let mut argv = vec![bin.display().to_string()];
+            for line in ITERM_SCRIPT {
+                argv.extend([s("-e"), s(line)]);
             }
-            argv.extend([s("-c"), worktree, s("-n"), s(label), s("sh"), script]);
+            argv.push(s(command));
             argv
         }
-        Launcher::Wezterm { bin } => {
-            vec![bin.display().to_string(), s("cli"), s("spawn"), s("--cwd"), worktree, s("--"), s("sh"), script]
-        }
-        // The command as an argument of the script, not in its source: no AppleScript quoting.
-        Launcher::Iterm2 { bin } => vec![
-            bin.display().to_string(),
-            s("-e"),
-            s("on run argv"),
-            s("-e"),
-            s(
-                r#"tell application "iTerm2" to tell current window to create tab with default profile command (item 1 of argv)"#,
-            ),
-            s("-e"),
-            s("end run"),
-            s(command),
-        ],
-        Launcher::Herdr { .. } | Launcher::Command { .. } => return None,
+        Launcher::Herdr { .. } | Launcher::Tmux { .. } | Launcher::Command { .. } => return None,
     })
 }
 
@@ -465,30 +492,104 @@ mod tests {
     fn the_launchers_commands() {
         let script = Path::new("/tmp/s");
         let wt = Path::new("/r/wt");
-        let tmux = Launcher::Tmux { bin: "/b/tmux".into(), pane: Some("%3".into()) };
+        let tmux = Path::new("/b/tmux");
         assert_eq!(
-            single_argv(&tmux, script, "sh '/tmp/s'", wt, "agent w#1").unwrap(),
-            ["/b/tmux", "new-window", "-a", "-t", "%3", "-c", "/r/wt", "-n", "agent w#1", "sh", "/tmp/s"]
+            tmux_window_argv(tmux, "%3"),
+            ["/b/tmux", "display-message", "-p", "-t", "%3", "#{session_id}:#{window_index}"]
         );
-        let tmux = Launcher::Tmux { bin: "/b/tmux".into(), pane: None };
-        assert_eq!(single_argv(&tmux, script, "", wt, "l").unwrap()[1..3], ["new-window", "-c"]);
+        assert_eq!(
+            tmux_argv(tmux, Some("$1:2"), script, wt, "agent w#1"),
+            ["/b/tmux", "new-window", "-a", "-t", "$1:2", "-c", "/r/wt", "-n", "agent w#1", "sh", "/tmp/s"]
+        );
+        assert_eq!(tmux_argv(tmux, None, script, wt, "l")[1..3], ["new-window", "-c"]);
         let wez = Launcher::Wezterm { bin: "/b/wezterm".into() };
         assert_eq!(
-            single_argv(&wez, script, "", wt, "l").unwrap(),
+            single_argv(&wez, script, "", wt).unwrap(),
             ["/b/wezterm", "cli", "spawn", "--cwd", "/r/wt", "--", "sh", "/tmp/s"]
         );
-        let iterm = single_argv(&Launcher::Iterm2 { bin: "/usr/bin/osascript".into() }, script, "sh '/tmp/s'", wt, "l")
-            .unwrap();
+        let iterm =
+            single_argv(&Launcher::Iterm2 { bin: "/usr/bin/osascript".into() }, script, "sh '/tmp/s'", wt).unwrap();
         assert_eq!(iterm.last().unwrap(), "sh '/tmp/s'");
-        assert!(iterm[4].contains("create tab with default profile command (item 1 of argv)"));
+        assert!(iterm[4].starts_with(r#"tell application id "com.googlecode.iterm2" to "#), "{}", iterm[4]);
         let herdr = Launcher::Herdr { bin: "/b/herdr".into(), workspace: Some("w1".into()) };
-        assert!(single_argv(&herdr, script, "", wt, "l").is_none());
+        assert!(single_argv(&herdr, script, "", wt).is_none());
+        assert!(single_argv(&Launcher::Tmux { bin: tmux.into(), pane: None }, script, "", wt).is_none());
         assert_eq!(
             herdr_create_argv(&herdr, wt, "agent w#1"),
             ["/b/herdr", "tab", "create", "--workspace", "w1", "--cwd", "/r/wt", "--label", "agent w#1", "--focus"]
         );
         let herdr = Launcher::Herdr { bin: "/b/herdr".into(), workspace: None };
         assert_eq!(herdr_create_argv(&herdr, wt, "l")[3], "--cwd");
+    }
+
+    /// tmux, for real, where it is installed: a server of its own (`-L`, through a wrapper as the launcher's program),
+    /// a session, and the launcher from its pane, as `$TMUX_PANE` gives it: the window opens after the pane's, in the
+    /// worktree, named, and runs the script.
+    #[test]
+    fn tmux_opens_a_window_on_a_real_server() {
+        let Some(real) = which("tmux", std::env::var_os("PATH").as_deref()) else {
+            eprintln!("no tmux: skipped");
+            return;
+        };
+        let dir = bins("tmux-real", &[]).canonicalize().unwrap();
+        let socket = format!("ghpr-tab-{}", std::process::id());
+        let wrapper = dir.join("tmux");
+        std::fs::write(&wrapper, format!("#!/bin/sh\nexec '{}' -L '{socket}' \"$@\"\n", real.display())).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tmux = |args: &[&str]| {
+            let out = Command::new(&wrapper).args(args).stdin(Stdio::null()).output().unwrap();
+            assert!(out.status.success(), "tmux {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "dash", "-x", "80", "-y", "20"]);
+        let pane = tmux(&["display-message", "-p", "-t", "dash", "#{pane_id}"]);
+        let out = dir.join("out");
+        let program = Program {
+            argv: vec!["sh".into(), "-c".into(), format!("pwd -P >'{}'; sleep 5", out.display())],
+            cwd: Some(dir.clone()),
+            ..Program::default()
+        };
+        let req = TabRequest {
+            launcher: Launcher::Tmux { bin: wrapper.clone(), pane: Some(pane) },
+            program,
+            label: "agent w#1".into(),
+            worktree: dir.clone(),
+            key: "github.com/a/w#1".into(),
+            what: "the agent".into(),
+        };
+        let opened = open(&req);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while opened.is_ok() && !out.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let windows = tmux(&["list-windows", "-t", "dash", "-F", "#{window_index} #{window_name}"]);
+        let _ = Command::new(&wrapper).arg("kill-server").output();
+        opened.unwrap();
+        assert_eq!(windows.lines().nth(1).map(|l| l.split_once(' ').unwrap().1), Some("agent w#1"), "{windows}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), dir.display().to_string());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// iTerm2's AppleScript compiles (compiled only: no window opens), on a Mac where iTerm2 is installed.
+    #[test]
+    fn the_iterm2_script_compiles() {
+        let path = std::env::var_os("PATH");
+        let (Some(osacompile), true) =
+            (which("osacompile", path.as_deref()), Path::new("/Applications/iTerm.app").is_dir())
+        else {
+            eprintln!("no osacompile or iTerm2: skipped");
+            return;
+        };
+        let dir = bins("iterm", &[]);
+        let mut cmd = Command::new(osacompile);
+        cmd.arg("-o").arg(dir.join("s.scpt"));
+        for line in ITERM_SCRIPT {
+            cmd.args(["-e", line]);
+        }
+        let out = cmd.stdin(Stdio::null()).output().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

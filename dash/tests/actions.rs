@@ -2205,6 +2205,8 @@ fn session_cli(dir: &Dir) -> Vec<String> {
     let body = format!(
         r#"d='{d}'
 printf '%s\n' "$@" >"$d/session.args"
+printf '%s\n' "${{GH_PR_REVIEW_STATE-unset}}" >"$d/session.state"
+pwd -P >"$d/session.cwd"
 [ "$1" = session ] || exit 9
 err=; [ "$3" = --error-file ] && err=$4
 if [ -e "$d/refuse" ]; then
@@ -2335,7 +2337,8 @@ fn edit_a_draft_hands_the_terminal_to_shepherd_edit() {
 
 /// A fake `herdr`: logs each call's arguments to `<dir>/herdr.<n>`; `tab create` answers its new pane, as herdr does
 /// (unless `<dir>/herdr-fail` is there: an error, JSON on stderr); `pane run` runs the command it would type into the
-/// new tab's shell. In `<dir>/bin`, for the app's `PATH`.
+/// new tab's shell, with none of the dashboard's environment (as a multiplexer's server may start it). In `<dir>/bin`,
+/// for the app's `PATH`.
 fn fake_herdr(dir: &Dir) -> PathBuf {
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -2351,7 +2354,7 @@ case "$1 $2" in
         exit 1
     fi
     echo '{{"id":"1","result":{{"tab":{{"tab_id":"w7:t3"}},"root_pane":{{"pane_id":"w7:p12"}}}}}}' ;;
-"pane run") [ "$3" = w7:p12 ] && sh -c "$4" </dev/null ;;
+"pane run") [ "$3" = w7:p12 ] && env -i /bin/sh -c "$4" </dev/null ;;
 *) exit 2 ;;
 esac"#
     );
@@ -2360,6 +2363,9 @@ esac"#
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     bin
 }
+
+/// Held by the tests that make tab scripts: `tab_scripts` sees every one this process made, another test's too.
+static TAB_SCRIPTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The tab scripts this process left in the temporary folder.
 fn tab_scripts() -> Vec<PathBuf> {
@@ -2377,11 +2383,12 @@ fn tab_scripts() -> Vec<PathBuf> {
 /// herdr failing: said, and the script removed.
 #[test]
 fn ask_an_agent_in_a_new_herdr_tab() {
+    let _scripts = TAB_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Dir::new("herdr");
     let mut app = app(&dir);
     app.cli = Some(session_cli(&dir));
     let bin = fake_herdr(&dir);
-    app.tools.path = Some(bin.clone().into_os_string());
+    app.tools.path = Some(format!("{}:/usr/bin:/bin", bin.display()).into());
     app.tools.term =
         gh_pr_review_dash::tab::TermContext { herdr: true, herdr_workspace: Some("w7".into()), ..Default::default() };
     let agent = dir.fake("agent", 0, false);
@@ -2414,6 +2421,11 @@ fn ask_an_agent_in_a_new_herdr_tab() {
     assert!(!PathBuf::from(script).exists(), "the script removes itself");
     let session = dir.read("session.args");
     assert!(session.starts_with(&format!("session\n{URL_813}\n--\nsh\n-c\n")), "no error file: {session}");
+    // The tab's environment is not the dashboard's: the session gets its state folder, and starts in its folder
+    // (where a relative CLI path is the dashboard's), not in the worktree the tab starts in.
+    assert_eq!(dir.read("session.state").trim(), dir.path("state").display().to_string());
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_eq!(dir.read("session.cwd").trim(), cwd.display().to_string());
     let brief =
         std::fs::read_dir(dir.path("state/github.com/acme/widgets/813")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(dir.read("agent.out.args"), format!("Read {}\n{KEY_813}\nN=813\n{URL_813}\n{wt}\n", brief.display()));
@@ -2460,17 +2472,27 @@ fn a_named_terminal_that_is_not_there() {
 /// `--fixtures` (no CLI) the script goes to the worktree itself.
 #[test]
 fn ask_an_agent_in_a_new_tmux_window_or_a_launcher_template() {
+    let _scripts = TAB_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Dir::new("tmux");
     let mut app = app(&dir);
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let d = dir.0.display().to_string().replace('\'', r"'\''");
-    // The fake tmux logs its arguments and runs the last two: `sh <script>`.
-    let tmux =
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >'{d}/tmux.args'\nshift $(($# - 2))\ncd /\n\"$@\" </dev/null\n");
+    // The fake tmux answers the pane's window as tmux does (`display-message`: `$1:2` for `%4`), and refuses a pane as
+    // `new-window`'s target, as tmux does; else logs its arguments and runs the last two: `sh <script>`.
+    let tmux = format!(
+        r#"#!/bin/sh
+if [ "$1" = display-message ]; then [ "$4" = %4 ] && echo '$1:2'; exit; fi
+case " $* " in *" -t %"*) echo "can't specify pane here" >&2; exit 1 ;; esac
+printf '%s\n' "$@" >'{d}/tmux.args'
+shift $(($# - 2))
+cd /
+"$@" </dev/null
+"#
+    );
     std::fs::write(bin.join("tmux"), tmux).unwrap();
     std::fs::set_permissions(bin.join("tmux"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    app.tools.path = Some(bin.into_os_string());
+    app.tools.path = Some(format!("{}:/usr/bin:/bin", bin.display()).into());
     app.tools.term =
         gh_pr_review_dash::tab::TermContext { tmux: true, tmux_pane: Some("%4".into()), ..Default::default() };
     let agent = dir.fake("agent", 0, false);
@@ -2480,7 +2502,7 @@ fn ask_an_agent_in_a_new_tmux_window_or_a_launcher_template() {
     assert!(message(&app).starts_with("The agent is open in a new tmux window: "), "{}", message(&app));
     let wt = dir.path("worktree").display().to_string();
     let args = dir.read("tmux.args");
-    assert!(args.starts_with(&format!("new-window\n-a\n-t\n%4\n-c\n{wt}\n-n\nagent widgets#813\nsh\n")), "{args}");
+    assert!(args.starts_with(&format!("new-window\n-a\n-t\n$1:2\n-c\n{wt}\n-n\nagent widgets#813\nsh\n")), "{args}");
     assert_eq!(dir.read("agent.out.args"), "813\n");
     assert_eq!(dir.read("agent.out.cwd").trim(), wt, "the script goes to the worktree");
 

@@ -247,9 +247,10 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 if t.trim().is_empty() {
                     return Err("dash.launcher.agent must be a command line".into());
                 }
-                crate::actions::substitute(t, &crate::tab::LAUNCHER_PLACEHOLDERS)
+                let (_, used) = crate::actions::substitute_used(t, &crate::tab::LAUNCHER_PLACEHOLDERS)
                     .map_err(|e| format!("dash.launcher.agent: {e}"))?;
-                if !t.contains("{cmd}") {
+                // Where the shell reads it: not in a comment.
+                if !used.contains(&"cmd") {
                     return Err("dash.launcher.agent must run {cmd} in the new tab".into());
                 }
             }
@@ -371,6 +372,11 @@ mod tests {
         let err = parse(r#"{"dash": {"launcher": {"agent": "mux '{cmd}'"}}}"#).unwrap_err();
         assert!(err.starts_with("dash.launcher.agent: {cmd} is inside single quotes"), "{err}");
         assert!(parse(r#"{"dash": {"launcher": {"agent": "mux {cmd} {brief} {pr}"}}}"#).is_ok());
+        // {cmd} in a comment: the shell would not run it.
+        assert_eq!(
+            parse(r#"{"dash": {"launcher": {"agent": "tmux new-window # {cmd}"}}}"#).unwrap_err(),
+            "dash.launcher.agent must run {cmd} in the new tab"
+        );
     }
 
     /// A bare model ID saved before the pattern (`gpt-5`): the config keeps it and all its other settings.

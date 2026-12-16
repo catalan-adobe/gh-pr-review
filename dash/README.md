@@ -356,9 +356,9 @@ for the multiplexer or terminal it runs in, and uses its command:
 | `type` | Runs in, known by | The new tab |
 | --- | --- | --- |
 | `herdr` | herdr: `HERDR_ENV=1` | `herdr tab create --workspace $HERDR_WORKSPACE_ID --cwd <worktree> --label "agent <repo>#<N>" --focus`, then `herdr pane run <its pane> "sh '<script>'"`: typed into the tab's shell, which stays open after the agent |
-| `tmux` | tmux: `$TMUX` | `tmux new-window -a -t $TMUX_PANE -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window |
+| `tmux` | tmux: `$TMUX` | `tmux new-window -a -t <window> -c <worktree> -n "agent <repo>#<N>" sh <script>`, after the dashboard's window: `<window>` is `$TMUX_PANE`'s, from `tmux display-message -p -t $TMUX_PANE '#{session_id}:#{window_index}'` (`new-window -t` takes no pane) |
 | `wezterm` | WezTerm: `$WEZTERM_PANE` | `wezterm cli spawn --cwd <worktree> -- sh <script>` |
-| `iterm2` | iTerm2: `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `create tab with default profile command "sh '<script>'"` in iTerm2's current window |
+| `iterm2` | iTerm2: `TERM_PROGRAM=iTerm.app`, on macOS, not over SSH | `osascript`: `tell application id "com.googlecode.iterm2"` (by name, `"iTerm2"` does not resolve `iTerm.app`), `create tab with default profile command "sh '<script>'"` in its current window |
 | `command` | anything else | the template `dash.launcher.agent`, through `sh -c` |
 | `inline` | any terminal | none: the agent takes the dashboard's terminal |
 
@@ -373,7 +373,11 @@ agent opens, and the message line says when the tab is open, or why it could not
 
 Every launcher runs the same script, `sh <script>`: a private file (0600) in the temporary folder that removes itself,
 sets the placeholders' variables and runs `gh pr-review session <PR-URL> -- sh -c <dash.agent.command>`, as the
-dashboard's terminal would; a launcher that fails removes it. The session holds the PR's locks while the agent runs, so
+dashboard's terminal would; a launcher that fails removes it. The new tab's shell starts where its terminal puts it
+(herdr and WezTerm: the worktree) and with its server's environment, not the dashboard's, so the script first goes to
+the dashboard's folder (a relative CLI path, `GH_PR_REVIEW_BIN=./gh-pr-review`, is then the dashboard's, never a file
+of the PR's worktree; the session goes to the worktree under its locks) and sets the dashboard's `PATH` and its state
+folder (`GH_PR_REVIEW_STATE`, resolved), so the session finds the PR's `pr.json` and locks where the dashboard does. The session holds the PR's locks while the agent runs, so
 a round or preview of the PR started from the dashboard meanwhile is refused ("another review of this PR is running")
 until the agent ends. A session that can't start (exit 125: a run holds the lock, no worktree) or a program that can't
 run (126, 127) says why in the tab, which waits for Enter, as a tab closing with its program would take the reason

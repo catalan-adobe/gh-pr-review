@@ -41,6 +41,12 @@ pub const PLACEHOLDERS: [(&str, &str); 5] = [
 /// in single quotes (the shell would not expand it) and one in backquotes inside double quotes (whose quoting rules
 /// vary between shells: `$(…)` does the same). Other braces stay as they are.
 pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, String> {
+    substitute_used(template, vars).map(|(line, _)| line)
+}
+
+/// `substitute`, and the placeholders it replaced: a `{name}` in a comment is not one, as the shell would not read it.
+pub fn substitute_used<'a>(template: &str, vars: &[(&'a str, &str)]) -> Result<(String, Vec<&'a str>), String> {
+    let mut used = Vec::new();
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         /// Unquoted, at the top or in `$(…)` (with its open parentheses).
@@ -74,6 +80,9 @@ pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, Strin
                 }
                 Ctx::Double => out.push_str(&format!("${{{var}}}")),
                 Ctx::Plain(_) | Ctx::Back(false) => out.push_str(&format!("\"${var}\"")),
+            }
+            if !used.contains(name) {
+                used.push(*name);
             }
             rest = &rest[name.len() + 2..];
             prev = Some('}');
@@ -127,7 +136,7 @@ pub fn substitute(template: &str, vars: &[(&str, &str)]) -> Result<String, Strin
         prev = rest[..len].chars().last();
         rest = &rest[len..];
     }
-    Ok(out)
+    Ok((out, used))
 }
 
 /// A command line and the environment variables it gets: (name, value).
