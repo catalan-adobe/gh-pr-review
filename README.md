@@ -1263,6 +1263,10 @@ It only drafts: `gh pr-review shepherd inbox` shows what waits for you.
   with a warning when it was dirty.
 - **Update the extension** — `gh extension upgrade pr-review`.
 
+## Testing changes
+
+See [Testing changes](docs/testing.md) for focused local checks and the full CI commands.
+
 ## Roadmap
 
 A GitHub Action mode (`/pr-review` comment on any PR, plus opt-in
