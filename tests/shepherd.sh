@@ -935,19 +935,17 @@ jq -nc --arg m "<!-- gh-pr-review shepherd id=other -->" '[{number: 70, title: "
 	html_url: "https://github.com/o/r/issues/70"}]' >"$stub/issues.json"
 shep approve "$pid" -y
 expect "follow-ups (control): an issue with the title but another marker: a new one" '[[ $rc == 0 && $(posts) == 2 ]]'
-# The PR's follow-up issue, opened by a review's post (lib/followups.sh), is the shepherd's too: it gets the items it
-# does not hold, and the comment links it; no second issue.
+# The PR has a follow-up issue (a review's post opened it, lib/followups.sh): the preview says a new issue, so approve
+# posts nothing rather than edit another one, and says why.
 pi_reset
 mkp issue.follow-ups '.proposal.issue.body = "- [ ] **L1** · a.sh:1 — x\n- [ ] **F2** · b.sh:2 — y"'
-jq -nc '[{number: 80, title: "Follow-ups from the review of #1: PR 1", user: {login: "me"}, state: "open",
-	body: "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\nIntro\n\n- [ ] **L1** · `a.sh:1` — x <!-- gh-pr-review:item L1 -->",
+jq -nc '[{number: 80, title: "Follow-ups from the review of #1: PR 1", user: {login: "alice"}, state: "open",
+	body: "<!-- gh-pr-review:follow-ups github.com/o/r#1 -->\nIntro\n\n- [ ] **L1** · `a.sh:1` — x <!-- gh-pr-review:item L1 sum=1 -->",
 	html_url: "https://github.com/o/r/issues/80"}]' >"$stub/issues.json"
 shep approve "$pid" -y
-expect "follow-ups: the PR's follow-up issue gets the item it lacks, no second issue, and the comment links it" \
-	'[[ $rc == 0 && $(jq -sr "map(.path) | join(\" \")" "$stub/posts.log") == "repos/o/r/issues/80 repos/o/r/issues/1/comments" &&
-		$(jq -r ".[0].body" "$stub/issues.json") == *"item L1 -->"$'"'"'\n'"'"'"- [ ] **F2** · b.sh:2 — y <!-- gh-pr-review:item F2 -->" &&
-		$(grep -c "item L1" <<<"$(jq -r ".[0].body" "$stub/issues.json")") == 1 &&
-		$(field "$pf" .result.issue_url) == https://github.com/o/r/issues/80 ]]'
+expect "follow-ups: the PR has a follow-up issue: nothing posted or edited, still pending, the reason given" \
+	'[[ $rc == 1 && $(posts) == 0 && $(field "$pf" .state) == pending ]] &&
+		grep -q "has a follow-up issue now, https://github.com/o/r/issues/80" "$stub/err"'
 pi_reset
 mkp issue.follow-ups
 jq -nc '[{number: 81, title: "x", user: {login: "me"}, state: "open",

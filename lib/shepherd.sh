@@ -1070,13 +1070,14 @@ shepherd_apply_comment() { # <file> <comments-json> <preview-json>
 }
 
 # issue.follow-ups: the PR's follow-up issue, then a comment on the PR that links it. The issue is the one an earlier
-# approve saved in the proposal; else one this account opened with the same title and the proposal's marker (as the
-# shepherd opened them before the PR's follow-up issue was shared); else the PR's open follow-up issue (followups_find
-# in lib/followups.sh, which a review's post may have opened), which gets the items it does not hold yet
-# (followups_add); else a new one, with the preview's title and body. The comment is the preview's: its placeholder
-# (SHEPHERD_ISSUE_URL) becomes the issue's URL.
+# approve saved in the proposal, else one this account opened with the same title and the proposal's marker: this
+# proposal's, opened by an approve that stopped. Else a new one, with the preview's title and body, exactly as the
+# preview shows it: never an edit of another issue. So when the PR has a follow-up issue already (followups_find in
+# lib/followups.sh: the one its rounds recorded, whoever opened it, or this account's), nothing is posted: the rounds
+# file their Later items there. The comment is the preview's: its placeholder (SHEPHERD_ISSUE_URL) becomes the
+# issue's URL.
 shepherd_apply_issue_follow_ups() { # <file> <comments-json> <preview-json>
-	local file=$1 id marker title url me issues answer text comment issue
+	local file=$1 id marker title url me issues answer text comment issue reviews records known
 	id=$(jq -r .id "$file")
 	marker="$SHEPHERD_MARKER$id -->"
 	title=$(jq -r '[.[] | select(.kind == "issue")][0].title' <<<"$3")
@@ -1092,11 +1093,17 @@ shepherd_apply_issue_follow_ups() { # <file> <comments-json> <preview-json>
 			and ((.body // "") | contains($m)))][0].html_url // empty' <<<"$issues")
 	fi
 	if [[ -z "$url" ]]; then
-		issue=$(followups_find "$GH_API_HOST" "$OWNER" "$REPO" "$(jq -r .pr.key "$file")" "$me" "") || return 1
+		if ! reviews=$(fetch_reviews "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM") ||
+			! records=$(round_records "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$me" <<<"$reviews"); then
+			echo "Error: could not read the rounds of the PR, so its follow-up issue could not be looked for" >&2
+			return 1
+		fi
+		known=$(jq -r -L "${LIB_DIR:?}" 'include "records"; follow_up_issue.number // empty' <<<"$records") || known=""
+		issue=$(followups_find "$GH_API_HOST" "$OWNER" "$REPO" "$(jq -r .pr.key "$file")" "$me" "$known") || return 1
 		if [[ -n "$issue" ]]; then
-			followups_add "$GH_API_HOST" "$OWNER" "$REPO" "$issue" \
-				"$(jq -r '[.[] | select(.kind == "issue")][0].body' <<<"$3")" >/dev/null || return 1
-			url=$(jq -r .html_url <<<"$issue")
+			echo "Not posted: the PR has a follow-up issue now, $(jq -r .html_url <<<"$issue"), which this proposal" \
+				"would not edit: its rounds file their Later items there. Reject it (gh pr-review shepherd reject $id)." >&2
+			return 1
 		fi
 	fi
 	if [[ -z "$url" ]]; then
@@ -1251,7 +1258,7 @@ shepherd_show() { # <file>
 			", then re-requests a review from \(join(", "))" end' "$1")"
 		;;
 	issue.follow-ups)
-		jq -r '"  posts   an issue in \(.pr.owner)/\(.pr.repo), \"\(.proposal.issue.title)\" (or the items it lacks, in the PR'"'"'s open follow-up issue), then a comment on the PR that links it"' "$1"
+		jq -r '"  posts   an issue in \(.pr.owner)/\(.pr.repo), \"\(.proposal.issue.title)\", then a comment on the PR that links it (nothing when the PR has a follow-up issue)"' "$1"
 		;;
 	none) echo "  posts   nothing" ;;
 	esac

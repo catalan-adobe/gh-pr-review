@@ -26,10 +26,12 @@ followups_setting() { # <pr-key>
 }
 
 # The text on stdin, each checklist item that starts with a finding ID in bold ("- [ ] **L3** …", "- [x] **F2** …")
-# given its hidden key at the end, unless it has one: the key that keeps the item from being added twice.
+# given its hidden key at the end, unless it has one: the key that keeps the item from being added twice. A key is the
+# ID, and for a review's item (followups_lines) the checksum of what it says (sum=): the same ID with another content
+# is another finding.
 followups_key_lines() {
 	awk '
-		/<!-- gh-pr-review:item [A-Z][0-9]+ -->[ \t]*$/ { print; next }
+		/<!-- gh-pr-review:item [A-Z][0-9]+( sum=[0-9]+)? -->[ \t]*$/ { print; next }
 		match($0, /^[ \t]*[-*] \[[ xX]\] \*\*[A-Z][0-9]+\*\*/) {
 			# "- [ ] **L3**" -> "L3"
 			id = substr($0, RSTART, RLENGTH)
@@ -42,15 +44,20 @@ followups_key_lines() {
 		{ print }'
 }
 
-# One Later item as a line of the issue: a checkbox, its ID, location, title, and severity, origin and round, then its
-# hidden key.
+# One Later item per line of the issue: a checkbox, its ID, location, title, and severity, origin and round, then its
+# hidden key: the ID and the checksum (cksum) of its file and title.
 followups_lines() { # <items-json: [{id, severity, file, line, title, origin, round}]>
-	jq -r '.[] | select(.id | type == "string")
-		| "- [ ] **\(.id)**"
+	local item line sum
+	while IFS= read -r item; do
+		line=$(jq -r '"- [ ] **\(.id)**"
 			+ (if (.file | type) == "string" then " · `\(.file)\(if .line then ":\(.line)" else "" end)`" else "" end)
 			+ " — \(.title // "(no title)")"
-			+ " _(\([.severity, .origin, (if .round then "round \(.round)" else null end)] | map(strings) | join(" · ")))_"' \
-		<<<"$1" | followups_key_lines
+			+ ([.severity, .origin, (if .round then "round \(.round)" else null end)] | map(strings) | join(" · ")
+				| if . == "" then "" else " _(\(.))_" end)' \
+			<<<"$item")
+		sum=$(jq -r '"\(.file // "")\n\(.title // "")"' <<<"$item" | cksum | cut -d' ' -f1)
+		printf '%s <!-- gh-pr-review:item %s sum=%s -->\n' "$line" "$(jq -r .id <<<"$item")" "$sum"
+	done < <(jq -c '.[] | select(.id | type == "string")' <<<"$1")
 }
 
 # The body of a new follow-up issue a review opens: the marker, what it is, and the items.
@@ -62,16 +69,15 @@ followups_body() { # <pr-key> <pr-number> <items-json>
 }
 
 # Prints the PR's open follow-up issue (GitHub's REST issue), or nothing: <known> (a number: the one the PR's rounds
-# last recorded, or the shepherd's earlier approve, or "") while it is open, has the marker and was opened by <me>;
-# else the newest open issue of <me>'s with the marker. Fails, with a message, when GitHub cannot list the issues: an
+# last recorded, or "") while it is an open issue of the repo with the PR's marker, whoever opened it (another
+# reviewer of the PR may have); else the newest open issue of <me>'s with the marker. Fails, with a message, when GitHub cannot list the issues: an
 # unknown answer is not "none", and would open a second one.
 followups_find() { # <api-host> <owner> <repo> <pr-key> <me> <known>
 	local marker json
 	marker=$(followups_marker "$4")
 	if [[ "$6" =~ ^[0-9]+$ ]] &&
 		json=$(gh api --hostname "$1" "repos/$2/$3/issues/$6" 2>/dev/null) &&
-		jq -e --arg m "$marker" --arg me "$5" '.state == "open" and .pull_request == null
-			and ((.user.login // "") | ascii_downcase) == ($me | ascii_downcase) and ((.body // "") | contains($m))' \
+		jq -e --arg m "$marker" '.state == "open" and .pull_request == null and ((.body // "") | contains($m))' \
 			<<<"$json" >/dev/null 2>&1; then
 		jq -c . <<<"$json"
 		return 0
@@ -86,15 +92,26 @@ followups_find() { # <api-host> <owner> <repo> <pr-key> <me> <known>
 		<<<"$json"
 }
 
-# Adds to <issue> (followups_find's) the checklist items of <text> (followups_key_lines) whose key it does not hold
-# yet, and prints how many it added. An item without a key is always added. Fails, with a message, when GitHub does
-# not take the edit.
+# Adds to <issue> (followups_find's) the checklist items of <text> (followups_key_lines) it does not hold yet, and
+# prints how many it added. An item is held when the issue has a key of its ID with the same checksum, or either key
+# has none (the shepherd's items: the ID only). The same ID with another checksum is another finding (a review that
+# was not posted had the ID): it is added, with a warning. An item without a key is always added. Fails, with a
+# message, when GitHub does not take the edit.
 followups_add() { # <api-host> <owner> <repo> <issue-json> <text>
-	local body lines n
+	local body lines n clash
 	body=$(jq -r '.body // ""' <<<"$4")
-	lines=$(followups_key_lines <<<"$5" | jq -Rr --arg b "$body" 'select(test("^\\s*[-*] \\[[ xX]\\] "))
-		| select(([capture("<!-- gh-pr-review:item (?<k>[A-Z][0-9]+) -->\\s*$").k] | first) as $k
-			| $k == null or ($b | contains("<!-- gh-pr-review:item \($k) -->") | not))')
+	lines=$(followups_key_lines <<<"$5" | jq -Rsc --arg b "$body" '
+		def key: [capture("<!-- gh-pr-review:item (?<id>[A-Z][0-9]+)(?: sum=(?<sum>[0-9]+))? -->\\s*$")] | first;
+		[$b | scan("<!-- gh-pr-review:item [A-Z][0-9]+(?: sum=[0-9]+)? -->") | key] as $held
+		| [split("\n")[] | select(test("^\\s*[-*] \\[[ xX]\\] ")) | {l: ., k: key}
+			| .k as $k | ([$held[] | select($k != null and .id == $k.id)]) as $same
+			| select($same == [] or all($same[]; .sum != null and $k.sum != null and .sum != $k.sum))
+			| . + {clash: ($same != [])}]
+		| {add: map(.l), clash: map(select(.clash) | .k.id)}')
+	clash=$(jq -r '.clash | join(", ")' <<<"$lines")
+	[[ -z "$clash" ]] || echo "Warning: the follow-up issue $(jq -r .html_url <<<"$4") has $clash for other findings" \
+		"(a review that was not posted?): these are added too." >&2
+	lines=$(jq -r '.add[]' <<<"$lines")
 	if [[ -z "$lines" ]]; then
 		echo 0
 		return 0

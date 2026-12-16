@@ -155,7 +155,7 @@ changed_lines() { # <repo-dir> <base> <head>
 	names=$(delta_names "$1" "$2" "$3") || return 1
 	hunks=$(
 		set -o pipefail
-		rgit -C "$1" -c core.quotePath=false diff --no-color --no-ext-diff --no-renames -U0 "$2" "$3" |
+		rgit -C "$1" -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --no-renames -U0 "$2" "$3" |
 			awk -v OFS='\t' '
 				/^\+\+\+ "/ { bad = 1; exit }
 				/^\+\+\+ \/dev\/null$/ { path = ""; next }

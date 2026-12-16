@@ -30,9 +30,12 @@ or `pre-existing` (it fails the same way without the PR). Only introduced
 problems are the PR's to fix. A reachable or pre-existing Important or Minor
 problem goes to a folded **Later** list, and posting the review files it in the
 PR's [follow-up issue](#the-follow-up-issue), so later rounds don't raise it
-again. A Critical problem is never Later, and neither is one on a line the PR
-changes: the tool lists those lines (`git diff -U0` from the merge base) and
-checks every Later item against them.
+again. A Critical problem is never Later, and in a full round neither is one
+on a line the PR changes: the tool lists those lines (`git diff -U0` from the
+merge base) and checks every Later item against them. A later round keeps its
+own rule (below): outside what changed since the previous round, only Critical
+findings block, so a problem earlier rounds missed on a line the PR changes is
+Later there, recorded and filed as `introduced`.
 
 > **Requires a GitHub Copilot subscription.** The review runs on Copilot
 > models through pi; without a Copilot seat the default setup will not work.
@@ -498,7 +501,7 @@ next round: stop · churning · approach-stuck too-big · Settle the approach be
 The Markdown is the cross-check for the model's findings block: it is parsed
 before the block is accepted, and a block that leaves out a blocker the Markdown
 shows, or has one where it says none, is rejected. A Later item that can't be
-Later (it is in what changed, on a line the PR changes, or Critical) is kept as a finding: the Markdown showing it in
+Later (it is in what changed, Critical, or, in a full round, on a line the PR changes) is kept as a finding: the Markdown showing it in
 its Later list instead of its severity section is no contradiction. The
 Markdown is also the source when the block is rejected, and for a review
 without a usable marker; when the rejected block had such an item, the
@@ -948,7 +951,9 @@ starting over:
 3. **Outside what changed, only Critical findings are raised.** Important and
    Minor issues there go to a folded **Later** list. Later items don't block
    the PR, and go to its [follow-up issue](#the-follow-up-issue). A Critical
-   finding, or one in what changed, is never Later.
+   finding, or one in what changed, is never Later. One there on a line the PR
+   changes (earlier rounds missed it) is Later too, of origin `introduced`:
+   blocking on it would start the loop this rule stops.
 4. **What earlier rounds deferred stays deferred.** The reviewer gets every
    earlier Later item and the follow-up issue that holds them, and raises one
    again only when the PR now makes it worse.
@@ -1009,22 +1014,30 @@ so before it asks. The review then says where they went, under its progress
 line:
 
 ```
-**Follow-ups:** the Later items below are filed in #57: they do not block this PR.
+**Follow-ups:** L3 is filed in #57: it does not block this PR.
 ```
 
 The round's record keeps the issue (`follow_up`), and the next round adds to
 it. An issue is the PR's by a hidden marker in its body, so it is never opened
-twice: the one the last record names, while it is open, else the newest open
-issue of the account with the marker, else a new one. An item already in the
-issue (its hidden key, the Later ID) is not added again, so a repeated run adds
-nothing. A closed issue is left alone: the next Later items open a new one.
+twice: the one the last record names, while it is open (whoever opened it:
+the PR has one issue, not one per reviewer), else the newest open issue of the
+account with the marker, else a new one. An item already in the issue (its
+hidden key) is not added again, so a repeated run adds nothing. A closed issue is left alone: the next Later items open a new one.
 
-The shepherd's `issue.follow-ups` writes the same issue: its draft starts with
+The shepherd's `issue.follow-ups` opens the same issue: its draft starts with
 the PR's marker and keys each item by its finding ID (`- [ ] **L3** · …`), so
-approving it adds to the PR's open follow-up issue the items it does not hold,
-and opens one only when there is none. A round's post finds an issue the
-shepherd opened the same way. The dashboard's round dialog says that posting
-files the Later items.
+a round's post finds it and adds to it. Approving it posts exactly what its
+preview shows, a new issue: when the PR has a follow-up issue already (the one
+its rounds recorded, whoever opened it), it posts nothing and says so. The
+dashboard's round dialog says that posting files the Later items.
+
+Only what the review shows is filed: an item's title and path as the round's
+marker would publish them. A Later item whose title only the findings block
+holds (it is never posted) is not filed, and the run says so. Each item is
+keyed by its ID and a checksum of its path and title, so a review that was not
+posted cannot make a different finding under the same ID look filed: it is
+added, with a warning. An item listed under Later that the record keeps open
+(a Critical, say) is named in the review as still open.
 
 When GitHub refuses (issues are off in the repository, say), the review is
 posted all the same, without the link. To keep the Later items in the review
@@ -1202,7 +1215,7 @@ and kept in the run folder.
 | --- | --- |
 | `comment.loop-check` | A comment with the round trend, what is settled, and the one question to answer first |
 | `comment.nudge` | A comment that reminds whoever's turn it is; it may re-request a review from people already on the PR |
-| `issue.follow-ups` | A checklist issue in the PR's repo with the findings that can wait (or the items it lacks, in the PR's open [follow-up issue](#the-follow-up-issue)), then a comment on the PR that links it |
+| `issue.follow-ups` | A checklist issue in the PR's repo with the findings that can wait, then a comment on the PR that links it; nothing when the PR has a [follow-up issue](#the-follow-up-issue) already |
 | `none` | Nothing: the reason only. Applied at once, nothing posted |
 
 **What it can't do.** It never merges, pushes, approves, dismisses a review or closes anything: no code path does.

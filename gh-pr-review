@@ -785,7 +785,8 @@ echo ""
 CONTEXT_DIR="${SESSION_DIR}/context"
 write_pr_context "$CONTEXT_DIR"
 
-# The lines the PR changes, base to head: a finding on one of them is the PR's own (introduced), and never Later. JSON
+# The lines the PR changes, base to head: a finding on one of them is the PR's own (introduced), and never Later in a
+# full round (in a later round, outside what changed since the previous one, only Critical blocks). JSON
 # for the record (later_scope in lib/records.jq), changed-lines.txt for the reviewer. Unknown (null) when git cannot
 # list them: then only the delta decides what can be Later.
 if CHANGED_LINES=$(changed_lines "$REVIEW_DIR" "$BASE_SHA" "$HEAD_SHA" 2>/dev/null) &&
@@ -1332,7 +1333,7 @@ trigger (what must happen for it to fail) and how likely that trigger is in norm
 Raise every introduced problem under Issues. A reachable or pre-existing Important or Minor problem goes to the folded
 Later list instead: it does not block this PR, and gh-pr-review files it in the PR's follow-up issue. A reachable or
 pre-existing problem stays under Issues only when it is Critical, and says its origin there. A problem on a line the
-PR changes is introduced, and never Later.
+PR changes is introduced: under Issues, unless a later-round rule below puts it under Later.
 
 **Focus rule:** The checklist above is for coverage, not a quota. Raise at most 5 new Important findings, the most
 significant first; put any others under Recommendations, one line each.
@@ -1805,11 +1806,20 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	fi
 
 	# This round's Later items go to the PR's follow-up issue with the post (followups_file, lib/followups.sh), unless
-	# the config turns that off: the same answer posts the review and files them.
-	FOLLOWUP_ITEMS='[]' FOLLOWUP_ON=false FOLLOWUP_KNOWN=""
+	# the config turns that off: the same answer posts the review and files them. Only what the review shows of them
+	# (followup_items in lib/records.jq: the marker's rules): an item whose title only the findings block holds, which
+	# is never posted, is not filed.
+	FOLLOWUP_ITEMS='[]' FOLLOWUP_ON=false FOLLOWUP_KNOWN="" FOLLOWUP_PROMOTED="" FOLLOWUP_VIEW=""
 	if [[ -n "${RECORD_FILE:-}" ]]; then
-		FOLLOWUP_ITEMS=$(jq -c '.round as $r | [(.later // [])[] | objects | select(.id | type == "string")
-			| . + {round: $r}]' "$RECORD_FILE" 2>/dev/null) || FOLLOWUP_ITEMS='[]'
+		FOLLOWUP_VIEW=$(printf '%s' "$REVIEW" | jq -c -Rs -L "$LIB_DIR" --slurpfile r "$RECORD_FILE" 'include "records";
+			. as $body | $r[0] | followup_items($body) + {promoted: promoted_shown($body)}' 2>/dev/null) ||
+			FOLLOWUP_VIEW='{"items": [], "hidden": [], "promoted": []}'
+		FOLLOWUP_ITEMS=$(jq -c '.items' <<<"$FOLLOWUP_VIEW")
+		FOLLOWUP_PROMOTED=$(jq -r '.promoted | join(", ")' <<<"$FOLLOWUP_VIEW")
+		if [[ "$(jq '.hidden | length' <<<"$FOLLOWUP_VIEW")" -gt 0 ]]; then
+			echo "Not filed in a follow-up issue: $(jq -r '.hidden | join(", ")' <<<"$FOLLOWUP_VIEW"): the review does not" \
+				"show their titles (only the findings block, which is not posted, has them)." >&2
+		fi
 	fi
 	if [[ "$FOLLOWUP_ITEMS" != '[]' ]]; then
 		FOLLOWUP_SETTING=$(followups_setting "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}") || FOLLOWUP_SETTING=off
@@ -1898,6 +1908,16 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		fi
 	fi
 
+	# An entry the review shows under Later that the record keeps as a finding (a Critical, …): the review says it is
+	# open, so the Later list does not tell the author the opposite.
+	if [[ -n "$FOLLOWUP_PROMOTED" ]]; then
+		if [[ "$FOLLOWUP_PROMOTED" == *,* ]]; then
+			review_note "**Still open:** ${FOLLOWUP_PROMOTED} are listed under Later below, but stay open findings of this PR: they are not follow-ups."
+		else
+			review_note "**Still open:** ${FOLLOWUP_PROMOTED} is listed under Later below, but stays an open finding of this PR: it is not a follow-up."
+		fi
+	fi
+
 	# The follow-up issue, right before the post, once nothing else can stop it: the review links it, and the round's
 	# record keeps it (follow_up), so the next round adds to the same issue. A failure leaves the review as it is.
 	if [[ "$FOLLOWUP_ON" == true && -n "$POSTED_RECORD" ]]; then
@@ -1907,7 +1927,10 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 			"$PR_TITLE" "$ME" "$FOLLOWUP_KNOWN" "$FOLLOWUP_ITEMS") &&
 			jq --argjson f "$FOLLOWUP" '.follow_up = ($f | {number, url})' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null &&
 			mv "$POSTED_RECORD.tmp" "$POSTED_RECORD"; then
-			review_note "**Follow-ups:** the Later items below are filed in #$(jq -r .number <<<"$FOLLOWUP"): they do not block this PR."
+			# The items filed, by ID: what the Later list shows and the issue holds, nothing more.
+			review_note "**Follow-ups:** $(jq -r --arg n "$(jq -r .number <<<"$FOLLOWUP")" 'map(.id) as $ids
+				| "\($ids | join(", ")) \(if ($ids | length) > 1 then "are" else "is" end) filed in #\($n):"
+				+ " \(if ($ids | length) > 1 then "they do" else "it does" end) not block this PR."' <<<"$FOLLOWUP_ITEMS")"
 			if [[ "$(jq -r .created <<<"$FOLLOWUP")" == true ]]; then
 				echo "Follow-up issue opened: $(jq -r .url <<<"$FOLLOWUP")"
 			else

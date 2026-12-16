@@ -340,10 +340,11 @@ def _block_entries:
 # regressed), else open; anything else (declined without a reason, no status, another status) is open and unverified,
 # with the previous severity: it cannot downgrade a blocker. What it leaves out comes from the previous finding. Any
 # other entry is new, or later: an Important or Minor finding marked later, not in the delta, with a file, and either
-# outside the files the delta touched (an incremental or rebased round) or, in any round, of origin reachable or
+# outside the files the delta touched (an incremental or rebased round: earlier rounds reviewed them, so only Critical
+# blocks there, also on a line the PR changes, which earlier rounds missed) or, in any round, of origin reachable or
 # pre-existing and not on a line the PR changes. A Critical one, one marked in the delta, one without a file, one on a
-# line the PR changes, and any when Later does not apply stay new. On a line the PR changes, its origin is introduced
-# whatever the model said: the PR owns the lines it changes.
+# line the PR changes in a full round, and any when Later does not apply stay new. On a line the PR changes, its
+# origin is introduced whatever the model said: the PR owns the lines it changes.
 def entry_outcome($known; $later_files):
 	($later_files | _scope) as $scope
 	| if .id != null and $known[.id] != null then
@@ -736,7 +737,7 @@ def marker_counts_unknown: (.counts | type) == "object" and (.counts | has("open
 # and last_ids stay). When even that does not fit: a minimal marker, {schema, round, findings_dropped: true} and
 # last_ids if it fits, so a later round knows the baseline is missing, with {counts: {open_blocking: null}} for a code
 # review whose blocker count is unknown (marker_counts_unknown). Nothing when even that does not fit.
-def marker_line($body):
+def _public($body):
 	($body | _visible) as $seen
 	| ($body | [scan("`([^`\n]+)`") | .[0] | sub(":\\d+.*$"; "") | _trim]) as $spans
 	| ($body | gsub("`[^`\n]+`"; "\u0001")) as $prose
@@ -745,12 +746,32 @@ def marker_line($body):
 	def title_shown: if type != "string" or (_trim == "") then null
 		elif (. as $t | $body | contains($t)) then .
 		else _visible as $t | if $t != "" and ($seen | contains($t)) then $t else null end end;
-	def public: if type == "array" then map(if type == "object" then
+	if type == "array" then map(if type == "object" then
 			(if has("title") and .title != null then
 				(.title | _title100 | title_shown) as $t | if $t != null then .title = $t else del(.title) end
 			else . end)
 			| (if has("file") and .file != null and (.file | file_shown | not) then del(.file) else . end)
 		else . end) else . end;
+
+# A record's Later items as the PR's follow-up issue may publish them, for the review $body it is posted with: what the
+# marker publishes of them (marker_line's rules: a title or file only when $body shows it), each with the round. An
+# item whose title $body does not show is left out: a title held only by the findings block, which is never posted,
+# is never published. Out: {items, hidden: the IDs left out}.
+def followup_items($body):
+	.round as $round
+	| [(.later // [])[] | objects | select(.id | type == "string")] | _public($body)
+	| {items: map(select(.title | type == "string") | . + {round: $round}),
+		hidden: map(select(.title | type != "string") | .id)};
+
+# The IDs of a record's new findings that the review $body shows in its folded Later list (later_items, _shown_later):
+# entries the model marked Later that the record keeps as findings (a Critical, a line the PR changes, …). The review
+# then says they stay open.
+def promoted_shown($body):
+	($body | later_items) as $items
+	| [(.findings // [])[] | objects | select(.status == "new" and _shown_later($items)) | .id | strings];
+
+def marker_line($body):
+	def public: _public($body);
 	def line: "<!-- gh-pr-review:round " + (tojson | gsub("--"; "-\\u002d")) + " -->";
 	def fits: (generated_header + "\n" + line + "\n" + $body | length) <= 60000;
 	(if has("findings") then .findings |= public else . end)
