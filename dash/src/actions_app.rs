@@ -265,9 +265,19 @@ impl App {
             self.warn(format!("dash.agent.command: {e}"));
             return;
         }
-        if let Err(e) = self.agent_tab() {
-            self.warn(e);
-            return;
+        // Before the brief: a tab that can't open is said at once, with no brief written for it.
+        match self.agent_tab() {
+            Err(e) => {
+                self.warn(e);
+                return;
+            }
+            Ok(Some(tab)) => {
+                if let Err(e) = self.tab_context(tab.place()) {
+                    self.warn(e);
+                    return;
+                }
+            }
+            Ok(None) => {}
         }
         let Some((pr, _)) = self.worktree_or_say(key, NeedsWorktree::Agent) else { return };
         let Some(root) = self.state_root.clone() else {
@@ -332,28 +342,19 @@ impl App {
         // The new tab's shell starts where its terminal says (herdr, WezTerm: the worktree) and with its server's
         // environment, not the dashboard's: the session starts as it would here, in the dashboard's folder (a relative
         // CLI path is the dashboard's, not a file of the PR's worktree), with its PATH and its state folder.
-        let mut program = h.program;
-        if program.cwd.is_none() {
-            match std::env::current_dir() {
-                Ok(cwd) => program.cwd = Some(cwd),
-                Err(e) => {
-                    self.warn(format!("Could not open the agent in {}: the dashboard's folder: {e}", launcher.place()));
-                    return;
-                }
-            }
-        }
-        // A PATH that is not UTF-8 can't go in the script: said, rather than the tab using its server's.
-        match self.tools.path.as_ref().map(|p| p.to_str()) {
-            Some(Some(path)) => program.env.push(("PATH".into(), path.into())),
-            Some(None) => {
-                self.warn(format!(
-                    "Could not open the agent in {}: the dashboard's PATH is not UTF-8 (dash.launcher.type \"inline\" \
-                     runs it here)",
-                    launcher.place()
-                ));
+        let (cwd, path) = match self.tab_context(launcher.place()) {
+            Ok(c) => c,
+            Err(e) => {
+                self.warn(e);
                 return;
             }
-            None => {}
+        };
+        let mut program = h.program;
+        if program.cwd.is_none() {
+            program.cwd = cwd;
+        }
+        if let Some(path) = path {
+            program.env.push(("PATH".into(), path));
         }
         if let Some(root) = &self.state_root {
             program.env.push(("GH_PR_REVIEW_STATE".into(), root.display().to_string()));
@@ -366,6 +367,31 @@ impl App {
             key: pr.key.clone(),
             what: "the agent".into(),
         }));
+    }
+
+    /// What the new tab's script sets that the dashboard has and the tab may not: with the CLI, the dashboard's folder,
+    /// where the session starts (without, the agent goes to the worktree itself); and the dashboard's PATH. An error,
+    /// for the message line, when one of them is not UTF-8: the script, text, can't hold it.
+    fn tab_context(&self, place: &str) -> Result<(Option<PathBuf>, Option<String>), String> {
+        let fail = |why: String| {
+            format!("Could not open the agent in {place}: {why} (dash.launcher.type \"inline\" runs it here)")
+        };
+        let cwd = match &self.cli {
+            None => None,
+            Some(_) => {
+                let cwd = std::env::current_dir().map_err(|e| fail(format!("the dashboard's folder: {e}")))?;
+                if cwd.to_str().is_none() {
+                    return Err(fail("the dashboard's folder is not UTF-8".into()));
+                }
+                Some(cwd)
+            }
+        };
+        let path = match self.tools.path.as_ref().map(|p| p.to_str()) {
+            Some(Some(p)) => Some(p.to_string()),
+            Some(None) => return Err(fail("the dashboard's PATH is not UTF-8".into())),
+            None => None,
+        };
+        Ok((cwd, path))
     }
 
     /// The new tab is open (or not): say where, and that the PR's rounds wait for the agent.

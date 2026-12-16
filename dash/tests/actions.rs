@@ -2354,7 +2354,8 @@ case "$1 $2" in
         echo '{{"error":{{"code":"not_found","message":"workspace w7 not found"}}}}' >&2
         exit 1
     fi
-    while [ "$1" != --cwd ]; do shift; done
+    while [ $# -gt 0 ] && [ "$1" != --cwd ]; do shift; done
+    [ $# -ge 2 ] || {{ echo 'tab create: no --cwd' >&2; exit 2; }}
     printf '%s' "$2" >"$d/tab.cwd"
     echo '{{"id":"1","result":{{"tab":{{"tab_id":"w7:t3"}},"root_pane":{{"pane_id":"w7:p12"}}}}}}' ;;
 "pane run") [ "$3" = w7:p12 ] && cd "$(cat "$d/tab.cwd")" && env -i /bin/sh -c "$4" </dev/null ;;
@@ -2524,8 +2525,8 @@ cd /
     assert_eq!(dir.read("agent.out.args"), "813\n");
 }
 
-/// A dashboard PATH that is not UTF-8 (valid on Unix) can't go in the tab's script: `a` says so, rather than the tab
-/// using its server's PATH; nothing opens.
+/// A dashboard PATH that is not UTF-8 (valid on Unix) can't go in the tab's script: `a` says so at once, rather than
+/// the tab using its server's PATH; no brief is written, nothing opens.
 #[test]
 fn a_path_that_is_not_utf8_is_said() {
     use std::os::unix::ffi::OsStringExt;
@@ -2538,12 +2539,12 @@ fn a_path_that_is_not_utf8_is_said() {
     app.tools.path = Some(std::ffi::OsString::from_vec(path));
     app.tools.term = gh_pr_review_dash::tab::TermContext { herdr: true, ..Default::default() };
     press(&mut app, &format!("{ON_813}a\n"));
-    pump(&mut app, &fixtures(), |a| a.handover.is_some() || a.message.is_some());
-    assert!(app.handover.is_none() && app.effects.is_empty());
+    assert!(app.dialog.is_none() && app.handover.is_none() && app.effects.is_empty(), "{:?}", app.effects);
     assert_eq!(
         message(&app),
         "Could not open the agent in a new herdr tab: the dashboard's PATH is not UTF-8 (dash.launcher.type \"inline\" \
          runs it here)"
     );
+    assert!(!dir.path("state").exists(), "a brief was written");
     assert!(!dir.path("herdr.0").exists(), "herdr was not asked");
 }
