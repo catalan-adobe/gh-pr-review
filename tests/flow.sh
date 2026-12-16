@@ -1421,6 +1421,44 @@ expect "follow-ups: a Critical under Later stays open and the review says so; on
 	'[[ $rc == 0 && $(jq -c "[(.later | map(.id)), (.findings | map(select(.severity == \"critical\") | .id))]" <<<"$record") == "[[\"L1\"],[\"F2\"]]" &&
 		$body == *"**Still open:** **F2** · Critical · \`c.js:9\` is listed under Later below, but stays an open finding of this PR"* &&
 		$body == *"**Follow-ups:** L1 is filed in #77"* && $(jq -r .body "$stub/issue.created.json") != *c.js* ]]'
+# Round trip: one mixed Later list, its review, its issue, and the next round's deferred.md, from the marker the
+# round actually posted. L1's block title is shown; L2's is not, and its file-only bullet's words are filed instead;
+# L3's bullet says nothing on its own line, and L4 is only in the block: neither is filed, and neither title is
+# published. The Critical under Later stays open (F2), and the review says so.
+rt_md=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n#### ⚠️ Important (Should Fix)\n'
+rt_md+=$'- **`d.js:4`** — retry loop has no bound.\n#### 💡 Minor (Nice to Have)\n*(none found)*\n\n'
+rt_md+=$'<details><summary>Later (4)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n'
+rt_md+=$'- **`c.js:9`** — export drops rows.\n- **`README.md`** — The setup instructions still refer to the old command.\n'
+rt_md+=$'- **`a.go:12`**\n  the write error is ignored.\n\n</details>\n\n**Ready to merge?** Yes\n\n```json findings\n'
+rt_md+=$'[{"severity":"important","file":"d.js","line":4,"title":"retry loop has no bound","origin":"pre-existing","later":false},\n'
+rt_md+=$' {"severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable","later":true},\n'
+rt_md+=$' {"severity":"critical","file":"c.js","line":9,"title":"export drops rows","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"README.md","line":null,"title":"Outdated installation instructions","origin":"pre-existing","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"a.go","line":12,"title":"Unchecked write error","origin":"pre-existing","later":true},\n'
+rt_md+=$' {"severity":"minor","file":"secret/plan.md","line":1,"title":"SECRET note from the instructions","origin":"pre-existing","later":true}]\n```'
+setup $'**Approach:** Sound' "$rt_md"
+run
+rt_issue=$(jq -r .body "$stub/issue.created.json")
+expect "round trip: the record keeps all four Later items and the Critical open" \
+	'[[ $rc == 0 && $(jq -c "[(.later | map(.id)), (.findings | map(.id + \":\" + .severity)), .follow_up.items]" <<<"$record") == "[[\"L1\",\"L2\",\"L3\",\"L4\"],[\"F1:important\",\"F2:critical\"],[\"L1\",\"L2\"]]" ]]'
+expect "round trip: the issue holds L1 and L2, in the review's words, nothing of L3 or L4" \
+	'[[ $rt_issue == *"**L1** · \`z.js:3\` — cache key ignores the tenant _("* &&
+		$rt_issue == *"**L2** · \`README.md\` — The setup instructions still refer to the old command _("* &&
+		$rt_issue != *"**L3**"* && $rt_issue != *"**L4**"* && $rt_issue != *Outdated* && $rt_issue != *Unchecked* &&
+		$rt_issue != *SECRET* ]] && grep -q "Not filed in a follow-up issue: L3, L4" "$stub/out.log"'
+expect "round trip: the review names what stays open and what is filed, and publishes no block-only title" \
+	'[[ $body == *"**Still open:** **F2** · Critical · \`c.js:9\` is listed under Later below"* &&
+		$body == *"**Follow-ups:** L1, L2 are filed in #77: they do not block this PR."* &&
+		$body != *SECRET* && $body != *Outdated* && $body != *Unchecked* ]]'
+rt_marker=$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" |
+	jq -c --arg h "$H1" --arg b "$B1" '.head_sha = $h | .base_sha = $b')
+rt_rest=$(tail -n +3 <<<"$body")
+setup $'**Approach:** Sound' "$origin_md"
+add_round "$rt_marker" "$rt_rest"
+run
+expect "round trip: the next round's deferred.md, from the posted marker: filed or not, in the review's words" \
+	'[[ $(session_file deferred.md) == "Filed in the follow-up issue https://github.com/o/r/issues/77"$'"'"'\n'"'"'"L1 · minor · z.js:3 · cache key ignores the tenant · reachable · round 1 · filed"$'"'"'\n'"'"'"L2 · minor · README.md · The setup instructions still refer to the old command · pre-existing · round 1 · filed"$'"'"'\n'"'"'"L3 · minor · a.go:12 ·  · pre-existing · round 1 · not filed"$'"'"'\n'"'"'"L4 · minor · (no file):1 ·  · pre-existing · round 1 · not filed" ]]'
+
 setup $'**Approach:** Sound' "$origin_md"
 fu_issue $'<!-- gh-pr-review:follow-ups github.com/o/r#2 -->\nanother PR'"'"'s'
 run
@@ -1444,7 +1482,7 @@ setup $'**Approach:** Sound' "$origin_md"
 touch "$stub/issue.post.fail"
 run
 expect "follow-ups: GitHub refusing the issue leaves the review as it is, posted" \
-	'[[ $rc == 0 && $flag == --approve && $body != *"Follow-ups:"* && $(jq -c .follow_up <<<"$record") == null ]] &&
+	'[[ $rc == 0 && $flag == --approve && $body != *"Follow-ups:"* && $(jq -c .follow_up <<<"$record") == "{\"items\":[]}" ]] &&
 		grep -q "not filed in a follow-up issue" "$stub/out.log"'
 
 for off in false '{"off":["o/*"]}' '{"off":["github.com/o/r#1"]}'; do
@@ -1453,7 +1491,8 @@ for off in false '{"off":["o/*"]}' '{"off":["github.com/o/r#1"]}'; do
 	printf '{"follow_up_issues":%s}\n' "$off" >"$stub/home/.config/gh-pr-review/config.json"
 	run
 	expect "follow-ups: off in the config ($off): no issue, the Later list stays in the review" \
-		'[[ $rc == 0 && ! -e $stub/issue.created.json && $body != *"Follow-ups:"* && $(jq -r ".later | length" <<<"$record") == 1 ]] &&
+		'[[ $rc == 0 && ! -e $stub/issue.created.json && $body != *"Follow-ups:"* && $(jq -r ".later | length" <<<"$record") == 1 &&
+			$(jq -c .follow_up <<<"$record") == "{\"items\":[]}" ]] &&
 			grep -q "off for this PR in the config" "$stub/out.log"'
 done
 setup $'**Approach:** Sound' "$origin_md"

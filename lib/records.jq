@@ -492,8 +492,8 @@ def recover_details($history):
 
 # The Later items of a history (an array of records, oldest first), each once by ID and with the round that deferred
 # it, in ID order: what earlier rounds sent to the follow-ups. A record cut to fit lost its list, and gives none.
-# Each with its round, and filed: whether its round's follow-up issue took it (follow_up.items, the IDs filed), or null
-# when the round does not say (it filed none, or it predates the list).
+# Each with its round, and filed: whether its round's follow-up issue took it (follow_up.items, the IDs filed; [] for
+# a round that filed none), or null when the round does not say (it predates the list).
 def deferred_items:
 	[.[] | objects | .round as $round
 		| (if (.follow_up | type) == "object" and (.follow_up.items | type) == "array" then .follow_up.items else null end)
@@ -758,10 +758,17 @@ def _public($body):
 			| (if has("file") and .file != null and (.file | file_shown | not) then del(.file) else . end)
 		else . end) else . end;
 
-# The located items of a review's folded Later list, as the reader sees them: {file, line, line_end, title}.
+# The located items of a review's folded Later list, as the reader sees them: {file, line, line_end, title}. The title
+# is what the line says of the problem: for a file-only location ("**`README.md`** — …"), the text after the bold part;
+# null when the line says nothing more (its words on the next line).
 def _later_bullets:
 	[_lines[] | select(.f == "later") | .l | select(test("^([-*+]|\\d+\\.)\\s+\\S") and (_none_line | not))
-		| _finding(null) | select(.file != null) | {file, line, line_end, title}];
+		| . as $line | _finding(null) | select(.file != null)
+		| (if (.title | type) == "string" and (.title | gsub("[`\\[\\]*]"; "") | _trim) == .file then
+			[$line | sub("^\\s*([-*+]|\\d+\\.)\\s+"; "") | capture("^\\*\\*.*?\\*\\*(?<a>.*)$").a] | first // ""
+			| sub("^[\\s:—–-]+"; "") | _trim | if . == "" then null else . end
+		else .title end) as $title
+		| {file, line, line_end, title: $title}];
 
 # True for a Later bullet ($b, _later_bullets') that shows the entry {file, line}: the same file, at the same line (or a
 # range holding it) when both have one.
@@ -770,24 +777,29 @@ def _bullet_shows($b):
 	| $f == ($b.file | ltrimstr("./"))
 	and ($b.line == null or $l == null or $b.line == $l or ($b.line_end != null and $l >= $b.line and $l <= $b.line_end));
 
+# A list of Later items (the input) as the review $body lets them be published: marker_line's rules (_public: a title
+# or file only when $body shows it). An item with a title $body does not show takes the words of the one Later bullet
+# that shows its location, when that bullet shows no other item and says something (_later_bullets): the model's
+# block title often words it otherwise. Else its title is left out. Item by item: one that does not fit leaves the
+# others as they are.
+def _public_later($body):
+	. as $later
+	| ($body | _later_bullets) as $bullets
+	| _public($body) as $public
+	| [range(0; $later | length) as $i | $later[$i] as $item | $public[$i]
+		| if type != "object" or (.title | type) == "string" or ($item.title | type) != "string" then .
+		else [$bullets[] | . as $b | select($item | _bullet_shows($b))] as $shown
+			| if ($shown | length) == 1 and ($shown[0].title | type) == "string"
+				and ([$later[] | objects | select(_bullet_shows($shown[0]))] | length) == 1
+			then . + {title: ($shown[0].title | sub("\\.$"; "") | _title100), file: $shown[0].file}
+			else . end end];
+
 # A record's Later items as the PR's follow-up issue may publish them, for the review $body it is posted with: what the
-# marker publishes of them (marker_line's rules: a title or file only when $body shows it), each with the round. An
-# item whose title $body does not show takes the text of the one Later bullet that shows its location, when that
-# bullet shows no other item: the model's block title often words it otherwise. Else it is left out: a title held only
-# by the findings block, which is never posted, is never published. Out: {items, hidden: the IDs left out}.
+# marker publishes of them (_public_later), each with the round. An item without a title then is left out: a title
+# held only by the findings block, which is never posted, is never published. Out: {items, hidden: the IDs left out}.
 def followup_items($body):
 	.round as $round
-	| ($body | _later_bullets) as $bullets
-	| [(.later // [])[] | objects | select(.id | type == "string")] as $later
-	| ($later | _public($body)) as $public
-	| [range(0; $later | length) as $i | $later[$i] as $item | $public[$i]
-		| if (.title | type) == "string" then .
-		else [$bullets[] | . as $b | select($item | _bullet_shows($b))] as $shown
-			| if ($shown | length) == 1
-				and ([$later[] | select(_bullet_shows($shown[0]))] | length) == 1
-				and ($shown[0].title | _trim) != ""
-			then . + {title: ($shown[0].title | sub("\\.$"; "") | _title100), file: $shown[0].file}
-			else . end end]
+	| [(.later // [])[] | objects | select(.id | type == "string")] | _public_later($body)
 	| {items: map(select(.title | type == "string") | . + {round: $round}),
 		hidden: map(select(.title | type != "string") | .id)};
 
@@ -804,7 +816,7 @@ def marker_line($body):
 	def line: "<!-- gh-pr-review:round " + (tojson | gsub("--"; "-\\u002d")) + " -->";
 	def fits: (generated_header + "\n" + line + "\n" + $body | length) <= 60000;
 	(if has("findings") then .findings |= public else . end)
-	| (if has("later") then .later |= public else . end)
+	| (if has("later") then .later |= (if type == "array" then _public_later($body) else . end) else . end)
 	| (if has("model") then .model = ($body | _review_model(false)) else . end)
 	| if fits then . else del(.findings[]?.title, .later[]?.title) end
 	| if fits then . else del(.findings[]?.file, .findings[]?.line, .findings[]?.first_round, .findings[]?.in_delta,

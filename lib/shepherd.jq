@@ -25,7 +25,7 @@ def shepherd_catalog: {
     constraints: ["issue.title: short, and names the PR (#N).",
       "issue.body: a Markdown checklist, one `- [ ]` item per finding, starting with its ID in bold as the round records give it (`- [ ] **L3** · a.sh:12 — title`), then its file:line and title, from the round records only. The ID keeps an item from being filed twice in the PR's follow-up issue.",
       "Only when the remaining findings can wait: a Nit loop, or a Ready PR with Later items.",
-      "Not when a round record names the PR's follow-up issue (follow_up): the rounds file their Later items there, and approving would post nothing."]},
+      "Not when a round record names the PR's follow-up issue (follow_up.number): the rounds file their Later items there, and approving would post nothing."]},
   "none": {
     risk: "none", needs: [], optional: [],
     purpose: "Nothing to do now. Say why in reason.",

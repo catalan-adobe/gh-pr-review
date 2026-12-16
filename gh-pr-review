@@ -1815,8 +1815,11 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 	FOLLOWUP_ITEMS='[]' FOLLOWUP_ON=false FOLLOWUP_KNOWN="" FOLLOWUP_PROMOTED="" FOLLOWUP_VIEW=""
 	if [[ -n "${RECORD_FILE:-}" ]]; then
 		FOLLOWUP_VIEW=$(printf '%s' "$REVIEW" | jq -c -Rs -L "$LIB_DIR" --slurpfile r "$RECORD_FILE" 'include "records";
-			. as $body | $r[0] | followup_items($body) + {promoted: promoted_shown($body)}' 2>/dev/null) ||
+			. as $body | $r[0] | followup_items($body) + {promoted: promoted_shown($body)}' 2>/dev/null) || {
 			FOLLOWUP_VIEW='{"items": [], "hidden": [], "promoted": []}'
+			echo "Warning: could not match the round's Later items with the review: none is filed, and an entry" \
+				"listed under Later that stays open is not named." >&2
+		}
 		FOLLOWUP_ITEMS=$(jq -c '.items' <<<"$FOLLOWUP_VIEW")
 		# Each one as the reader finds it in the review: ID, severity and the location its Later bullet shows.
 		FOLLOWUP_PROMOTED=$(jq -r '.promoted | map("**\(.id)** · \(.severity // "" | (.[0:1] | ascii_upcase) + .[1:])"
@@ -1946,6 +1949,17 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		else
 			rm -f "$POSTED_RECORD.tmp"
 			echo "Warning: the Later items were not filed in a follow-up issue; the review is posted without it." >&2
+		fi
+	fi
+	# A round that deferred items and filed none of them (filing off or failed, or none shown) says so: follow_up.items
+	# is [], and the next round sees them as not filed. Only a record without it (an older one) leaves that unknown.
+	if [[ -n "$POSTED_RECORD" ]] &&
+		jq -e '(.later | type) == "array" and (.later | length) > 0 and (.follow_up | type) != "object"' "$POSTED_RECORD" \
+			>/dev/null 2>&1; then
+		if jq '.follow_up = {items: []}' "$POSTED_RECORD" >"$POSTED_RECORD.tmp" 2>/dev/null; then
+			mv "$POSTED_RECORD.tmp" "$POSTED_RECORD"
+		else
+			rm -f "$POSTED_RECORD.tmp"
 		fi
 	fi
 
