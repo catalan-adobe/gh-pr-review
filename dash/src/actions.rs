@@ -190,12 +190,17 @@ pub fn worktree_file(path: &str) -> Option<String> {
 /// A new empty file, 0600 (made with O_EXCL, never one that was there), in the temporary folder:
 /// `gh-pr-review-dash-<what>-<pid>-<nanoseconds>-<n>`. Its path, and the file open for writing.
 pub fn private_temp_file(what: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    private_temp_file_in(&std::env::temp_dir(), what)
+}
+
+/// `private_temp_file`, in the folder `dir`.
+pub fn private_temp_file_in(dir: &Path, what: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let mut last = None;
     for _ in 0..10 {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("gh-pr-review-dash-{what}-{}-{nanos}-{n}", std::process::id()));
+        let path = dir.join(format!("gh-pr-review-dash-{what}-{}-{nanos}-{n}", std::process::id()));
         match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(f) => return Ok((path, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),

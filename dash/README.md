@@ -257,8 +257,10 @@ the config is left alone): the message line says so.
 
 ## Actions on a PR
 
-The selected PR's keys, on the list and in the detail. `a`, `w`, `d` and `e` hand the terminal over to a program and
-take it back when it exits.
+The selected PR's keys, on the list and in the detail. `w`, `d` and `e` hand the terminal over to a program and take it
+back when it exits. So does `a` where it opens no new tab: with `dash.launcher.type` `inline`, or `auto` in a terminal
+that can't open one; else the agent opens in a new tab and the dashboard stays on screen (see [Where the agent
+opens](#where-the-agent-opens)).
 
 **Handing the terminal over.** The dashboard leaves its screen (the alternate screen, raw mode), runs the program in
 the same terminal, waits for it, then restores its screen and draws it again, whole, with a line that says how the

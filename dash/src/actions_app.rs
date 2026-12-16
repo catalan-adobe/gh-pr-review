@@ -378,19 +378,9 @@ impl App {
         };
         let cwd = match &self.cli {
             None => None,
-            Some(_) => {
-                let cwd = std::env::current_dir().map_err(|e| fail(format!("the dashboard's folder: {e}")))?;
-                if cwd.to_str().is_none() {
-                    return Err(fail("the dashboard's folder is not UTF-8".into()));
-                }
-                Some(cwd)
-            }
+            Some(_) => Some(crate::tab::script_folder(std::env::current_dir()).map_err(fail)?),
         };
-        let path = match self.tools.path.as_ref().map(|p| p.to_str()) {
-            Some(Some(p)) => Some(p.to_string()),
-            Some(None) => return Err(fail("the dashboard's PATH is not UTF-8".into())),
-            None => None,
-        };
+        let path = crate::tab::script_path_var(self.tools.path.as_deref()).map_err(fail)?;
         Ok((cwd, path))
     }
 

@@ -187,6 +187,25 @@ pub struct TabRequest {
     pub what: String,
 }
 
+/// The dashboard's folder, `cwd` (`std::env::current_dir`), for the script's `cd`: an error when it can't be read or
+/// is not UTF-8, as the script, text, can't hold it.
+pub fn script_folder(cwd: std::io::Result<PathBuf>) -> Result<PathBuf, String> {
+    let cwd = cwd.map_err(|e| format!("the dashboard's folder: {e}"))?;
+    if cwd.to_str().is_none() {
+        return Err("the dashboard's folder is not UTF-8".into());
+    }
+    Ok(cwd)
+}
+
+/// The dashboard's `PATH`, for the script to set: `None` when the dashboard has none; an error when it is not UTF-8.
+pub fn script_path_var(path: Option<&OsStr>) -> Result<Option<String>, String> {
+    match path.map(OsStr::to_str) {
+        None => Ok(None),
+        Some(Some(p)) => Ok(Some(p.to_string())),
+        Some(None) => Err("the dashboard's PATH is not UTF-8".into()),
+    }
+}
+
 /// The script the new tab runs as `sh <script>`: it removes itself, goes to `cwd` (with the CLI, none: the session goes
 /// to the worktree, under the locks), exports `env`, runs `argv`, and, when that did not start (125: the session, a run
 /// holding the PR's lock or no worktree; 126, 127: the program), says so and waits for Enter. ctrl+c and ctrl+\ are the
@@ -214,11 +233,19 @@ pub fn script(program: &Program, what: &str) -> String {
     s
 }
 
-/// Opens the tab (for a worker): writes the script, then runs the launcher's commands. The script is removed when they
-/// fail; else the tab removes it when it runs it.
+/// Opens the tab (for a worker): writes the script in the temporary folder, then runs the launcher's commands. The
+/// script is removed when they fail; else the tab removes it when it runs it.
 pub fn open(req: &TabRequest) -> Result<(), String> {
+    open_in(req, &std::env::temp_dir())
+}
+
+/// `open`, the script in the folder `dir`, made absolute first: the tab starts in another folder than the dashboard's
+/// (a relative `TMPDIR` would name another file there).
+pub fn open_in(req: &TabRequest, dir: &Path) -> Result<(), String> {
+    let dir =
+        std::path::absolute(dir).map_err(|e| format!("no folder for the tab's script ({}): {e}", dir.display()))?;
     let (path, mut file) =
-        crate::actions::private_temp_file("tab").map_err(|e| format!("no file for the tab's script: {e}"))?;
+        crate::actions::private_temp_file_in(&dir, "tab").map_err(|e| format!("no file for the tab's script: {e}"))?;
     let written = file.write_all(script(&req.program, &req.what).as_bytes()).and_then(|()| file.flush());
     drop(file);
     let result = written.map_err(|e| format!("{}: {e}", path.display())).and_then(|()| launch(req, &path));
@@ -558,7 +585,10 @@ mod tests {
             key: "github.com/a/w#1".into(),
             what: "the agent".into(),
         };
-        let opened = open(&req);
+        // The script in a relative folder (as with TMPDIR=tmp-relative): the tab, in the worktree, still finds it.
+        let relative = PathBuf::from(format!("target/gh-pr-review-dash-tab-relative-{}", std::process::id()));
+        std::fs::create_dir_all(&relative).unwrap();
+        let opened = open_in(&req, &relative);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while opened.is_ok() && !out.exists() && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -569,7 +599,9 @@ mod tests {
         assert_eq!(windows.lines().nth(1).map(|l| l.split_once(' ').unwrap().1), Some("agent w#1"), "{windows}");
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), dir.display().to_string());
+        assert_eq!(std::fs::read_dir(&relative).unwrap().count(), 0, "the script removed itself");
         let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(relative);
     }
 
     /// iTerm2's AppleScript compiles (compiled only: no window opens), on a Mac where iTerm2 is installed.
@@ -591,6 +623,20 @@ mod tests {
         let out = cmd.stdin(Stdio::null()).output().unwrap();
         let _ = std::fs::remove_dir_all(dir);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// What the script can't hold: a folder or a PATH that is not UTF-8 (valid on Unix).
+    #[test]
+    fn a_folder_or_path_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let bad = OsStr::from_bytes(b"/tmp/caf\xe9");
+        assert_eq!(script_folder(Ok("/tmp/café".into())).unwrap(), PathBuf::from("/tmp/café"));
+        assert_eq!(script_folder(Ok(bad.into())).unwrap_err(), "the dashboard's folder is not UTF-8");
+        let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        assert_eq!(script_folder(Err(gone)).unwrap_err(), "the dashboard's folder: gone");
+        assert_eq!(script_path_var(None).unwrap(), None);
+        assert_eq!(script_path_var(Some(OsStr::new("/bin:/usr/bin"))).unwrap().as_deref(), Some("/bin:/usr/bin"));
+        assert_eq!(script_path_var(Some(bad)).unwrap_err(), "the dashboard's PATH is not UTF-8");
     }
 
     #[test]

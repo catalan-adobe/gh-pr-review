@@ -303,8 +303,11 @@ cancels. The default button is Cancel for `A` on a high-risk action.
    `<pr_state_dir>/brief-<time>.md`: the PR, the loop label and diagnosis, the round series, the open and Later
    findings, the approach notes, the open threads, and the question "What should happen next with this PR: another
    round, a split (into what), a design decision (which), or approve with follow-ups?".
-2. The dashboard hands the terminal to the agent, in the review worktree:
-   `dash.agent.command`, default `pi "Read {brief}, then answer its question."`. It comes back when the agent exits.
+2. The agent runs in the review worktree: `dash.agent.command`, default `pi "Read {brief}, then answer its question."`,
+   through `gh pr-review session` (the PR's locks). Where it runs is the launcher's ([Launchers](#launchers-phase-d5-optional)):
+   with `inline`, the dashboard hands it the terminal and comes back when the agent exits; with `auto`, the agent's
+   default, it opens in a new tab when the terminal the dashboard runs in can open one, and the dashboard stays on
+   screen.
 3. The agent works in the review worktree, so the reviewer's read-only rules do not apply to it. It is my session,
    like any other.
 
