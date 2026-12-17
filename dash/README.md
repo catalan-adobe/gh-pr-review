@@ -155,9 +155,10 @@ job's log). The dialog shows the saved text, the PR, the account, the reviewed c
 defaults to Cancel; to post, read the whole review, then select **Post review**. This posts the saved text without
 running the model again. Unlike `r`, it posts only the review; it does not write to a follow-up issue.
 
-If the PR's head, target branch or review rounds changed, or it closed, the post is refused. Generate a new preview
-to review the current PR. Previews from older dashboard versions are still readable in their logs, but can't be
-posted from Jobs. Keep a finished preview in Jobs if you want to come back to it later.
+If the PR's head, target branch, merge base or review rounds changed, or it closed, the post is refused. An advance
+of the target branch that leaves the merge base unchanged is fine. Generate a new preview to review a changed PR.
+Previews from older dashboard versions are still readable in their logs, but can't be posted from Jobs. Keep a
+finished preview in Jobs if you want to come back to it later. Once it posts, Jobs no longer offers `P` for it.
 
 **The account.** The dialog names the account the round posts as, and its host: the login that listed the PR, which
 the check and the job both get as `-u`, and which the CLI looks up on the PR's host. When gh stores no login of that
@@ -207,7 +208,7 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `source_preview` (the preview job ID, for a publish job), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
 | `<id>.log` | stdout and stderr |
 | `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |

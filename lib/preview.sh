@@ -20,9 +20,13 @@ save_review_preview() {
 	local promoted tmp
 	[[ -n "$REVIEW" && -n "$RECORD_FILE" && -n "$ME" ]] || return 1
 	decide_review >&2
-	if [[ "$ME" == "$PR_AUTHOR" ]] || { [[ "$DECISION" == approve ]] && ! no_open_critical "$RECORD_FILE"; }; then
+	if [[ "$DECISION" != comment && "$ME" == "$PR_AUTHOR" ]]; then
+		echo "Note: GitHub blocks ${DECISION} on your own PR; saving the preview as a comment."
+		DECISION=comment
+	elif [[ "$DECISION" == approve ]] && ! no_open_critical "$RECORD_FILE"; then
 		DECISION=comment
 	fi
+	echo "Saved review type: $DECISION"
 	promoted=$(printf '%s' "$REVIEW" | jq -c -Rs -L "$LIB_DIR" --slurpfile r "$RECORD_FILE" 'include "records";
 		. as $body | $r[0] | {promoted: promoted_shown($body)}' | review_promoted_items) || return 1
 	review_promoted_note "$promoted"
@@ -65,7 +69,8 @@ cmd_preview() { # <PR-URL> <id> [--post --revision <revision> -u <login> -y]
 		echo "$usage"
 		return 0
 	fi
-	local target=${1:-} id=${2:-} post=false yes=false revision="" login="" snapshot actual_revision rounds pr clone sha
+	local target=${1:-} id=${2:-} post=false yes=false revision="" login="" snapshot actual_revision rounds pr clone
+	local base_tip reviewed_base merge_base
 	local PR_KEY SESSION_DIR RECORD_FILE POSTED_RECORD REVIEW DECISION HEAD_SHA ME ROUNDS_ME NOW_IDS
 	local CLONE_LOCK=""
 	if [[ -z "$(url_api_host "$target")" ]] || ! preview_id_valid "$id"; then
@@ -148,7 +153,8 @@ cmd_preview() { # <PR-URL> <id> [--post --revision <revision> -u <login> -y]
 		echo "Error: the PR's review rounds changed since this preview; generate a new preview. Nothing was posted." >&2
 		return 6
 	fi
-	if ! pr=$(gh pr view "$PR_NUM" --repo "$GH_API_HOST/$OWNER/$REPO" --json state,headRefOid,baseRefName,author); then
+	if ! pr=$(gh pr view "$PR_NUM" --repo "$GH_API_HOST/$OWNER/$REPO" \
+		--json state,headRefOid,baseRefName,baseRefOid,author); then
 		echo "Error: could not verify the PR before posting; nothing was posted." >&2
 		return 1
 	fi
@@ -157,6 +163,21 @@ cmd_preview() { # <PR-URL> <id> [--post --revision <revision> -u <login> -y]
 			(.author.login | type == "string" and length > 0) and (.author.login != $me or $decision == "comment")' \
 		<<<"$pr" >/dev/null; then
 		echo "Error: the PR changed or is no longer open; generate a new preview. Nothing was posted." >&2
+		return 1
+	fi
+	# The saved record has the merge base of the reviewed diff, not the base branch tip. Comparing the current tip
+	# with the same head tolerates unrelated advances of the base branch but catches rebases and force-pushes.
+	base_tip=$(jq -r '.baseRefOid // empty' <<<"$pr")
+	reviewed_base=$(jq -r '.record.base_sha // empty' <<<"$snapshot")
+	local oid='^([a-f0-9]{40}|[a-f0-9]{64})$'
+	if [[ ! "$base_tip" =~ $oid || ! "$reviewed_base" =~ $oid ]] ||
+		! merge_base=$(gh api --hostname "$GH_API_HOST" "repos/$OWNER/$REPO/compare/$base_tip...$HEAD_SHA?per_page=1" \
+			--jq '.merge_base_commit.sha // empty') || [[ ! "$merge_base" =~ $oid ]]; then
+		echo "Error: could not verify the PR's merge base; nothing was posted." >&2
+		return 1
+	fi
+	if [[ "$merge_base" != "$reviewed_base" ]]; then
+		echo "Error: the PR's merge base changed since this preview; generate a new preview. Nothing was posted." >&2
 		return 1
 	fi
 	REVIEW=$(jq -r .body <<<"$snapshot")
@@ -174,9 +195,8 @@ cmd_preview() { # <PR-URL> <id> [--post --revision <revision> -u <login> -y]
 	local round
 	round=$(jq -r '.record.round' <<<"$snapshot")
 	clone=$(jq -r '.clone // empty' <<<"$snapshot")
-	sha=$(jq -r '.record.base_sha // empty' <<<"$snapshot")
 	if [[ -n "$clone" ]] && ! (clone_lock "$clone" "$PR_KEY" &&
-		trap 'lock_release "$CLONE_LOCK" || true' EXIT && mark_round "$clone" "$PR_KEY" "$round" "$HEAD_SHA" "$sha"); then
+		trap 'lock_release "$CLONE_LOCK" || true' EXIT && mark_round "$clone" "$PR_KEY" "$round" "$HEAD_SHA" "$reviewed_base"); then
 		echo "Warning: could not keep pins for round $round in $clone." >&2
 	fi
 	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" "$round")

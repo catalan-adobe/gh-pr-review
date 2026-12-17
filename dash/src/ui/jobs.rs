@@ -225,10 +225,11 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             vec![Line::from(Span::styled(format!("Reading the saved review{}", t.ellipsis()), t.muted()))],
         ),
         Dialog::PostPreview { key, preview, .. } => {
+            let pr = PrRef::parse(key);
             let mut lines = vec![
                 Line::from(Span::styled("Not posted. Confirm to post this saved review on GitHub.", t.warn())),
-                Line::raw(format!("PR: {}", PrRef::parse(key).full())),
-                Line::raw(format!("As: {}  ·  Review type: {}", preview.account, preview.decision)),
+                Line::raw(format!("PR: {}", pr.full())),
+                Line::raw(format!("As: {} on {}  ·  Review type: {}", preview.account, pr.host, preview.decision)),
                 Line::raw(format!("Reviewed commit: {}", preview.head)),
                 Line::from(Span::styled("This posts the review only; it does not file follow-up issues.", t.muted())),
                 Line::raw(""),

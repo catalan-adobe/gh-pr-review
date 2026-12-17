@@ -66,6 +66,9 @@ pub struct JobRecord {
     pub account: Option<String>,
     /// The exact command, program first.
     pub argv: Vec<String>,
+    /// For a publish job: the preview job it posts, kept so restored jobs know what has already been posted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_preview: Option<String>,
     /// Unix seconds: when it started (when it was queued, until then).
     pub started_at: i64,
     /// The wrapper's PID: the leader of the job's session and process group (0 while queued).
@@ -190,6 +193,15 @@ impl JobList {
 
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Job> {
         self.jobs.iter_mut().find(|j| j.id() == id)
+    }
+
+    pub fn preview_published(&self, preview: &Job) -> bool {
+        self.jobs.iter().any(|j| {
+            j.state == JobState::Done
+                && j.record.kind == JobKind::Publish
+                && j.record.pr == preview.record.pr
+                && j.record.source_preview.as_deref() == Some(preview.id())
+        })
     }
 
     /// The PR's job that is queued or running: one at a time per PR.
@@ -370,6 +382,7 @@ mod tests {
             url: String::new(),
             account: None,
             argv: vec!["gh".into(), "pr-review".into()],
+            source_preview: None,
             started_at: 100,
             pid: 0,
             pgid: 0,

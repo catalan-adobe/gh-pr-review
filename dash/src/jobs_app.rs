@@ -352,6 +352,25 @@ pub fn shell_line(argv: &[String]) -> String {
         .join(" ")
 }
 
+fn job_record(id: String, kind: JobKind, key: &str, url: &str, login: Option<String>, argv: Vec<String>) -> JobRecord {
+    JobRecord {
+        id,
+        kind,
+        pr: key.to_string(),
+        url: url.to_string(),
+        account: login.clone(),
+        login,
+        argv,
+        source_preview: None,
+        started_at: unix_now(),
+        pid: 0,
+        pgid: 0,
+        proc_start: None,
+        stop_requested: false,
+        notified: false,
+    }
+}
+
 /// `#823`: how toasts and messages name a PR.
 fn number(key: &str) -> String {
     format!("#{}", PrRef::parse(key).number)
@@ -670,7 +689,7 @@ impl App {
     fn launch(&mut self, launch: Launch) {
         let argv = self.launch_argv(&launch);
         let login = launch.check.as_ref().ok().map(|a| a.login.clone());
-        self.enqueue(launch.id, launch.kind, &launch.key, &launch.url, login, argv);
+        self.enqueue(job_record(launch.id, launch.kind, &launch.key, &launch.url, login, argv));
     }
 
     /// `s`: the shepherd on the selected PR, as a job, as the account that listed it, with `dash.model` when it is set.
@@ -693,11 +712,12 @@ impl App {
         }
         let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
         let argv = job_argv(&cli, &url, Some(&login), self.config.model.as_deref(), JobKind::Shepherd, false);
-        self.enqueue(new_job_id(), JobKind::Shepherd, &key, &url, Some(login), argv);
+        self.enqueue(job_record(new_job_id(), JobKind::Shepherd, &key, &url, Some(login), argv));
     }
 
     /// Sends a job to the worker, which queues it (or refuses it: the PR has one).
-    fn enqueue(&mut self, id: String, kind: JobKind, key: &str, url: &str, login: Option<String>, argv: Vec<String>) {
+    fn enqueue(&mut self, record: JobRecord) {
+        let key = &record.pr;
         if let Some((kind, state)) = self.pr_job(key) {
             self.warn(format!("{} already has a {} {state}", PrRef::parse(key).short(), kind.name()));
             return;
@@ -705,28 +725,15 @@ impl App {
         if self.jobs_ctx.is_none() {
             return;
         }
-        let record = JobRecord {
-            id: id.clone(),
-            kind,
-            pr: key.to_string(),
-            url: url.to_string(),
-            account: login.clone(),
-            login,
-            argv,
-            started_at: unix_now(),
-            pid: 0,
-            pgid: 0,
-            proc_start: None,
-            stop_requested: false,
-            notified: false,
-        };
+        let kind = record.kind;
         if kind == JobKind::Shepherd {
             let known = self.inbox.for_pr(key).iter().map(|p| p.id.clone()).collect();
-            self.inbox.before.insert(id.clone(), known);
+            self.inbox.before.insert(record.id.clone(), known);
         }
-        self.admitting.push((id, key.to_string(), kind));
+        let pr = number(key);
+        self.admitting.push((record.id.clone(), key.clone(), kind));
         self.send_job(JobCmd::Enqueue(record));
-        self.info(format!("Starting the {} of {}{}", kind.name(), number(key), self.theme.ellipsis()));
+        self.info(format!("Starting the {} of {pr}{}", kind.name(), self.theme.ellipsis()));
     }
 
     // ── dialogs ─────────────────────────────────────────────────────────────
@@ -973,7 +980,7 @@ impl App {
     }
 
     pub fn can_open_preview(&self) -> bool {
-        self.preview_job().is_some_and(Job::has_saved_preview)
+        self.preview_job().is_some_and(|j| j.has_saved_preview() && !self.jobs.preview_published(j))
     }
 
     fn open_preview(&mut self) {
@@ -981,6 +988,10 @@ impl App {
             self.info("Select a finished review preview from this dashboard version");
             return;
         };
+        if self.jobs.preview_published(job) {
+            self.info("This preview was already posted");
+            return;
+        }
         let job_id = job.id().to_string();
         let url = job.record.url.clone();
         let id = self.next_check_id;
@@ -997,6 +1008,7 @@ impl App {
         let job = job.clone();
         self.set_dialog(None);
         match (self.jobs.get(&job), result) {
+            (Some(j), _) if self.jobs.preview_published(j) => self.info("This preview was already posted"),
             (Some(j), Ok(preview)) if j.has_saved_preview() && j.record.login.as_deref() == Some(&preview.account) => {
                 let key = j.record.pr.clone();
                 self.set_dialog(Some(Dialog::PostPreview { job, key, preview: Box::new(preview), selected: 1 }));
@@ -1011,6 +1023,10 @@ impl App {
             self.warn("The preview job is no longer available");
             return;
         };
+        if self.jobs.preview_published(j) {
+            self.info("This preview was already posted");
+            return;
+        }
         let Some(ctx) = &self.jobs_ctx else { return };
         let mut argv = ctx.cli.clone();
         let key = j.record.pr.clone();
@@ -1026,7 +1042,9 @@ impl App {
             preview.account.clone(),
             "-y".into(),
         ]);
-        self.enqueue(new_job_id(), JobKind::Publish, &key, &url, Some(preview.account.clone()), argv);
+        let mut record = job_record(new_job_id(), JobKind::Publish, &key, &url, Some(preview.account.clone()), argv);
+        record.source_preview = Some(job.into());
+        self.enqueue(record);
     }
 
     fn open_log(&mut self) {
@@ -1146,6 +1164,7 @@ mod tests {
             account: None,
             login: None,
             argv: vec!["gh".into()],
+            source_preview: None,
             started_at: 1,
             pid: dead.id(),
             pgid: dead.id(),
@@ -1236,6 +1255,7 @@ mod tests {
                     account: None,
                     login: None,
                     argv: vec![],
+                    source_preview: None,
                     started_at: 1,
                     pid: 1,
                     pgid: 1,

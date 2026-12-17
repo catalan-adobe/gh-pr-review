@@ -1158,6 +1158,7 @@ mod jobs {
                 account: Some("me".into()),
                 argv: vec!["gh".into(), "pr-review".into()],
                 login: Some("me".into()),
+                source_preview: None,
                 started_at,
                 pid: 0,
                 pgid: 0,
