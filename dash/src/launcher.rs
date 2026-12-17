@@ -466,6 +466,7 @@ mod tests {
             url: "https://h/o/r/pull/1".into(),
             account: None,
             argv: argv.iter().map(|s| s.to_string()).collect(),
+            source_preview: None,
             started_at: 0,
             pid: 0,
             pgid: 0,

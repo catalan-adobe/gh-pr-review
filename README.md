@@ -61,6 +61,9 @@ instead, `L` moves the selected PR to a lane (or drag it onto one with the mouse
 a lane, and the palette's `:lanes` renames, deletes and reorders lanes. The first run installs it, and the first run
 after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 
+To read a review before it goes to GitHub, press `p` on the PR instead of `r`. When the preview finishes, open Jobs
+(`J`), select the preview, and press `P` to read it or post the saved review. See [Dashboard Jobs](dash/README.md#jobs).
+
 ## Requirements
 
 | What | Why | Get it |
@@ -287,6 +290,9 @@ folders are readable by you only (`0700`), whatever the umask. It holds:
 
 - `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
   run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
+- `preview-job-<id>/`: a dashboard preview (`--no-post --preview-id <id>`), held in `run-job-<id>/` until generation
+  finishes. Its `preview.json` freezes the body, review type, account, reviewed commits and previous round IDs. A
+  successful post archives it as `round-<K>/`; a preview with a recorded posting attempt cannot be submitted again.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `shepherd/`: the shepherd's proposals and its runs (see [Shepherd](#shepherd))
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))
@@ -307,6 +313,12 @@ A run folder holds:
   or a change in the clone only (its refs, HEAD or stash) while the reviewer ran
 
 `<state>/shepherd-log.jsonl` lists the shepherd's applied proposals.
+
+The dashboard reads a saved preview with `gh pr-review preview <PR-URL> <id>`. It returns a JSON object with
+`account`, `decision` (`comment`, `approve` or `request-changes`), `head` (the reviewed commit), `body` (the review
+Markdown), and `revision` (a SHA-256 digest of the whole snapshot). After confirmation it passes `--post --revision
+<revision> -u <login> -y`: the CLI verifies the revision, account, PR, merge base and round history before submitting
+the saved review. This does not run the model again or write any follow-up issues.
 
 Earlier versions wrote to `./pr-review-sessions/`; those folders are left alone.
 

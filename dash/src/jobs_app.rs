@@ -10,7 +10,7 @@ use crate::Event;
 use crate::app::{App, CheckRequest, Effect, View};
 use crate::cli::pr_url;
 use crate::config::Notify;
-use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, Toast};
+use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, SavedPreview, Toast};
 use crate::jobs_worker::{Admission, GRACE, JobCmd, JobsHandle, JobsMsg};
 use crate::keys::{Action, KeyChord};
 use crate::model::PrRef;
@@ -36,6 +36,11 @@ pub struct JobsCtx {
 
 /// Numbers the jobs of this process: with its PID, a job ID no other dashboard (process) makes.
 static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn new_job_id() -> String {
+    let seq = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{}-{seq}", unix_now(), std::process::id())
+}
 
 /// A toast on screen until `until`; `job`: the job whose end it shows.
 #[derive(Debug, Clone)]
@@ -74,6 +79,7 @@ pub enum Choice {
     Start {
         force: bool,
     },
+    Publish,
     Stop,
     /// Take a queued job off the queue.
     Unqueue,
@@ -103,6 +109,16 @@ pub enum Dialog {
     },
     /// The check's answer and the job it would start.
     Launch(Box<Launch>),
+    ReadingPreview {
+        id: u64,
+        job: String,
+    },
+    PostPreview {
+        job: String,
+        key: String,
+        preview: Box<SavedPreview>,
+        selected: usize,
+    },
     /// Stop the job `id`, or take it off the queue (`queued`): bound to the job and to what it was when asked.
     StopJob {
         id: String,
@@ -161,6 +177,7 @@ pub enum Dialog {
 
 #[derive(Debug, Clone)]
 pub struct Launch {
+    pub id: String,
     pub kind: JobKind,
     pub key: String,
     pub url: String,
@@ -223,7 +240,8 @@ impl Dialog {
     /// The buttons, as (label, choice).
     pub fn buttons(&self) -> Vec<(&'static str, Choice)> {
         match self {
-            Dialog::Checking { .. } => vec![("Cancel", Choice::Cancel)],
+            Dialog::Checking { .. } | Dialog::ReadingPreview { .. } => vec![("Cancel", Choice::Cancel)],
+            Dialog::PostPreview { .. } => vec![("Post review", Choice::Publish), ("Cancel", Choice::Cancel)],
             Dialog::Launch(l) => match &l.check {
                 Err(_) => vec![("Close", Choice::Cancel)],
                 Ok(a) if a.code == 3 => vec![
@@ -251,7 +269,10 @@ impl Dialog {
 
     pub fn selected(&self) -> usize {
         match self {
-            Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => 0,
+            Dialog::Checking { .. }
+            | Dialog::ReadingPreview { .. }
+            | Dialog::Working { .. }
+            | Dialog::NoWorktree { .. } => 0,
             Dialog::Launch(l) => l.selected,
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
@@ -259,13 +280,17 @@ impl Dialog {
             | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
             | Dialog::LaneUnhold { selected, .. }
-            | Dialog::Approve { selected, .. } => *selected,
+            | Dialog::Approve { selected, .. }
+            | Dialog::PostPreview { selected, .. } => *selected,
         }
     }
 
     fn select(&mut self, i: usize) {
         match self {
-            Dialog::Checking { .. } | Dialog::Working { .. } | Dialog::NoWorktree { .. } => {}
+            Dialog::Checking { .. }
+            | Dialog::ReadingPreview { .. }
+            | Dialog::Working { .. }
+            | Dialog::NoWorktree { .. } => {}
             Dialog::Launch(l) => l.selected = i,
             Dialog::StopJob { selected, .. }
             | Dialog::Quit { selected }
@@ -273,7 +298,8 @@ impl Dialog {
             | Dialog::MuteStale { selected, .. }
             | Dialog::Session { selected, .. }
             | Dialog::LaneUnhold { selected, .. }
-            | Dialog::Approve { selected, .. } => *selected = i,
+            | Dialog::Approve { selected, .. }
+            | Dialog::PostPreview { selected, .. } => *selected = i,
         }
     }
 }
@@ -324,6 +350,25 @@ pub fn shell_line(argv: &[String]) -> String {
         .map(|a| if safe(a) { a.clone() } else { format!("'{}'", a.replace('\'', r"'\''")) })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn job_record(id: String, kind: JobKind, key: &str, url: &str, login: Option<String>, argv: Vec<String>) -> JobRecord {
+    JobRecord {
+        id,
+        kind,
+        pr: key.to_string(),
+        url: url.to_string(),
+        account: login.clone(),
+        login,
+        argv,
+        source_preview: None,
+        started_at: unix_now(),
+        pid: 0,
+        pgid: 0,
+        proc_start: None,
+        stop_requested: false,
+        notified: false,
+    }
 }
 
 /// `#823`: how toasts and messages name a PR.
@@ -620,7 +665,7 @@ impl App {
         let (kind, key) = (*kind, key.clone());
         let url = self.status.as_ref().and_then(|s| s.find(&key)).map(|p| p.url.clone()).unwrap_or_default();
         let url = if url.is_empty() { pr_url(&key) } else { url };
-        let launch = Launch { kind, key, url, check, selected: 0 };
+        let launch = Launch { id: new_job_id(), kind, key, url, check, selected: 0 };
         let mut dialog = Dialog::Launch(Box::new(launch));
         // Past a stop or on the same commit, Cancel (the last button) is the default.
         if matches!(&dialog, Dialog::Launch(l) if l.forced()) {
@@ -634,13 +679,17 @@ impl App {
     pub fn launch_argv(&self, launch: &Launch) -> Vec<String> {
         let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
         let account = launch.check.as_ref().ok().map(|a| a.login.as_str());
-        job_argv(&cli, &launch.url, account, self.config.model.as_deref(), launch.kind, launch.forced())
+        let mut argv = job_argv(&cli, &launch.url, account, self.config.model.as_deref(), launch.kind, launch.forced());
+        if launch.kind == JobKind::Preview {
+            argv.extend(["--preview-id".into(), launch.id.clone()]);
+        }
+        argv
     }
 
     fn launch(&mut self, launch: Launch) {
         let argv = self.launch_argv(&launch);
         let login = launch.check.as_ref().ok().map(|a| a.login.clone());
-        self.enqueue(launch.kind, &launch.key, &launch.url, login, argv);
+        self.enqueue(job_record(launch.id, launch.kind, &launch.key, &launch.url, login, argv));
     }
 
     /// `s`: the shepherd on the selected PR, as a job, as the account that listed it, with `dash.model` when it is set.
@@ -663,11 +712,12 @@ impl App {
         }
         let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
         let argv = job_argv(&cli, &url, Some(&login), self.config.model.as_deref(), JobKind::Shepherd, false);
-        self.enqueue(JobKind::Shepherd, &key, &url, Some(login), argv);
+        self.enqueue(job_record(new_job_id(), JobKind::Shepherd, &key, &url, Some(login), argv));
     }
 
     /// Sends a job to the worker, which queues it (or refuses it: the PR has one).
-    fn enqueue(&mut self, kind: JobKind, key: &str, url: &str, login: Option<String>, argv: Vec<String>) {
+    fn enqueue(&mut self, record: JobRecord) {
+        let key = &record.pr;
         if let Some((kind, state)) = self.pr_job(key) {
             self.warn(format!("{} already has a {} {state}", PrRef::parse(key).short(), kind.name()));
             return;
@@ -675,30 +725,15 @@ impl App {
         if self.jobs_ctx.is_none() {
             return;
         }
-        let seq = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let id = format!("{}-{}-{seq}", unix_now(), std::process::id());
-        let record = JobRecord {
-            id: id.clone(),
-            kind,
-            pr: key.to_string(),
-            url: url.to_string(),
-            account: login.clone(),
-            login,
-            argv,
-            started_at: unix_now(),
-            pid: 0,
-            pgid: 0,
-            proc_start: None,
-            stop_requested: false,
-            notified: false,
-        };
+        let kind = record.kind;
         if kind == JobKind::Shepherd {
             let known = self.inbox.for_pr(key).iter().map(|p| p.id.clone()).collect();
-            self.inbox.before.insert(id.clone(), known);
+            self.inbox.before.insert(record.id.clone(), known);
         }
-        self.admitting.push((id, key.to_string(), kind));
+        let pr = number(key);
+        self.admitting.push((record.id.clone(), key.clone(), kind));
         self.send_job(JobCmd::Enqueue(record));
-        self.info(format!("Starting the {} of {}{}", kind.name(), number(key), self.theme.ellipsis()));
+        self.info(format!("Starting the {} of {pr}{}", kind.name(), self.theme.ellipsis()));
     }
 
     // ── dialogs ─────────────────────────────────────────────────────────────
@@ -775,7 +810,7 @@ impl App {
         let Some(choice) = chosen else { return };
         // A job starts, and a draft is posted, only once its whole dialog has been on screen: the command, the check,
         // what it does; the draft's exact text.
-        if matches!(choice, Choice::Start { .. } | Choice::Approve) && !self.dialog_view.seen_all {
+        if matches!(choice, Choice::Start { .. } | Choice::Approve | Choice::Publish) && !self.dialog_view.seen_all {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
             return;
         }
@@ -788,6 +823,7 @@ impl App {
         self.dialog_view = DialogView::default();
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
+            (Choice::Publish, Dialog::PostPreview { job, preview, .. }) => self.publish_preview(&job, &preview),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
             (Choice::Quit, Dialog::Quit { .. }) => self.quit_now(),
@@ -905,6 +941,7 @@ impl App {
                 }
                 Jobs => self.open_jobs_view(),
                 ClearJobs => self.clear_finished(),
+                PostPreview => self.open_preview(),
                 _ => {}
             }
             return true;
@@ -932,9 +969,82 @@ impl App {
             }
             ClearJobs => self.clear_finished(),
             FollowLog => self.open_log(),
+            PostPreview => self.open_preview(),
             _ => {}
         }
         true
+    }
+
+    fn preview_job(&self) -> Option<&Job> {
+        if self.view == View::Log { self.log.as_ref().and_then(|l| self.jobs.get(&l.id)) } else { self.selected_job() }
+    }
+
+    pub fn can_open_preview(&self) -> bool {
+        self.preview_job().is_some_and(|j| j.has_saved_preview() && !self.jobs.preview_published(j))
+    }
+
+    fn open_preview(&mut self) {
+        let Some(job) = self.preview_job().filter(|j| j.has_saved_preview()) else {
+            self.info("Select a finished review preview from this dashboard version");
+            return;
+        };
+        if self.jobs.preview_published(job) {
+            self.info("This preview was already posted");
+            return;
+        }
+        let job_id = job.id().to_string();
+        let url = job.record.url.clone();
+        let id = self.next_check_id;
+        self.next_check_id += 1;
+        self.set_dialog(Some(Dialog::ReadingPreview { id, job: job_id.clone() }));
+        self.effects.push(Effect::ReadPreview { id, url, job: job_id });
+    }
+
+    pub(crate) fn preview_read(&mut self, id: u64, result: Result<SavedPreview, String>) {
+        let Some(Dialog::ReadingPreview { id: current, job }) = &self.dialog else { return };
+        if id != *current {
+            return;
+        }
+        let job = job.clone();
+        self.set_dialog(None);
+        match (self.jobs.get(&job), result) {
+            (Some(j), _) if self.jobs.preview_published(j) => self.info("This preview was already posted"),
+            (Some(j), Ok(preview)) if j.has_saved_preview() && j.record.login.as_deref() == Some(&preview.account) => {
+                let key = j.record.pr.clone();
+                self.set_dialog(Some(Dialog::PostPreview { job, key, preview: Box::new(preview), selected: 1 }));
+            }
+            (_, Err(e)) => self.warn(e),
+            _ => self.warn("The preview job or its GitHub account no longer matches"),
+        }
+    }
+
+    fn publish_preview(&mut self, job: &str, preview: &SavedPreview) {
+        let Some(j) = self.jobs.get(job).filter(|j| j.has_saved_preview()) else {
+            self.warn("The preview job is no longer available");
+            return;
+        };
+        if self.jobs.preview_published(j) {
+            self.info("This preview was already posted");
+            return;
+        }
+        let Some(ctx) = &self.jobs_ctx else { return };
+        let mut argv = ctx.cli.clone();
+        let key = j.record.pr.clone();
+        let url = j.record.url.clone();
+        argv.extend([
+            "preview".into(),
+            url.clone(),
+            job.into(),
+            "--post".into(),
+            "--revision".into(),
+            preview.revision.clone(),
+            "-u".into(),
+            preview.account.clone(),
+            "-y".into(),
+        ]);
+        let mut record = job_record(new_job_id(), JobKind::Publish, &key, &url, Some(preview.account.clone()), argv);
+        record.source_preview = Some(job.into());
+        self.enqueue(record);
     }
 
     fn open_log(&mut self) {
@@ -1054,6 +1164,7 @@ mod tests {
             account: None,
             login: None,
             argv: vec!["gh".into()],
+            source_preview: None,
             started_at: 1,
             pid: dead.id(),
             pgid: dead.id(),
@@ -1144,6 +1255,7 @@ mod tests {
                     account: None,
                     login: None,
                     argv: vec![],
+                    source_preview: None,
                     started_at: 1,
                     pid: 1,
                     pgid: 1,

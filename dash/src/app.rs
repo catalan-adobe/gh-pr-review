@@ -173,6 +173,8 @@ pub enum Effect {
     LoadShow(ShowRequest),
     /// `<PR> --check --json`, before a job.
     Check(CheckRequest),
+    /// Read a saved preview for the confirmation dialog.
+    ReadPreview { id: u64, url: String, job: String },
     /// `a`: `show --json`, then the brief in the PR's folder.
     Brief(BriefRequest),
     /// `d`: `delta <PR> --color`.
@@ -243,6 +245,10 @@ pub enum WorkerMsg {
     Check {
         id: u64,
         result: Box<Result<CheckAnswer, String>>,
+    },
+    PreviewRead {
+        id: u64,
+        result: Result<crate::jobs::SavedPreview, String>,
     },
     /// The jobs worker.
     Jobs(crate::jobs_worker::JobsMsg),
@@ -722,6 +728,7 @@ impl App {
                 self.status_answered(ok);
             }
             WorkerMsg::Check { id, result } => self.check_answered(id, *result),
+            WorkerMsg::PreviewRead { id, result } => self.preview_read(id, result),
             WorkerMsg::Jobs(msg) => self.jobs_msg(msg),
             WorkerMsg::DefaultModel(result) => self.default_model_read(result),
             WorkerMsg::Model { id, model, result } => self.model_saved(id, model, result),
@@ -1312,6 +1319,7 @@ impl App {
             }
             ClearJobs => self.clear_finished(),
             FollowLog => self.info("Follow is for a job's log: J, then enter"),
+            PostPreview => self.info("Read or post a saved preview from Jobs: J, then select the preview"),
             AskAgent => self.ask_agent(),
             Worktree => self.open_shell(),
             Delta => self.show_delta(),

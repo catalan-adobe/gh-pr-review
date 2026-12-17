@@ -387,8 +387,14 @@ mod tests {
         app.jobs_ctx = None;
         let decision = serde_json::from_str(r#"{"next_round":2,"decision":"run"}"#).unwrap();
         let check = Ok(CheckAnswer { code: 0, decision, login: "me".into(), host: "github.com".into() });
-        let launch =
-            Launch { kind: JobKind::Round, key: "github.com/o/r#1".into(), url: "u".into(), check, selected: 0 };
+        let launch = Launch {
+            id: "test".into(),
+            kind: JobKind::Round,
+            key: "github.com/o/r#1".into(),
+            url: "u".into(),
+            check,
+            selected: 0,
+        };
         app.set_dialog(Some(Dialog::Launch(Box::new(launch))));
         let argv = |app: &App| match &app.dialog {
             Some(Dialog::Launch(l)) => app.launch_argv(l).join(" "),
@@ -416,6 +422,7 @@ mod tests {
         assert_eq!(argv(&app), "u -y -u me");
         // A check that failed has no command: m does nothing there.
         app.set_dialog(Some(Dialog::Launch(Box::new(Launch {
+            id: "test".into(),
             kind: JobKind::Round,
             key: "github.com/o/r#1".into(),
             url: "u".into(),
@@ -438,6 +445,7 @@ mod tests {
         assert_eq!(m.text, "dash.model gpt-5 is not <provider>/<model>; m changes it");
         assert_eq!(app.model_text(), "gpt-5 (dashboard default)");
         let launch = Launch {
+            id: "test".into(),
             kind: JobKind::Round,
             key: "github.com/o/r#1".into(),
             url: "u".into(),

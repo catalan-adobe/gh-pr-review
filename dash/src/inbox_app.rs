@@ -929,6 +929,7 @@ mod tests {
                 account: None,
                 login: None,
                 argv: vec!["gh".into()],
+                source_preview: None,
                 started_at: started,
                 pid: 0,
                 pgid: 0,

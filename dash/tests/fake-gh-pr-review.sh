@@ -28,6 +28,13 @@ poll)
 esac
 echo "$*" >>"$d/calls"
 case "$1" in
+preview)
+	if [ "$#" -eq 3 ]; then
+		cat "$d/saved-preview.json"
+		exit $?
+	fi
+	shift # publish job; the PR URL is next
+	;;
 status)
 	case " $* " in
 	*" --cached "*)
@@ -96,9 +103,14 @@ fi
 echo "reading the diff"
 sleep "$(cat "$d/job.sleep" 2>/dev/null || echo 0)"
 code=$(cat "$d/job.code" 2>/dev/null || echo 0)
-if [ "$code" = 0 ] && [ -f "$d/status-after.json" ]; then
-	sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/status-after.json" >"$d/status.json"
-fi
+case " $* " in
+*" --no-post "*) ;;
+*)
+	if [ "$code" = 0 ] && [ -f "$d/status-after.json" ]; then
+		sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/status-after.json" >"$d/status.json"
+	fi
+	;;
+esac
 if [ "$code" = 0 ] && [ -f "$d/inbox-after.json" ]; then
 	sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/inbox-after.json" >"$d/inbox.json"
 fi

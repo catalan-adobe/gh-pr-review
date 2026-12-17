@@ -69,6 +69,7 @@ pub enum Action {
     StopJob,
     ClearJobs,
     FollowLog,
+    PostPreview,
     // Phase D3: inbox and shepherd drafts.
     Inbox,
     ApproveDraft,
@@ -98,7 +99,7 @@ impl Area {
 }
 
 impl Action {
-    pub const ALL: [Action; 53] = [
+    pub const ALL: [Action; 54] = [
         Action::MoveDown,
         Action::MoveUp,
         Action::First,
@@ -148,6 +149,7 @@ impl Action {
         Action::StopJob,
         Action::ClearJobs,
         Action::FollowLog,
+        Action::PostPreview,
         Action::Inbox,
         Action::ApproveDraft,
         Action::EditDraft,
@@ -207,6 +209,7 @@ impl Action {
             StopJob => "stop_job",
             ClearJobs => "clear_jobs",
             FollowLog => "follow_log",
+            PostPreview => "post_preview",
             Inbox => "inbox",
             ApproveDraft => "approve_draft",
             EditDraft => "edit_draft",
@@ -271,6 +274,7 @@ impl Action {
             StopJob => "Stop the job (or unqueue it)",
             ClearJobs => "Clear finished jobs",
             FollowLog => "Follow the log on or off",
+            PostPreview => "Read or post a saved review preview",
             Inbox => "Shepherd inbox",
             ApproveDraft => "Approve the draft",
             EditDraft => "Edit the draft",
@@ -290,7 +294,7 @@ impl Action {
             Open | RunRound | Preview | AskAgent | Worktree | Delta | EditFinding | Shepherd | OpenBrowser
             | CopyUrl | Mute | Hold | MoveToLane | Lanes | Unmute | MuteStale => Area::Pr,
             ApproveDraft | EditDraft | RejectDraft => Area::Drafts,
-            StopJob | ClearJobs | FollowLog => Area::Jobs,
+            StopJob | ClearJobs | FollowLog | PostPreview => Area::Jobs,
         }
     }
 }
@@ -581,6 +585,7 @@ fn default_bindings() -> &'static [(&'static str, Action, Scope)] {
         ("K", StopJob, Scope::Jobs),
         ("c", ClearJobs, Scope::Jobs),
         ("F", FollowLog, Scope::Jobs),
+        ("P", PostPreview, Scope::Jobs),
     ]
 }
 

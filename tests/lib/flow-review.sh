@@ -271,6 +271,99 @@ expect "records: --no-post keeps a preview record and posts nothing" '[[ -z $fla
 expect "state: a --no-post run ends in preview-<time>/, the path printed" \
 	'[[ $(runs) =~ ^preview-[0-9]{8}T[0-9]{6}$ ]] && grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
+saved_later=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n'
+saved_later+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'
+saved_later+=$'**Ready to merge?** Yes\n\n```json findings\n[{"severity":"minor","file":"z.js","line":3,"title":"cache key ignores the tenant","origin":"reachable","later":true}]\n```'
+setup '**Approach:** Sound' "$saved_later"
+reviewed_head=1111111111111111111111111111111111111111
+reviewed_base=3333333333333333333333333333333333333333
+printf '%s\n' "$reviewed_head" >"$stub/heads"
+printf '%s\n' "$reviewed_base" >"$stub/git.base"
+mv "$stub/bin/gh" "$stub/bin/gh.real"
+cat >"$stub/bin/gh" <<'S'
+#!/usr/bin/env bash
+dir="${0%/*}/.."
+case "$*" in
+"auth token --hostname github.com --user me") echo token-alice ;;
+*"--json state,headRefOid,baseRefName,baseRefOid,author"*)
+	jq -nc --arg head "$(cat "$dir/publish-head" 2>/dev/null || cat "$dir/heads")" \
+		--arg base "$(cat "$dir/base-tip" 2>/dev/null || cat "$dir/git.base")" \
+		'{state: "OPEN", headRefOid: $head, baseRefName: "main", baseRefOid: $base, author: {login: "bob"}}' ;;
+*"repos/o/r/compare/"*)
+	base=$(cat "$dir/base-tip" 2>/dev/null || cat "$dir/git.base")
+	head=$(cat "$dir/heads")
+	[[ " $* " == *" repos/o/r/compare/$base...$head?per_page=1 "* && ! -f "$dir/compare.fail" ]] || exit 1
+	cat "$dir/merge-base" 2>/dev/null || cat "$dir/git.base" ;;
+*"--json title,body,headRefName,headRefOid,baseRefName,author,"*)
+	if [[ -f "$dir/own-pr" ]]; then
+		set -o pipefail
+		"$0.real" "$@" | jq '.author.login = "me"'
+	else
+		exec "$0.real" "$@"
+	fi ;;
+*) exec "$0.real" "$@" ;;
+esac
+S
+chmod +x "$stub/bin/gh"
+run --no-post --preview-id 123-456-1
+expect "saved review: generation posts nothing" '[[ $rc == 0 && $calls == 2 && -z $flag && $(runs) == preview-job-123-456-1 ]]'
+preview_cmd() {
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" \
+		"$ext_bash" "$root/gh-pr-review" preview https://github.com/o/r/pull/1 123-456-1 "$@") >"$stub/out.log" 2>&1 && rc=0 || rc=$?
+	collect
+}
+preview_cmd
+saved=$(cat "$stub/out.log")
+revision=$(jq -r .revision <<<"$saved" 2>/dev/null || true)
+expect "saved review: the read shows account, event and exact review" \
+	'[[ $rc == 0 && -z $flag && $(jq -r .account <<<"$saved") == me && $(jq -r .decision <<<"$saved") == approve &&
+		$(jq -r .body <<<"$saved") == *"Ready to merge?"* ]]'
+preview_cmd --post --revision "$revision" -u me
+expect "saved review: cannot post without explicit confirmation" '[[ $rc == 1 && -z $flag ]]'
+preview_cmd --post --revision "$revision" -u alice -y
+expect "saved review: cannot post as the wrong account" '[[ $rc == 1 && -z $flag ]]'
+preview_cmd --post --revision 0000000000000000000000000000000000000000000000000000000000000000 -u me -y
+expect "saved review: refuses a different revision" '[[ $rc == 7 && -z $flag ]]'
+echo 2222222222222222222222222222222222222222 >"$stub/publish-head"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses a changed head" '[[ $rc == 1 && -z $flag ]] && grep -q "the PR changed" "$stub/out.log"'
+rm "$stub/publish-head"
+echo 4444444444444444444444444444444444444444 >"$stub/base-tip"
+echo 5555555555555555555555555555555555555555 >"$stub/merge-base"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses a changed merge base even on the same head and target branch" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "merge base changed" "$stub/out.log"'
+rm "$stub/merge-base"
+touch "$stub/compare.fail"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses an unverifiable merge base" \
+	'[[ $rc == 1 && -z $flag ]] && grep -q "could not verify.*merge base" "$stub/out.log"'
+rm "$stub/compare.fail"
+rounds_with 1 >"$stub/rest-reviews.json"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses a new round" '[[ $rc == 6 && -z $flag ]]'
+echo '[]' >"$stub/rest-reviews.json"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: a base tip advance with the same merge base still publishes exactly the shown review" \
+	'[[ $rc == 0 && $calls == 2 && $flag == --approve && $commit == "$reviewed_head" && $(runs) == round-1 &&
+		$(jq -r .preview <<<"$record") == false && ! -e "$(prdir)/lock" ]] &&
+		[[ $(tail -n +3 "$(prdir)/round-1/posted.md") == "$(jq -r .body <<<"$saved")" ]]'
+expect "saved review: Later stays in the body and record, but publishing writes only the review" \
+	'[[ $body == *"cache key ignores the tenant"* && $(jq -c "[.later[0].id, .follow_up.items]" <<<"$record") == "[\"L1\",[]]" &&
+		$(sed -n 2p <<<"$body" | sed "s/^<!-- gh-pr-review:round //; s/ -->$//" | jq -c .follow_up.items) == "[]" &&
+		$(grep -E -- "--method (POST|PATCH|PUT|DELETE)" "$stub/gh.calls") == *"--method POST repos/o/r/pulls/1/reviews "* &&
+		$(grep -Ec -- "--method (POST|PATCH|PUT|DELETE)" "$stub/gh.calls") == 1 ]]'
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: cannot be posted twice" '[[ $rc == 1 && $(grep -c -- "--method POST" "$stub/gh.calls") == 1 ]]'
+touch "$stub/own-pr"
+run --no-post --preview-id 123-456-1
+expect "saved review: on one's own PR, the job log announces the comment downgrade" \
+	'[[ $rc == 0 && -z $flag ]] && grep -q "on your own PR; saving the preview as a comment" "$stub/out.log" &&
+		grep -q "Saved review type: comment" "$stub/out.log"'
+preview_cmd
+expect "saved review: on one's own PR, the saved type agrees with the job log" \
+	'[[ $rc == 0 && $(jq -r .decision "$stub/out.log") == comment ]]'
+
 # A jq that breaks the record: it fails, or prints a non-record, when asked to build one; or (posted) it fails the
 # final build of the posted record. Other calls pass through.
 for mode in fail junk; do

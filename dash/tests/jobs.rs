@@ -99,7 +99,7 @@ impl Fake {
         app
     }
 
-    /// The job calls the fake saw (not status, show, the inbox or the loop check).
+    /// The job calls the fake saw (not status, show, the inbox, reading a preview or the loop check).
     fn job_calls(&self) -> Vec<String> {
         self.read("calls")
             .lines()
@@ -109,6 +109,7 @@ impl Fake {
                     && !l.contains("--check")
                     && *l != "--default-model"
                     && *l != "shepherd inbox --json"
+                    && (!l.starts_with("preview ") || l.contains(" --post "))
             })
             .map(str::to_string)
             .collect()
@@ -261,6 +262,7 @@ fn record(id: &str, pr: u32, kind: JobKind, pid: u32) -> JobRecord {
         account: Some("me".into()),
         login: Some("me".into()),
         argv: vec!["gh".into(), "pr-review".into()],
+        source_preview: None,
         started_at: unix_now() - 60,
         pid,
         pgid: pid,
@@ -448,13 +450,93 @@ fn a_stop_or_nothing_new_offers_force_round() {
     fake.set("job.code", "5");
     press(&mut app, "p");
     l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    let preview_id = launch.id.clone();
     press(&mut app, "\t\n");
     l.until(&mut app, "the preview ended", |a| toasts(a).len() == 2);
     assert_eq!(toasts(&app)[1], "#1 · no new commits since round 3");
     assert_eq!(
         fake.job_calls(),
-        [format!("{URL1} -y -u me --force-round"), format!("{URL1} -y -u me --no-post --force-round")]
+        [
+            format!("{URL1} -y -u me --force-round"),
+            format!("{URL1} -y -u me --no-post --force-round --preview-id {preview_id}"),
+        ]
     );
+}
+
+#[test]
+fn read_a_review_preview_and_post_only_after_confirmation() {
+    let fake = Fake::new("publish-preview");
+    let url = "https://ghe.example.com/o/r/pull/1";
+    for file in ["status.json", "status-after.json"] {
+        fake.set(file, &fake.read(file).replace("github.com", "ghe.example.com"));
+    }
+    let revision = "f".repeat(64);
+    fake.set(
+        "saved-preview.json",
+        &serde_json::json!({
+            "account": "me", "decision": "comment", "head": "1".repeat(40), "revision": revision,
+            "body": format!("### One saved review\nFirst detail.\rSecond detail.\n{}The end of the saved review.", "Finding from the saved review.\n".repeat(65)),
+        })
+        .to_string(),
+    );
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    press(&mut app, "p");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "y");
+    l.until(&mut app, "the preview finished", |a| a.jobs.jobs.iter().any(|j| j.has_saved_preview()));
+    let id = app.jobs.jobs[0].id().to_string();
+    assert_eq!(fake.job_calls(), [format!("{url} -y -u me --no-post --preview-id {id}")]);
+
+    press(&mut app, "JP");
+    let posting_dialog = |a: &App| matches!(a.dialog, Some(Dialog::PostPreview { .. }));
+    l.until(&mut app, "saved text on screen", posting_dialog);
+    assert!(l.screen().contains("One saved review"));
+    assert!(l.screen().contains("As: me on ghe.example.com"));
+    assert!(l.screen().contains("Review type: comment"));
+    assert!(l.screen().contains(r"First detail.\rSecond detail."));
+    press(&mut app, "\n");
+    assert!(app.dialog.is_none(), "Enter defaults to Cancel");
+    assert_eq!(fake.job_calls().len(), 1);
+
+    press(&mut app, "\nP");
+    assert_eq!(app.view, View::Log);
+    l.until(&mut app, "saved text from the log", posting_dialog);
+    press(&mut app, "y");
+    assert!(posting_dialog(&app));
+    let pages = app.dialog_view.rows;
+    for _ in 0..pages {
+        if app.dialog_view.seen_all {
+            break;
+        }
+        press(&mut app, " ");
+        l.draw(&mut app);
+    }
+    assert!(app.dialog_view.seen_all);
+    assert!(l.screen().contains("The end of the saved review."));
+    press(&mut app, "\t\n");
+    l.until(&mut app, "publish job done", |a| {
+        a.jobs.jobs.iter().any(|j| j.record.kind == JobKind::Publish && j.state == JobState::Done)
+    });
+    assert_eq!(fake.job_calls()[1], format!("preview {url} {id} --post --revision {revision} -u me -y"));
+    assert!(!app.can_open_preview(), "the original preview log stops offering P");
+    assert!(app.shutdown_jobs());
+
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "both finished jobs restored", |a| a.jobs.jobs.len() == 2);
+    press(&mut app, "J");
+    let row = app.jobs.view_order().iter().position(|i| app.jobs.jobs[*i].id() == id).unwrap();
+    press(&mut app, &"j".repeat(row));
+    assert!(!app.can_open_preview(), "the original preview stays posted after restart");
+    l.draw(&mut app);
+    assert!(!l.screen().contains("read/post preview"));
+    press(&mut app, "P");
+    assert!(app.dialog.is_none());
+    assert_eq!(message(&app), "This preview was already posted");
 }
 
 /// At most `dash.max_jobs` run; more wait, first in first out; one job per PR.
