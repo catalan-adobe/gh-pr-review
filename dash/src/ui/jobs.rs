@@ -220,6 +220,36 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             vec![Line::from(Span::styled(format!("Running the loop check{}", t.ellipsis()), t.muted()))],
         ),
         Dialog::Launch(l) => launch_lines(app, l, inner),
+        Dialog::ReadingPreview { .. } => (
+            " Saved review preview ".into(),
+            vec![Line::from(Span::styled(format!("Reading the saved review{}", t.ellipsis()), t.muted()))],
+        ),
+        Dialog::PostPreview { key, preview, .. } => {
+            let mut lines = vec![
+                Line::from(Span::styled("Not posted. Confirm to post this saved review on GitHub.", t.warn())),
+                Line::raw(format!("PR: {}", PrRef::parse(key).full())),
+                Line::raw(format!("As: {}  ·  Review type: {}", preview.account, preview.decision)),
+                Line::raw(format!("Reviewed commit: {}", preview.head)),
+                Line::from(Span::styled("This posts the review only; it does not file follow-up issues.", t.muted())),
+                Line::raw(""),
+            ];
+            lines.extend(preview.body.lines().filter(|line| *line != "<!-- gh-pr-review:code-review -->").map(
+                |line| {
+                    // This is review text, not a terminal log: don't let a carriage return or escape sequence
+                    // hide text that would still be in the posted body.
+                    let mut text = String::new();
+                    for c in line.chars() {
+                        match c {
+                            '\t' => text.push_str("    "),
+                            c if c.is_control() => text.extend(c.escape_default()),
+                            c => text.push(c),
+                        }
+                    }
+                    Line::raw(text)
+                },
+            ));
+            (" Saved review preview ".into(), lines)
+        }
         Dialog::StopJob { id, queued, note, .. } => {
             let job = app.jobs.get(id);
             let what = job.map_or("the job".to_string(), |j| {
@@ -539,6 +569,9 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
             "Later items go to the PR's follow-up issue (config: follow_up_issues).",
             t.muted(),
         )));
+    } else if app.jobs_enabled() {
+        lines
+            .push(Line::from(Span::styled("When it finishes, open Jobs to read or post the saved review.", t.muted())));
     }
     let cmd = shell_line(&app.launch_argv(l));
     lines.push(Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(cmd, t.accent())]));

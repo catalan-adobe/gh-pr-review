@@ -5,7 +5,7 @@
 //! `<dir>/show/<key>.json` and `<dir>/inbox.json` instead, for development and demos.
 
 use crate::app::{Effect, WorkerMsg};
-use crate::jobs::CheckAnswer;
+use crate::jobs::{CheckAnswer, SavedPreview};
 use crate::model::{
     DataError, Inbox, LoopDecision, Poll, Show, Status, parse_inbox, parse_poll, parse_show, parse_status,
 };
@@ -216,6 +216,12 @@ impl Source {
             }
         };
         parse_default_model(&text).map_err(|e| format!("--default-model: {e}"))
+    }
+
+    fn read_preview(&self, url: &str, job: &str) -> Result<SavedPreview, String> {
+        let Self::Cli(argv) = self else { return Err("Saved previews need the CLI".into()) };
+        let json = run(argv, &["preview", url, job], Duration::from_secs(15))?;
+        serde_json::from_str(&json).map_err(|e| format!("Invalid saved preview: {e}"))
     }
 
     /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
@@ -521,6 +527,10 @@ pub fn spawn(source: &Source, effect: Effect, tx: Sender<crate::Event>) {
         Effect::Check(req) => {
             let result = source.check(&req.key, &req.url, req.account.as_deref());
             let _ = tx.send(crate::Event::Worker(WorkerMsg::Check { id: req.id, result: Box::new(result) }));
+        }
+        Effect::ReadPreview { id, url, job } => {
+            let result = source.read_preview(&url, &job);
+            let _ = tx.send(crate::Event::Worker(WorkerMsg::PreviewRead { id, result }));
         }
         Effect::Brief(req) => {
             let pr = &req.pr;

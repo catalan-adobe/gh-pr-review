@@ -149,10 +149,15 @@ a dialog taller than the screen scrolls its text above them (`j`/`k`, the arrows
 anyway) is taken only once every row of the text, the command included, has been drawn on screen: `G` shows the end at
 once, but the rows it jumps over count only once they are drawn. A new text or terminal size counts again.
 
-**What the confirm shows.** The design's "confirm dialog that shows the exact text" is for what the dashboard posts
-itself (shepherd drafts: see [The shepherd's drafts](#the-shepherds-drafts)). A round's review does not exist before the round writes it: the dialog shows the
-command, the account and what the loop check says, and says that the round posts the review it writes; `p` runs the
-same round with `--no-post`, to read the review first.
+**Read a review before posting it.** Press `p` on the PR instead of `r`. The review is saved locally without posting
+anything. When it's done, press `J`, select the finished preview, then press `P` to read it (`P` also works from that
+job's log). The dialog shows the saved text, the PR, the account, the reviewed commit and the review type. `Enter`
+defaults to Cancel; to post, read the whole review, then select **Post review**. This posts the saved text without
+running the model again. Unlike `r`, it posts only the review; it does not write to a follow-up issue.
+
+If the PR's head, target branch or review rounds changed, or it closed, the post is refused. Generate a new preview
+to review the current PR. Previews from older dashboard versions are still readable in their logs, but can't be
+posted from Jobs. Keep a finished preview in Jobs if you want to come back to it later.
 
 **The account.** The dialog names the account the round posts as, and its host: the login that listed the PR, which
 the check and the job both get as `-u`, and which the CLI looks up on the PR's host. When gh stores no login of that
@@ -160,7 +165,8 @@ name there (an environment token's), `-u` can't name it, and without `-u` the ro
 uses when it runs, which can be another one by then: the dialog says so ("no stored gh login for <login> on <host>:
 the round could post as another account; run gh auth login --hostname <host>"), with only Close, and starts nothing.
 
-A job is one command: `gh pr-review <PR-URL> -y -u <login> [--model <id>] [--no-post] [--force-round]`. `-y`
+A round job is one command: `gh pr-review <PR-URL> -y -u <login> [--model <id>] [--no-post] [--force-round]`. A dashboard
+preview also passes `--preview-id <job-id>` so it can be read and posted later. `-y`
 makes a loop-check stop exit 3 instead of asking. It runs as the account the dialog names, with the CLI's model unless
 `dash.model` sets one. At most `dash.max_jobs` run at once, counted over every dashboard that shares the jobs folder;
 more wait in a queue, first in first out. A PR has one job at a time: `r` or `p` on a PR whose job is queued or running
@@ -201,7 +207,7 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
 | `<id>.log` | stdout and stderr |
 | `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
@@ -224,7 +230,7 @@ footer for a few seconds:
 
 | Exit | State | Toast |
 | --- | --- | --- |
-| 0 | done | `Round 3 posted · #823 · blocking 5 (was 6) · converging`, from the status read after the round: the round posted while the job ran (by its time). When that is not one round (another reviewer's came after it, or none has a time), `Round posted · #823`. A preview: `Preview of #823 done · see the log` |
+| 0 | done | `Round 3 posted · #823 · blocking 5 (was 6) · converging`, from the status read after the round: the round posted while the job ran (by its time). When that is not one round (another reviewer's came after it, or none has a time), `Round posted · #823`. A preview: `Preview of #823 done · open Jobs to read or post` |
 | 3 | stopped by the loop check | `Loop check stopped #813 · churning · see the diagnosis` |
 | 5 | nothing to review | `#823 · no new commits since round 2` |
 | 6 | failed: rounds changed | `#823 · the rounds changed while it ran · see the log` |
@@ -597,7 +603,7 @@ With `--fixtures` the inbox is `inbox.json` and the commands need the CLI.
 | `?` | Help |
 | `R` | Refresh now |
 | `r` | Run a round on the selected PR: the loop check, then a confirm dialog (see [Jobs](#jobs)) |
-| `p` | Preview a round (`--no-post`): the same |
+| `p` | Generate and save a review preview without posting; open it from Jobs |
 | `a` | Ask an agent about the PR, in its review worktree (see [Actions on a PR](#actions-on-a-pr)) |
 | `w` | A shell in the review worktree |
 | `d` | The delta since the last round, in the pager |
@@ -624,6 +630,7 @@ In the Jobs view and a job's log:
 | Key | Does |
 | --- | --- |
 | `j` `k` `gg` `G` `ctrl+d` `ctrl+u` | Move (in the log: scroll; `G` the end) |
+| `P` | Read a finished preview and optionally post that exact review |
 | `enter` | The job's log, full screen |
 | `F` | Follow the log on or off |
 | `K` | Stop the running job, or take a queued one off the queue (after a confirm) |
@@ -675,7 +682,7 @@ Action names: `move_down`, `move_up`, `first`, `last`, `half_page_down`, `half_p
 `next_tab`, `open`, `back`, `filter`, `palette`, `help`, `refresh`, `quit`, `set_model`, `run_round`, `preview`,
 `fold`, `info`, `lane_view`, `ask_agent`, `worktree`, `delta`, `edit_finding`, `open_browser`, `copy_url`, `mute`,
 `hold`, `move_to_lane`, `unmute`, `mute_stale`, `lanes`, `mouse_on` and `mouse_off` (no key by default: the palette's
-`:unmute`, `:mute-stale`, `:lanes` and `:mouse on`/`off`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `shepherd`,
+`:unmute`, `:mute-stale`, `:lanes` and `:mouse on`/`off`), `jobs`, `stop_job`, `clear_jobs`, `follow_log`, `post_preview`, `shepherd`,
 `inbox`, `approve_draft`, `edit_draft`, `reject_draft`.
 
 ## The JSON it reads

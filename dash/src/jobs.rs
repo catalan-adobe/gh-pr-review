@@ -19,6 +19,16 @@ pub struct CheckAnswer {
     pub host: String,
 }
 
+/// The CLI's local snapshot: only this revision can be posted after confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SavedPreview {
+    pub account: String,
+    pub decision: String,
+    pub head: String,
+    pub body: String,
+    pub revision: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum JobKind {
@@ -26,6 +36,8 @@ pub enum JobKind {
     Round,
     /// `gh pr-review <PR> -y --no-post`: runs a round and prints it.
     Preview,
+    /// Posts a confirmed saved preview without generating a new review.
+    Publish,
     /// `gh pr-review shepherd --pr <PR> -u <login>`: drafts the PR's next move, posts nothing.
     Shepherd,
 }
@@ -35,6 +47,7 @@ impl JobKind {
         match self {
             JobKind::Round => "round",
             JobKind::Preview => "preview",
+            JobKind::Publish => "publish",
             JobKind::Shepherd => "shepherd",
         }
     }
@@ -143,6 +156,12 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn has_saved_preview(&self) -> bool {
+        self.state == JobState::Done
+            && self.record.kind == JobKind::Preview
+            && matches!(self.record.argv.as_slice(), [.., flag, id] if flag == "--preview-id" && id == self.id())
+    }
+
     pub fn queued(record: JobRecord) -> Job {
         Job { record, state: JobState::Queued, ended_at: None, last_line: None }
     }
@@ -233,7 +252,7 @@ pub struct Toast {
 
 /// Whether a job's end toast needs the status read after it ended: a posted round's numbers come from there.
 pub fn toast_needs_refresh(job: &Job) -> bool {
-    job.state == JobState::Done && job.record.kind == JobKind::Round
+    job.state == JobState::Done && matches!(job.record.kind, JobKind::Round | JobKind::Publish)
 }
 
 /// How far GitHub's clock (a round's posting time) may be ahead of this machine's (the job's end).
@@ -259,7 +278,7 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
     let label = pr.map(|p| p.label).filter(|l| *l != Label::Other).map(|l| l.name().to_lowercase());
     let last_round = pr.and_then(|p| p.rounds.last());
     let (text, level) = match (job.state, job.record.kind) {
-        (JobState::Done, JobKind::Round) => {
+        (JobState::Done, JobKind::Round | JobKind::Publish) => {
             // Its numbers only when the round it posted is known; the PR's label then too.
             let Some((pr, i)) = pr.and_then(|p| Some((p, posted_round(job, p)?))) else {
                 return Toast { text: format!("Round posted · {number}"), level: Level::Good };
@@ -280,7 +299,10 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
             parts.extend(label);
             (parts.join(" · "), Level::Good)
         }
-        (JobState::Done, JobKind::Preview) => (format!("Preview of {number} done · see the log"), Level::Good),
+        (JobState::Done, JobKind::Preview) => {
+            let hint = if job.has_saved_preview() { "open Jobs to read or post" } else { "see the log" };
+            (format!("Preview of {number} done · {hint}"), Level::Good)
+        }
         // Its drafts are in the inbox read after it (`shepherd_toast`); without them, the log says.
         (JobState::Done, JobKind::Shepherd) => (format!("Shepherd {number} done · see the log"), Level::Good),
         (JobState::LoopStop, _) => {
@@ -293,6 +315,9 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
         }
         (JobState::Failed(Some(6)), _) => {
             (format!("{number} · the rounds changed while it ran · see the log"), Level::Bad)
+        }
+        (JobState::Failed(_), JobKind::Publish) => {
+            (format!("Posting the preview of {number} failed · see the log"), Level::Bad)
         }
         (JobState::Failed(_), JobKind::Round) => (format!("Review of {number} failed · see the log"), Level::Bad),
         (JobState::Failed(_), JobKind::Preview) => (format!("Preview of {number} failed · see the log"), Level::Bad),

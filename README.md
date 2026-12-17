@@ -61,6 +61,9 @@ instead, `L` moves the selected PR to a lane (or drag it onto one with the mouse
 a lane, and the palette's `:lanes` renames, deletes and reorders lanes. The first run installs it, and the first run
 after a `gh extension upgrade` that changed it updates it (see [Usage](#usage)).
 
+To read a review before it goes to GitHub, press `p` on the PR instead of `r`. When the preview finishes, open Jobs
+(`J`), select the preview, and press `P` to read it or post the saved review. See [Dashboard Jobs](dash/README.md#jobs).
+
 ## Requirements
 
 | What | Why | Get it |

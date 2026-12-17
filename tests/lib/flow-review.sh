@@ -271,6 +271,57 @@ expect "records: --no-post keeps a preview record and posts nothing" '[[ -z $fla
 expect "state: a --no-post run ends in preview-<time>/, the path printed" \
 	'[[ $(runs) =~ ^preview-[0-9]{8}T[0-9]{6}$ ]] && grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
+setup '**Approach:** Sound' "$clean"
+reviewed_head=1111111111111111111111111111111111111111
+printf '%s\n' "$reviewed_head" >"$stub/heads"
+mv "$stub/bin/gh" "$stub/bin/gh.real"
+cat >"$stub/bin/gh" <<'S'
+#!/usr/bin/env bash
+case "$*" in
+"auth token --hostname github.com --user me") echo token-alice ;;
+*"--json state,headRefOid,baseRefName,author"*)
+	dir="${0%/*}/.."
+	jq -nc --arg head "$(cat "$dir/publish-head" 2>/dev/null || cat "$dir/heads")" \
+		'{state: "OPEN", headRefOid: $head, baseRefName: "main", author: {login: "bob"}}' ;;
+*) exec "$0.real" "$@" ;;
+esac
+S
+chmod +x "$stub/bin/gh"
+run --no-post --preview-id 123-456-1
+expect "saved review: generation posts nothing" '[[ $rc == 0 && $calls == 2 && -z $flag && $(runs) == preview-job-123-456-1 ]]'
+preview_cmd() {
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" \
+		"$ext_bash" "$root/gh-pr-review" preview https://github.com/o/r/pull/1 123-456-1 "$@") >"$stub/out.log" 2>&1 && rc=0 || rc=$?
+	collect
+}
+preview_cmd
+saved=$(cat "$stub/out.log")
+revision=$(jq -r .revision <<<"$saved" 2>/dev/null || true)
+expect "saved review: the read shows account, event and exact review" \
+	'[[ $rc == 0 && -z $flag && $(jq -r .account <<<"$saved") == me && $(jq -r .decision <<<"$saved") == approve &&
+		$(jq -r .body <<<"$saved") == *"Ready to merge?"* ]]'
+preview_cmd --post --revision "$revision" -u me
+expect "saved review: cannot post without explicit confirmation" '[[ $rc == 1 && -z $flag ]]'
+preview_cmd --post --revision "$revision" -u alice -y
+expect "saved review: cannot post as the wrong account" '[[ $rc == 1 && -z $flag ]]'
+preview_cmd --post --revision 0000000000000000000000000000000000000000000000000000000000000000 -u me -y
+expect "saved review: refuses a different revision" '[[ $rc == 7 && -z $flag ]]'
+echo 2222222222222222222222222222222222222222 >"$stub/publish-head"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses a changed head" '[[ $rc == 1 && -z $flag ]] && grep -q "the PR changed" "$stub/out.log"'
+rm "$stub/publish-head"
+rounds_with 1 >"$stub/rest-reviews.json"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: refuses a new round" '[[ $rc == 6 && -z $flag ]]'
+echo '[]' >"$stub/rest-reviews.json"
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: publishes exactly the shown body, on the reviewed commit, without running Pi again" \
+	'[[ $rc == 0 && $calls == 2 && $flag == --approve && $commit == "$reviewed_head" && $(runs) == round-1 &&
+		$(jq -r .preview <<<"$record") == false && ! -e "$(prdir)/lock" ]] &&
+		[[ $(tail -n +3 "$(prdir)/round-1/posted.md") == "$(jq -r .body <<<"$saved")" ]]'
+preview_cmd --post --revision "$revision" -u me -y
+expect "saved review: cannot be posted twice" '[[ $rc == 1 && $(grep -c -- "--method POST" "$stub/gh.calls") == 1 ]]'
+
 # A jq that breaks the record: it fails, or prints a non-record, when asked to build one; or (posted) it fails the
 # final build of the posted record. Other calls pass through.
 for mode in fail junk; do

@@ -631,6 +631,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
         }
         Mode::Normal if app.view == View::Log => vec![
             (pair(Action::MoveDown, Action::MoveUp), "scroll"),
+            if app.can_open_preview() { (hint(Action::PostPreview), "read/post preview") } else { (None, "") },
             (hint(Action::FollowLog), "follow"),
             (hint(Action::Last), "end"),
             (hint(Action::StopJob), "stop"),
@@ -665,6 +666,7 @@ fn footer_line(app: &App, room: usize) -> Line<'static> {
         Mode::Normal if app.view == View::Jobs => vec![
             (pair(Action::MoveDown, Action::MoveUp), "move"),
             (hint(Action::Open), "log"),
+            if app.can_open_preview() { (hint(Action::PostPreview), "read/post preview") } else { (None, "") },
             (hint(Action::StopJob), "stop"),
             (hint(Action::ClearJobs), "clear finished"),
             (hint(Action::Back), "back"),
