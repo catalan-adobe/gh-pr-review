@@ -27,7 +27,7 @@ pub fn state_style(t: &Theme, state: JobState) -> Style {
         JobState::Running => t.accent(),
         JobState::Queued => t.muted(),
         JobState::Done => t.good(),
-        JobState::LoopStop | JobState::NothingNew | JobState::Stopped => t.warn(),
+        JobState::LoopStop | JobState::NothingNew | JobState::NotMergeable | JobState::Stopped => t.warn(),
         JobState::Failed(_) | JobState::Lost => t.bad(),
     }
 }
@@ -38,7 +38,7 @@ fn state_symbol(t: &Theme, state: JobState) -> &'static str {
         JobState::Running => t.spinner(),
         JobState::Queued => t.sym("◌", "."),
         JobState::Done => t.sym("✓", "+"),
-        JobState::LoopStop | JobState::NothingNew | JobState::Stopped => t.sym("■", "#"),
+        JobState::LoopStop | JobState::NothingNew | JobState::NotMergeable | JobState::Stopped => t.sym("■", "#"),
         JobState::Failed(_) | JobState::Lost => t.cross(),
     }
 }

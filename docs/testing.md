@@ -12,6 +12,7 @@ Use Bash, Git and `jq` for the shell tests, and Rust/Cargo for the dashboard. Th
 | Findings, round records, or loop rules | `bash tests/records.sh`, `bash tests/rounds.sh`, or `bash tests/loop.sh`, depending on the rule |
 | Default model or setup diagnostics | `bash tests/model-label.sh` for display labels; `bash tests/flow.sh smoke` and `bash tests/flow.sh doctor` for CLI behavior |
 | Status, polling, or shepherd | `bash tests/status.sh`, `bash tests/poll.sh`, or `bash tests/shepherd.sh`, respectively |
+| Merge check (mergeability gate, notice) | `bash tests/flow.sh merge`; `bash tests/rounds.sh` for the loop-check lift |
 | Clone, lock, or worktree handling | `bash tests/clones.sh`, `bash tests/state.sh`, or `bash tests/worktree.sh`; add `bash tests/flow.sh worktree` for the review lifecycle |
 | Dashboard | `cd dash && cargo test --locked`; use `--test <target>` for a specific integration test binary (e.g. `--test render`). For CLI JSON changes, run `GH_PR_REVIEW_DASH_CONTRACT=require cargo test --locked --test contract` in `dash/`. |
 
@@ -27,6 +28,7 @@ Use Bash, Git and `jq` for the shell tests, and Rust/Cargo for the dashboard. Th
 | `worktree` | Review lifecycle with real Git, local clones, shared worktrees, and locks |
 | `doctor` | Preflight diagnostics and `--default-model` |
 | `sandbox` | Pre-post safeguards with real Git in a fresh checkout |
+| `merge` | The merge check: which merge states stop a run, the notice to the author, retries and overrides |
 
 Run `bash tests/flow.sh` without arguments to verify all flow groups when a change touches the shared harness or crosses several groups. On macOS, `GH_PR_REVIEW_TEST_BASH=/bin/bash bash tests/flow.sh <group>` runs the CLI under the system Bash 3.2. `TEST_BASH=/bin/bash /bin/bash tests/hold-lane.sh` reproduces the dedicated macOS CI check.
 

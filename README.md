@@ -6,6 +6,10 @@ Clones the PR, hands the full checkout to a headless
 and prints a structured review — optionally posting it as a PR
 review.
 
+First, before anything costs a model call, the run asks GitHub whether the PR can be merged as it is. A PR with
+conflicts, or behind a base that requires an up-to-date branch, is not reviewed: its author is told in a PR comment
+(see [Merge check](#merge-check)).
+
 A review has two passes. First, the agent acts as the repository's
 long-time maintainer and judges the approach: does this change belong
 here, built this way? It is told to read the repository's own rules (`AGENTS.md`,
@@ -132,10 +136,11 @@ default), one line and nothing else: the dashboard shows it.
 | `--instructions <text>` | none | Extra guidance for both passes, for example `"Focus on db/; skip style nits"`. For a file: `--instructions "$(cat notes.md)"`. The tool does not post them, and the reviewer is told not to quote them, but the review can still reflect them: use `--no-post` to preview a review shaped by sensitive notes |
 | `--skip-approach` | off | Skip the maintainer's approach pass and run the code review only, for example when the approach is already agreed |
 | `--decision <d>` | from verdict | `comment`, `approve`, `request-changes`. Unset: an approach verdict of Rethink → request-changes. Otherwise the last "Ready to merge?" line decides: No → request-changes; Yes, bare or qualified (Yes with fixes, Yes, with fixes, …) → approve only when the round's record shows 0 open Critical findings, its open Important and Minor findings being follow-ups (comment when a Critical finding is open, or when the count is unknown, as for a code review read from its Markdown with no severity section; a valid empty findings block is a known zero, and approves); anything else → comment. On your own PR it is always comment. `-y` submits the decision without asking |
-| `-y`, `--yes` | off | Skip the confirmations. A loop-check stop then exits with code 3, and no new commits with code 5, instead of asking |
-| `--check` | off | Run only the loop check (see below) and exit 0, 3 or 5. No clone, no model call |
+| `-y`, `--yes` | off | Skip the confirmations. A loop-check stop then exits with code 3, and no new commits with code 5, instead of asking; a PR that can't be merged gets its notice without asking (exit 8) |
+| `--check` | off | Run only the loop check (see below) and exit 0, 3 or 5. No clone, no model call, no merge check |
 | `--json` | off | With `--check`: print the decision as JSON on stdout |
 | `--force-round` | off | Run a round even when the loop check stops it or nothing changed |
+| `--skip-merge-check` | off | Review the PR even when GitHub can't merge it as it is (see [Merge check](#merge-check)) |
 | `--full` | off | Review the whole PR again, as in round 1. Earlier findings are still re-checked by ID |
 | `--clone <path>` | looked up | Review in a worktree of this local clone (see [Where reviews run](#where-reviews-run)) |
 | `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
@@ -1073,6 +1078,36 @@ posted all the same, without the link. To keep the Later items in the review
 only, set `follow_up_issues` in [the config file](#the-config-file): `false`
 everywhere, or `{"off": [...]}` for some, with the patterns of its `ignore`
 list (`owner/repo`, `owner/*` or `owner/repo#N`, each with an optional host).
+
+## Merge check
+
+The first step of a review run, before the loop check, any clone or model call: one GraphQL read of the PR's merge
+state (`mergeable`, `mergeStateStatus`, `canBeRebased`) and of the merge methods the repository allows.
+
+| GitHub says | Means | The run |
+| --- | --- | --- |
+| `CONFLICTING`, or `DIRTY` | the merge commit can't be made | stops: notice |
+| `BEHIND` | the head is out of date, and the base's protection requires an up-to-date branch (GitHub says `BEHIND` only then) | stops: notice |
+| rebase is the only merge method allowed, and `canBeRebased` is false | the merge is clean, but the one way to merge fails | stops: notice |
+| merged or closed | nothing to merge | stops, no notice |
+| `BLOCKED` | branch protection: most often the approving review still required (the one this tool writes), or required checks pending or failing, unresolved threads | reviews it |
+| `CLEAN`, `UNSTABLE` (a check that is not required fails), `HAS_HOOKS` | can be merged | reviews it |
+| `UNKNOWN` | GitHub computes it in the background, once asked | reads again after 2, 3 and 5 seconds; still unknown: reviews it, and says so |
+
+A draft is reviewed (GitHub says `BLOCKED` for one): draft is the author's signal, not a state of the branch. A draft
+with conflicts stops like any other PR. A read that fails reviews the PR, with a warning: the check saves tokens, it
+never stands in the way of a review it can't judge.
+
+A run that stops exits with code 8, with no run folder. The **notice** tells the PR's author what is wrong and what to
+do (merge or rebase the base and resolve the conflicts; update the branch; rebase locally and force-push), as a PR
+comment, not a review: it is no round, and it never lifts a loop-check stop. It starts with a hidden marker that names
+the head commit and the reason, `<!-- gh-pr-review:merge-gate head=<sha> reason=conflicts -->` (or `behind`, `rebase`),
+and is posted once per head and reason: a run on the same commit finds its own notice and posts none (`The author was
+already told`). A push, or another reason, gets a new one. No notice is posted with `--no-post`, on your own PR, or
+without `-y` when there is no terminal to ask on (in a terminal: `Post this notice on the PR? [Y/n]`).
+
+`--skip-merge-check` reviews the PR all the same, for example after a merge. `--check`, the loop check alone, does not
+read the merge state.
 
 ## Loop check
 

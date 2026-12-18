@@ -8,7 +8,7 @@
 # shellcheck disable=SC2016,SC2034,SC2329 # SC2329: helpers such as no_session run inside expect's eval
 set -euo pipefail
 
-flow_groups=(smoke auth review loop rounds worktree doctor sandbox)
+flow_groups=(smoke auth review loop rounds worktree doctor sandbox merge)
 flow_usage() {
 	printf 'Usage: bash tests/flow.sh [--help | --list | <group>]\n'
 	printf 'With no arguments, run all groups. Groups: %s\n' "${flow_groups[*]}"
@@ -160,6 +160,11 @@ case "\$*" in
 *"repos/o/r/issues/77")
 	[[ ! -f "$stub/issue.get.fail" ]] || { echo "gh: HTTP 502" >&2; exit 1; }
 	cat "$stub/issue.json" 2>/dev/null || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+# The merge gate's notice, a PR comment: its request in notice.json (notice.fail: GitHub refuses it).
+*"--method POST repos/o/r/issues/1/comments"*)
+	cat >"$stub/notice.json"
+	[[ -f "$stub/notice.fail" ]] && exit 1
+	echo '{"html_url":"https://github.com/o/r/pull/1#issuecomment-9"}' ;;
 *"--method POST"*pulls/1/reviews*)
 	echo "\${GH_TOKEN:-}" >"$stub/post.token"
 	[[ -f "$stub/post.fail" ]] && exit 1
@@ -212,6 +217,16 @@ case "\$*" in
 	*) echo "HTTP 401: Bad credentials (https://\$h/api/v3/user)" >&2; exit 1 ;;
 	esac
 	echo me ;;
+# The merge gate's read: line N of merge.answers answers the Nth read (its last line after that), each a
+# MERGE_GATE_QUERY answer; without the file, a PR GitHub can merge (CLEAN). Each read is logged in merge.calls.
+*graphql*mergeStateStatus*)
+	echo read >>"$stub/merge.calls"
+	n=\$(wc -l <"$stub/merge.calls" | tr -d ' ')
+	a=\$(sed -n "\${n}p" "$stub/merge.answers" 2>/dev/null)
+	[[ -n "\$a" ]] || a=\$(tail -1 "$stub/merge.answers" 2>/dev/null)
+	[[ -n "\$a" ]] || a='{"data":{"repository":{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"pullRequest":{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","canBeRebased":true,"headRefOid":"head1","headRefName":"h","baseRefName":"main"}}}}'
+	[[ "\$a" != fail ]] || exit 1
+	printf '%s\n' "\$a" ;;
 *graphql*) echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}' ;;
 *"--json comments,reviews"*) [[ "${3:-0}" == 0 ]] || exit ${3:-0}; cat "$stub/discussion.json" ;;
 *"pr view"*)
@@ -225,7 +240,9 @@ case "\$*" in
 	[[ -n "\$head" ]] || head=\$(tail -1 "$stub/heads")
 	# head-ref: the PR's head branch, "h" unless it says otherwise.
 	ref=\$(cat "$stub/head-ref" 2>/dev/null || echo h)
-	echo '{"title":"T","body":"B","headRefName":"'"\$ref"'","baseRefName":"main","author":{"login":"bob"},"additions":1,"deletions":0,"changedFiles":1,"headRefOid":"'"\$head"'"}' ;;
+	# author: the PR's author, bob unless it says otherwise.
+	who=\$(cat "$stub/author" 2>/dev/null || echo bob)
+	echo '{"title":"T","body":"B","headRefName":"'"\$ref"'","baseRefName":"main","author":{"login":"'"\$who"'"},"additions":1,"deletions":0,"changedFiles":1,"headRefOid":"'"\$head"'"}' ;;
 esac
 S
 	# git: HEAD is the first line of heads (the PR head the clone checks out) and the merge-base bbbb (or the SHA in
@@ -385,7 +402,8 @@ run_tty() { # prompt answer [prompt answer]...: the interactive path, on a termi
 fresh() { # each run starts with no model calls, nothing posted and no session
 	: >"$stub/pi.calls"
 	rm -rf "$stub/posted.json" "$stub/heads.n" "$stub/home/.local/state" "$stub/gh.calls" "$stub/gh.hosts" \
-		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token" "$stub/pi.models.calls"
+		"$stub/git.calls" "$stub/git.env" "$stub/clone.args" "$stub/post.token" "$stub/pi.models.calls" \
+		"$stub/merge.calls" "$stub/notice.json"
 	# lock.pid: a run of this PR holds the lock with that PID.
 	if [[ -f "$stub/lock.pid" ]]; then
 		mkdir -p "$(prdir)/lock"

@@ -40,6 +40,7 @@
 #   --json          With --check, print the decision as JSON
 #   --force-round   Run a round even when the loop check stops it or nothing changed
 #                   (in a terminal, without -y, both ask "Run round K anyway?" instead)
+#   --skip-merge-check  Review the PR even when GitHub can't merge it as it is (conflicts, behind, closed, …)
 #   --full          Review the whole PR again (round 2 and later still re-check the earlier findings)
 #   --clone <path>  Review in a worktree of this local clone (default: found under the config's roots, ~/repos)
 #   --fresh         Review in a throwaway depth-50 clone in the run folder instead of a local clone
@@ -50,7 +51,9 @@
 # Exit codes: 0 done, 1 error, 3 stopped by the loop check, 4 the reviewer changed the review checkout, or it could
 #   not be read or its snapshot saved, so a change could not be seen (nothing posted, the session is kept), 5 no new
 #   commits since the last round, 6 the rounds changed while the review ran (nothing posted, the session is kept);
-#   shepherd approve or preview --post: 7 the saved text changed since it was shown (nothing posted).
+#   shepherd approve or preview --post: 7 the saved text changed since it was shown (nothing posted); 8 GitHub can't
+#   merge the PR as it is: conflicts, behind a base that requires an up-to-date branch, can't be rebased where rebase
+#   is the only merge method (no review ran; the author is told in a PR comment), or the PR is closed or merged.
 #
 # Examples:
 #   gh pr-review https://github.com/owner/repo/pull/42
@@ -147,6 +150,7 @@ GH_USER="${GH_PR_REVIEW_USER:-}"
 CHECK_ONLY=false
 CHECK_JSON=false
 FORCE_ROUND=false
+SKIP_MERGE_CHECK=false
 FULL_ROUND=false
 FRESH=false
 CLONE_OVERRIDE=""
@@ -196,6 +200,10 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--full)
 		FULL_ROUND=true
+		shift
+		;;
+	--skip-merge-check)
+		SKIP_MERGE_CHECK=true
 		shift
 		;;
 	--clone)
@@ -258,7 +266,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$DOCTOR" == "false" && -z "$TARGET" ]]; then
-	echo "Usage: gh pr-review <PR-URL | PR-number> [--model <id>] [--no-post] [--skip-approach] [-y] [--check [--json]] [--force-round] [--full] [--clone <path> | --fresh] [--doctor]" >&2
+	echo "Usage: gh pr-review <PR-URL | PR-number> [--model <id>] [--no-post] [--skip-approach] [-y] [--check [--json]] [--force-round] [--skip-merge-check] [--full] [--clone <path> | --fresh] [--doctor]" >&2
 	exit 1
 fi
 if [[ "$FRESH" == "true" && -n "$CLONE_OVERRIDE" ]]; then
@@ -624,19 +632,30 @@ echo "    ${PR_TITLE}"
 echo "    @${PR_AUTHOR}  ·  +${ADDITIONS} -${DELETIONS}  ·  ${N_FILES} files changed"
 echo ""
 
-# ── loop check ─────────────────────────────────────────────────────────────────────
-# Earlier gh-pr-review reviews by trusted authors are earlier rounds. Before any clone or model call, decide whether this
-# round should run: not when nothing changed, and not when the loop has stopped converging (see `gh pr-review rounds`).
-HEAD_OID=$(echo "$PR_JSON" | jq -r '.headRefOid // empty')
-# Only trusted reviews are rounds: by an owner, member or collaborator of the repo, or by this account (ROUNDS_ME, the
-# same login for the final re-read). The others are named once, here. Without this account's login its own rounds
-# would be missed: the run stops here, before any clone or model call. The preflight read it on the PR's host, with the
-# same token, unless that host was only known now (a bare PR number in a clone of another host than github.com).
+# The account running the tool: the merge gate posts its notice as it, and only trusted reviews are rounds (below).
+# Without its login its own rounds would be missed: the run stops here, before any clone or model call. The preflight
+# read it on the PR's host, with the same token, unless that host was only known now (a bare PR number in a clone of
+# another host than github.com).
 if [[ -n "$PREFLIGHT_LOGIN" && "$PREFLIGHT_HOST" == "$GH_API_HOST" ]]; then
 	ME=$PREFLIGHT_LOGIN
 else
 	ME=$(operator_login "$GH_API_HOST") || exit 1
 fi
+
+# ── merge gate ─────────────────────────────────────────────────────────────────────
+# The first step: a PR GitHub can't merge as it is (conflicts, behind its base, …) is not reviewed, and its author is
+# told in a PR comment (lib/merge-gate.sh). Not for --check, the loop check alone, which the dashboard reads.
+if [[ "$CHECK_ONLY" == false && "$SKIP_MERGE_CHECK" == false ]]; then
+	merge_gate_run || exit $?
+	echo ""
+fi
+
+# ── loop check ─────────────────────────────────────────────────────────────────────
+# Earlier gh-pr-review reviews by trusted authors are earlier rounds. Before any clone or model call, decide whether this
+# round should run: not when nothing changed, and not when the loop has stopped converging (see `gh pr-review rounds`).
+HEAD_OID=$(echo "$PR_JSON" | jq -r '.headRefOid // empty')
+# Only trusted reviews are rounds: by an owner, member or collaborator of the repo, or by this account (ROUNDS_ME, the
+# same login for the final re-read). The others are named once, here.
 ROUNDS_ME="$ME"
 IGNORED_FILE=$(mktemp)
 RECORDS=$(fetch_round_records "$GH_API_HOST" "$GH_HOST_NAME" "$OWNER" "$REPO" "$PR_NUM" "$ROUNDS_ME" \

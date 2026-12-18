@@ -100,6 +100,9 @@ pub enum JobState {
     LoopStop,
     /// Exit 5: no new commits since the last round.
     NothingNew,
+    /// Exit 8: GitHub can't merge the PR as it is (conflicts, behind its base, closed, …): no review ran, and a round
+    /// told the author in a PR comment.
+    NotMergeable,
     /// Any other exit code (1 error, 4 checkout changed or unreadable, 6 rounds changed while it ran, …); `None` when
     /// the exit file can't be read as a number.
     Failed(Option<i32>),
@@ -118,6 +121,7 @@ impl JobState {
                 Some(0) => JobState::Done,
                 Some(3) => JobState::LoopStop,
                 Some(5) => JobState::NothingNew,
+                Some(8) => JobState::NotMergeable,
                 _ if stop_requested => JobState::Stopped,
                 code => JobState::Failed(code),
             },
@@ -138,6 +142,7 @@ impl JobState {
             JobState::Done => "done".into(),
             JobState::LoopStop => "stopped by the loop check".into(),
             JobState::NothingNew => "nothing to review".into(),
+            JobState::NotMergeable => "not mergeable".into(),
             JobState::Failed(Some(6)) => "failed: rounds changed".into(),
             JobState::Failed(Some(code)) => format!("failed (exit {code})"),
             JobState::Failed(None) => "failed".into(),
@@ -325,6 +330,9 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
             let since = last_round.map_or("the last round".to_string(), |r| format!("round {}", r.round));
             (format!("{number} · no new commits since {since}"), Level::Warn)
         }
+        (JobState::NotMergeable, _) => {
+            (format!("{number} · can't be merged as it is, not reviewed · see the log"), Level::Warn)
+        }
         (JobState::Failed(Some(6)), _) => {
             (format!("{number} · the rounds changed while it ran · see the log"), Level::Bad)
         }
@@ -431,6 +439,8 @@ mod tests {
         assert_eq!(state(Some("0\n"), false, false), Done);
         assert_eq!(state(Some("3\n"), false, false), LoopStop);
         assert_eq!(state(Some("5"), false, false), NothingNew);
+        assert_eq!(state(Some("8"), false, false), NotMergeable);
+        assert_eq!(state(Some("8"), false, true), NotMergeable, "it ended by itself before the stop");
         for code in [1, 4, 6, 127, 143] {
             assert_eq!(state(Some(&code.to_string()), false, false), Failed(Some(code)));
         }
@@ -521,6 +531,11 @@ mod tests {
             "Loop check stopped #823 · churning · see the diagnosis"
         );
         assert_eq!(text(JobKind::Round, JobState::NothingNew, Some(&churning)), "#823 · no new commits since round 2");
+        assert_eq!(
+            text(JobKind::Round, JobState::NotMergeable, Some(&churning)),
+            "#823 · can't be merged as it is, not reviewed · see the log"
+        );
+        assert_eq!(JobState::NotMergeable.title(), "not mergeable");
         for code in [Some(1), Some(4), None] {
             assert_eq!(text(JobKind::Round, JobState::Failed(code), None), "Review of #823 failed · see the log");
         }

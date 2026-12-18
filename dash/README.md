@@ -235,6 +235,7 @@ footer for a few seconds:
 | 3 | stopped by the loop check | `Loop check stopped #813 · churning · see the diagnosis` |
 | 5 | nothing to review | `#823 · no new commits since round 2` |
 | 6 | failed: rounds changed | `#823 · the rounds changed while it ran · see the log` |
+| 8 | not mergeable | `#823 · can't be merged as it is, not reviewed · see the log`: GitHub can't merge the PR as it is (conflicts, behind its base, closed, …); a round tells the author in a PR comment, a preview does not (see the CLI's [Merge check](../README.md#merge-check)) |
 | 1, 4, other | failed (exit N) | `Review of #823 failed · see the log` |
 | | stopped (`K`) | `Stopped the round of #823` |
 | | lost | `Lost the round of #823: it ended without an exit code · see the log` |
