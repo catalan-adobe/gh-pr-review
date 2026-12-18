@@ -172,12 +172,15 @@ run
 expect "a notice posted between the first read and the one under the lock: no second one" \
 	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "The author was already told, for this commit (head1): no new notice." "$stub/out.log"'
 echo '[]' >"$stub/rest-comments.json"
+fast_sleep
 for after in "$(gate UNKNOWN UNKNOWN '.pullRequest.state = "CLOSED"')|it is closed" "$(gate MERGEABLE CLEAN)|it can be merged now" \
+	"$(gate UNKNOWN UNKNOWN)|GitHub has not said whether it can be merged" \
 	"$(gate MERGEABLE BEHIND)|\`feature\` is behind \`main\`, which requires an up-to-date branch"; do
 	answers "$(gate CONFLICTING DIRTY)" "${after%%|*}"
 	run
-	expect "the PR changed before the post (${after#*|}): no notice, and it says why" \
-		'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "Notice not posted: the PR changed since it was confirmed: ${after#*|}." "$stub/out.log"'
+	expect "the PR changed before the post (${after#*|}): no notice, it says why, and no jq error" \
+		'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "Notice not posted: the PR changed since it was confirmed: ${after#*|}." "$stub/out.log" &&
+			! grep -q "jq: error" "$stub/out.log"'
 done
 answers "$(gate CONFLICTING DIRTY)"
 answers "$(gate MERGEABLE BEHIND)"
@@ -319,6 +322,7 @@ expect "notice --revision '': a usage error, nothing posted" \
 	'[[ $rc == 1 && ! -f "$stub/notice.json" && $(reads) == 0 ]] && grep -qF "Error: --revision requires the revision shown" "$stub/out.log"'
 answers "$(gate CONFLICTING DIRTY)" "$(gate MERGEABLE CLEAN)"
 cli notice "$url" -u alice -y --revision "$rev"
-expect "notice --revision, the PR fixed between the check and the post: exit 7, nothing posted" \
-	'[[ $rc == 7 && ! -f "$stub/notice.json" ]] && grep -qF "the PR changed since it was confirmed: it can be merged now." "$stub/out.log"'
+expect "notice --revision, the PR fixed between the check and the post: exit 7, nothing posted, no jq error" \
+	'[[ $rc == 7 && ! -f "$stub/notice.json" ]] && grep -qF "the PR changed since it was confirmed: it can be merged now." "$stub/out.log" &&
+		! grep -q "jq: error" "$stub/out.log"'
 mv "$stub/bin/gh.real" "$stub/bin/gh"

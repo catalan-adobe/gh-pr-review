@@ -49,10 +49,11 @@ merge_gate_check() { # <api-host> <owner> <repo> <N>
 	printf '%s\n' "$verdict"
 }
 
-# The notice's text for <verdict> (merge_gate_check's), addressed to its author. Nothing for a verdict without one.
+# The notice's text for <verdict> (merge_gate_check's), addressed to its author. Nothing for a verdict without one: a
+# stop only has a notice (merge, unknown and closed have none, and no error either).
 merge_notice_body() { # <verdict-json>
-	jq -r -L "${LIB_DIR:?}" 'include "merge-gate";
-		"`\(.base)`" as $base | "`\(.branch)`" as $branch
+	jq -r -L "${LIB_DIR:?}" 'include "merge-gate"; select(.verdict == "stop" and (.reason | type == "string"))
+		| "`\(.base)`" as $base | "`\(.branch)`" as $branch
 		| {conflicts: "This PR has merge conflicts with \($base), so its review is on hold: GitHub can'"'"'t merge it as it is.\n\nTo continue: merge \($base) into \($branch) (or rebase it onto \($base)), resolve the conflicts and push.",
 			behind: "\($branch) is behind \($base), and this repository requires branches to be up to date before merging, so its review is on hold.\n\nTo continue: update the branch (the **Update branch** button, or merge or rebase \($base)) and push.",
 			rebase: "This PR can'"'"'t be rebased onto \($base) without conflicts, and rebase is the only merge method this repository allows, so its review is on hold.\n\nTo continue: rebase \($branch) onto \($base) locally, resolve the conflicts and force-push."}[.reason] as $what
@@ -115,7 +116,7 @@ merge_gate_why() { # <merge-json>
 	jq -r '{conflicts: "it has merge conflicts with `\(.base)`",
 		behind: "`\(.branch)` is behind `\(.base)`, which requires an up-to-date branch",
 		rebase: "it can'"'"'t be rebased onto `\(.base)`, the only merge method the repository allows",
-		merged: "it is merged", closed: "it is closed"}[.reason] // "it can'"'"'t be merged"' <<<"$1"
+		merged: "it is merged", closed: "it is closed"}[.reason // ""] // "it can'"'"'t be merged"' <<<"$1"
 }
 
 # The gate's line for a run, from merge_gate_assess's JSON.
