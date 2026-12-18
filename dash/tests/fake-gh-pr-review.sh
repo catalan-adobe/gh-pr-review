@@ -5,6 +5,7 @@
 #   no-cache            when present, `status --cached` fails as it does without a status cache
 #   status-after.json   becomes status.json when a job exits 0 (a round posted), @NOW@ in it the time then
 #   check.json          what `<PR> --check --json` prints; check.code its exit code (default 0)
+# A notice job (`notice <PR-URL> -u <login> -y --revision <revision>`) is a job like a round's, which posts no round.
 #   job.sleep           how long a job runs (default 0); job.code its exit code (default 0)
 #   with-child          when present, a job starts a background child too (its PID in child.pid)
 #   ignore-term         when present, a job and its child ignore SIGTERM: only SIGKILL stops them
@@ -18,6 +19,7 @@
 # Every pr-review call is logged in calls, one per line, but a poll (the dashboard's own clock makes it): in polls. A
 # job writes its PID in job.pid, and the account it runs as (its -u, else active.<host>) in posted-as.
 d=$(dirname "$0")
+notice=
 [ "$1" = pr-review ] && shift
 case "$1" in
 poll)
@@ -34,6 +36,10 @@ preview)
 		exit $?
 	fi
 	shift # publish job; the PR URL is next
+	;;
+notice)
+	notice=1
+	shift # the PR URL is next
 	;;
 status)
 	case " $* " in
@@ -103,8 +109,8 @@ fi
 echo "reading the diff"
 sleep "$(cat "$d/job.sleep" 2>/dev/null || echo 0)"
 code=$(cat "$d/job.code" 2>/dev/null || echo 0)
-case " $* " in
-*" --no-post "*) ;;
+case "$notice $* " in
+*" --no-post "* | 1*) ;;
 *)
 	if [ "$code" = 0 ] && [ -f "$d/status-after.json" ]; then
 		sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$d/status-after.json" >"$d/status.json"

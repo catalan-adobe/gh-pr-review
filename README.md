@@ -100,6 +100,7 @@ Inside a repo clone, a bare number works: `gh pr-review 42`.
 
 ```
 gh pr-review rounds <PR-URL | PR-number> [--json] [-u <login>]
+gh pr-review notice <PR-URL | PR-number> [-u <login>] [-y] [--revision <revision>]
 gh pr-review show <PR-URL | PR-number> --json [-u <login>]
 gh pr-review delta <PR-URL> [--color]
 gh pr-review session <PR-URL> [--error-file <file>] -- <program> [<arg>...]
@@ -116,7 +117,8 @@ gh pr-review dash --install [--from-source]
 gh pr-review --default-model
 ```
 
-`rounds` shows a PR's round history (see [Round history](#round-history)). `show` prints one PR in full as JSON, for
+`rounds` shows a PR's round history (see [Round history](#round-history)). `notice` posts the merge check's notice
+alone (see [Merge check](#merge-check)). `show` prints one PR in full as JSON, for
 the terminal dashboard and scripts (see [One PR as JSON](#one-pr-as-json)). `delta` prints what changed since the
 last round (see [The delta since the last round](#the-delta-since-the-last-round)). `session` runs a program in the
 review worktree under the PR's locks (see [A session in the review worktree](#a-session-in-the-review-worktree)). `status` lists your open PRs and the
@@ -137,10 +139,11 @@ default), one line and nothing else: the dashboard shows it.
 | `--skip-approach` | off | Skip the maintainer's approach pass and run the code review only, for example when the approach is already agreed |
 | `--decision <d>` | from verdict | `comment`, `approve`, `request-changes`. Unset: an approach verdict of Rethink → request-changes. Otherwise the last "Ready to merge?" line decides: No → request-changes; Yes, bare or qualified (Yes with fixes, Yes, with fixes, …) → approve only when the round's record shows 0 open Critical findings, its open Important and Minor findings being follow-ups (comment when a Critical finding is open, or when the count is unknown, as for a code review read from its Markdown with no severity section; a valid empty findings block is a known zero, and approves); anything else → comment. On your own PR it is always comment. `-y` submits the decision without asking |
 | `-y`, `--yes` | off | Skip the confirmations. A loop-check stop then exits with code 3, and no new commits with code 5, instead of asking; a PR that can't be merged gets its notice without asking (exit 8) |
-| `--check` | off | Run only the loop check (see below) and exit 0, 3 or 5. No clone, no model call, no merge check |
+| `--check` | off | Run only the checks: the merge check and the loop check (see below), and exit 0, 3, 5 or 8. No clone, no model call, nothing posted |
 | `--json` | off | With `--check`: print the decision as JSON on stdout |
 | `--force-round` | off | Run a round even when the loop check stops it or nothing changed |
 | `--skip-merge-check` | off | Review the PR even when GitHub can't merge it as it is (see [Merge check](#merge-check)) |
+| `--no-merge-notice` | off | When GitHub can't merge the PR, stop without posting the notice to its author (the dashboard's rounds: it shows the notice first) |
 | `--full` | off | Review the whole PR again, as in round 1. Earlier findings are still re-checked by ID |
 | `--clone <path>` | looked up | Review in a worktree of this local clone (see [Where reviews run](#where-reviews-run)) |
 | `--fresh` | off | Review in a throwaway depth-50 clone in the run folder, as earlier versions did |
@@ -1103,11 +1106,30 @@ do (merge or rebase the base and resolve the conflicts; update the branch; rebas
 comment, not a review: it is no round, and it never lifts a loop-check stop. It starts with a hidden marker that names
 the head commit and the reason, `<!-- gh-pr-review:merge-gate head=<sha> reason=conflicts -->` (or `behind`, `rebase`),
 and is posted once per head and reason: a run on the same commit finds its own notice and posts none (`The author was
-already told`). A push, or another reason, gets a new one. No notice is posted with `--no-post`, on your own PR, or
-without `-y` when there is no terminal to ask on (in a terminal: `Post this notice on the PR? [Y/n]`).
+already told`). A push, or another reason, gets a new one. The PR's comments are read for it before posting, every page,
+and again under the PR's lock right before the post, so two runs never both post it. A read that fails twice, whole or
+part way through, posts nothing: a notice already there can't be ruled out. No notice is posted with `--no-post` or
+`--no-merge-notice`, on your own PR, or without `-y` when there is no terminal to ask on (in a terminal: `Post this
+notice on the PR? [Y/n]`). The notice asks the author to ask for the review again once the PR can be merged: nothing
+runs it by itself.
 
-`--skip-merge-check` reviews the PR all the same, for example after a merge. `--check`, the loop check alone, does not
-read the merge state.
+When the gate read the PR again after a wait and saw another head or base than the run read first (a push or a
+retarget meanwhile), the run reads the PR again before the loop check.
+
+`--skip-merge-check` reviews the PR all the same, for example after a merge. `--check` reads the merge state too and
+posts nothing: it exits 8 when the PR can't be merged, and `--check --json` adds `merge`, `{verdict, reason, status,
+mergeable, head, base, branch, author, notice, revision, told}` (`verdict`: `merge`, `stop`, `closed` or `unknown`;
+`notice` and its `revision` for a stop that has one, on a PR not yours; `told`: `yes`, `no` or `unknown`), or `null`
+when it could not be read or with `--skip-merge-check`.
+
+```
+gh pr-review notice <PR-URL | PR-number> [-u <login>] [-y] [--revision <revision>]
+```
+
+`notice` posts the notice alone, with no review: when GitHub can't merge the PR, it shows the notice and posts it after
+a confirmation (`-y`: without one). With `--revision` (which needs `-y` and `-u`), only while the notice is that text,
+the one `--check --json` gave: the dashboard shows it, then runs this. Exits 0 when the notice is on the PR (posted, or
+there already), 7 when it is not the text shown (nothing posted), 1 otherwise.
 
 ## Loop check
 
@@ -1216,9 +1238,10 @@ clone. A checkout the snapshot can't read (its HEAD, `git status` or stash
 fails), or a snapshot that can't be saved in the session folder, stops the run
 with code 4 too: a change would go unseen.
 
-`gh pr-review <PR> --check` runs the check alone and exits 0 (run), 3 (stop)
-or 5 (no new commits); `--check --json` prints the decision as JSON for
-scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
+`gh pr-review <PR> --check` runs the checks alone and exits 0 (run), 3 (stop),
+5 (no new commits) or 8 (GitHub can't merge the PR as it is: see [Merge check](#merge-check)); it posts nothing.
+`--check --json` prints the decision as JSON for scripts, with the merge check's answer as `merge`.
+`gh pr-review rounds <PR>` shows the same decision under the history.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -1228,6 +1251,8 @@ scripts. `gh pr-review rounds <PR>` shows the same decision under the history.
 | 4 | The reviewer changed the review checkout (its HEAD, its files, its refs or the PR's refs, or it stashed there), or it could not be read or its snapshot saved, so a change could not be seen; nothing posted, the session is kept |
 | 5 | No new commits since the last round |
 | 6 | History changed while the review ran (someone posted another round, or a round went away); nothing posted, the session is kept |
+| 7 | `notice --revision` (as `shepherd approve` and `preview --post`): the text is not the one shown; nothing posted |
+| 8 | GitHub can't merge the PR as it is (conflicts, behind a base that requires an up-to-date branch, can't be rebased where rebase is the only merge method) or it is closed or merged: no review ran, no run folder; a notice goes to the author when [allowed](#merge-check) |
 
 ## Shepherd
 

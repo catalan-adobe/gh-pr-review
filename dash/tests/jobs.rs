@@ -293,17 +293,20 @@ fn a_round_ends_with_a_toast_from_the_refreshed_status() {
     l.until(&mut app, "checked", launch_dialog);
     let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
     let argv = app.launch_argv(launch);
-    assert_eq!(&argv[2..], [URL1, "-y", "-u", "me"]);
+    assert_eq!(&argv[2..], [URL1, "-y", "-u", "me", "--no-merge-notice"]);
     press(&mut app, "\n");
     l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
     assert_eq!(toasts(&app), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
     assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Done));
-    assert_eq!(fake.job_calls(), [format!("{URL1} -y -u me")]);
+    assert_eq!(fake.job_calls(), [format!("{URL1} -y -u me --no-merge-notice")]);
     // The files: the record (shown), the log, the exit code.
     let store = fake.store();
     wait("marked shown", || store.records().first().is_some_and(|r| r.notified));
     let [record] = &store.records()[..] else { panic!("{:?}", store.records()) };
-    assert_eq!((record.kind, record.argv[2..].join(" ")), (JobKind::Round, format!("{URL1} -y -u me")));
+    assert_eq!(
+        (record.kind, record.argv[2..].join(" ")),
+        (JobKind::Round, format!("{URL1} -y -u me --no-merge-notice"))
+    );
     assert_eq!(record.login.as_deref(), Some("me"));
     assert_eq!(store.exit(&record.id).unwrap().0.trim(), "0");
     let log = std::fs::read_to_string(store.file(&record.id, "log")).unwrap();
@@ -442,7 +445,7 @@ fn a_stop_or_nothing_new_offers_force_round() {
     l.until(&mut app, "checked", launch_dialog);
     let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
     assert!(launch.forced());
-    assert_eq!(app.launch_argv(launch).last().map(String::as_str), Some("--force-round"));
+    assert_eq!(&app.launch_argv(launch)[2..], [URL1, "-y", "-u", "me", "--force-round", "--no-merge-notice"]);
     press(&mut app, "y");
     l.until(&mut app, "done", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Done));
 
@@ -458,8 +461,82 @@ fn a_stop_or_nothing_new_offers_force_round() {
     assert_eq!(
         fake.job_calls(),
         [
-            format!("{URL1} -y -u me --force-round"),
+            format!("{URL1} -y -u me --force-round --no-merge-notice"),
             format!("{URL1} -y -u me --no-post --force-round --preview-id {preview_id}"),
+        ]
+    );
+}
+
+/// The check's merge answer for a PR with conflicts (exit 8), its notice for bob, and whether bob was told.
+fn not_mergeable_check(decision: &str, told: &str) -> String {
+    format!(
+        r#"{{"next_round":3,"label":"early","series":[6,4],"decision":"{decision}","reason":null,
+        "merge":{{"verdict":"stop","reason":"conflicts","status":"DIRTY","mergeable":"CONFLICTING","head":"abc1234",
+        "base":"main","branch":"feature","author":"bob",
+        "notice":"<!-- gh-pr-review:merge-gate head=abc1234 reason=conflicts -->\n@bob This PR has merge conflicts with `main`.",
+        "revision":"{rev}","told":"{told}"}}}}"#,
+        rev = "a".repeat(64)
+    )
+}
+
+/// GitHub can't merge the PR (the check exits 8): the dialog offers the notice it shows, posted by a `notice` job bound
+/// to its revision, and no round; "Review anyway" runs the round past the merge check. Already told, or a preview:
+/// nothing to post, Cancel the default.
+#[test]
+fn a_pr_that_cant_be_merged_offers_its_notice() {
+    let fake = Fake::new("not-mergeable");
+    fake.set("check.json", &not_mergeable_check("run", "no"));
+    fake.set("check.code", "8");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    assert_eq!(launch.not_mergeable().and_then(|m| m.reason.as_deref()), Some("conflicts"));
+    let rev = "a".repeat(64);
+    assert_eq!(&app.notice_argv(launch).unwrap()[2..], ["notice", URL1, "-u", "me", "-y", "--revision", rev.as_str()]);
+    assert_eq!(&app.launch_argv(launch)[2..], [URL1, "-y", "-u", "me", "--skip-merge-check"]);
+    let buttons: Vec<&str> = app.dialog.as_ref().unwrap().buttons().iter().map(|b| b.0).collect();
+    assert_eq!(buttons, ["Post notice", "Review anyway", "Cancel"]);
+    press(&mut app, "\n");
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Notice on #1: the author is told"]);
+    let job = app.jobs.jobs.last().unwrap();
+    assert_eq!((job.record.kind, job.state), (JobKind::Notice, JobState::Done));
+
+    // Review anyway: the round, past the merge check (and past a loop-check stop, which the check also says).
+    fake.set("check.json", &not_mergeable_check("stop", "no"));
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    press(&mut app, "\t\n");
+    l.until(&mut app, "the round ended", |a| a.toasts.len() == 2);
+
+    // Told already: no notice to post; Cancel is the default.
+    fake.set("check.json", &not_mergeable_check("run", "yes"));
+    press(&mut app, "r");
+    l.until(&mut app, "checked", launch_dialog);
+    let buttons: Vec<&str> = app.dialog.as_ref().unwrap().buttons().iter().map(|b| b.0).collect();
+    assert_eq!(buttons, ["Review anyway", "Cancel"]);
+    press(&mut app, "\n");
+    assert!(app.dialog.is_none());
+
+    // A preview posts nothing: "Preview anyway", Cancel the default.
+    press(&mut app, "p");
+    l.until(&mut app, "checked", launch_dialog);
+    let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
+    assert!(app.notice_argv(launch).is_none());
+    let buttons: Vec<&str> = app.dialog.as_ref().unwrap().buttons().iter().map(|b| b.0).collect();
+    assert_eq!(buttons, ["Preview anyway", "Cancel"]);
+    press(&mut app, "\n");
+    assert!(app.dialog.is_none());
+    l.idle(&mut app, Duration::from_millis(300));
+    assert_eq!(
+        fake.job_calls(),
+        [
+            format!("notice {URL1} -u me -y --revision {rev}"),
+            format!("{URL1} -y -u me --force-round --skip-merge-check"),
         ]
     );
 }
@@ -840,7 +917,7 @@ fn no_round_without_a_stored_login_for_the_prs_account() {
     l.until(&mut app, "checked", launch_dialog);
     let screen = l.screen();
     let Some(Dialog::Launch(launch)) = &app.dialog else { unreachable!() };
-    assert_eq!(&app.launch_argv(launch)[2..], [url, "-y", "-u", "gm"]);
+    assert_eq!(&app.launch_argv(launch)[2..], [url, "-y", "-u", "gm", "--no-merge-notice"]);
     assert!(screen.contains("gm on ghe.example.com"), "the dialog does not name the account");
     press(&mut app, "\n");
     l.until(&mut app, "done", |a| job_state(a, "ghe.example.com/o/r#7") == Some(JobState::Done));

@@ -1344,6 +1344,25 @@ mod jobs {
         insta::assert_snapshot!(text(&render(&mut app, 160, 45)));
     }
 
+    /// GitHub can't merge the PR (8): the notice, exactly as it would be posted, and the two commands.
+    #[test]
+    fn round_dialog_not_mergeable_120x45() {
+        let mut app = round_dialog(
+            "not-mergeable",
+            "]",
+            8,
+            &format!(
+                r#"{{"next_round":3,"label":"early","series":[9,7],"decision":"run","reason":null,"suggestion":null,
+                "merge":{{"verdict":"stop","reason":"conflicts","status":"DIRTY","mergeable":"CONFLICTING",
+                "head":"abc1234","base":"main","branch":"export-cursor","author":"dana",
+                "notice":"<!-- gh-pr-review:merge-gate head=abc1234 reason=conflicts -->\n@dana This PR has merge conflicts with `main`, so its review is on hold: GitHub can't merge it as it is.\n\nTo continue: merge `main` into `export-cursor` (or rebase it onto `main`), resolve the conflicts and push. Once the PR can be merged, ask for the review again.\n\n---\n*gh pr-review · merge check on `abc1234`: no review was run.*",
+                "revision":"{}","told":"no"}}}}"#,
+                "0".repeat(64)
+            ),
+        );
+        insta::assert_snapshot!(text(&render(&mut app, 120, 45)));
+    }
+
     /// The dialog advertises the `set_model` key it takes, and only that one: the first single key of the binding
     /// that is not one of the dialog's own (a sequence, `gm`, can't be pressed in it). The dialog's own letters compare
     /// the modifiers: `ctrl+y` bound to `set_model` opens the input, and `y` still starts.

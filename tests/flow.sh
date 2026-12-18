@@ -181,7 +181,13 @@ case "\$*" in
 	[[ "\$n" -gt 0 ]] && { echo "\$((n - 1))" >"$stub/reviews.fail"; exit 1; }
 	# Reviews by members unless a fixture says otherwise.
 	jq 'map(.author_association //= "MEMBER")' "$stub/rest-reviews.json" ;;
-*issues/1/comments*) cat "$stub/rest-comments.json" ;;
+# comments.fail: how many reads of the comments fail from now on; comments.partial: each read prints the comments, then
+# fails, as a read that stops part way through the pages.
+*issues/1/comments*)
+	n=\$(cat "$stub/comments.fail" 2>/dev/null || echo 0)
+	[[ "\$n" -gt 0 ]] && { echo "\$((n - 1))" >"$stub/comments.fail"; exit 1; }
+	cat "$stub/rest-comments.json"
+	[[ ! -f "$stub/comments.partial" ]] || exit 1 ;;
 *pulls/1/comments*) echo '[]' ;;
 *"auth status"*)
 	# gh auth status checks the host's accounts, as gh stores them: on a host it stores no login for (gh.stored: the
@@ -224,7 +230,7 @@ case "\$*" in
 	n=\$(wc -l <"$stub/merge.calls" | tr -d ' ')
 	a=\$(sed -n "\${n}p" "$stub/merge.answers" 2>/dev/null)
 	[[ -n "\$a" ]] || a=\$(tail -1 "$stub/merge.answers" 2>/dev/null)
-	[[ -n "\$a" ]] || a='{"data":{"repository":{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"pullRequest":{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","canBeRebased":true,"headRefOid":"head1","headRefName":"h","baseRefName":"main"}}}}'
+	[[ -n "\$a" ]] || a='{"data":{"repository":{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"pullRequest":{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","canBeRebased":true,"headRefOid":"head1","headRefName":"h","baseRefName":"main","author":{"login":"bob"}}}}}'
 	[[ "\$a" != fail ]] || exit 1
 	printf '%s\n' "\$a" ;;
 *graphql*) echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}' ;;

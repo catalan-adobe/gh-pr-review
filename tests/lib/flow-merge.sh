@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The merge gate: the first step, before the loop check, any clone or model call. A PR GitHub can't merge as it is
-# stops the run (exit 8) and its author is told in a PR comment; anything else is reviewed.
+# stops the run (exit 8) and its author is told in a PR comment; anything else is reviewed. --check reads it and posts
+# nothing; `notice` posts the notice alone.
 # Sourced by tests/flow.sh, which supplies the fixture, helpers and assertion state.
 # shellcheck disable=SC2016,SC2034,SC2154,SC2329 # assertions in single quotes; shared fixture and eval helpers
 
@@ -12,12 +13,13 @@ fi
 
 clean=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n### Assessment\n**Ready to merge?** Yes'
 
-# One MERGE_GATE_QUERY answer: <mergeable> <mergeStateStatus> [jq updates of the repository object].
+# One MERGE_GATE_QUERY answer: <mergeable> <mergeStateStatus> [jq updates of the repository object]. The PR's author
+# is bob, or the one the author file names.
 gate() { # <mergeable> <status> [filter]
-	jq -cn --arg m "$1" --arg s "$2" '{data: {repository: {mergeCommitAllowed: true, squashMergeAllowed: true,
-		rebaseMergeAllowed: true, pullRequest: {state: "OPEN", isDraft: false, mergeable: $m, mergeStateStatus: $s,
-		canBeRebased: true, headRefOid: "head1", headRefName: "feature", baseRefName: "main"}}}}
-		| .data.repository |= ('"${3:-.}"')'
+	jq -cn --arg m "$1" --arg s "$2" --arg a "$(cat "$stub/author" 2>/dev/null || echo bob)" '{data: {repository: {
+		mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true, pullRequest: {state: "OPEN",
+		isDraft: false, mergeable: $m, mergeStateStatus: $s, canBeRebased: true, headRefOid: "head1",
+		headRefName: "feature", baseRefName: "main", author: {login: $a}}}}} | .data.repository |= ('"${3:-.}"')'
 }
 answers() { printf '%s\n' "$@" >"$stub/merge.answers"; } # one answer per read, the last one repeated
 reads() { if [[ -f "$stub/merge.calls" ]]; then wc -l <"$stub/merge.calls" | tr -d ' '; else echo 0; fi; }
@@ -30,16 +32,25 @@ fast_sleep() {
 	chmod +x "$stub/bin/sleep"
 	rm -f "$stub/sleep.calls"
 }
+# The CLI with these arguments (no --fresh, no -y): stdout in out.json, stderr in out.log.
+cli() { # args...
+	fresh
+	(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		"$ext_bash" "$root/gh-pr-review" "$@" >"$stub/out.json" 2>"$stub/out.log") && rc=0 || rc=$?
+	collect
+}
+url=https://github.com/o/r/pull/1
 
 # ── GitHub can merge it: reviewed ──
 setup $'**Approach:** Sound' "$clean"
 run
 expect "clean: one read of the merge state, then the review as before" \
-	'[[ $rc == 0 && $calls == 2 && $(reads) == 1 && $flag == --approve ]] && grep -qF "merge check: can be merged (clean)" "$stub/out.log"'
+	'[[ $rc == 0 && $calls == 2 && $(reads) == 1 && $flag == --approve ]] && grep -qF "merge check: proceeding with the review (clean)" "$stub/out.log"'
 expect "clean: the gate reads the PR's host, as the run's other gh calls" \
 	'grep -q "^github.com|-|api graphql --hostname github.com .*mergeStateStatus" "$stub/gh.hosts"'
 expect "clean: the gate runs before the loop check reads the rounds" \
 	'[[ $(grep -n -m1 mergeStateStatus "$stub/gh.calls" | cut -d: -f1) -lt $(grep -n -m1 "pulls/1/reviews" "$stub/gh.calls" | cut -d: -f1) ]]'
+expect "clean: the PR's comments are not read for a notice" '! grep -q "issues/1/comments?per_page" "$stub/gh.calls"'
 
 for status in BLOCKED UNSTABLE HAS_HOOKS DRAFT; do
 	answers "$(gate MERGEABLE "$status")"
@@ -62,12 +73,13 @@ expect "conflicts: the notice is a PR comment, not a review" \
 	'grep -q "api --hostname github.com --method POST repos/o/r/issues/1/comments --input -" "$stub/gh.calls"'
 expect "conflicts: the notice starts with its marker: the head and the reason" \
 	'[[ $(head -1 <<<"$notice") == "<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->" ]]'
-expect "conflicts: the notice tells the author what to do" \
-	'[[ $notice == *"@bob This PR has merge conflicts with \`main\`"*"merge \`main\` into \`feature\`"*"resolve the conflicts and push"* ]]'
+expect "conflicts: the notice tells the author what to do, and to ask for the review again" \
+	'[[ $notice == *"@bob This PR has merge conflicts with \`main\`"*"merge \`main\` into \`feature\`"*"resolve the conflicts and push. Once the PR can be merged, ask for the review again."* ]]'
 expect "conflicts: the notice says no review ran, on which commit" '[[ $notice == *"merge check on \`head1\`: no review was run."* ]]'
 expect "conflicts: the run says why and how to review anyway" \
 	'grep -qF "Not reviewed (exit 8): the PR can'"'"'t be merged as it is. --skip-merge-check reviews it anyway." "$stub/out.log" &&
 		grep -qF "✓  Notice posted → https://github.com/o/r/pull/1#issuecomment-9" "$stub/out.log"'
+expect "conflicts: the notice is posted under the PR's lock, released after" '[[ ! -e "$(prdir)/lock" ]]'
 answers "$(gate CONFLICTING BLOCKED)"
 run
 expect "conflicts reported by mergeable alone: stop" '[[ $rc == 8 && $calls == 0 && -f "$stub/notice.json" ]]'
@@ -119,17 +131,37 @@ answers "$(gate CONFLICTING DIRTY)"
 run --no-post
 expect "--no-post: exit 8, no notice" \
 	'[[ $rc == 8 && $calls == 0 && ! -f "$stub/notice.json" ]] && grep -qF "No notice posted (--no-post)." "$stub/out.log"'
+run --no-merge-notice
+expect "--no-merge-notice (the dashboard's round): exit 8, no notice" \
+	'[[ $rc == 8 && $calls == 0 && ! -f "$stub/notice.json" ]] && grep -qF "No notice posted (--no-merge-notice)." "$stub/out.log"'
 echo me >"$stub/author"
+answers "$(gate CONFLICTING DIRTY)"
 run
 expect "my own PR: exit 8, no notice" \
 	'[[ $rc == 8 && $calls == 0 && ! -f "$stub/notice.json" ]] && grep -qF "No notice posted: this is your own PR." "$stub/out.log"'
 rm -f "$stub/author"
+answers "$(gate CONFLICTING DIRTY)"
 jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->\n@bob earlier"}]' \
 	>"$stub/rest-comments.json"
 run
 expect "already told for this head and reason: no new notice" \
 	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "The author was already told, for this commit (head1): no new notice." "$stub/out.log"'
+touch "$stub/comments.partial"
+run
+expect "the comments read stops part way, even after a page with the notice: no notice, and it says why" \
+	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "a notice already there could not be ruled out: none posted." "$stub/out.log"'
+rm -f "$stub/comments.partial"
+echo '[]' >"$stub/rest-comments.json"
+echo 2 >"$stub/comments.fail"
+run
+expect "the comments can't be read (twice): no notice" \
+	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "could not be ruled out: none posted." "$stub/out.log"'
+echo 1 >"$stub/comments.fail"
+run
+expect "the comments read fails once: read again, and the notice posted" '[[ $rc == 8 && -f "$stub/notice.json" ]]'
 answers "$(gate MERGEABLE BEHIND)"
+jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->\n@bob earlier"}]' \
+	>"$stub/rest-comments.json"
 run
 expect "told about conflicts, now behind: a new notice" '[[ $rc == 8 && -f "$stub/notice.json" ]]'
 jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head0 reason=behind -->\n@bob earlier"},
@@ -138,6 +170,12 @@ jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head0 rea
 run
 expect "told on an earlier head, or by another account: a new notice" '[[ $rc == 8 && -f "$stub/notice.json" ]]'
 echo '[]' >"$stub/rest-comments.json"
+echo $$ >"$stub/lock.pid"
+run
+expect "another run holds the PR's lock: no notice, and it says why; its lock stays" \
+	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "Notice not posted: another run of this PR holds its lock." "$stub/out.log" &&
+		[[ $(cat "$(prdir)/lock/pid") == $$ ]]'
+rm -f "$stub/lock.pid"
 run_no_y
 expect "no terminal and no -y: exit 8, the notice shown, not posted" \
 	'[[ $rc == 8 && $calls == 0 && ! -f "$stub/notice.json" ]] && grep -qF "Not posted: no terminal to ask on (-y posts it)." "$stub/out.log" &&
@@ -156,12 +194,43 @@ rm -f "$stub/notice.fail"
 answers "$(gate CONFLICTING DIRTY)"
 run --skip-merge-check
 expect "--skip-merge-check: reviewed, the merge state not read" '[[ $rc == 0 && $calls == 2 && $(reads) == 0 ]]'
-run --check
-expect "--check: the loop check alone, the merge state not read" '[[ $rc == 0 && $calls == 0 && $(reads) == 0 ]]'
+
+# ── --check: reads the merge state, posts nothing ──
+cli "$url" --check --json
+expect "--check, conflicts: exit 8, nothing posted, no model call" '[[ $rc == 8 && $calls == 0 && ! -f "$stub/notice.json" ]]'
+expect "--check --json: the loop decision, with the merge check's answer: the notice, its revision, told or not" \
+	'jq -e --arg rev "$(jq -j .merge.notice "$stub/out.json" | shasum -a 256 | cut -d" " -f1)" ".decision == \"run\" and
+		.merge.verdict == \"stop\" and .merge.reason == \"conflicts\" and .merge.head == \"head1\" and .merge.told == \"no\" and
+		(.merge.notice | startswith(\"<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->\n@bob \")) and
+		.merge.revision == \$rev" "$stub/out.json" >/dev/null'
+answers "$(gate MERGEABLE BLOCKED)"
+cli "$url" --check --json
+expect "--check, can be merged: the loop check's exit, merge.verdict merge, no notice" \
+	'[[ $rc == 0 ]] && jq -e ".merge | .verdict == \"merge\" and .notice == null and .revision == null and .told == null" "$stub/out.json" >/dev/null'
+cli "$url" --check --json --skip-merge-check
+expect "--check --skip-merge-check: merge null, the merge state not read" \
+	'[[ $rc == 0 && $(reads) == 0 ]] && jq -e ".merge == null" "$stub/out.json" >/dev/null'
+answers "$(gate CONFLICTING DIRTY)"
+cli "$url" --check
+expect "--check, text: the merge check's line, exit 8" \
+	'[[ $rc == 8 ]] && grep -qF "merge check: the PR can'"'"'t be merged as it is: it has merge conflicts with \`main\`." "$stub/out.json"'
+
+# ── the PR moved while the gate waited ──
+fast_sleep
+printf '%s\n' head1 head2 >"$stub/heads"
+answers "$(gate UNKNOWN UNKNOWN)" "$(gate MERGEABLE CLEAN '.pullRequest.headRefOid = "head2"')"
+run
+expect "the gate saw another head than the PR read first: the PR read again before the loop check" \
+	'[[ $rc == 0 && $calls == 2 ]] && grep -qF "The PR changed while the merge check ran: reading it again." "$stub/out.log" &&
+		[[ $(grep -c -- "--json title,body" "$stub/gh.calls") == 2 ]]'
+echo head1 >"$stub/heads"
+answers "$(gate MERGEABLE CLEAN)"
+run
+expect "the same head and base: the PR read once" '[[ $rc == 0 && $(grep -c -- "--json title,body" "$stub/gh.calls") == 1 ]]'
 
 # ── GitHub has not computed it yet, or can't be read ──
-fast_sleep
 answers "$(gate UNKNOWN UNKNOWN)" "$(gate CONFLICTING DIRTY)"
+rm -f "$stub/sleep.calls"
 run
 expect "unknown, then conflicts: read again after 2 seconds, then stop" \
 	'[[ $rc == 8 && $calls == 0 && $(reads) == 2 && $(paste -sd, - <"$stub/sleep.calls") == 2 ]]'
@@ -184,3 +253,44 @@ expect "no read succeeds: a warning, and reviewed" \
 answers '{"data":{"repository":{"pullRequest":null}},"errors":[{"message":"Could not resolve"}]}'
 run
 expect "an answer without the PR (a GraphQL error): reviewed" '[[ $rc == 0 && $calls == 2 ]]'
+
+# ── notice: the notice alone ──
+answers "$(gate CONFLICTING DIRTY)"
+cli notice "$url" -y
+noticed
+expect "notice -y: posted, no review" \
+	'[[ $rc == 0 && $calls == 0 && $(head -1 <<<"$notice") == *"reason=conflicts -->" ]] && ! grep -q "pulls/1/reviews" "$stub/gh.calls"'
+cli notice "$url" </dev/null
+expect "notice without -y and no terminal: shown, not posted (exit 1)" \
+	'[[ $rc == 1 && ! -f "$stub/notice.json" ]] && grep -qF "@bob This PR has merge conflicts" "$stub/out.json"'
+answers "$(gate MERGEABLE CLEAN)"
+cli notice "$url" -y
+expect "notice, the PR can be merged: nothing to post (exit 1)" \
+	'[[ $rc == 1 && ! -f "$stub/notice.json" ]] && grep -qF "Nothing to post: there is no notice for this PR." "$stub/out.log"'
+# As the dashboard runs it: -u (alice, whose login the wrapper gives) and the revision of the notice it showed.
+mv "$stub/bin/gh" "$stub/bin/gh.real"
+cat >"$stub/bin/gh" <<S
+#!/usr/bin/env bash
+if [[ "\${GH_TOKEN:-}" == token-alice && "\$*" == *" user --jq .login"* ]]; then echo alice; exit 0; fi
+exec "$stub/bin/gh.real" "\$@"
+S
+chmod +x "$stub/bin/gh"
+answers "$(gate CONFLICTING DIRTY)"
+cli "$url" --check --json -u alice
+rev=$(jq -r .merge.revision "$stub/out.json")
+cli notice "$url" -u alice -y --revision "$rev"
+expect "notice --revision, the text shown: posted, as alice" \
+	'[[ $rc == 0 && -f "$stub/notice.json" ]] && grep -q "^github.com|token-alice|api --hostname github.com --method POST repos/o/r/issues/1/comments" "$stub/gh.hosts"'
+answers "$(gate MERGEABLE BEHIND)"
+cli notice "$url" -u alice -y --revision "$rev"
+expect "notice --revision, the notice changed since (now behind): exit 7, nothing posted" \
+	'[[ $rc == 7 && ! -f "$stub/notice.json" ]] && grep -qF "the notice is not the one shown" "$stub/out.log"'
+answers "$(gate MERGEABLE CLEAN)"
+cli notice "$url" -u alice -y --revision "$rev"
+expect "notice --revision, the PR can be merged now: exit 7, nothing posted" '[[ $rc == 7 && ! -f "$stub/notice.json" ]]'
+answers "$(gate CONFLICTING DIRTY)"
+cli notice "$url" -u alice --revision "$rev"
+expect "notice --revision without -y: usage" '[[ $rc == 1 && ! -f "$stub/notice.json" ]] && grep -q "^Usage: gh pr-review notice" "$stub/out.log"'
+cli notice "$url" -u bob -y --revision "$rev"
+expect "notice -u, a login gh has no token for: nothing posted" '[[ $rc == 1 && ! -f "$stub/notice.json" ]]'
+mv "$stub/bin/gh.real" "$stub/bin/gh"

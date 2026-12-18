@@ -8,7 +8,8 @@
 use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef, parse_time};
 use serde::{Deserialize, Serialize};
 
-/// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits), the decision, and the account
+/// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits, 8 not mergeable), the decision
+/// (with the merge check's answer), and the account
 /// it ran as, which the job then runs as.
 #[derive(Debug, Clone)]
 pub struct CheckAnswer {
@@ -40,6 +41,8 @@ pub enum JobKind {
     Publish,
     /// `gh pr-review shepherd --pr <PR> -u <login>`: drafts the PR's next move, posts nothing.
     Shepherd,
+    /// `gh pr-review notice <PR> -u <login> -y --revision <revision>`: posts the merge check's notice, as shown.
+    Notice,
 }
 
 impl JobKind {
@@ -49,6 +52,7 @@ impl JobKind {
             JobKind::Preview => "preview",
             JobKind::Publish => "publish",
             JobKind::Shepherd => "shepherd",
+            JobKind::Notice => "notice",
         }
     }
 }
@@ -320,6 +324,7 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
             let hint = if job.has_saved_preview() { "open Jobs to read or post" } else { "see the log" };
             (format!("Preview of {number} done · {hint}"), Level::Good)
         }
+        (JobState::Done, JobKind::Notice) => (format!("Notice on {number}: the author is told"), Level::Good),
         // Its drafts are in the inbox read after it (`shepherd_toast`); without them, the log says.
         (JobState::Done, JobKind::Shepherd) => (format!("Shepherd {number} done · see the log"), Level::Good),
         (JobState::LoopStop, _) => {
@@ -332,6 +337,12 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
         }
         (JobState::NotMergeable, _) => {
             (format!("{number} · can't be merged as it is, not reviewed · see the log"), Level::Warn)
+        }
+        (JobState::Failed(Some(7)), JobKind::Notice) => {
+            (format!("{number} · the notice changed since it was shown · nothing posted"), Level::Warn)
+        }
+        (JobState::Failed(_), JobKind::Notice) => {
+            (format!("Posting the notice on {number} failed · see the log"), Level::Bad)
         }
         (JobState::Failed(Some(6)), _) => {
             (format!("{number} · the rounds changed while it ran · see the log"), Level::Bad)
@@ -536,6 +547,16 @@ mod tests {
             "#823 · can't be merged as it is, not reviewed · see the log"
         );
         assert_eq!(JobState::NotMergeable.title(), "not mergeable");
+        assert_eq!(text(JobKind::Notice, JobState::Done, None), "Notice on #823: the author is told");
+        assert_eq!(
+            text(JobKind::Notice, JobState::Failed(Some(7)), None),
+            "#823 · the notice changed since it was shown · nothing posted"
+        );
+        assert_eq!(
+            text(JobKind::Notice, JobState::Failed(Some(1)), None),
+            "Posting the notice on #823 failed · see the log"
+        );
+        assert!(!toast_needs_refresh(&ended(JobKind::Notice, JobState::Done)), "a notice posts no round");
         for code in [Some(1), Some(4), None] {
             assert_eq!(text(JobKind::Round, JobState::Failed(code), None), "Review of #823 failed · see the log");
         }

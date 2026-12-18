@@ -13,7 +13,7 @@ use crate::config::Notify;
 use crate::jobs::{self, CheckAnswer, Job, JobKind, JobRecord, JobState, SavedPreview, Toast};
 use crate::jobs_worker::{Admission, GRACE, JobCmd, JobsHandle, JobsMsg};
 use crate::keys::{Action, KeyChord};
-use crate::model::PrRef;
+use crate::model::{MergeCheck, PrRef};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -75,10 +75,13 @@ impl LogView {
 /// A dialog's buttons do one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
-    /// Start the job; `force`: with `--force-round`.
+    /// Start the job; `force`: past the check that stopped it (`--force-round`, or `--skip-merge-check` for a PR GitHub
+    /// can't merge).
     Start {
         force: bool,
     },
+    /// Post the merge check's notice the dialog shows, instead of a round: `notice --revision`.
+    PostNotice,
     Publish,
     Stop,
     /// Take a queued job off the queue.
@@ -190,6 +193,43 @@ impl Launch {
     pub fn forced(&self) -> bool {
         matches!(&self.check, Ok(a) if a.code == 3 || a.code == 5)
     }
+
+    /// The merge check's answer when GitHub can't merge the PR as it is (8).
+    pub fn not_mergeable(&self) -> Option<&MergeCheck> {
+        static NONE: MergeCheck = MergeCheck {
+            verdict: String::new(),
+            reason: None,
+            status: None,
+            head: None,
+            base: None,
+            branch: None,
+            author: None,
+            notice: None,
+            revision: None,
+            told: None,
+        };
+        match &self.check {
+            Ok(a) if a.code == 8 => Some(a.decision.merge.as_ref().unwrap_or(&NONE)),
+            _ => None,
+        }
+    }
+
+    /// The notice a round's dialog offers to post, with its revision: when GitHub can't merge the PR and the author
+    /// has not been given it yet. A preview posts nothing.
+    pub fn notice(&self) -> Option<(&str, &str)> {
+        if self.kind != JobKind::Round {
+            return None;
+        }
+        self.not_mergeable()?.postable()
+    }
+
+    /// Whether the job runs with `--force-round`: past a loop-check stop or no new commits, also under a merge check
+    /// that stopped it first (the loop check's decision says).
+    pub fn force_round(&self) -> bool {
+        self.forced()
+            || (self.not_mergeable().is_some()
+                && matches!(&self.check, Ok(a) if matches!(a.decision.decision.as_deref(), Some("stop" | "nothing-new"))))
+    }
 }
 
 /// How much of a dialog's text shows: it scrolls (`j`/`k`) above the buttons, which always show. Written by the
@@ -249,6 +289,17 @@ impl Dialog {
                     ("Ask an agent", Choice::AskAgent),
                     ("Cancel", Choice::Cancel),
                 ],
+                Ok(_) if l.notice().is_some() => vec![
+                    ("Post notice", Choice::PostNotice),
+                    ("Review anyway", Choice::Start { force: true }),
+                    ("Cancel", Choice::Cancel),
+                ],
+                Ok(_) if l.not_mergeable().is_some() && l.kind == JobKind::Round => {
+                    vec![("Review anyway", Choice::Start { force: true }), ("Cancel", Choice::Cancel)]
+                }
+                Ok(_) if l.not_mergeable().is_some() => {
+                    vec![("Preview anyway", Choice::Start { force: true }), ("Cancel", Choice::Cancel)]
+                }
                 Ok(_) if l.forced() => vec![("Run anyway", Choice::Start { force: true }), ("Cancel", Choice::Cancel)],
                 Ok(_) => vec![("Start", Choice::Start { force: false }), ("Cancel", Choice::Cancel)],
             },
@@ -305,7 +356,8 @@ impl Dialog {
 }
 
 /// The command a job runs: the CLI, the PR, `-y` (a loop-check stop then exits 3 instead of asking), the account,
-/// the model when `dash.model` sets one, `--no-post` for a preview, `--force-round` when asked. The shepherd's:
+/// the model when `dash.model` sets one, `--no-post` for a preview, `--force-round` when asked (`App::launch_argv` adds
+/// the merge check's flag). The shepherd's:
 /// `shepherd --pr <URL> -u <login> [--model <id>]`.
 pub fn job_argv(
     cli: &[String],
@@ -667,29 +719,61 @@ impl App {
         let url = if url.is_empty() { pr_url(&key) } else { url };
         let launch = Launch { id: new_job_id(), kind, key, url, check, selected: 0 };
         let mut dialog = Dialog::Launch(Box::new(launch));
-        // Past a stop or on the same commit, Cancel (the last button) is the default.
-        if matches!(&dialog, Dialog::Launch(l) if l.forced()) {
+        // Past a stop or on the same commit, Cancel (the last button) is the default; so it is for a PR GitHub can't
+        // merge, unless the dialog offers its notice.
+        if matches!(&dialog, Dialog::Launch(l) if l.forced() || (l.not_mergeable().is_some() && l.notice().is_none())) {
             let last = dialog.buttons().len() - 1;
             dialog.select(last);
         }
         self.set_dialog(Some(dialog));
     }
 
-    /// The command the dialog's job would run.
+    /// The command the dialog's job would run. Past a merge check that stopped it, with `--skip-merge-check`. A
+    /// round otherwise has `--no-merge-notice`: should GitHub find the PR can't be merged by the time it runs, it
+    /// stops without posting a notice nobody saw (the dialog shows it, and posts it, only after a check that says so).
     pub fn launch_argv(&self, launch: &Launch) -> Vec<String> {
         let cli = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
         let account = launch.check.as_ref().ok().map(|a| a.login.as_str());
-        let mut argv = job_argv(&cli, &launch.url, account, self.config.model.as_deref(), launch.kind, launch.forced());
+        let mut argv =
+            job_argv(&cli, &launch.url, account, self.config.model.as_deref(), launch.kind, launch.force_round());
+        if launch.not_mergeable().is_some() {
+            argv.push("--skip-merge-check".into());
+        } else if launch.kind == JobKind::Round {
+            argv.push("--no-merge-notice".into());
+        }
         if launch.kind == JobKind::Preview {
             argv.extend(["--preview-id".into(), launch.id.clone()]);
         }
         argv
     }
 
+    /// The command that posts the notice the dialog shows, exactly: `notice <PR> -u <login> -y --revision <rev>`.
+    pub fn notice_argv(&self, launch: &Launch) -> Option<Vec<String>> {
+        let (_, revision) = launch.notice()?;
+        let login = &launch.check.as_ref().ok()?.login;
+        let mut argv = self.jobs_ctx.as_ref().map(|c| c.cli.clone()).unwrap_or_default();
+        argv.extend([
+            "notice".into(),
+            launch.url.clone(),
+            "-u".into(),
+            login.clone(),
+            "-y".into(),
+            "--revision".into(),
+            revision.to_string(),
+        ]);
+        Some(argv)
+    }
+
     fn launch(&mut self, launch: Launch) {
         let argv = self.launch_argv(&launch);
         let login = launch.check.as_ref().ok().map(|a| a.login.clone());
         self.enqueue(job_record(launch.id, launch.kind, &launch.key, &launch.url, login, argv));
+    }
+
+    fn post_notice(&mut self, launch: Launch) {
+        let Some(argv) = self.notice_argv(&launch) else { return };
+        let login = launch.check.as_ref().ok().map(|a| a.login.clone());
+        self.enqueue(job_record(launch.id, JobKind::Notice, &launch.key, &launch.url, login, argv));
     }
 
     /// `s`: the shepherd on the selected PR, as a job, as the account that listed it, with `dash.model` when it is set.
@@ -810,7 +894,9 @@ impl App {
         let Some(choice) = chosen else { return };
         // A job starts, and a draft is posted, only once its whole dialog has been on screen: the command, the check,
         // what it does; the draft's exact text.
-        if matches!(choice, Choice::Start { .. } | Choice::Approve | Choice::Publish) && !self.dialog_view.seen_all {
+        if matches!(choice, Choice::Start { .. } | Choice::PostNotice | Choice::Approve | Choice::Publish)
+            && !self.dialog_view.seen_all
+        {
             self.warn("Read the whole dialog first: j or ↓ scrolls it");
             return;
         }
@@ -823,6 +909,7 @@ impl App {
         self.dialog_view = DialogView::default();
         match (choice, dialog) {
             (Choice::Start { .. }, Dialog::Launch(l)) => self.launch(*l),
+            (Choice::PostNotice, Dialog::Launch(l)) => self.post_notice(*l),
             (Choice::Publish, Dialog::PostPreview { job, preview, .. }) => self.publish_preview(&job, &preview),
             (Choice::Stop, Dialog::StopJob { id, .. }) => self.send_job(JobCmd::Stop(id)),
             (Choice::Unqueue, Dialog::StopJob { id, .. }) => self.unqueue(id),
