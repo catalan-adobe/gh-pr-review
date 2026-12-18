@@ -182,11 +182,13 @@ case "\$*" in
 	# Reviews by members unless a fixture says otherwise.
 	jq 'map(.author_association //= "MEMBER")' "$stub/rest-reviews.json" ;;
 # comments.fail: how many reads of the comments fail from now on; comments.partial: each read prints the comments, then
-# fails, as a read that stops part way through the pages.
+# fails, as a read that stops part way through the pages; comments.next: the comments from the next read on, once one
+# read the ones before (a comment posted between two reads).
 *issues/1/comments*)
 	n=\$(cat "$stub/comments.fail" 2>/dev/null || echo 0)
 	[[ "\$n" -gt 0 ]] && { echo "\$((n - 1))" >"$stub/comments.fail"; exit 1; }
 	cat "$stub/rest-comments.json"
+	[[ ! -f "$stub/comments.next" ]] || mv "$stub/comments.next" "$stub/rest-comments.json"
 	[[ ! -f "$stub/comments.partial" ]] || exit 1 ;;
 *pulls/1/comments*) echo '[]' ;;
 *"auth status"*)

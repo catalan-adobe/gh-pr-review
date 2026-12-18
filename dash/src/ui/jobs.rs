@@ -577,14 +577,8 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     };
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(what, t.muted())));
-    if l.kind.name() == "round" {
-        // The review does not exist before the round writes it: a preview shows it first.
-        lines.push(Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())));
-        // Posting also writes the PR's follow-up issue (lib/followups.sh): the confirmation says so.
-        lines.push(Line::from(Span::styled(
-            "Later items go to the PR's follow-up issue (config: follow_up_issues).",
-            t.muted(),
-        )));
+    if l.kind == JobKind::Round {
+        lines.extend(round_writes(t));
     } else if app.jobs_enabled() {
         lines
             .push(Line::from(Span::styled("When it finishes, open Jobs to read or post the saved review.", t.muted())));
@@ -592,6 +586,16 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     let cmd = shell_line(&app.launch_argv(l));
     lines.push(Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(cmd, t.accent())]));
     (title, lines)
+}
+
+/// What a round writes on GitHub besides its review, for every dialog that starts one: its confirmation names each.
+fn round_writes(t: &Theme) -> [Line<'static>; 2] {
+    [
+        // The review does not exist before the round writes it: a preview shows it first.
+        Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())),
+        // Posting also writes the PR's follow-up issue (lib/followups.sh): the confirmation says so.
+        Line::from(Span::styled("Later items go to the PR's follow-up issue (config: follow_up_issues).", t.muted())),
+    ]
 }
 
 /// The end of the dialog for a PR GitHub can't merge as it is: the notice for its author, exactly as it would be
@@ -642,6 +646,9 @@ fn merge_lines(app: &App, l: &Launch, m: &MergeCheck, lines: &mut Vec<Line<'stat
     lines.push(muted(anyway.into()));
     if l.force_round() {
         lines.push(muted("The loop check stops it too: --force-round runs it past that check.".into()));
+    }
+    if l.kind == JobKind::Round {
+        lines.extend(round_writes(t));
     }
     lines.push(cmd(app.launch_argv(l)));
 }

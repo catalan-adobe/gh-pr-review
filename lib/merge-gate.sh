@@ -64,14 +64,16 @@ merge_notice_body() { # <verdict-json>
 
 # Whether <me> already posted the notice for this head and reason (merge_notice_posted in lib/merge-gate.jq): prints
 # yes, no or unknown. Every page of the PR's comments must be read for a no: a read that fails, whole or part way
-# through the pages, is tried once more, then unknown.
+# through the pages, or that gives no page or a page that is not a list of comments (empty, null, an object), is tried
+# once more, then unknown.
 merge_notice_lookup() { # <api-host> <owner> <repo> <N> <me> <head> <reason>
 	local json try rc
 	for try in 1 2; do
 		if json=$(gh api --hostname "$1" --paginate "repos/$2/$3/issues/$4/comments?per_page=100" 2>/dev/null); then
 			rc=0
 			jq -se -L "${LIB_DIR:?}" --arg me "$5" --arg head "$6" --arg reason "$7" \
-				'include "merge-gate"; add // [] | merge_notice_posted($me; $head; $reason)' <<<"$json" >/dev/null 2>&1 ||
+				'include "merge-gate"; if length > 0 and all(.[]; type == "array") then add | merge_notice_posted($me; $head; $reason)
+					else error("not a list of comments") end' <<<"$json" >/dev/null 2>&1 ||
 				rc=$?
 			case "$rc" in
 			0) echo yes && return 0 ;;
@@ -132,18 +134,38 @@ merge_notice_post() { # <api-host> <owner> <repo> <N> <body>
 		jq -r '.html_url // empty'
 }
 
-# Posts the notice of <merge-json> as <me>, under the PR's lock (PR_STATE_DIR's, the review's), after reading the PR's
-# comments again there: two runs never both post it. Prints what it did. 0 when the notice is on the PR (posted, or
-# found there), 1 when it is not.
+# Posts the notice of <merge-json> as <me>, under the PR's lock (PR_STATE_DIR's, the review's). There, right before
+# the post, it reads the merge state again: a confirmation can wait long, and the PR may have been fixed, closed or
+# changed meanwhile; only a notice whose text is still the one confirmed is posted. Then it reads the PR's comments
+# again: two runs never both post it. Prints what it did. 0 when the notice is on the PR (posted, or found there),
+# MERGE_NOTICE_CHANGED when it no longer applies as confirmed, 1 when it is not posted otherwise.
 merge_notice_send() { # <merge-json> <me>
-	local told url rc=1
+	local told url rc=1 now body
 	if ! pr_lock; then
 		echo "    Notice not posted: another run of this PR holds its lock." >&2
 		return 1
 	fi
-	told=$(merge_notice_lookup "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "$2" "$(jq -r .head <<<"$1")" \
-		"$(jq -r .reason <<<"$1")")
+	if ! now=$(merge_gate_check "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM"); then
+		told=unreadable
+	elif ! body=$(merge_notice_body "$now") || [[ "$body" != "$(jq -r .notice <<<"$1")" ]]; then
+		told=changed
+	else
+		told=$(merge_notice_lookup "$GH_API_HOST" "$OWNER" "$REPO" "$PR_NUM" "$2" "$(jq -r .head <<<"$1")" \
+			"$(jq -r .reason <<<"$1")")
+	fi
 	case "$told" in
+	unreadable)
+		echo "Warning: could not read the PR's merge state again before posting: no notice posted." >&2
+		;;
+	changed)
+		case "$(jq -r .verdict <<<"$now")" in
+		merge) body="it can be merged now" ;;
+		unknown) body="GitHub has not said whether it can be merged" ;;
+		*) body=$(merge_gate_why "$now") ;;
+		esac
+		echo "    Notice not posted: the PR changed since it was confirmed: ${body}." >&2
+		rc=$MERGE_NOTICE_CHANGED
+		;;
 	yes)
 		echo "    The author was already told, for this commit ($(jq -r '.head[0:7]' <<<"$1")): no new notice."
 		rc=0
@@ -255,11 +277,14 @@ cmd_notice() {
 			}
 			;;
 		--revision)
-			revision=${2:-}
-			shift 2 || {
+			# An empty one is refused: a revision asked for is never ignored.
+			[[ $# -ge 2 && -n "$2" ]] || {
+				echo "Error: --revision requires the revision shown" >&2
 				echo "$usage" >&2
 				return 1
 			}
+			revision=$2
+			shift 2
 			;;
 		-*)
 			echo "$usage" >&2

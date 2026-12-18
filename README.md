@@ -1108,7 +1108,9 @@ the head commit and the reason, `<!-- gh-pr-review:merge-gate head=<sha> reason=
 and is posted once per head and reason: a run on the same commit finds its own notice and posts none (`The author was
 already told`). A push, or another reason, gets a new one. The PR's comments are read for it before posting, every page,
 and again under the PR's lock right before the post, so two runs never both post it. A read that fails twice, whole or
-part way through, posts nothing: a notice already there can't be ruled out. No notice is posted with `--no-post` or
+part way through, or that gives no list of comments, posts nothing: a notice already there can't be ruled out. Under
+the lock the merge state is read again too: a confirmation can wait, and a notice whose text is no longer the one
+confirmed (the PR fixed, closed, or stuck for another reason meanwhile) is not posted. No notice is posted with `--no-post` or
 `--no-merge-notice`, on your own PR, or without `-y` when there is no terminal to ask on (in a terminal: `Post this
 notice on the PR? [Y/n]`). The notice asks the author to ask for the review again once the PR can be merged: nothing
 runs it by itself.
@@ -1128,8 +1130,9 @@ gh pr-review notice <PR-URL | PR-number> [-u <login>] [-y] [--revision <revision
 
 `notice` posts the notice alone, with no review: when GitHub can't merge the PR, it shows the notice and posts it after
 a confirmation (`-y`: without one). With `--revision` (which needs `-y` and `-u`), only while the notice is that text,
-the one `--check --json` gave: the dashboard shows it, then runs this. Exits 0 when the notice is on the PR (posted, or
-there already), 7 when it is not the text shown (nothing posted), 1 otherwise.
+the one `--check --json` gave: the dashboard shows it, then runs this; an empty `--revision` is refused. Exits 0 when
+the notice is on the PR (posted, or there already), 7 when it is not the text shown or confirmed (nothing posted), 1
+otherwise.
 
 ## Loop check
 

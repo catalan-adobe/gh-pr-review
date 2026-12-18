@@ -159,6 +159,27 @@ expect "the comments can't be read (twice): no notice" \
 echo 1 >"$stub/comments.fail"
 run
 expect "the comments read fails once: read again, and the notice posted" '[[ $rc == 8 && -f "$stub/notice.json" ]]'
+for answer in '{}' null ''; do
+	printf '%s' "$answer" >"$stub/rest-comments.json"
+	run
+	expect "the comments read gives ${answer:-nothing}, not a list of comments: no notice" \
+		'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "could not be ruled out: none posted." "$stub/out.log"'
+done
+echo '[]' >"$stub/rest-comments.json"
+jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->\n@bob meanwhile"}]' \
+	>"$stub/comments.next"
+run
+expect "a notice posted between the first read and the one under the lock: no second one" \
+	'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "The author was already told, for this commit (head1): no new notice." "$stub/out.log"'
+echo '[]' >"$stub/rest-comments.json"
+for after in "$(gate UNKNOWN UNKNOWN '.pullRequest.state = "CLOSED"')|it is closed" "$(gate MERGEABLE CLEAN)|it can be merged now" \
+	"$(gate MERGEABLE BEHIND)|\`feature\` is behind \`main\`, which requires an up-to-date branch"; do
+	answers "$(gate CONFLICTING DIRTY)" "${after%%|*}"
+	run
+	expect "the PR changed before the post (${after#*|}): no notice, and it says why" \
+		'[[ $rc == 8 && ! -f "$stub/notice.json" ]] && grep -qF "Notice not posted: the PR changed since it was confirmed: ${after#*|}." "$stub/out.log"'
+done
+answers "$(gate CONFLICTING DIRTY)"
 answers "$(gate MERGEABLE BEHIND)"
 jq -n '[{user: {login: "me"}, body: "<!-- gh-pr-review:merge-gate head=head1 reason=conflicts -->\n@bob earlier"}]' \
 	>"$stub/rest-comments.json"
@@ -232,8 +253,8 @@ expect "the same head and base: the PR read once" '[[ $rc == 0 && $(grep -c -- "
 answers "$(gate UNKNOWN UNKNOWN)" "$(gate CONFLICTING DIRTY)"
 rm -f "$stub/sleep.calls"
 run
-expect "unknown, then conflicts: read again after 2 seconds, then stop" \
-	'[[ $rc == 8 && $calls == 0 && $(reads) == 2 && $(paste -sd, - <"$stub/sleep.calls") == 2 ]]'
+expect "unknown, then conflicts: read again after 2 seconds, then stop (a third read under the lock, to post)" \
+	'[[ $rc == 8 && $calls == 0 && $(reads) == 3 && $(paste -sd, - <"$stub/sleep.calls") == 2 ]]'
 answers "$(gate UNKNOWN UNKNOWN)"
 rm -f "$stub/sleep.calls"
 run
@@ -245,7 +266,7 @@ run
 expect "mergeable, merge state unknown (behind can't be told): read again, then reviewed" '[[ $rc == 0 && $calls == 2 && $(reads) == 4 ]]'
 answers fail "$(gate CONFLICTING DIRTY)"
 run
-expect "a read that fails is tried again" '[[ $rc == 8 && $(reads) == 2 ]]'
+expect "a read that fails is tried again (a third read under the lock, to post)" '[[ $rc == 8 && $(reads) == 3 ]]'
 answers fail
 run
 expect "no read succeeds: a warning, and reviewed" \
@@ -293,4 +314,11 @@ cli notice "$url" -u alice --revision "$rev"
 expect "notice --revision without -y: usage" '[[ $rc == 1 && ! -f "$stub/notice.json" ]] && grep -q "^Usage: gh pr-review notice" "$stub/out.log"'
 cli notice "$url" -u bob -y --revision "$rev"
 expect "notice -u, a login gh has no token for: nothing posted" '[[ $rc == 1 && ! -f "$stub/notice.json" ]]'
+cli notice "$url" -u alice -y --revision ''
+expect "notice --revision '': a usage error, nothing posted" \
+	'[[ $rc == 1 && ! -f "$stub/notice.json" && $(reads) == 0 ]] && grep -qF "Error: --revision requires the revision shown" "$stub/out.log"'
+answers "$(gate CONFLICTING DIRTY)" "$(gate MERGEABLE CLEAN)"
+cli notice "$url" -u alice -y --revision "$rev"
+expect "notice --revision, the PR fixed between the check and the post: exit 7, nothing posted" \
+	'[[ $rc == 7 && ! -f "$stub/notice.json" ]] && grep -qF "the PR changed since it was confirmed: it can be merged now." "$stub/out.log"'
 mv "$stub/bin/gh.real" "$stub/bin/gh"
