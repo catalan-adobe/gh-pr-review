@@ -224,8 +224,9 @@ impl Source {
         serde_json::from_str(&json).map_err(|e| format!("Invalid saved preview: {e}"))
     }
 
-    /// `<PR> --check --json -u <account>`: the loop check before a round, as the account that listed the PR. It exits
-    /// 0 (run), 3 (stop) or 5 (no new commits) with the decision as JSON; anything else is an error.
+    /// `<PR> --check --json -u <account>`: the checks before a round, as the account that listed the PR. It exits
+    /// 0 (run), 3 (stop), 5 (no new commits) or 8 (GitHub can't merge the PR as it is) with the decision as JSON,
+    /// the merge check's answer in it; anything else is an error.
     ///
     /// The answer names who the job runs as, on the PR's host: that login, which the job gets as `-u` too, and which
     /// the CLI looks up on that host. A login gh does not store there (an environment token's) can't be named with
@@ -245,7 +246,7 @@ impl Source {
             let args = [target.as_str(), "--check", "--json", "-u", login];
             let out = run_output(argv, &args, Duration::from_secs(90))?;
             match out.code {
-                Some(code @ (0 | 3 | 5)) => {
+                Some(code @ (0 | 3 | 5 | 8)) => {
                     let decision: LoopDecision =
                         serde_json::from_str(out.stdout.trim()).map_err(|e| format!("invalid JSON: {e}"))?;
                     Ok((code, decision))

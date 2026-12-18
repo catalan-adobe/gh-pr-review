@@ -27,7 +27,7 @@ expression: "text(&render(&mut app, 160, 45))"
 │  cli  acme                    │ It runs in the background and posts its review on the PR.                                    │                               │
 │    WAIT  #88 Waiting on others│ Posts the review it writes; p previews it without posting.                                   │and the CSV writer only;       │
 │                               │ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │                               │
-│  ON HOLD                      │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │                               │
+│  ON HOLD                      │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --no-merge-notice          │                               │
 │    NOW  cli   #91 after the CL│                                                                                              │                               │
 │    WAIT docs #142 Docs: after │  Start    Cancel                                                                             │                               │
 │                               ╰──────────────────────────────────────────────────────────────────────────────────────────────╯                               │

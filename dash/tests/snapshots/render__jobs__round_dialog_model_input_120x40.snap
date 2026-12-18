@@ -25,7 +25,7 @@ expression: "text(&render(&mut app, 120, 40))"
 │ Streaming │ It runs in the background and posts its review on the PR.                                    │           │
 │           │ Posts the review it writes; p previews it without posting.                                   │           │
 │ 1 Overview│ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │           │
-│           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana                            │           │
+│           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --no-merge-notice          │           │
 │ Loop      │                                                                                              │           │
 │ Flags     │  Start    Cancel                                                                             │           │
 │ Approach  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │

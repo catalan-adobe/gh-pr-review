@@ -2,9 +2,9 @@
 
 use super::{Lines, pad, truncate};
 use crate::app::App;
-use crate::jobs::{Job, JobState, Level};
+use crate::jobs::{Job, JobKind, JobState, Level};
 use crate::jobs_app::{Dialog, Launch, shell_line};
-use crate::model::PrRef;
+use crate::model::{MergeCheck, PrRef};
 use crate::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -27,7 +27,7 @@ pub fn state_style(t: &Theme, state: JobState) -> Style {
         JobState::Running => t.accent(),
         JobState::Queued => t.muted(),
         JobState::Done => t.good(),
-        JobState::LoopStop | JobState::NothingNew | JobState::Stopped => t.warn(),
+        JobState::LoopStop | JobState::NothingNew | JobState::NotMergeable | JobState::Stopped => t.warn(),
         JobState::Failed(_) | JobState::Lost => t.bad(),
     }
 }
@@ -38,7 +38,7 @@ fn state_symbol(t: &Theme, state: JobState) -> &'static str {
         JobState::Running => t.spinner(),
         JobState::Queued => t.sym("◌", "."),
         JobState::Done => t.sym("✓", "+"),
-        JobState::LoopStop | JobState::NothingNew | JobState::Stopped => t.sym("■", "#"),
+        JobState::LoopStop | JobState::NothingNew | JobState::NotMergeable | JobState::Stopped => t.sym("■", "#"),
         JobState::Failed(_) | JobState::Lost => t.cross(),
     }
 }
@@ -532,7 +532,18 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
                 loop_spans.push(Span::styled(format!(" {} blocking {}", t.dot(), series.join(" ")), t.muted()));
             }
             lines.push(kv("Loop", loop_spans));
+            if let Some(m) = l.not_mergeable() {
+                let status = m.status.as_deref().unwrap_or("?").to_lowercase();
+                lines.push(kv(
+                    "Merge",
+                    vec![Span::styled(format!("GitHub can't merge it as it is ({status})"), t.bad())],
+                ));
+            }
             let (verdict, style) = match (a.code, d.decision.as_deref()) {
+                (8, _) => (
+                    format!("not mergeable: {}", l.not_mergeable().map(|m| m.why()).unwrap_or_default()),
+                    t.bad().add_modifier(Modifier::BOLD),
+                ),
                 (3, _) => ("stop: the loop check stops this round".to_string(), t.bad().add_modifier(Modifier::BOLD)),
                 (5, _) => {
                     let since = next.map_or("the last round".to_string(), |n| format!("round {}", n.saturating_sub(1)));
@@ -554,6 +565,10 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
             }
         }
     }
+    if let Some(m) = l.not_mergeable() {
+        merge_lines(app, l, m, &mut lines);
+        return (title, lines);
+    }
     let what = match (l.kind.name(), l.forced()) {
         ("round", false) => "It runs in the background and posts its review on the PR.",
         ("round", true) => "Run anyway: --force-round runs it past the check, and posts its review on the PR.",
@@ -562,14 +577,8 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     };
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(what, t.muted())));
-    if l.kind.name() == "round" {
-        // The review does not exist before the round writes it: a preview shows it first.
-        lines.push(Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())));
-        // Posting also writes the PR's follow-up issue (lib/followups.sh): the confirmation says so.
-        lines.push(Line::from(Span::styled(
-            "Later items go to the PR's follow-up issue (config: follow_up_issues).",
-            t.muted(),
-        )));
+    if l.kind == JobKind::Round {
+        lines.extend(round_writes(t));
     } else if app.jobs_enabled() {
         lines
             .push(Line::from(Span::styled("When it finishes, open Jobs to read or post the saved review.", t.muted())));
@@ -577,6 +586,71 @@ fn launch_lines(app: &App, l: &Launch, inner: usize) -> (String, Vec<Line<'stati
     let cmd = shell_line(&app.launch_argv(l));
     lines.push(Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(cmd, t.accent())]));
     (title, lines)
+}
+
+/// What a round writes on GitHub besides its review, for every dialog that starts one: its confirmation names each.
+fn round_writes(t: &Theme) -> [Line<'static>; 2] {
+    [
+        // The review does not exist before the round writes it: a preview shows it first.
+        Line::from(Span::styled("Posts the review it writes; p previews it without posting.", t.muted())),
+        // Posting also writes the PR's follow-up issue (lib/followups.sh): the confirmation says so.
+        Line::from(Span::styled("Later items go to the PR's follow-up issue (config: follow_up_issues).", t.muted())),
+    ]
+}
+
+/// The end of the dialog for a PR GitHub can't merge as it is: the notice for its author, exactly as it would be
+/// posted, and what each button runs. No review runs unless asked for.
+fn merge_lines(app: &App, l: &Launch, m: &MergeCheck, lines: &mut Vec<Line<'static>>) {
+    let t = &app.theme;
+    let muted = |s: String| Line::from(Span::styled(s, t.muted()));
+    let cmd = |argv: Vec<String>| {
+        Line::from(vec![Span::styled("$ ", t.muted()), Span::styled(shell_line(&argv), t.accent())])
+    };
+    lines.push(Line::raw(""));
+    let author = m.author.as_deref().map_or("its author".to_string(), |a| format!("@{a}"));
+    match (l.kind, m.notice.as_deref(), m.told.as_deref()) {
+        (JobKind::Preview, _, _) => lines.push(muted("No review runs, and a preview posts nothing.".into())),
+        (_, None, _) if m.verdict == "closed" => lines.push(muted("No review runs, and nothing is posted.".into())),
+        (_, None, _) => lines.push(muted("This is your own PR: no review runs, and no notice is posted.".into())),
+        (_, Some(_), Some("yes")) => lines.push(muted(format!(
+            "{author} was already told, for this commit: no review runs, and no new notice is posted."
+        ))),
+        (_, Some(notice), told) => {
+            lines.push(Line::from(Span::styled(
+                format!("Post notice: no review runs; this comment goes to {author} on the PR:"),
+                t.bold(),
+            )));
+            for line in notice.lines() {
+                lines.push(Line::from(vec![Span::styled("│ ", t.muted()), Span::raw(line.to_string())]));
+            }
+            if told == Some("unknown") {
+                lines.push(muted(
+                    "The PR's comments could not be read: before posting, the job reads them again, and posts nothing \
+                     if the notice is already there or they still can't be read."
+                        .into(),
+                ));
+            }
+            lines.push(muted("It posts this text only: the job posts nothing if the notice changed since.".into()));
+            if let Some(argv) = app.notice_argv(l) {
+                lines.push(cmd(argv));
+            }
+            lines.push(Line::raw(""));
+        }
+    }
+    let anyway = match l.kind {
+        JobKind::Preview => {
+            "Preview anyway: --skip-merge-check runs it past the merge check; it posts nothing (--no-post)."
+        }
+        _ => "Review anyway: --skip-merge-check runs it past the merge check, and posts its review on the PR.",
+    };
+    lines.push(muted(anyway.into()));
+    if l.force_round() {
+        lines.push(muted("The loop check stops it too: --force-round runs it past that check.".into()));
+    }
+    if l.kind == JobKind::Round {
+        lines.extend(round_writes(t));
+    }
+    lines.push(cmd(app.launch_argv(l)));
 }
 
 /// The toasts, newest at the bottom, in a box above the footer on the right of `area` (whose bottom row is the

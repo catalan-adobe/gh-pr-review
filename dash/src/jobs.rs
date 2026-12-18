@@ -8,7 +8,8 @@
 use crate::model::{Blocking, Label, LoopDecision, Pr, PrRef, parse_time};
 use serde::{Deserialize, Serialize};
 
-/// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits), the decision, and the account
+/// What `<PR> --check --json` answered: its exit code (0 run, 3 stop, 5 no new commits, 8 not mergeable), the decision
+/// (with the merge check's answer), and the account
 /// it ran as, which the job then runs as.
 #[derive(Debug, Clone)]
 pub struct CheckAnswer {
@@ -40,6 +41,8 @@ pub enum JobKind {
     Publish,
     /// `gh pr-review shepherd --pr <PR> -u <login>`: drafts the PR's next move, posts nothing.
     Shepherd,
+    /// `gh pr-review notice <PR> -u <login> -y --revision <revision>`: posts the merge check's notice, as shown.
+    Notice,
 }
 
 impl JobKind {
@@ -49,6 +52,7 @@ impl JobKind {
             JobKind::Preview => "preview",
             JobKind::Publish => "publish",
             JobKind::Shepherd => "shepherd",
+            JobKind::Notice => "notice",
         }
     }
 }
@@ -100,6 +104,9 @@ pub enum JobState {
     LoopStop,
     /// Exit 5: no new commits since the last round.
     NothingNew,
+    /// Exit 8: GitHub can't merge the PR as it is (conflicts, behind its base, closed, …): no review ran, and a round
+    /// told the author in a PR comment.
+    NotMergeable,
     /// Any other exit code (1 error, 4 checkout changed or unreadable, 6 rounds changed while it ran, …); `None` when
     /// the exit file can't be read as a number.
     Failed(Option<i32>),
@@ -118,6 +125,7 @@ impl JobState {
                 Some(0) => JobState::Done,
                 Some(3) => JobState::LoopStop,
                 Some(5) => JobState::NothingNew,
+                Some(8) => JobState::NotMergeable,
                 _ if stop_requested => JobState::Stopped,
                 code => JobState::Failed(code),
             },
@@ -138,6 +146,7 @@ impl JobState {
             JobState::Done => "done".into(),
             JobState::LoopStop => "stopped by the loop check".into(),
             JobState::NothingNew => "nothing to review".into(),
+            JobState::NotMergeable => "not mergeable".into(),
             JobState::Failed(Some(6)) => "failed: rounds changed".into(),
             JobState::Failed(Some(code)) => format!("failed (exit {code})"),
             JobState::Failed(None) => "failed".into(),
@@ -315,6 +324,7 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
             let hint = if job.has_saved_preview() { "open Jobs to read or post" } else { "see the log" };
             (format!("Preview of {number} done · {hint}"), Level::Good)
         }
+        (JobState::Done, JobKind::Notice) => (format!("Notice on {number}: the author is told"), Level::Good),
         // Its drafts are in the inbox read after it (`shepherd_toast`); without them, the log says.
         (JobState::Done, JobKind::Shepherd) => (format!("Shepherd {number} done · see the log"), Level::Good),
         (JobState::LoopStop, _) => {
@@ -324,6 +334,15 @@ pub fn toast(job: &Job, pr: Option<&Pr>) -> Toast {
         (JobState::NothingNew, _) => {
             let since = last_round.map_or("the last round".to_string(), |r| format!("round {}", r.round));
             (format!("{number} · no new commits since {since}"), Level::Warn)
+        }
+        (JobState::NotMergeable, _) => {
+            (format!("{number} · can't be merged as it is, not reviewed · see the log"), Level::Warn)
+        }
+        (JobState::Failed(Some(7)), JobKind::Notice) => {
+            (format!("{number} · the notice changed since it was shown · nothing posted"), Level::Warn)
+        }
+        (JobState::Failed(_), JobKind::Notice) => {
+            (format!("Posting the notice on {number} failed · see the log"), Level::Bad)
         }
         (JobState::Failed(Some(6)), _) => {
             (format!("{number} · the rounds changed while it ran · see the log"), Level::Bad)
@@ -431,6 +450,8 @@ mod tests {
         assert_eq!(state(Some("0\n"), false, false), Done);
         assert_eq!(state(Some("3\n"), false, false), LoopStop);
         assert_eq!(state(Some("5"), false, false), NothingNew);
+        assert_eq!(state(Some("8"), false, false), NotMergeable);
+        assert_eq!(state(Some("8"), false, true), NotMergeable, "it ended by itself before the stop");
         for code in [1, 4, 6, 127, 143] {
             assert_eq!(state(Some(&code.to_string()), false, false), Failed(Some(code)));
         }
@@ -521,6 +542,21 @@ mod tests {
             "Loop check stopped #823 · churning · see the diagnosis"
         );
         assert_eq!(text(JobKind::Round, JobState::NothingNew, Some(&churning)), "#823 · no new commits since round 2");
+        assert_eq!(
+            text(JobKind::Round, JobState::NotMergeable, Some(&churning)),
+            "#823 · can't be merged as it is, not reviewed · see the log"
+        );
+        assert_eq!(JobState::NotMergeable.title(), "not mergeable");
+        assert_eq!(text(JobKind::Notice, JobState::Done, None), "Notice on #823: the author is told");
+        assert_eq!(
+            text(JobKind::Notice, JobState::Failed(Some(7)), None),
+            "#823 · the notice changed since it was shown · nothing posted"
+        );
+        assert_eq!(
+            text(JobKind::Notice, JobState::Failed(Some(1)), None),
+            "Posting the notice on #823 failed · see the log"
+        );
+        assert!(!toast_needs_refresh(&ended(JobKind::Notice, JobState::Done)), "a notice posts no round");
         for code in [Some(1), Some(4), None] {
             assert_eq!(text(JobKind::Round, JobState::Failed(code), None), "Review of #823 failed · see the log");
         }

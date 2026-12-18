@@ -522,6 +522,66 @@ pub struct LoopDecision {
     pub reason: Option<String>,
     #[serde(default)]
     pub suggestion: Option<String>,
+    /// The merge check's answer, which `--check --json` adds (`null` when it could not be read); absent from the loop
+    /// checks of `status` and `show`.
+    #[serde(default)]
+    pub merge: Option<MergeCheck>,
+}
+
+/// Whether GitHub can merge the PR as it is (`merge_gate_assess` in `lib/merge-gate.sh`), with the notice a round would
+/// post to its author when it can't.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
+pub struct MergeCheck {
+    /// `merge`, `stop`, `closed` or `unknown`.
+    #[serde(default)]
+    pub verdict: String,
+    /// For a stop: `conflicts`, `behind` or `rebase`; for closed: `merged` or `closed`.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// GitHub's `mergeStateStatus`.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The notice's exact text, for a stop on a PR that is not the account's own.
+    #[serde(default)]
+    pub notice: Option<String>,
+    /// The notice's revision: `notice --revision` posts it only while it is this text.
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// Whether the account already posted this notice: `yes`, `no` or `unknown` (the comments could not be read).
+    #[serde(default)]
+    pub told: Option<String>,
+}
+
+impl MergeCheck {
+    /// Why the PR can't be merged, in a few words.
+    pub fn why(&self) -> String {
+        let base = self.base.as_deref().unwrap_or("its base");
+        let branch = self.branch.as_deref().unwrap_or("the branch");
+        match self.reason.as_deref() {
+            Some("conflicts") => format!("merge conflicts with {base}"),
+            Some("behind") => format!("{branch} is behind {base}, which requires an up-to-date branch"),
+            Some("rebase") => format!("can't be rebased onto {base}, the only merge method allowed"),
+            Some("merged") => "it is merged".into(),
+            Some("closed") => "it is closed".into(),
+            _ => "GitHub can't merge it as it is".into(),
+        }
+    }
+
+    /// The notice to offer: one with its revision, that the author has not been given yet.
+    pub fn postable(&self) -> Option<(&str, &str)> {
+        match (&self.notice, &self.revision, self.told.as_deref()) {
+            (Some(n), Some(r), told) if told != Some("yes") => Some((n.as_str(), r.as_str())),
+            _ => None,
+        }
+    }
 }
 
 /// `show <PR> --json`: what only the detail pane needs. Its `rounds` are the round records as

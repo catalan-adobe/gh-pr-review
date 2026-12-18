@@ -18,7 +18,7 @@ expression: "text(&render(&mut app, 80, 24))"
 │ │ Posts the review it writes; p previews it without posting.               │ │
 │ │ Later items go to the PR's follow-up issue (config: follow_up_issues).   │ │
 │ │ $ gh pr-review https://github.com/acme/api/pull/331 -y -u ana            │ │
-│ │ --force-round                                                            │ │
+│ │ --force-round --no-merge-notice                                          │ │
 │ │                                                                          │ │
 │ │  Run anyway    Cancel                                                    │ │
 │ ╰──────────────────────────────────────────────────────────────────────────╯ │

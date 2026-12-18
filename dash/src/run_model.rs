@@ -400,7 +400,7 @@ mod tests {
             Some(Dialog::Launch(l)) => app.launch_argv(l).join(" "),
             other => panic!("{other:?}"),
         };
-        assert_eq!(argv(&app), "u -y -u me", "no --model for the CLI's default");
+        assert_eq!(argv(&app), "u -y -u me --no-merge-notice", "no --model for the CLI's default");
         app.dialog_view.seen_all = true;
         app.handle_key(key('m'));
         assert_eq!(app.mode, Mode::Model);
@@ -412,14 +412,14 @@ mod tests {
         assert!(matches!(app.dialog, Some(Dialog::Launch(_))));
         assert!(message(&app).starts_with("Saving the model"), "{}", message(&app));
         run_save(&mut app);
-        assert_eq!(argv(&app), "u -y -u me --model a/b");
+        assert_eq!(argv(&app), "u -y -u me --model a/b --no-merge-notice");
         assert!(!app.dialog_view.seen_all, "the changed dialog is read again");
         // Removed: the command goes back to the CLI's default.
         app.handle_key(key('m'));
         app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         app.handle_key(code(KeyCode::Enter));
         run_save(&mut app);
-        assert_eq!(argv(&app), "u -y -u me");
+        assert_eq!(argv(&app), "u -y -u me --no-merge-notice");
         // A check that failed has no command: m does nothing there.
         app.set_dialog(Some(Dialog::Launch(Box::new(Launch {
             id: "test".into(),
@@ -452,7 +452,7 @@ mod tests {
             check: Err("no".into()),
             selected: 0,
         };
-        assert_eq!(app.launch_argv(&launch).join(" "), "u -y --model gpt-5", "passed as it is");
+        assert_eq!(app.launch_argv(&launch).join(" "), "u -y --model gpt-5 --no-merge-notice", "passed as it is");
         app.message = None;
         app.handle_key(key('m'));
         assert_eq!((app.mode, app.model_input.as_str()), (Mode::Model, "gpt-5"));

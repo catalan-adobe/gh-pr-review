@@ -1,0 +1,49 @@
+---
+source: tests/render.rs
+expression: "text(&render(&mut app, 120, 45))"
+---
+╭─ gh pr-review ───────────────────────────────── ✎ 2 drafts · 3 accounts (✗ mira@git.example.com) · refreshed 2m ago ─╮
+│ NOW 7   HAND 1   WAIT 4   HOLD 2                                                            by repository   / filter │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  api  acme                                                                                           ●3 NOW  ●2 WAIT │
+│  ✎ NOW  #504 Review                              Validate webhook payload signatures                                 │
+│    NOW  #486 Merge                               Cache tenant lookups per request                                    │
+│    NOW  #331 Review again                        Add rate-limit headers to the public API                            │
+│    WAIT #5╭ Run round 3 on widgets#823 ──────────────────────────────────────────────────────────────────╮           │
+│    WAIT #4│ PR       acme/widgets#823  Streaming export writers, take two                                │           │
+│           │ As       ana on github.com                                                                   │           │
+│  widgets  │ Model    github-copilot/gpt-5.6-sol (gh pr-review default)  m changes it                     │D  ●1 WAIT │
+│▌   NOW  #8│ Loop     Early · blocking 9 7                                                                │           │
+│    HAND #8│ Merge    GitHub can't merge it as it is (dirty)                                              │           │
+│    WAIT #7│ Check    not mergeable: merge conflicts with main                                            │           │
+│  ✎ NOW  #8│                                                                                              │ writers   │
+│           │ Post notice: no review runs; this comment goes to @dana on the PR:                           │           │
+│  infra  pl│ │ <!-- gh-pr-review:merge-gate head=abc1234 reason=conflicts -->                             │    ●1 NOW │
+│    NOW   #│ │ @dana This PR has merge conflicts with `main`, so its review is on hold: GitHub can't      │           │
+│           │ merge it as it is.                                                                           │           │
+│  legacy  a│ │                                                                                            │    ●1 NOW │
+├───────────│ │ To continue: merge `main` into `export-cursor` (or rebase it onto `main`), resolve the     │───────────┤
+│ acme/widge│ conflicts and push. Once the PR can be merged, ask for the review again.                     │           │
+│ Streaming │ │                                                                                            │           │
+│           │ │ ---                                                                                        │           │
+│ 1 Overview│ │ *gh pr-review · merge check on `abc1234`: no review was run.*                              │           │
+│           │ It posts this text only: the job posts nothing if the notice changed since.                  │           │
+│ Loop      │ $ gh pr-review notice https://github.com/acme/widgets/pull/823 -u ana -y --revision          │           │
+│ Flags     │ 0000000000000000000000000000000000000000000000000000000000000000                             │           │
+│ Approach  │                                                                                              │           │
+│ Stage     │ Review anyway: --skip-merge-check runs it past the merge check, and posts its review on the  │           │
+│ Lane      │ PR.                                                                                          │           │
+│ Turn      │ Posts the review it writes; p previews it without posting.                                   │           │
+│ Restart   │ Later items go to the PR's follow-up issue (config: follow_up_issues).                       │           │
+│           │ $ gh pr-review https://github.com/acme/widgets/pull/823 -y -u ana --skip-merge-check         │           │
+│ Size      │                                                                                              │           │
+│ People    │  Post notice    Review anyway    Cancel                                                      │           │
+│ Worktree  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+│ Dates     updated 1h ago · opened 2d ago                                                                             │
+│ URL       https://github.com/acme/widgets/pull/823                                                                   │
+│                                                                                                                      │
+│ Description                                                                                                          │
+│ Restart of #813. Lands the StreamWriter trait and the CSV writer only; retries stay in the job runner.               │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⏎ choose  tab move  y yes  m model  esc cancel                                                       gc: 3 worktrees │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

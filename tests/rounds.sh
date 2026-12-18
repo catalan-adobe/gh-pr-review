@@ -542,6 +542,11 @@ out=$(lifted "[{\"user\": {\"login\": \"\", \"type\": \"User\"}, $late}]")
 expect "lifted_since: an empty login does not lift" '[[ $out == false ]]'
 out=$(lifted "[{\"user\": {\"login\": \"ghost\", \"type\": \"User\"}, $late}]")
 expect "lifted_since: GitHub's deleted-account placeholder (ghost) does not lift" '[[ $out == false ]]'
+notice='<!-- gh-pr-review:merge-gate head=abc reason=conflicts -->\n@bob This PR has merge conflicts'
+out=$(lifted "[{\"user\": {\"login\": \"me\", \"type\": \"User\"}, \"created_at\": \"2026-02-01T00:00:00Z\", \"body\": \"$notice\"}]")
+expect "lifted_since: a merge-gate notice does not lift" '[[ $out == false ]]'
+out=$(lifted "[{\"user\": {\"login\": \"me\", \"type\": \"User\"}, \"created_at\": \"2026-02-01T00:00:00Z\", \"body\": \"Agreed.\\n$notice\"}]")
+expect "lifted_since: a comment that quotes the notice's marker further down lifts" '[[ $out == true ]]'
 echo '[]' >"$stub/comments.json"
 
 out=$(rounds) && rc=0 || rc=$?

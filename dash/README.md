@@ -133,15 +133,25 @@ is refused with a message that names both versions.
 
 ## Jobs
 
-`r` runs a round on the selected PR, `p` a preview (`--no-post`). Each first runs the loop check,
-`gh pr-review <PR> --check --json` (as the PR's account, 90 s at most), and shows what it says in a dialog with the
-PR, the account the job runs as (on the PR's host), the model (see below) and the exact command:
+`r` runs a round on the selected PR, `p` a preview (`--no-post`). Each first runs the checks,
+`gh pr-review <PR> --check --json` (as the PR's account, 90 s at most): the CLI's [merge check](../README.md#merge-check)
+and loop check. It shows what they say in a dialog with the PR, the account the job runs as (on the PR's host), the
+model (see below) and the exact command:
 
 - **run** (or **warn**, with its reason): Start or Cancel.
 - **stop** (exit 3): the diagnosis (label, blocking series, reason, suggested move) and Run anyway
   (`--force-round`), Ask an agent (`a`, as on the list: see [Actions on a PR](#actions-on-a-pr)) or Cancel, Cancel
   selected.
 - **nothing new** (exit 5): no new commits since the last round; Run anyway (`--force-round`) or Cancel.
+- **not mergeable** (exit 8): GitHub can't merge the PR as it is (conflicts, behind its base, …), and why. A round's
+  dialog shows the notice for the PR's author, exactly as it would be posted, with **Post notice** (the default; no
+  review runs: a `notice` job, `gh pr-review notice <PR> -u <account> -y --revision <revision>`, which posts that text
+  only, and nothing if it changed since: exit 7), **Review anyway** (`--skip-merge-check`, and `--force-round` when the
+  loop check stops it too) or Cancel. With no notice to post (the author was already told for this commit, your own
+  PR, a closed or merged PR) or for a preview: Review anyway (Preview anyway) or Cancel, Cancel selected.
+
+A round started from the dialog runs with `--no-merge-notice`: should GitHub find the PR can't be merged by the time it
+runs, it stops (exit 8) without posting a notice nobody saw; `r` again shows it.
 - A check that fails shows its error.
 
 `enter` takes the selected button, `tab` moves, `y` takes the first, `esc` or `n` cancels. The buttons always show;
@@ -208,7 +218,7 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `source_preview` (the preview job ID, for a publish job), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish`, `notice` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `source_preview` (the preview job ID, for a publish job), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
 | `<id>.log` | stdout and stderr |
 | `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
@@ -235,6 +245,9 @@ footer for a few seconds:
 | 3 | stopped by the loop check | `Loop check stopped #813 · churning · see the diagnosis` |
 | 5 | nothing to review | `#823 · no new commits since round 2` |
 | 6 | failed: rounds changed | `#823 · the rounds changed while it ran · see the log` |
+| 8 | not mergeable | `#823 · can't be merged as it is, not reviewed · see the log`: GitHub can't merge the PR as it is (conflicts, behind its base, closed, …), found by the round itself (it posts no notice: `--no-merge-notice`) |
+| 0 (notice) | done | `Notice on #823: the author is told` (posted, or already there) |
+| 7 (notice) | failed (exit 7) | `#823 · the notice changed since it was shown · nothing posted` |
 | 1, 4, other | failed (exit N) | `Review of #823 failed · see the log` |
 | | stopped (`K`) | `Stopped the round of #823` |
 | | lost | `Lost the round of #823: it ended without an exit code · see the log` |

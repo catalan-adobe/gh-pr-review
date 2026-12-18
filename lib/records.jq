@@ -833,15 +833,22 @@ def marker_line($body):
 def is_generated_review:
 	type == "string" and ((split("\n")[0] // "" | sub("\\s+$"; "")) == generated_header);
 
+# True when a comment body is a merge-gate notice (lib/merge-gate.sh): its first line is the notice's marker. Not a
+# round, and not a person answering one.
+def is_merge_notice:
+	type == "string" and (split("\n")[0] // "" | test("^<!-- gh-pr-review:merge-gate [^>]*-->\\s*$"));
+
 # True for a review or comment (GitHub's REST shape) that lifts a loop-check stop of a round posted at $since: posted
 # after it by an identified person other than the PR author $author. No login (user null), GitHub's deleted-account
-# placeholder ("ghost"), bots (user.type "Bot", or a login ending in [bot]) and gh-pr-review rounds do not count.
+# placeholder ("ghost"), bots (user.type "Bot", or a login ending in [bot]), gh-pr-review rounds and merge-gate notices
+# do not count.
 def lifts_stop($since; $author):
 	((.submitted_at // .created_at // "") > $since)
 	and ((.user.type // "") != "Bot")
 	and ((.user.login // "") as $login
 		| $login != "" and $login != "ghost" and $login != $author and ($login | endswith("[bot]") | not))
-	and ((.body | is_generated_review) | not);
+	and ((.body | is_generated_review) | not)
+	and ((.body | is_merge_notice) | not);
 
 # True when a generated review (a GitHub REST review object) counts as a round: its author is an owner, member or
 # collaborator of the repo (author_association), or is $me, the account running the tool ("" when unknown: then the
