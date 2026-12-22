@@ -371,55 +371,66 @@ if command -v python3 >/dev/null 2>&1; then
 	run_signal_case "signal: SIGTERM with failing ps still kills a setsid-detached TERM-ignoring subprocess (exit 143)" TERM 143 true true true
 fi
 
-# Dashboard-launched jobs (GH_PR_REVIEW_JOB_ID set) invoked through an intermediary like `gh` that exits
-# immediately on SIGTERM must keep pi and its subprocesses in the launcher's process group so the dashboard's
-# immediate SIGKILL to that group still terminates them.
-setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
-fresh
-mv "$stub/bin/pi" "$stub/bin/pi.real"
-cat >"$stub/bin/pi" <<S
+# Dashboard-launched jobs (GH_PR_REVIEW_JOB_ID set) stopped with a group SIGTERM must still isolate pi into its
+# own process group so a TERM-responsive pi cannot exit and reparent a setsid-detached tool before `gh-pr-review`
+# snapshots its descendants, AND a TERM-ignoring pi+subprocess still get cleaned up by `gh-pr-review` (while the
+# launcher wrapper waits for lingering group members when `gh` exits early).
+if command -v python3 >/dev/null 2>&1; then
+	setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
+	fresh
+	mv "$stub/bin/pi" "$stub/bin/pi.real"
+	cat >"$stub/bin/pi" <<S
 #!/usr/bin/env bash
-trap '' TERM
-( trap '' TERM; exec sleep 15 ) &
-echo "\$!" >"$stub/term-sub.pid"
+python3 -c 'import os, sys, time
+os.setsid()
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()) + "\n")
+time.sleep(15)' "$stub/term-sub.pid" &
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+	[[ -s "$stub/term-sub.pid" ]] && break
+	sleep 0.1
+done
 echo "\$\$" >"$stub/term-pi.pid"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 1; done
 S
-chmod +x "$stub/bin/pi"
-set -m
-(
+	chmod +x "$stub/bin/pi"
+	set -m
+	(
+		set +m
+		cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_JOB_ID=123-456-1 \
+			exec "$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --fresh -y --no-post >"$stub/out.log" 2>&1
+	) &
+	dash_wrap=$!
 	set +m
-	trap 'exit 143' TERM
-	cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' GH_PR_REVIEW_JOB_ID=123-456-1 \
-		"$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --fresh -y --no-post >"$stub/out.log" 2>&1 &
-	wait
-) &
-gh_wrap=$!
-set +m
-for _ in $(seq 1 100); do
-	[[ -s "$stub/term-pi.pid" ]] && break
-	sleep 0.1
-done
-term_pi=$(cat "$stub/term-pi.pid" 2>/dev/null || true)
-term_sub=$(cat "$stub/term-sub.pid" 2>/dev/null || true)
-kill -TERM -- -"$gh_wrap" 2>/dev/null || true
-wait "$gh_wrap" 2>/dev/null || true
-kill -KILL -- -"$gh_wrap" 2>/dev/null || true
-for _ in $(seq 1 20); do
-	{ [[ -n "$term_pi" ]] && kill -0 "$term_pi" 2>/dev/null; } ||
-		{ [[ -n "$term_sub" ]] && kill -0 "$term_sub" 2>/dev/null; } || break
-	sleep 0.1
-done
-pi_alive=false
-sub_alive=false
-[[ -n "$term_pi" ]] && kill -0 "$term_pi" 2>/dev/null && pi_alive=true
-[[ -n "$term_sub" ]] && kill -0 "$term_sub" 2>/dev/null && sub_alive=true
-[[ -z "$term_pi" ]] || kill -KILL "$term_pi" 2>/dev/null || true
-[[ -z "$term_sub" ]] || kill -KILL "$term_sub" 2>/dev/null || true
-mv "$stub/bin/pi.real" "$stub/bin/pi"
-rm -f "$stub/term-pi.pid" "$stub/term-sub.pid"
-expect "signal: dashboard job through gh intermediary keeps pi+subprocess in launcher group on SIGKILL" \
-	'[[ -n "$term_pi" && -n "$term_sub" && "$pi_alive" == false && "$sub_alive" == false ]]'
+	for _ in $(seq 1 100); do
+		[[ -s "$stub/term-pi.pid" ]] && break
+		sleep 0.1
+	done
+	term_pi=$(cat "$stub/term-pi.pid" 2>/dev/null || true)
+	term_sub=$(cat "$stub/term-sub.pid" 2>/dev/null || true)
+	kill -TERM -- -"$dash_wrap" 2>/dev/null || true
+	timed_out=false
+	for _ in $(seq 1 100); do
+		kill -0 "$dash_wrap" 2>/dev/null || break
+		sleep 0.1
+	done
+	if kill -0 "$dash_wrap" 2>/dev/null; then
+		timed_out=true
+		kill -KILL -- -"$dash_wrap" 2>/dev/null || true
+	fi
+	wait "$dash_wrap" && rc=0 || rc=$?
+	pi_alive=false
+	sub_alive=false
+	[[ -n "$term_pi" ]] && kill -0 "$term_pi" 2>/dev/null && pi_alive=true
+	[[ -n "$term_sub" ]] && kill -0 "$term_sub" 2>/dev/null && sub_alive=true
+	[[ -z "$term_pi" ]] || kill -KILL "$term_pi" 2>/dev/null || true
+	[[ -z "$term_sub" ]] || kill -KILL "$term_sub" 2>/dev/null || true
+	mv "$stub/bin/pi.real" "$stub/bin/pi"
+	rm -f "$stub/term-pi.pid" "$stub/term-sub.pid"
+	expect "signal: dashboard group SIGTERM stops TERM-responsive pi and setsid-detached subprocess before unlocking" \
+		'[[ "$timed_out" == false && $rc == 143 && -n "$term_pi" && -n "$term_sub" &&
+			"$pi_alive" == false && "$sub_alive" == false && ! -e "$(prdir)/lock" ]]'
+fi
 
 saved_later=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n'
 saved_later+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'

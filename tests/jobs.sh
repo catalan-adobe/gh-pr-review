@@ -127,6 +127,27 @@ wait "$desc_child" 2>/dev/null || true
 eq "job_descendants: falls back when ps fails and finds child PID" \
 	"$([[ $desc_rc == 0 && $'\n'"$desc_found"$'\n' == *$'\n'"$desc_child"$'\n'* ]] && echo yes || echo no)" \
 	yes
+# When `ps` succeeds but `awk` fails, `job_descendants` must not return an empty success — it falls back to `pgrep`.
+sleep 10 &
+awk_child=$!
+fail_awk_bin="$tmp/fail-awk"
+mkdir -p "$fail_awk_bin"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$fail_awk_bin/awk"
+chmod +x "$fail_awk_bin/awk"
+if command -v pgrep >/dev/null 2>&1; then
+	awk_found=$(PATH="$fail_awk_bin:$PATH" job_descendants "$$") && awk_rc=0 || awk_rc=$?
+	eq "job_descendants: falls back to pgrep when awk fails" \
+		"$([[ $awk_rc == 0 && $'\n'"$awk_found"$'\n' == *$'\n'"$awk_child"$'\n'* ]] && echo yes || echo no)" \
+		yes
+fi
+printf '#!/usr/bin/env bash\nexit 2\n' >"$fail_awk_bin/pgrep"
+chmod +x "$fail_awk_bin/pgrep"
+PATH="$fail_awk_bin:$PATH" job_descendants "$$" >/dev/null 2>&1 && awk_all_fail_rc=0 || awk_all_fail_rc=$?
+kill -KILL "$awk_child" 2>/dev/null || true
+wait "$awk_child" 2>/dev/null || true
+eq "job_descendants: returns non-zero when awk and pgrep both fail" \
+	"$([[ $awk_all_fail_rc -ne 0 ]] && echo yes || echo no)" \
+	yes
 if [[ ! -r /proc/$$/stat ]]; then
 	printf '#!/usr/bin/env bash\nexit 2\n' >"$fail_ps_bin/pgrep"
 	chmod +x "$fail_ps_bin/pgrep"

@@ -375,16 +375,15 @@ run_pi() { # <prompt-file> <output-file>
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
 	local restore_monitor=false
 	RUN_CHILD_PGID=""
-	# Dashboard-launched jobs already run in a dedicated process group owned by the launcher wrapper
-	# (which may invoke us through `gh`, exiting early on SIGTERM and escalating to SIGKILL on that group).
-	# Keep dashboard-owned reviewers in the launcher's group so its SIGKILL reaches them; isolate external
-	# CLI runs into their own process group so `run_stop_child` can stop the reviewer and its tools without `ps`.
-	if [[ -z "${GH_PR_REVIEW_JOB_ID:-}" && $- != *m* ]] && set -m 2>/dev/null; then
+	# Start `pi` in its own process group so a group SIGTERM (including from the dashboard launcher) hits
+	# `gh-pr-review` first instead of terminating `pi` before `run_stop_child` can snapshot detached tools,
+	# and so `run_stop_child` can signal the reviewer and its tools directly even when `ps` fails.
+	if [[ $- != *m* ]] && set -m 2>/dev/null; then
 		restore_monitor=true
 	fi
 	pi_env --exec "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
 	RUN_CHILD_PID=$!
-	[[ -n "${GH_PR_REVIEW_JOB_ID:-}" || $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
+	[[ $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
 	[[ "$restore_monitor" == false ]] || set +m
 	wait "$RUN_CHILD_PID" || code=$?
 	RUN_CHILD_PID=""

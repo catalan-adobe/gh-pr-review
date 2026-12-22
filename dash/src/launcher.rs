@@ -42,9 +42,13 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The wrapper: `$1` is the exit file (`<id>.exit`, next to `<id>.json` and `<id>.log`), the rest the command.
+/// When stopped (`SIGTERM`), if an intermediary such as `gh` exits early while the CLI is still cleaning up its
+/// reviewer in this process group, wait up to 4 s (under `jobs_worker::GRACE` of 5 s, above the CLI's 3 s child
+/// grace) for lingering group members to exit before publishing `.exit` and triggering `SIGKILL`.
 const WRAPPER: &str = r#"exit_file=$1
 shift
-trap : TERM
+stopped=0
+trap 'stopped=1' TERM
 gate=
 IFS= read -r gate
 if [ "$gate" != go ]; then
@@ -55,6 +59,23 @@ fi
 exec </dev/null
 "$@"
 code=$?
+if [ "$stopped" = 1 ]; then
+	ticks=40
+	while [ "$ticks" -gt 0 ] && ps -A -o pid= -o ppid= -o pgid= 2>/dev/null | awk -v w="$$" '
+		{ up[$1] = $2; pg[$1] = $3 }
+		END {
+			own[w] = 1; more = 1
+			while (more) {
+				more = 0
+				for (p in up) if (!(p in own) && (up[p] in own)) { own[p] = 1; more = 1 }
+			}
+			for (p in pg) if (pg[p] == w && !(p in own)) exit 0
+			exit 1
+		}'; do
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+fi
 (umask 077 && echo "$code" >"$exit_file.tmp") && mv -f "$exit_file.tmp" "$exit_file"
 "#;
 
@@ -614,6 +635,32 @@ mod tests {
         assert_eq!(store.exit("j-3").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
         r.stop_requested = true;
         assert_eq!(state(&store, &r), JobState::Stopped);
+    }
+
+    /// When an intermediary (such as `gh`) exits immediately on SIGTERM while the CLI it spawned is still cleaning up
+    /// a separate-group child inside the wrapper's process group, the wrapper waits for that cleanup before writing
+    /// `.exit` (so `jobs_worker` does not send SIGKILL early).
+    #[test]
+    fn stop_waits_for_intermediary_child_cleanup_before_exit() {
+        let tmp = TempDir::new("stop-intermediary");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let ready = tmp.0.join("ready");
+        let cleaned = tmp.0.join("cleaned");
+        let cli = format!(
+            "trap 'sleep 0.5; echo done >\"{}\"; exit 143' TERM; echo ok >\"{}\"; sleep 30 & wait",
+            cleaned.display(),
+            ready.display()
+        );
+        let intermediary = format!("trap 'exit 143' TERM; /bin/sh -c '{}' & wait", cli.replace('\'', "'\\''"));
+        let mut r = record("j-inter", &["/bin/sh", "-c", &intermediary]);
+        let child = launch(&store, &mut r, 0).unwrap();
+        wait_for("cli ready", || fs::read_to_string(&ready).is_ok_and(|s| s.ends_with('\n')));
+        assert!(child.signal(SIGTERM));
+        wait_for("the exit file", || store.exit("j-inter").is_some());
+        assert!(cleaned.exists(), "wrapper wrote .exit before the intermediary's child finished cleanup");
+        let _ = child.signal(SIGKILL);
+        child.wait().unwrap();
+        assert_eq!(store.exit("j-inter").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
     }
 
     /// A record whose PID another process has now (a process-group leader, as a wrapper is) is not its job's: its

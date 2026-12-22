@@ -35,9 +35,10 @@ _job_descendants_awk() { # <root> (reads "pid ppid" lines on stdin)
 # Tries `ps`, then Linux `/proc`, then `pgrep -P`, so detached subprocesses are still found when `ps` fails;
 # returns non-zero when no method can inspect processes.
 job_descendants() { # <pid>
-	local root=$1 out
-	if out=$(ps -A -o pid= -o ppid= 2>/dev/null) && [[ -n "$out" ]]; then
-		_job_descendants_awk "$root" <<<"$out"
+	local root=$1 out res
+	if out=$(ps -A -o pid= -o ppid= 2>/dev/null) && [[ -n "$out" ]] &&
+		res=$(_job_descendants_awk "$root" <<<"$out"); then
+		[[ -z "$res" ]] || printf '%s\n' "$res"
 		return 0
 	fi
 	if [[ -r /proc/$$/stat ]]; then
@@ -52,8 +53,10 @@ job_descendants() { # <pid>
 			read -r _ ppid _ <<<"$rest"
 			[[ -n "$ppid" ]] && out+="$pid $ppid"$'\n'
 		done
-		_job_descendants_awk "$root" <<<"$out"
-		return 0
+		if [[ -n "$out" ]] && res=$(_job_descendants_awk "$root" <<<"$out"); then
+			[[ -z "$res" ]] || printf '%s\n' "$res"
+			return 0
+		fi
 	fi
 	if command -v pgrep >/dev/null 2>&1; then
 		local -a queue=("$root")
