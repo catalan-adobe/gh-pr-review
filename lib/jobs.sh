@@ -77,6 +77,21 @@ job_start() { # <kind: round|preview> <pr-key> <url> <login> <pr-state-dir> [<ar
 		echo "Warning: could not create job log in $dir; running untracked." >&2
 		return 0
 	fi
+	# Redact --instructions text so private reviewer notes are not duplicated in the job record or shown in LogView.
+	local argv=() redact_next=false arg
+	for arg in "$@"; do
+		if [[ "$redact_next" == true ]]; then
+			argv+=("<redacted>")
+			redact_next=false
+		elif [[ "$arg" == --instructions ]]; then
+			argv+=("$arg")
+			redact_next=true
+		elif [[ "$arg" == --instructions=* ]]; then
+			argv+=("--instructions=<redacted>")
+		else
+			argv+=("$arg")
+		fi
+	done
 	# shellcheck disable=SC2016 # $id etc. are jq variables
 	if ! json=$(jq -n --arg id "$id" --arg kind "$kind" --arg pr "$pr" --arg url "$url" \
 		--arg login "$login" --argjson started_at "$now" --argjson pid "$$" --argjson pgid "$pgid" \
@@ -95,7 +110,7 @@ job_start() { # <kind: round|preview> <pr-key> <url> <login> <pr-state-dir> [<ar
 			stop_requested: false,
 			notified: false,
 			external: true
-		}' --args -- "$@" 2>/dev/null) || ! job_record_write "$dir" "$id" "$json"; then
+		}' --args -- ${argv[@]+"${argv[@]}"} 2>/dev/null) || ! job_record_write "$dir" "$id" "$json"; then
 		rm -f "$dir/$id.log" "$dir/$id.json" 2>/dev/null || true
 		echo "Warning: could not record external job in $dir; running untracked." >&2
 		return 0
@@ -121,22 +136,37 @@ job_record_update() { # <jq-filter>
 
 # Marks a finished external preview job as having a publishable `preview.json` snapshot.
 job_mark_preview() {
-	job_record_update '.has_preview = true' || true
+	[[ -n "${EXTERNAL_JOB_ID:-}" && -n "${EXTERNAL_JOB_DIR:-}" ]] || return 0
+	if ! job_record_update '.has_preview = true'; then
+		echo "Warning: could not mark external job $EXTERNAL_JOB_ID publishable in $EXTERNAL_JOB_DIR/$EXTERNAL_JOB_ID.json." >&2
+	fi
 }
 
-# Records the external job's completion: updates `.json` when aborted at the prompt, appends the final milestone to
-# `.log`, and atomically writes `.exit` (via `.exit.tmp` + `mv`, matching `dash/src/launcher.rs`).
-job_finish() { # <rc> [<session-dir>] [<aborted: true|false>] [<empty-unposted: true|false>]
+# Records the external job's completion: updates `.json` when aborted or stopped by a signal, appends the final
+# milestone to `.log`, and atomically writes `.exit` (via `.exit.tmp` + `mv`, matching `dash/src/launcher.rs`).
+# Write failures warn on stderr and never alter the CLI's exit status.
+job_finish() { # <rc> [<session-dir>] [<aborted: true|false>] [<empty-unposted: true|false>] [<terminated: true|false>]
 	[[ -n "${EXTERNAL_JOB_ID:-}" && -n "${EXTERNAL_JOB_DIR:-}" ]] || return 0
-	local rc=$1 session=${2:-} aborted=${3:-false} empty_unposted=${4:-false}
-	local dir=$EXTERNAL_JOB_DIR id=$EXTERNAL_JOB_ID exit_code=$1 tmp
+	local rc=$1 session=${2:-} aborted=${3:-false} empty_unposted=${4:-false} terminated=${5:-false}
+	local dir=$EXTERNAL_JOB_DIR id=$EXTERNAL_JOB_ID exit_code=$1 tmp file json
 	EXTERNAL_JOB_ID=""
 	EXTERNAL_JOB_DIR=""
-	if [[ "$aborted" == true ]]; then
+	if [[ "$terminated" == true ]]; then
+		[[ "$exit_code" != 0 ]] || exit_code=143
+		job_log_at "$dir" "$id" "Stopped (exit $exit_code)."
+		file="$dir/$id.json"
+		if [[ -f "$file" ]]; then
+			if ! json=$(jq '.stop_requested = true' "$file" 2>/dev/null) || ! job_record_write "$dir" "$id" "$json"; then
+				echo "Warning: could not update external job $id in $file." >&2
+			fi
+		fi
+	elif [[ "$aborted" == true ]]; then
 		job_log_at "$dir" "$id" "Aborted — review not posted."
-		local file="$dir/$id.json" json
-		if [[ -f "$file" ]] && json=$(jq '.stop_requested = true' "$file" 2>/dev/null); then
-			job_record_write "$dir" "$id" "$json" || true
+		file="$dir/$id.json"
+		if [[ -f "$file" ]]; then
+			if ! json=$(jq '.stop_requested = true' "$file" 2>/dev/null) || ! job_record_write "$dir" "$id" "$json"; then
+				echo "Warning: could not update external job $id in $file." >&2
+			fi
 		fi
 		exit_code=130
 	elif [[ "$empty_unposted" == true && "$rc" == 0 ]]; then
@@ -147,8 +177,9 @@ job_finish() { # <rc> [<session-dir>] [<aborted: true|false>] [<empty-unposted: 
 	fi
 	[[ -z "$session" ]] || job_log_at "$dir" "$id" "Session: $session"
 	tmp="$dir/$id.exit.tmp"
-	if (umask 077 && printf '%s\n' "$exit_code" >"$tmp") 2>/dev/null; then
-		mv -f "$tmp" "$dir/$id.exit" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+	if ! (umask 077 && printf '%s\n' "$exit_code" >"$tmp") 2>/dev/null || ! mv -f "$tmp" "$dir/$id.exit" 2>/dev/null; then
+		rm -f "$tmp" 2>/dev/null || true
+		echo "Warning: could not write exit status for external job $id to $dir/$id.exit." >&2
 	fi
 }
 

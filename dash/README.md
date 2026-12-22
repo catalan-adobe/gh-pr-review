@@ -218,18 +218,29 @@ anything. Its files are in `<state>/jobs/`, where `<state>` is the CLI's state f
 
 | File | Holds |
 | --- | --- |
-| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish`, `notice` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the exact command), `source_preview` (the preview job ID, for a publish job), `started_at` (Unix seconds), `pid` and `pgid` (the job's session and group leader), `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown) |
-| `<id>.log` | stdout and stderr |
-| `<id>.exit` | the exit code, written by a small `sh` wrapper when the command ends (through a temporary file and `mv`) |
+| `<id>.json` | the record, written whole (a temporary file renamed): `id`, `kind` (`round`, `preview`, `publish`, `notice` or `shepherd`), `pr` (the key), `url`, `account` and `login` (the `-u` login, the account the round posts as on the PR's host), `argv` (the command; `--instructions` values are redacted for external CLI runs), `source_preview` (the preview job ID, for a publish job), `started_at` (Unix seconds), `pid` and `pgid`, `proc_start` (when that process started, as `ps -o lstart` gives it), `stop_requested`, `notified` (its end was shown), plus optional `external` (started outside the dashboard) and `has_preview` (a publishable `preview.json` snapshot is saved under `<id>`) |
+| `<id>.log` | stdout and stderr for dashboard-launched jobs; lightweight phase milestones and the session path for external CLI runs (so interactive terminal I/O is untouched) |
+| `<id>.exit` | the exit code, written by the launcher's `sh` wrapper (or by the CLI on exit for external runs) through a temporary file and `mv` |
 | `.lock` | the folder's lock (`flock`): a dashboard holds it while it reads the records, counts the running jobs and starts one |
 
-**Its process.** A PID outlives its process and may name another one later. The record keeps the wrapper's PID,
-process group and start time, which tell a later dashboard whether the job still runs: a record whose PID now names
-another process is lost. Signals go only to a job that this dashboard process started, through its wrapper, which it
-keeps as an unreaped child until the job is over: while it does, the group's number can't name another group. A job
-found at start (another dashboard session started it) is followed, its log, state and toast, but `K` refuses it and
-names its process group: "This job was started by another dashboard session (PID 4242, process group 4242); stop it
-with `kill -TERM -4242` if it's still yours".
+**Runs started outside the dashboard.** A direct `gh pr-review <PR>` run (round or `--no-post` preview, when
+`GH_PR_REVIEW_JOB_ID` and `--preview-id` are unset) writes its own `<id>.{json,log,exit}` files to `<state>/jobs/`
+with `external: true` once it acquires the PR lock. The jobs worker discovers newly added records in `<state>/jobs/`
+live (once per second), so external runs appear in the header, PR list, Overview and Jobs view, count toward
+`dash.max_jobs` and the one-job-per-PR rule, and trigger a refresh and toast when they finish while the dashboard is
+open. External `--no-post` runs save a publishable `preview.json` under `preview-job-<id>/` and set `has_preview: true`
+so they can be reviewed and posted with `P` from Jobs. External runs that finished while the dashboard was closed
+appear quietly in Jobs without startup toasts, and running external jobs alone do not trigger the `q` quit prompt.
+
+**Its process.** A PID outlives its process and may name another one later. The record keeps the process's PID,
+process group and start time, which tell a dashboard whether the job still runs: a record whose PID now names
+another process is lost. Dashboard-launched jobs lead their own session (`pgid == pid`); external CLI runs keep their
+caller's process group (`pgid != pid`) and are verified by `(pid, pgid, proc_start)`. Signals go only to a job that
+this dashboard process started, through its wrapper, which it keeps as an unreaped child until the job is over: while
+it does, the group's number can't name another group. A job started by another dashboard session is followed, its log,
+state and toast, but `K` refuses it and names its process group: "This job was started by another dashboard session
+(PID 4242, process group 4242); stop it with `kill -TERM -4242` if it's still yours". For an external CLI run, `K`
+refuses it and tells you to stop it from the terminal that started it.
 
 **Its end.** The worker reads the files. An `.exit` file ends the job; a job whose process is gone (or is another
 process now) without one is lost (its wrapper was killed, or the machine restarted). Then it refreshes the status. A
@@ -266,11 +277,12 @@ ended. On a queued job, `K` asks to take it off the queue; if it started meanwhi
 dialog asks again. A log whose job goes from the list closes, saying why. `c` clears the finished jobs and deletes
 their files, the record last; it names the jobs it could not clear, which stay listed.
 
-**Quitting** with jobs running asks first, then leaves them running; queued jobs do not start. A stop under way is
-finished first, SIGKILL included (5 s at most). The next start reads the jobs folder: a job that ended meanwhile shows
-its toast then (once: its record keeps `notified`), a running one is followed (`K` refuses it), and one whose process
-is gone without an exit code is lost. A stop asked for whose process is still there is not resumed: that dashboard no
-longer owns the job.
+**Quitting** with dashboard jobs running or queued asks first, then leaves running ones going (external CLI runs alone
+do not block quitting); queued jobs do not start. A stop under way is finished first, SIGKILL included (5 s at most).
+The next start reads the jobs folder: a dashboard job that ended meanwhile shows its toast then (once: its record keeps
+`notified`), an external CLI run that ended while the dashboard was closed lists quietly in Jobs without a toast, a
+running one is followed (`K` refuses it), and one whose process is gone without an exit code is lost. A stop asked for
+whose process is still there is not resumed: that dashboard no longer owns the job.
 
 With `--fixtures` there are no jobs, `H` saves no hold, and `L` and `:lanes` don't open (the list is read from files,
 the config is left alone): the message line says so.

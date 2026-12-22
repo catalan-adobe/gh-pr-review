@@ -254,13 +254,16 @@ impl Worker {
     }
 
     /// Picks up records added to the jobs folder since the last scan (external CLI runs or another dashboard).
+    /// Any job discovered while this dashboard is running starts unnotified locally so another dashboard
+    /// acknowledging it first cannot suppress this dashboard's refresh, detail invalidation, or toast.
     fn sync_folder(&mut self) {
         if self.last_sync.is_some_and(|t| t.elapsed() < SLOW_POLL) {
             return;
         }
         self.last_sync = Some(Instant::now());
         let known: HashSet<String> = self.jobs.jobs.iter().map(|j| j.id().to_string()).collect();
-        for record in self.store().new_records(&known) {
+        for mut record in self.store().new_records(&known) {
+            record.notified = false;
             self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
             self.changed = true;
         }
@@ -324,7 +327,10 @@ impl Worker {
                 && !self.children.contains_key(&id)
                 && let Some(mut fresh) = store.record(&id)
             {
-                fresh.notified = fresh.notified || record.notified;
+                // Keep this dashboard's own notification state on live completions so another dashboard
+                // acknowledging the job first cannot suppress this dashboard's refresh, detail invalidation, or toast.
+                // Startup (`restoring`) still honors the on-disk flag for already-shown dashboard jobs.
+                fresh.notified = if restoring { fresh.notified || record.notified } else { record.notified };
                 record = fresh.clone();
                 refreshed_record = Some(fresh);
             }
@@ -554,7 +560,7 @@ impl Worker {
             let why = if job.record.external {
                 format!(
                     "This job was started outside the dashboard (PID {pid}); \
-                     stop it from its terminal or with `kill -TERM {pid}` if it's still yours"
+                     stop it from the terminal that started it"
                 )
             } else {
                 format!(

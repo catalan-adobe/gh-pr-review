@@ -20,24 +20,31 @@ fn dash_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Checks that the `gh-pr-review` repo and the shell tools needed for a contract test are available; returns `None` to
+/// skip unless `GH_PR_REVIEW_DASH_CONTRACT=require` makes missing prerequisites a failure.
+fn contract_root(needs_jq: bool) -> Option<PathBuf> {
+    let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
+    let skip = |why: &str| {
+        assert!(!required, "the contract test can't run: {why}");
+        eprintln!("skipping the contract test: {why}");
+        None
+    };
+    let root = dash_dir().join("..");
+    if !root.join("gh-pr-review").is_file() || !root.join("tests/status.sh").is_file() {
+        return skip("the gh-pr-review repo is not around dash/");
+    }
+    let probe = if needs_jq { "command -v jq" } else { ":" };
+    if !Command::new("bash").args(["-c", probe]).output().is_ok_and(|o| o.status.success()) {
+        return skip(if needs_jq { "bash or jq is missing" } else { "bash is missing" });
+    }
+    Some(root)
+}
+
 /// The samples' folder, made once per test run; `None` when they can't be made here.
 fn samples() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
-        let skip = |why: &str| {
-            assert!(!required, "the contract test can't run: {why}");
-            eprintln!("skipping the contract test: {why}");
-            None
-        };
-        let root = dash_dir().join("..");
-        if !root.join("gh-pr-review").is_file() || !root.join("tests/status.sh").is_file() {
-            return skip("the gh-pr-review repo is not around dash/");
-        }
-        let tools = Command::new("bash").args(["-c", "command -v jq"]).output();
-        if !tools.is_ok_and(|o| o.status.success()) {
-            return skip("bash or jq is missing");
-        }
+        contract_root(true)?;
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("contract");
         let _ = std::fs::remove_dir_all(&dir);
         let out = Command::new("bash").arg(dash_dir().join("tests/contract.sh")).arg(&dir).output().unwrap();
@@ -621,13 +628,7 @@ fn poll_json_reads_as_the_dashboard_expects() {
 /// through `launcher::Store`, and `job_proc_id` matches `launcher::identify` for the same process.
 #[test]
 fn external_job_record_and_proc_id_match_launcher() {
-    let root = dash_dir().join("..");
-    if !root.join("lib/jobs.sh").is_file() {
-        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
-        assert!(!required, "the contract test can't run: the gh-pr-review repo is not around dash/");
-        eprintln!("skipping: the gh-pr-review repo is not around dash/");
-        return;
-    }
+    let Some(root) = contract_root(true) else { return };
     let my_pid = std::process::id();
     let ours = gh_pr_review_dash::launcher::identify(my_pid).unwrap().expect("current process");
     let proc_out = Command::new("bash")

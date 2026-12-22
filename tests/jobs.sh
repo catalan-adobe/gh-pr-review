@@ -77,10 +77,40 @@ eid=$EXTERNAL_JOB_ID
 job_finish 0 "$pr_dir/run-2" false true
 eq "job_finish empty-unposted: writes exit 1 instead of 0" "$(cat "$tmp/state/jobs/$eid.exit")" "1"
 
+# ── redacts --instructions in recorded argv ──
+job_start preview "github.com/o/r#45" "https://github.com/o/r/pull/45" "me" "$pr_dir" \
+	gh pr-review "https://github.com/o/r/pull/45" --instructions "top secret notes" --no-post
+rid=$EXTERNAL_JOB_ID
+eq "job_start: redacts argument following --instructions" \
+	"$(jq -c .argv "$tmp/state/jobs/$rid.json")" \
+	'["gh","pr-review","https://github.com/o/r/pull/45","--instructions","<redacted>","--no-post"]'
+job_finish 0 "$pr_dir/preview-job-$rid" false false
+
+job_start preview "github.com/o/r#45" "https://github.com/o/r/pull/45" "me" "$pr_dir" \
+	gh pr-review 45 --instructions=inline-secret --no-post
+rid2=$EXTERNAL_JOB_ID
+eq "job_start: redacts --instructions=value form" \
+	"$(jq -c .argv "$tmp/state/jobs/$rid2.json")" \
+	'["gh","pr-review","45","--instructions=<redacted>","--no-post"]'
+job_finish 0 "$pr_dir/preview-job-$rid2" false false
+
+# ── warns on stderr when final metadata or exit-file writes fail, without changing exit status ──
+job_start preview "github.com/o/r#46" "https://github.com/o/r/pull/46" "me" "$pr_dir" gh pr-review 46 --no-post
+wid=$EXTERNAL_JOB_ID
+chmod 500 "$tmp/state/jobs"
+warn_out=$(
+	job_mark_preview 2>&1
+	job_finish 0 "$pr_dir/preview-job-$wid" false false 2>&1
+) && wrc=0 || wrc=$?
+chmod 700 "$tmp/state/jobs"
+eq "job_mark_preview/job_finish unwritable: keeps exit 0 and warns with id and paths" \
+	"$([[ $wrc == 0 && "$warn_out" == *"$wid"* && "$warn_out" == *"$wid.json"* && "$warn_out" == *"$wid.exit"* ]] && echo yes || echo no)" \
+	yes
+
 # ── skipped when launched by dashboard or --preview-id ──
-GH_PR_REVIEW_JOB_ID="100-1-1" job_start round "github.com/o/r#45" "https://github.com/o/r/pull/45" "me" "$pr_dir" gh pr-review 45
+GH_PR_REVIEW_JOB_ID="100-1-1" job_start round "github.com/o/r#47" "https://github.com/o/r/pull/47" "me" "$pr_dir" gh pr-review 47
 eq "job_start: skipped when GH_PR_REVIEW_JOB_ID is set" "$EXTERNAL_JOB_ID" ""
-PREVIEW_ID="100-1-2" job_start preview "github.com/o/r#45" "https://github.com/o/r/pull/45" "me" "$pr_dir" gh pr-review 45 --no-post
+PREVIEW_ID="100-1-2" job_start preview "github.com/o/r#47" "https://github.com/o/r/pull/47" "me" "$pr_dir" gh pr-review 47 --no-post
 eq "job_start: skipped when PREVIEW_ID is set" "$EXTERNAL_JOB_ID" ""
 
 rm -rf "$tmp"

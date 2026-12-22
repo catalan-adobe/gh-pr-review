@@ -1214,15 +1214,12 @@ fn external_cli_run_is_discovered_live_counted_and_refreshes_on_end() {
     l.until(&mut app, "queued #2", |a| message(a).contains("queued"));
     assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Queued));
 
-    // `K` on the external job refuses without suggesting `kill -TERM -<pgid>`.
+    // `K` on the external job refuses and tells the user to stop it from its terminal (never suggesting a `kill`).
     press(&mut app, "JK\n");
     l.until(&mut app, "stop refused", |a| message(a).contains("outside the dashboard"));
     assert_eq!(
         message(&app),
-        format!(
-            "This job was started outside the dashboard (PID {pid}); \
-             stop it from its terminal or with `kill -TERM {pid}` if it's still yours"
-        )
+        format!("This job was started outside the dashboard (PID {pid}); stop it from the terminal that started it")
     );
 
     // Finish the external run (simulating its posted round landing on GitHub) and write `.exit`:
@@ -1365,4 +1362,60 @@ fn external_aborted_run_reads_as_stopped() {
     l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
     assert_eq!(toasts(&app), ["Stopped the round of #1"]);
     assert!(app.shutdown_jobs());
+}
+
+/// Two open dashboards observing the same external job: even when the first dashboard finishes processing the job and
+/// writes `notified: true` to disk before the second dashboard polls (both for a job observed running and for a fast
+/// job discovered already finished), the second dashboard still refreshes status, invalidates detail, and toasts.
+#[test]
+fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
+    let fake = Fake::new("ext-two-dash");
+    let (la, lb) = (Loop::new(&fake), Loop::new(&fake));
+    let (mut a, mut b) = (fake.app(Config::default(), &la), fake.app(Config::default(), &lb));
+    la.started(&mut a);
+    lb.started(&mut b);
+
+    // Case 1: both dashboards observe the external round running, then A acknowledges its end first.
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let store = fake.store();
+    let mut rec = record("1764140000-88-1", 1, JobKind::Round, pid);
+    rec.started_at = unix_now();
+    rec.pgid = proc_id.pgid;
+    rec.proc_start = Some(proc_id.start);
+    rec.external = true;
+    store.save(&rec).unwrap();
+
+    la.until(&mut a, "A sees external job", running("github.com/o/r#1"));
+    lb.until(&mut b, "B sees external job", running("github.com/o/r#1"));
+
+    let now_iso =
+        String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout).unwrap();
+    fake.set("status.json", &fake.read("status-after.json").replace("@NOW@", now_iso.trim()));
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
+
+    // Pump A to completion so A writes `notified: true` to `<id>.json` before B processes the exit.
+    la.until(&mut a, "A toasted", |a| !a.toasts.is_empty());
+    wait("A wrote notified: true", || store.record(&rec.id).unwrap().notified);
+
+    // Now pump B: B must not be suppressed by A's `notified: true`.
+    lb.until(&mut b, "B toasted too", |b| !b.toasts.is_empty());
+    assert_eq!(toasts(&b), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
+
+    // Case 2: a fast external preview already marked `notified: true` by A before B's sync_folder discovers it.
+    let mut fast = record("1764140000-88-2", 2, JobKind::Preview, dead_pid());
+    fast.started_at = unix_now();
+    fast.external = true;
+    fast.has_preview = true;
+    fast.notified = true; // as if A already acknowledged it before B's 1s scan ran
+    store.save(&fast).unwrap();
+    std::fs::write(store.file(&fast.id, "exit"), "0\n").unwrap();
+
+    lb.until(&mut b, "B discovers fast external job and toasts", |b| b.toasts.len() >= 2);
+    assert_eq!(toasts(&b)[1], "Preview of #2 done · open Jobs to read or post");
+    assert!(a.shutdown_jobs());
+    assert!(b.shutdown_jobs());
 }

@@ -373,7 +373,10 @@ run_pi() { # <prompt-file> <output-file>
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
-	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
+	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
+	RUN_CHILD_PID=$!
+	wait "$RUN_CHILD_PID" || code=$?
+	RUN_CHILD_PID=""
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/after" "$PR_REFS" || unreadable_checkout "$snap/after" $?
 	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
@@ -796,10 +799,51 @@ EXTERNAL_JOB_ID=""
 # shellcheck disable=SC2034
 EXTERNAL_JOB_DIR=""
 EXTERNAL_JOB_ABORTED=false
-# From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure),
-# releases the locks, and records the external job's exit file once locks are free. The exit status stays.
+EXTERNAL_JOB_TERMINATED=false
+RUN_CHILD_PID=""
+# Stops an active review child (`run_pi`) and all of its descendants (SIGTERM, up to 5 s, then SIGKILL) and waits for
+# it to exit so no reviewer keeps touching the worktree after locks are released.
+run_stop_child() { # <pid>
+	local root=$1 kids tree p ticks=50 alive=false
+	[[ -n "$root" ]] || return 0
+	kids=$(poll_descendants "$root" 2>/dev/null || true)
+	tree="$root $(tr '\n' ' ' <<<"$kids")"
+	# shellcheck disable=SC2086 # PIDs, one per word
+	kill -TERM $tree 2>/dev/null || true
+	while [[ "$ticks" -gt 0 ]]; do
+		alive=false
+		# shellcheck disable=SC2086
+		for p in $tree; do
+			if kill -0 "$p" 2>/dev/null; then
+				alive=true
+				break
+			fi
+		done
+		[[ "$alive" == true ]] || break
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+	# shellcheck disable=SC2086
+	[[ "$alive" == false ]] || kill -KILL $tree 2>/dev/null || true
+	wait "$root" 2>/dev/null || true
+}
+run_signal() { # <sig> <exit-code>
+	trap '' INT TERM
+	EXTERNAL_JOB_TERMINATED=true
+	if [[ -n "$RUN_CHILD_PID" ]]; then
+		run_stop_child "$RUN_CHILD_PID"
+		RUN_CHILD_PID=""
+	fi
+	exit "$2"
+}
+# From here on, every exit stops any active child, names the run folder, releases the locks, and records the external
+# job's exit file once locks are free. The exit status stays.
 run_exit() {
 	local rc=$?
+	if [[ -n "$RUN_CHILD_PID" ]]; then
+		run_stop_child "$RUN_CHILD_PID"
+		RUN_CHILD_PID=""
+	fi
 	if [[ -n "$SESSION_DIR" ]]; then
 		if [[ $rc == 0 ]]; then
 			echo "    Session: ${SESSION_DIR}" || true
@@ -811,12 +855,14 @@ run_exit() {
 	[[ -z "$TOKEN_DIR" ]] || rm -rf "$TOKEN_DIR" || true
 	pr_unlock || true
 	local empty_unposted=false
-	if [[ "$POST_TO_PR" == true && "$POSTED" == false && "$EXTERNAL_JOB_ABORTED" == false ]]; then
+	if [[ "$POST_TO_PR" == true && "$POSTED" == false && "$EXTERNAL_JOB_ABORTED" == false && "$EXTERNAL_JOB_TERMINATED" == false ]]; then
 		empty_unposted=true
 	fi
-	job_finish "$rc" "$SESSION_DIR" "$EXTERNAL_JOB_ABORTED" "$empty_unposted"
+	job_finish "$rc" "$SESSION_DIR" "$EXTERNAL_JOB_ABORTED" "$empty_unposted" "$EXTERNAL_JOB_TERMINATED"
 }
 trap run_exit EXIT
+trap 'run_signal INT 130' INT
+trap 'run_signal TERM 143' TERM
 JOB_KIND=round
 [[ "$POST_TO_PR" == true ]] || JOB_KIND=preview
 job_start "$JOB_KIND" "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}" \
