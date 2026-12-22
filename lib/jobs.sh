@@ -24,6 +24,60 @@ job_proc_id() { # [<pid>]
 	END { exit(ok ? 0 : 1) }' <<<"$out"
 }
 
+_job_descendants_awk() { # <root> (reads "pid ppid" lines on stdin)
+	awk -v root="$1" '{ up[$1] = $2 }
+		END { seen[root] = 1; more = 1
+			while (more) { more = 0; for (p in up) if (!(p in seen) && (up[p] in seen)) { seen[p] = 1; more = 1 } }
+			for (p in seen) if (p != root) print p }'
+}
+
+# Prints the PIDs of the processes under <pid>, one per line: its children, theirs, and so on.
+# Tries `ps`, then Linux `/proc`, then `pgrep -P`, so detached subprocesses are still found when `ps` fails;
+# returns non-zero when no method can inspect processes.
+job_descendants() { # <pid>
+	local root=$1 out
+	if out=$(ps -A -o pid= -o ppid= 2>/dev/null) && [[ -n "$out" ]]; then
+		_job_descendants_awk "$root" <<<"$out"
+		return 0
+	fi
+	if [[ -r /proc/$$/stat ]]; then
+		local f line rest pid ppid
+		out=""
+		for f in /proc/[0-9]*/stat; do
+			[[ -r "$f" ]] || continue
+			IFS= read -r line <"$f" 2>/dev/null || continue
+			pid=${f#/proc/}
+			pid=${pid%/stat}
+			rest=${line##*)}
+			read -r _ ppid _ <<<"$rest"
+			[[ -n "$ppid" ]] && out+="$pid $ppid"$'\n'
+		done
+		_job_descendants_awk "$root" <<<"$out"
+		return 0
+	fi
+	if command -v pgrep >/dev/null 2>&1; then
+		local -a queue=("$root")
+		local seen=" $root " idx=0 cur kids k rc
+		while [[ $idx -lt ${#queue[@]} ]]; do
+			cur=${queue[$idx]}
+			idx=$((idx + 1))
+			rc=0
+			kids=$(pgrep -P "$cur" 2>/dev/null) || rc=$?
+			[[ $rc -le 1 ]] || return "$rc"
+			for k in $kids; do
+				case "$seen" in
+				*" $k "*) continue ;;
+				esac
+				seen+="$k "
+				queue+=("$k")
+				printf '%s\n' "$k"
+			done
+		done
+		return 0
+	fi
+	return 1
+}
+
 # Allocates a free job ID `<unix>-<pid>-<seq>` matching both `launcher::valid_id` and `preview_id_valid`.
 job_new_id() { # <jobs-dir> [<pr-state-dir>]
 	local dir=$1 pr_dir=${2:-} now seq=1 id

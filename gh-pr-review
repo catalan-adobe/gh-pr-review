@@ -375,12 +375,16 @@ run_pi() { # <prompt-file> <output-file>
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
 	local restore_monitor=false
 	RUN_CHILD_PGID=""
-	if [[ $- != *m* ]] && set -m 2>/dev/null; then
+	# Dashboard-launched jobs already run in a dedicated process group owned by the launcher wrapper
+	# (which may invoke us through `gh`, exiting early on SIGTERM and escalating to SIGKILL on that group).
+	# Keep dashboard-owned reviewers in the launcher's group so its SIGKILL reaches them; isolate external
+	# CLI runs into their own process group so `run_stop_child` can stop the reviewer and its tools without `ps`.
+	if [[ -z "${GH_PR_REVIEW_JOB_ID:-}" && $- != *m* ]] && set -m 2>/dev/null; then
 		restore_monitor=true
 	fi
 	pi_env --exec "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
 	RUN_CHILD_PID=$!
-	[[ $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
+	[[ -n "${GH_PR_REVIEW_JOB_ID:-}" || $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
 	[[ "$restore_monitor" == false ]] || set +m
 	wait "$RUN_CHILD_PID" || code=$?
 	RUN_CHILD_PID=""
@@ -810,58 +814,45 @@ EXTERNAL_JOB_ABORTED=false
 EXTERNAL_JOB_TERMINATED=false
 RUN_CHILD_PID=""
 RUN_CHILD_PGID=""
+run_child_alive() { # <root> <pgid> <tree>
+	local root=$1 pgid=$2 tree=$3 p
+	if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
+		return 0
+	fi
+	# shellcheck disable=SC2086 # PIDs, one per word
+	for p in $tree; do
+		if kill -0 "$p" 2>/dev/null; then
+			return 0
+		fi
+	done
+	return 1
+}
 # Stops an active review child (`run_pi`), its process group, and any enumerated descendants (SIGTERM, up to 3 s —
 # shorter than the dashboard's 5 s SIGKILL grace — then SIGKILL) and waits for them to exit so no reviewer or tool
 # subprocess keeps touching the worktree after locks are released.
 run_stop_child() { # <pid> [pgid]
-	local root=$1 pgid=${2:-} kids="" tree="" p ticks=30 alive=false
+	local root=$1 pgid=${2:-} kids="" tree="" ticks=30
 	[[ -n "$root" ]] || return 0
-	if kids=$(poll_descendants "$root"); then
+	if kids=$(job_descendants "$root"); then
 		tree=$(tr '\n' ' ' <<<"$kids")
-	elif [[ -z "$pgid" ]]; then
-		echo "Warning: could not list descendant processes of reviewer (pid $root); stopping the reviewer directly." >&2
+	else
+		echo "Warning: could not list descendant processes of reviewer (pid $root); detached subprocesses may remain." >&2
 	fi
 	[[ -z "$pgid" ]] || kill -TERM -- -"$pgid" 2>/dev/null || true
 	kill -TERM "$root" 2>/dev/null || true
 	# shellcheck disable=SC2086 # PIDs, one per word
 	[[ -z "$tree" ]] || kill -TERM $tree 2>/dev/null || true
-	while [[ "$ticks" -gt 0 ]]; do
-		alive=false
-		if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
-			alive=true
-		else
-			# shellcheck disable=SC2086
-			for p in $tree; do
-				if kill -0 "$p" 2>/dev/null; then
-					alive=true
-					break
-				fi
-			done
-		fi
-		[[ "$alive" == true ]] || break
+	while [[ "$ticks" -gt 0 ]] && run_child_alive "$root" "$pgid" "$tree"; do
 		sleep 0.1
 		ticks=$((ticks - 1))
 	done
-	if [[ "$alive" == true ]]; then
+	if run_child_alive "$root" "$pgid" "$tree"; then
 		[[ -z "$pgid" ]] || kill -KILL -- -"$pgid" 2>/dev/null || true
 		kill -KILL "$root" 2>/dev/null || true
 		# shellcheck disable=SC2086
 		[[ -z "$tree" ]] || kill -KILL $tree 2>/dev/null || true
 		ticks=10
-		while [[ "$ticks" -gt 0 ]]; do
-			alive=false
-			if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
-				alive=true
-			else
-				# shellcheck disable=SC2086
-				for p in $tree; do
-					if kill -0 "$p" 2>/dev/null; then
-						alive=true
-						break
-					fi
-				done
-			fi
-			[[ "$alive" == true ]] || break
+		while [[ "$ticks" -gt 0 ]] && run_child_alive "$root" "$pgid" "$tree"; do
 			sleep 0.1
 			ticks=$((ticks - 1))
 		done

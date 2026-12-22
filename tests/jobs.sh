@@ -114,6 +114,28 @@ eq "job_start: skipped when GH_PR_REVIEW_JOB_ID is set" "$EXTERNAL_JOB_ID" ""
 PREVIEW_ID="100-1-2" job_start preview "github.com/o/r#47" "https://github.com/o/r/pull/47" "me" "$pr_dir" gh pr-review 47 --no-post
 eq "job_start: skipped when PREVIEW_ID is set" "$EXTERNAL_JOB_ID" ""
 
+# ── job_descendants fallback when ps fails ──
+sleep 10 &
+desc_child=$!
+fail_ps_bin="$tmp/fail-ps"
+mkdir -p "$fail_ps_bin"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$fail_ps_bin/ps"
+chmod +x "$fail_ps_bin/ps"
+desc_found=$(PATH="$fail_ps_bin:$PATH" job_descendants "$$") && desc_rc=0 || desc_rc=$?
+kill -KILL "$desc_child" 2>/dev/null || true
+wait "$desc_child" 2>/dev/null || true
+eq "job_descendants: falls back when ps fails and finds child PID" \
+	"$([[ $desc_rc == 0 && $'\n'"$desc_found"$'\n' == *$'\n'"$desc_child"$'\n'* ]] && echo yes || echo no)" \
+	yes
+if [[ ! -r /proc/$$/stat ]]; then
+	printf '#!/usr/bin/env bash\nexit 2\n' >"$fail_ps_bin/pgrep"
+	chmod +x "$fail_ps_bin/pgrep"
+	PATH="$fail_ps_bin:$PATH" job_descendants "$$" >/dev/null 2>&1 && all_fail_rc=0 || all_fail_rc=$?
+	eq "job_descendants: returns non-zero when ps and pgrep both fail without /proc" \
+		"$([[ $all_fail_rc -ne 0 ]] && echo yes || echo no)" \
+		yes
+fi
+
 rm -rf "$tmp"
 finished=true
 exit "$fail"
