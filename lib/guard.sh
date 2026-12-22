@@ -62,22 +62,19 @@ pi_env() { # [--exec] <bin-dir> <command> [args...]
 			"install git 2.31 or later" >&2
 		return 1
 	}
+	local -a env_cmd=(
+		env -u GIT_CONFIG_PARAMETERS PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real"
+		GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+		GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+		GIT_CONFIG_KEY_2=diff.autoRefreshIndex GIT_CONFIG_VALUE_2=false
+		GIT_CONFIG_KEY_3=core.fsmonitor GIT_CONFIG_VALUE_3=false
+		GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false GIT_SSH_COMMAND=false
+		GIT_OPTIONAL_LOCKS=0
+	)
 	if [[ "$do_exec" == true ]]; then
-		exec env -u GIT_CONFIG_PARAMETERS PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
-			GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-			GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
-			GIT_CONFIG_KEY_2=diff.autoRefreshIndex GIT_CONFIG_VALUE_2=false \
-			GIT_CONFIG_KEY_3=core.fsmonitor GIT_CONFIG_VALUE_3=false \
-			GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false GIT_SSH_COMMAND=false \
-			GIT_OPTIONAL_LOCKS=0 "$@"
+		exec "${env_cmd[@]}" "$@"
 	fi
-	env -u GIT_CONFIG_PARAMETERS PATH="$bin:$PATH" GH_PR_REVIEW_REAL_GIT="$real" \
-		GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-		GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
-		GIT_CONFIG_KEY_2=diff.autoRefreshIndex GIT_CONFIG_VALUE_2=false \
-		GIT_CONFIG_KEY_3=core.fsmonitor GIT_CONFIG_VALUE_3=false \
-		GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false GIT_SSH_COMMAND=false \
-		GIT_OPTIONAL_LOCKS=0 "$@"
+	"${env_cmd[@]}" "$@"
 }
 
 # What the reviewer must not change. <clone> is the repository <worktree> belongs to: in local-clone mode, the user's

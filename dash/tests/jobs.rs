@@ -92,10 +92,14 @@ impl Fake {
 
     /// A dashboard on the fake, started, with jobs on: its workers answer on `l`.
     fn app(&self, config: Config, l: &Loop) -> App {
+        self.app_in_jobs_dir(config, l, self.jobs_dir())
+    }
+
+    fn app_in_jobs_dir(&self, config: Config, l: &Loop, jobs_dir: PathBuf) -> App {
         let mut app = App::new(config, Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
         app.now = unix_now();
         app.start();
-        app.enable_jobs(self.jobs_dir(), self.argv(), l.tx.clone());
+        app.enable_jobs(jobs_dir, self.argv(), l.tx.clone());
         app
     }
 
@@ -1369,24 +1373,30 @@ fn external_aborted_run_reads_as_stopped() {
 /// discovered already finished), this dashboard still refreshes status, invalidates PR detail, and toasts.
 #[test]
 fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
-    let fake = Fake::new("ext-two-dash");
-    let (la, lb) = (Loop::new(&fake), Loop::new(&fake));
-    let (mut a, mut b) = (fake.app(Config::default(), &la), fake.app(Config::default(), &lb));
+    use gh_pr_review_dash::app::{Freshness, ShowState};
+
+    let fake_a = Fake::new("ext-two-dash-a");
+    let fake_b = Fake::new("ext-two-dash-b");
+    let jobs_dir = fake_a.jobs_dir();
+    let (la, lb) = (Loop::new(&fake_a), Loop::new(&fake_b));
+    let mut a = fake_a.app_in_jobs_dir(Config::default(), &la, jobs_dir.clone());
+    let mut b = fake_b.app_in_jobs_dir(Config::default(), &lb, jobs_dir);
     la.started(&mut a);
     lb.started(&mut b);
-    // Load PR #1's detail in B so we can assert it gets invalidated when the external round completes.
-    let show_calls = || fake.read("calls").lines().filter(|l| l.starts_with("show ") && l.contains("/pull/1")).count();
+    // Load PR #1's detail in B; fake_b has its own CLI call log, isolated from dashboard A.
+    let b_show_calls =
+        || fake_b.read("calls").lines().filter(|l| l.starts_with("show ") && l.contains("/pull/1")).count();
     lb.until(&mut b, "B loaded initial detail", |b| {
-        matches!(b.selected_show(), Some(gh_pr_review_dash::app::ShowState::Loaded(_, _)))
+        matches!(b.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh)))
     });
-    let shows_before = show_calls();
+    let b_shows_before = b_show_calls();
 
     // Case 1: both dashboards observe the external round running. Persist `notified: true` before exposing `.exit`
     // so B's worker is guaranteed to read `fresh.notified == true` from disk when processing the completion.
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     let pid = child.id();
     let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
-    let store = fake.store();
+    let store = fake_a.store();
     let mut rec = record("1764140000-88-1", 1, JobKind::Round, pid);
     rec.started_at = unix_now();
     rec.pgid = proc_id.pgid;
@@ -1399,7 +1409,9 @@ fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
 
     let now_iso =
         String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout).unwrap();
-    fake.set("status.json", &fake.read("status-after.json").replace("@NOW@", now_iso.trim()));
+    let after = fake_a.read("status-after.json").replace("@NOW@", now_iso.trim());
+    fake_a.set("status.json", &after);
+    fake_b.set("status.json", &after);
     // Deterministic ordering: another dashboard's `notified: true` is on disk before `.exit` is visible to B.
     rec.notified = true;
     store.save(&rec).unwrap();
@@ -1408,7 +1420,33 @@ fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
     std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
 
     la.until(&mut a, "A toasted", |a| !a.toasts.is_empty());
-    lb.until(&mut b, "B toasted and refreshed detail", |b| !b.toasts.is_empty() && show_calls() > shows_before);
+
+    // Deliver B's completion event without running its new effects yet: verify B invalidates its cached detail
+    // directly from `job_ended`, before any status refresh answers.
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut saw_ended = false;
+    while !saw_ended {
+        assert!(Instant::now() < until, "B did not receive JobsMsg::Ended in 15 s");
+        if let Ok(Event::Worker(msg)) = lb.rx.recv_timeout(Duration::from_millis(20)) {
+            if matches!(
+                msg,
+                gh_pr_review_dash::app::WorkerMsg::Jobs(gh_pr_review_dash::jobs_worker::JobsMsg::Ended(ref ids))
+                    if ids.iter().any(|id| id == &rec.id)
+            ) {
+                saw_ended = true;
+            }
+            b.on_worker(msg);
+        }
+    }
+    assert!(
+        matches!(b.selected_show(), Some(ShowState::Loaded(_, Freshness::Updating))),
+        "expected B to invalidate its detail immediately on completion, got {:?}",
+        b.selected_show()
+    );
+
+    lb.until(&mut b, "B toasted and refreshed its own detail", |b| {
+        !b.toasts.is_empty() && b_show_calls() > b_shows_before
+    });
     assert_eq!(toasts(&b), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
 
     // Case 2: a fast external preview already marked `notified: true` by A before B's sync_folder discovers it.

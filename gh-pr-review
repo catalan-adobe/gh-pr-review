@@ -373,10 +373,18 @@ run_pi() { # <prompt-file> <output-file>
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
+	local restore_monitor=false
+	RUN_CHILD_PGID=""
+	if [[ $- != *m* ]] && set -m 2>/dev/null; then
+		restore_monitor=true
+	fi
 	pi_env --exec "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
 	RUN_CHILD_PID=$!
+	[[ $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
+	[[ "$restore_monitor" == false ]] || set +m
 	wait "$RUN_CHILD_PID" || code=$?
 	RUN_CHILD_PID=""
+	RUN_CHILD_PGID=""
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/after" "$PR_REFS" || unreadable_checkout "$snap/after" $?
 	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
@@ -801,42 +809,72 @@ EXTERNAL_JOB_DIR=""
 EXTERNAL_JOB_ABORTED=false
 EXTERNAL_JOB_TERMINATED=false
 RUN_CHILD_PID=""
-# Stops an active review child (`run_pi`) and all of its descendants (SIGTERM, up to 5 s, then SIGKILL) and waits for
-# it to exit so no reviewer keeps touching the worktree after locks are released.
-run_stop_child() { # <pid>
-	local root=$1 kids tree p ticks=50 alive=false
+RUN_CHILD_PGID=""
+# Stops an active review child (`run_pi`), its process group, and any enumerated descendants (SIGTERM, up to 3 s —
+# shorter than the dashboard's 5 s SIGKILL grace — then SIGKILL) and waits for them to exit so no reviewer or tool
+# subprocess keeps touching the worktree after locks are released.
+run_stop_child() { # <pid> [pgid]
+	local root=$1 pgid=${2:-} kids="" tree="" p ticks=30 alive=false
 	[[ -n "$root" ]] || return 0
 	if kids=$(poll_descendants "$root"); then
-		tree="$root $(tr '\n' ' ' <<<"$kids")"
-	else
-		tree="$root"
+		tree=$(tr '\n' ' ' <<<"$kids")
+	elif [[ -z "$pgid" ]]; then
 		echo "Warning: could not list descendant processes of reviewer (pid $root); stopping the reviewer directly." >&2
 	fi
+	[[ -z "$pgid" ]] || kill -TERM -- -"$pgid" 2>/dev/null || true
+	kill -TERM "$root" 2>/dev/null || true
 	# shellcheck disable=SC2086 # PIDs, one per word
-	kill -TERM $tree 2>/dev/null || true
+	[[ -z "$tree" ]] || kill -TERM $tree 2>/dev/null || true
 	while [[ "$ticks" -gt 0 ]]; do
 		alive=false
-		# shellcheck disable=SC2086
-		for p in $tree; do
-			if kill -0 "$p" 2>/dev/null; then
-				alive=true
-				break
-			fi
-		done
+		if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
+			alive=true
+		else
+			# shellcheck disable=SC2086
+			for p in $tree; do
+				if kill -0 "$p" 2>/dev/null; then
+					alive=true
+					break
+				fi
+			done
+		fi
 		[[ "$alive" == true ]] || break
 		sleep 0.1
 		ticks=$((ticks - 1))
 	done
-	# shellcheck disable=SC2086
-	[[ "$alive" == false ]] || kill -KILL $tree 2>/dev/null || true
+	if [[ "$alive" == true ]]; then
+		[[ -z "$pgid" ]] || kill -KILL -- -"$pgid" 2>/dev/null || true
+		kill -KILL "$root" 2>/dev/null || true
+		# shellcheck disable=SC2086
+		[[ -z "$tree" ]] || kill -KILL $tree 2>/dev/null || true
+		ticks=10
+		while [[ "$ticks" -gt 0 ]]; do
+			alive=false
+			if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
+				alive=true
+			else
+				# shellcheck disable=SC2086
+				for p in $tree; do
+					if kill -0 "$p" 2>/dev/null; then
+						alive=true
+						break
+					fi
+				done
+			fi
+			[[ "$alive" == true ]] || break
+			sleep 0.1
+			ticks=$((ticks - 1))
+		done
+	fi
 	wait "$root" 2>/dev/null || true
 }
 run_signal() { # <sig> <exit-code>
 	trap '' INT TERM HUP
 	EXTERNAL_JOB_TERMINATED=true
 	if [[ -n "$RUN_CHILD_PID" ]]; then
-		run_stop_child "$RUN_CHILD_PID"
+		run_stop_child "$RUN_CHILD_PID" "$RUN_CHILD_PGID"
 		RUN_CHILD_PID=""
+		RUN_CHILD_PGID=""
 	fi
 	exit "$2"
 }
@@ -844,9 +882,11 @@ run_signal() { # <sig> <exit-code>
 # job's exit file once locks are free. The exit status stays.
 run_exit() {
 	local rc=$?
+	trap '' INT TERM HUP
 	if [[ -n "$RUN_CHILD_PID" ]]; then
-		run_stop_child "$RUN_CHILD_PID"
+		run_stop_child "$RUN_CHILD_PID" "$RUN_CHILD_PGID"
 		RUN_CHILD_PID=""
+		RUN_CHILD_PGID=""
 	fi
 	if [[ -n "$SESSION_DIR" ]]; then
 		if [[ $rc == 0 ]]; then

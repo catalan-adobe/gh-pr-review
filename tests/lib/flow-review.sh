@@ -282,17 +282,20 @@ expect "state: a --no-post run with GH_PR_REVIEW_JOB_ID skips external registrat
 		grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
 # SIGTERM and SIGHUP to an external CLI run while pi is running must stop the pi child before releasing locks and
-# record a non-zero stopped outcome (never exit 0), even when ps fails and pi ignores SIGTERM.
+# record a non-zero stopped outcome (never exit 0), even when ps fails and pi (plus a tool subprocess) ignore SIGTERM.
 run_signal_case() { # <label> <sig: TERM|HUP> <want-rc> <ignore-term: true|false> <fail-ps: true|false>
-	local label=$1 sig=$2 want_rc=$3 ignore_term=$4 fail_ps=$5 ps_dir=""
+	local label=$1 sig=$2 want_rc=$3 ignore_term=$4 fail_ps=$5 ps_dir="" timed_out=false pi_alive=false sub_alive=false
 	setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
 	fresh
 	mv "$stub/bin/pi" "$stub/bin/pi.real"
 	cat >"$stub/bin/pi" <<S
 #!/usr/bin/env bash
 $([[ "$ignore_term" == true ]] && echo "trap '' TERM")
+( $([[ "$ignore_term" == true ]] && echo "trap '' TERM;") exec sleep 15 ) &
+sub=\$!
+echo "\$sub" >"$stub/term-sub.pid"
 echo "\$\$" >"$stub/term-pi.pid"
-while :; do sleep 1; done
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 1; done
 S
 	chmod +x "$stub/bin/pi"
 	if [[ "$fail_ps" == true ]]; then
@@ -308,10 +311,24 @@ S
 		sleep 0.1
 	done
 	term_pi=$(cat "$stub/term-pi.pid" 2>/dev/null || true)
+	term_sub=$(cat "$stub/term-sub.pid" 2>/dev/null || true)
 	kill "-$sig" "$term_cli" 2>/dev/null || true
+	for _ in $(seq 1 120); do
+		kill -0 "$term_cli" 2>/dev/null || break
+		sleep 0.1
+	done
+	if kill -0 "$term_cli" 2>/dev/null; then
+		timed_out=true
+		kill -KILL "$term_cli" 2>/dev/null || true
+	fi
 	wait "$term_cli" && rc=0 || rc=$?
+	[[ -n "$term_pi" ]] && kill -0 "$term_pi" 2>/dev/null && pi_alive=true
+	[[ -n "$term_sub" ]] && kill -0 "$term_sub" 2>/dev/null && sub_alive=true
+	# Explicit cleanup so a regression never leaves the simulated reviewer or its subprocess running.
+	[[ -z "$term_pi" ]] || kill -KILL "$term_pi" 2>/dev/null || true
+	[[ -z "$term_sub" ]] || kill -KILL "$term_sub" 2>/dev/null || true
 	mv "$stub/bin/pi.real" "$stub/bin/pi"
-	rm -f "$stub/term-pi.pid"
+	rm -f "$stub/term-pi.pid" "$stub/term-sub.pid"
 	[[ -z "$ps_dir" ]] || rm -rf "$ps_dir"
 	term_job=""
 	for term_job in "$stub/home/.local/state/gh-pr-review/jobs"/*.json; do
@@ -320,14 +337,15 @@ S
 	done
 	term_id=$(basename "${term_job%.json}")
 	expect "$label" \
-		'[[ $rc == "$want_rc" && -n "$term_pi" ]] && ! kill -0 "$term_pi" 2>/dev/null &&
+		'[[ "$timed_out" == false && $rc == "$want_rc" && -n "$term_pi" && -n "$term_sub" ]] &&
+			[[ "$pi_alive" == false && "$sub_alive" == false ]] &&
 			[[ ! -e "$(prdir)/lock" && -n "$term_job" ]] &&
 			[[ "$(cat "$stub/home/.local/state/gh-pr-review/jobs/$term_id.exit" 2>/dev/null)" == "$want_rc" ]] &&
 			jq -e ".stop_requested == true" "$term_job" >/dev/null'
 }
-run_signal_case "signal: SIGTERM stops the active pi child before unlocking and records stopped (exit 143)" TERM 143 false false
-run_signal_case "signal: SIGHUP stops the active pi child before unlocking and records stopped (exit 129)" HUP 129 false false
-run_signal_case "signal: SIGTERM with failing ps and TERM-ignoring pi still kills pi directly (exit 143)" TERM 143 true true
+run_signal_case "signal: SIGTERM stops the active pi child and subprocess before unlocking (exit 143)" TERM 143 false false
+run_signal_case "signal: SIGHUP stops the active pi child and subprocess before unlocking (exit 129)" HUP 129 false false
+run_signal_case "signal: SIGTERM with failing ps and TERM-ignoring pi+subprocess still kills both (exit 143)" TERM 143 true true
 
 saved_later=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n'
 saved_later+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'
