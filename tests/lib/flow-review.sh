@@ -268,8 +268,18 @@ expect "records: the marker keeps last_ids" '[[ $body == *"\"last_ids\":{\"F\":8
 setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
 run --no-post
 expect "records: --no-post keeps a preview record and posts nothing" '[[ -z $flag && $(jq -r ".preview, .decision" <<<"$record" | paste -sd, -) == "true,null" ]]'
-expect "state: a --no-post run ends in preview-<time>/, the path printed" \
-	'[[ $(runs) =~ ^preview-[0-9]{8}T[0-9]{6}$ ]] && grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
+expect "state: an external --no-post run saves a publishable preview-job-<id>/ and registers a dashboard job" \
+	'[[ $(runs) =~ ^preview-job-([0-9]+-[0-9]+-[0-9]+)$ ]] && ext_id=${BASH_REMATCH[1]} &&
+		grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log" &&
+		[[ -f "$(prdir)/$(runs)/preview.json" ]] &&
+		[[ -f "$stub/home/.local/state/gh-pr-review/jobs/$ext_id.json" &&
+			"$(cat "$stub/home/.local/state/gh-pr-review/jobs/$ext_id.exit")" == 0 ]] &&
+		jq -e --arg id "$ext_id" ".id == \$id and .kind == \"preview\" and .external == true and .has_preview == true and .login == \"me\" and .pr == \"github.com/o/r#1\"" \
+			"$stub/home/.local/state/gh-pr-review/jobs/$ext_id.json" >/dev/null'
+GH_PR_REVIEW_JOB_ID=999-1-1 run --no-post
+expect "state: a --no-post run with GH_PR_REVIEW_JOB_ID skips external registration and ends in preview-<time>/" \
+	'[[ $(runs) =~ ^preview-[0-9]{8}T[0-9]{6}$ && ! -e "$stub/home/.local/state/gh-pr-review/jobs" ]] &&
+		grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
 saved_later=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n'
 saved_later+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'

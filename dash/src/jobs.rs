@@ -91,6 +91,16 @@ pub struct JobRecord {
     /// Its end has been shown (a toast): a later start does not show it again.
     #[serde(default)]
     pub notified: bool,
+    /// Started outside the dashboard (a direct CLI run, not through `launcher::launch`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub external: bool,
+    /// Whether this preview job saved a publishable `preview.json` snapshot under its `id`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_preview: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Where a job is.
@@ -171,7 +181,8 @@ impl Job {
     pub fn has_saved_preview(&self) -> bool {
         self.state == JobState::Done
             && self.record.kind == JobKind::Preview
-            && matches!(self.record.argv.as_slice(), [.., flag, id] if flag == "--preview-id" && id == self.id())
+            && (self.record.has_preview
+                || matches!(self.record.argv.as_slice(), [.., flag, id] if flag == "--preview-id" && id == self.id()))
     }
 
     pub fn queued(record: JobRecord) -> Job {
@@ -208,14 +219,14 @@ impl JobList {
         self.jobs.iter().any(|j| {
             j.state == JobState::Done
                 && j.record.kind == JobKind::Publish
-                && j.record.pr == preview.record.pr
+                && j.record.pr.eq_ignore_ascii_case(&preview.record.pr)
                 && j.record.source_preview.as_deref() == Some(preview.id())
         })
     }
 
     /// The PR's job that is queued or running: one at a time per PR.
     pub fn active_for(&self, key: &str) -> Option<&Job> {
-        self.jobs.iter().find(|j| j.record.pr == key && j.state.is_active())
+        self.jobs.iter().find(|j| j.record.pr.eq_ignore_ascii_case(key) && j.state.is_active())
     }
 
     pub fn running(&self) -> usize {
@@ -409,6 +420,8 @@ mod tests {
             login: None,
             stop_requested: false,
             notified: false,
+            external: false,
+            has_preview: false,
         }
     }
 
@@ -607,5 +620,31 @@ mod tests {
         // A record without the later fields reads too.
         let old = json.replace(r#","proc_start":null,"login":null,"stop_requested":false,"notified":false"#, "");
         assert_eq!(serde_json::from_str::<JobRecord>(&old).unwrap(), r);
+        assert!(!json.contains("external") && !json.contains("has_preview"), "false defaults omitted: {json}");
+        r.external = true;
+        r.has_preview = true;
+        let ext_json = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<JobRecord>(&ext_json).unwrap(), r);
+    }
+
+    #[test]
+    fn external_preview_and_case_insensitive_pr_matching() {
+        let mut r = record("1764140000-42-1", "github.com/O/R#1", JobKind::Preview);
+        r.external = true;
+        r.has_preview = true;
+        let preview = Job { record: r, state: JobState::Done, ended_at: Some(200), last_line: None };
+        assert!(preview.has_saved_preview());
+
+        let mut running = record("1764140000-42-2", "github.com/O/R#2", JobKind::Round);
+        running.external = true;
+        let mut list = JobList::default();
+        list.jobs.push(preview.clone());
+        list.jobs.push(Job { record: running, state: JobState::Running, ended_at: None, last_line: None });
+        assert!(list.active_for("github.com/o/r#2").is_some());
+
+        let mut pub_rec = record("1764140000-42-3", "github.com/o/r#1", JobKind::Publish);
+        pub_rec.source_preview = Some(preview.id().into());
+        list.jobs.push(Job { record: pub_rec, state: JobState::Done, ended_at: Some(250), last_line: None });
+        assert!(list.preview_published(&preview));
     }
 }

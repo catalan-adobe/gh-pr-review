@@ -420,6 +420,8 @@ fn job_record(id: String, kind: JobKind, key: &str, url: &str, login: Option<Str
         proc_start: None,
         stop_requested: false,
         notified: false,
+        external: false,
+        has_preview: false,
     }
 }
 
@@ -620,7 +622,7 @@ impl App {
         if job.record.notified || self.toasts.iter().chain(&self.toast_queue).any(|t| t.job.as_deref() == Some(id)) {
             return;
         }
-        let pr = self.status.as_ref().and_then(|s| s.find(&job.record.pr)).filter(|_| with_status);
+        let pr = self.status.as_ref().and_then(|s| s.find_icase(&job.record.pr)).filter(|_| with_status);
         self.queue_toast(jobs::toast(&job, pr), Some(id.to_string()));
     }
 
@@ -687,7 +689,10 @@ impl App {
         if let Some(j) = self.jobs.active_for(key) {
             return Some((j.record.kind, j.state.title()));
         }
-        self.admitting.iter().find(|(_, k, _)| k == key).map(|(_, _, kind)| (*kind, "starting".to_string()))
+        self.admitting
+            .iter()
+            .find(|(_, k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, _, kind)| (*kind, "starting".to_string()))
     }
 
     /// `r` and `p`: the loop check first, in the dialog.
@@ -940,10 +945,10 @@ impl App {
         self.send_job(JobCmd::Unqueue(id));
     }
 
-    /// `q`: with jobs running or queued, ask first; running ones keep running (the ones being stopped are stopped
-    /// first).
+    /// `q`: with dashboard jobs running or queued, ask first; running ones keep running (the ones being stopped are
+    /// stopped first). Runs started outside the dashboard belong to their own terminal and do not block quitting.
     pub(crate) fn quit(&mut self) {
-        if self.jobs.running() + self.jobs.queued() > 0 {
+        if self.jobs.jobs.iter().any(|j| j.state.is_active() && !j.record.external) {
             self.set_dialog(Some(Dialog::Quit { selected: 0 }));
         } else {
             self.quit_now();
@@ -1258,6 +1263,8 @@ mod tests {
             proc_start: None,
             stop_requested: false,
             notified: false,
+            external: false,
+            has_preview: false,
         };
         store.save(&record).unwrap();
         std::fs::write(store.file("1-1-1", "exit"), "0\n").unwrap();
@@ -1349,6 +1356,8 @@ mod tests {
                     proc_start: None,
                     stop_requested: false,
                     notified: false,
+                    external: false,
+                    has_preview: false,
                 },
                 state,
                 ended_at: Some(2),

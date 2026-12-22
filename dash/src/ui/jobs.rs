@@ -274,10 +274,11 @@ pub fn render_dialog(frame: &mut Frame, app: &mut App, area: Rect) {
             }
         }
         Dialog::Quit { .. } => {
-            let (running, queued, stopping) = (app.jobs.running(), app.jobs.queued(), app.stopping());
+            let running = app.jobs.jobs.iter().filter(|j| j.state == JobState::Running && !j.record.external).count();
+            let (queued, stopping) = (app.jobs.queued(), app.stopping());
             let plural = |n: usize| if n == 1 { "" } else { "s" };
             let mut v = Vec::new();
-            let left = running - stopping;
+            let left = running.saturating_sub(stopping);
             if left > 0 {
                 v.push(Line::raw(format!(
                     "{left} job{} running. {} on in {} own session, and {} end shows on the next start.",

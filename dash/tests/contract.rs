@@ -616,3 +616,75 @@ fn poll_json_reads_as_the_dashboard_expects() {
     assert_eq!(failed.accounts[1].error.as_deref(), Some("Bad credentials (HTTP 401)"));
     assert_eq!(failed.etags, changed.etags, "the failed account keeps its ETag");
 }
+
+/// An external CLI job written by `lib/jobs.sh` (`job_start`, `job_log`, `job_mark_preview`, `job_finish`) reads back
+/// through `launcher::Store`, and `job_proc_id` matches `launcher::identify` for the same process.
+#[test]
+fn external_job_record_and_proc_id_match_launcher() {
+    let root = dash_dir().join("..");
+    if !root.join("lib/jobs.sh").is_file() {
+        let required = std::env::var("GH_PR_REVIEW_DASH_CONTRACT").is_ok_and(|v| v == "require");
+        assert!(!required, "the contract test can't run: the gh-pr-review repo is not around dash/");
+        eprintln!("skipping: the gh-pr-review repo is not around dash/");
+        return;
+    }
+    let my_pid = std::process::id();
+    let ours = gh_pr_review_dash::launcher::identify(my_pid).unwrap().expect("current process");
+    let proc_out = Command::new("bash")
+        .arg("-c")
+        .arg(r#"set -euo pipefail; source "$1/lib/state.sh"; source "$1/lib/jobs.sh"; job_proc_id "$2""#)
+        .arg("bash")
+        .arg(&root)
+        .arg(my_pid.to_string())
+        .output()
+        .unwrap();
+    assert!(proc_out.status.success(), "{}", String::from_utf8_lossy(&proc_out.stderr));
+    let line = String::from_utf8(proc_out.stdout).unwrap();
+    let (pgid, start) = line.trim_end_matches('\n').split_once('\t').expect("pgid<TAB>lstart");
+    assert_eq!(pgid.parse::<u32>().unwrap(), ours.pgid);
+    assert_eq!(start, ours.start);
+
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("contract-jobs-{my_pid}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(
+            r#"set -euo pipefail
+            source "$1/lib/state.sh"
+            source "$1/lib/jobs.sh"
+            job_start preview "github.com/o/r#42" "https://github.com/o/r/pull/42" "me" "$2/pr" \
+                gh pr-review "https://github.com/o/r/pull/42" --no-post -y
+            job_log "Running code review..."
+            job_mark_preview
+            id=$EXTERNAL_JOB_ID
+            job_finish 0 "$2/pr/preview-job-$id" false false
+            printf '%s\n' "$id""#,
+        )
+        .arg("bash")
+        .arg(&root)
+        .arg(&tmp)
+        .env("GH_PR_REVIEW_STATE", &tmp)
+        .env_remove("GH_PR_REVIEW_JOB_ID")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let store = gh_pr_review_dash::launcher::Store::open(tmp.join("jobs")).unwrap();
+    let records = store.records();
+    assert_eq!(records.len(), 1);
+    let r = &records[0];
+    assert_eq!(r.id, id);
+    assert_eq!(r.kind, gh_pr_review_dash::jobs::JobKind::Preview);
+    assert_eq!(r.pr, "github.com/o/r#42");
+    assert_eq!(r.url, "https://github.com/o/r/pull/42");
+    assert_eq!(r.account.as_deref(), Some("me"));
+    assert_eq!(r.login.as_deref(), Some("me"));
+    assert!(r.external);
+    assert!(r.has_preview);
+    assert!(!r.notified);
+    assert!(r.proc_start.is_some());
+    assert_eq!(r.argv, ["gh", "pr-review", "https://github.com/o/r/pull/42", "--no-post", "-y"]);
+    assert_eq!(store.exit(&id).unwrap().0.trim(), "0");
+    assert!(store.log_tail(&id, 4096).contains("Running code review..."));
+    let _ = std::fs::remove_dir_all(&tmp);
+}

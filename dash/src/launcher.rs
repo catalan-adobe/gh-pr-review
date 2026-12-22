@@ -31,6 +31,7 @@
 //! folder: one at a time reads the records, counts the running jobs and starts one.
 
 use crate::jobs::JobRecord;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -145,16 +146,33 @@ impl Store {
         })
     }
 
+    /// One job record by ID, when its `.json` file exists and reads as that job.
+    pub fn record(&self, id: &str) -> Option<JobRecord> {
+        if !valid_id(id) {
+            return None;
+        }
+        let r: JobRecord = serde_json::from_slice(&fs::read(self.file(id, "json")).ok()?).ok()?;
+        (r.id == id).then_some(r)
+    }
+
     /// Every job record in the folder, oldest first. A file that does not read as one is skipped.
     pub fn records(&self) -> Vec<JobRecord> {
+        self.new_records(&HashSet::new())
+    }
+
+    /// Every job record in the folder whose ID is not in `known`, oldest first. Already-known files are not read.
+    pub fn new_records(&self, known: &HashSet<String>) -> Vec<JobRecord> {
         let Ok(entries) = fs::read_dir(&self.dir) else { return Vec::new() };
         let mut out: Vec<JobRecord> = entries
             .filter_map(Result::ok)
             .filter_map(|e| {
                 let name = e.file_name().into_string().ok()?;
                 let id = name.strip_suffix(".json")?;
+                if !valid_id(id) || known.contains(id) {
+                    return None;
+                }
                 let r: JobRecord = serde_json::from_slice(&fs::read(e.path()).ok()?).ok()?;
-                (r.id == id && valid_id(id)).then_some(r)
+                (r.id == id).then_some(r)
             })
             .collect();
         out.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
@@ -297,6 +315,7 @@ pub fn spawn_gated(store: &Store, record: &JobRecord) -> io::Result<Gated> {
         .arg("gh-pr-review-job")
         .arg(store.file(&record.id, "exit"))
         .args(&record.argv)
+        .env("GH_PR_REVIEW_JOB_ID", &record.id)
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -422,9 +441,9 @@ pub enum Identity {
     Unknown,
 }
 
-/// Whether the process the record names is still its job's wrapper.
+/// Whether the process the record names is still its job's wrapper (or, for an external CLI run, that CLI process).
 pub fn identity(record: &JobRecord) -> Identity {
-    if record.pid <= 1 || record.pgid != record.pid {
+    if record.pid <= 1 || (!record.external && record.pgid != record.pid) {
         return Identity::Unknown;
     }
     match (identify(record.pid), &record.proc_start) {
@@ -474,6 +493,8 @@ mod tests {
             login: None,
             stop_requested: false,
             notified: false,
+            external: false,
+            has_preview: false,
         }
     }
 
@@ -732,5 +753,27 @@ mod tests {
         child.wait().unwrap();
         assert!(store.exit("j-4").is_none());
         assert_eq!(state(&store, &r), JobState::Lost);
+    }
+
+    /// An external CLI run is not usually its own process group leader (`pgid != pid`), and `identity` still verifies
+    /// it by `(pid, pgid, proc_start)` while it lives and reports `Gone` once it exits.
+    #[test]
+    fn external_process_identity_verifies_without_setsid() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let proc_id = identify(pid).unwrap().expect("running child");
+        let mut r = record("ext-1", &["gh", "pr-review"]);
+        r.external = true;
+        r.pid = pid;
+        r.pgid = proc_id.pgid;
+        r.proc_start = Some(proc_id.start);
+        assert_eq!(identity(&r), Identity::Same);
+        // Same PID/PGID with a different start time reads as PID reuse.
+        let mut reused = r.clone();
+        reused.proc_start = Some("Mon Jan 1 00:00:00 2000".into());
+        assert_eq!(identity(&reused), Identity::Reused);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(identity(&r), Identity::Gone);
     }
 }
