@@ -373,7 +373,7 @@ run_pi() { # <prompt-file> <output-file>
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
-	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
+	pi_env --exec "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
 	RUN_CHILD_PID=$!
 	wait "$RUN_CHILD_PID" || code=$?
 	RUN_CHILD_PID=""
@@ -806,8 +806,12 @@ RUN_CHILD_PID=""
 run_stop_child() { # <pid>
 	local root=$1 kids tree p ticks=50 alive=false
 	[[ -n "$root" ]] || return 0
-	kids=$(poll_descendants "$root" 2>/dev/null || true)
-	tree="$root $(tr '\n' ' ' <<<"$kids")"
+	if kids=$(poll_descendants "$root"); then
+		tree="$root $(tr '\n' ' ' <<<"$kids")"
+	else
+		tree="$root"
+		echo "Warning: could not list descendant processes of reviewer (pid $root); stopping the reviewer directly." >&2
+	fi
 	# shellcheck disable=SC2086 # PIDs, one per word
 	kill -TERM $tree 2>/dev/null || true
 	while [[ "$ticks" -gt 0 ]]; do
@@ -828,7 +832,7 @@ run_stop_child() { # <pid>
 	wait "$root" 2>/dev/null || true
 }
 run_signal() { # <sig> <exit-code>
-	trap '' INT TERM
+	trap '' INT TERM HUP
 	EXTERNAL_JOB_TERMINATED=true
 	if [[ -n "$RUN_CHILD_PID" ]]; then
 		run_stop_child "$RUN_CHILD_PID"
@@ -863,6 +867,7 @@ run_exit() {
 trap run_exit EXIT
 trap 'run_signal INT 130' INT
 trap 'run_signal TERM 143' TERM
+trap 'run_signal HUP 129' HUP
 JOB_KIND=round
 [[ "$POST_TO_PR" == true ]] || JOB_KIND=preview
 job_start "$JOB_KIND" "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}" \

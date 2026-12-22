@@ -1364,9 +1364,9 @@ fn external_aborted_run_reads_as_stopped() {
     assert!(app.shutdown_jobs());
 }
 
-/// Two open dashboards observing the same external job: even when the first dashboard finishes processing the job and
-/// writes `notified: true` to disk before the second dashboard polls (both for a job observed running and for a fast
-/// job discovered already finished), the second dashboard still refreshes status, invalidates detail, and toasts.
+/// Two open dashboards observing the same external job: even when `notified: true` is already persisted on disk by
+/// another dashboard before this dashboard's worker sees `.exit` (both for a job observed running and for a fast job
+/// discovered already finished), this dashboard still refreshes status, invalidates PR detail, and toasts.
 #[test]
 fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
     let fake = Fake::new("ext-two-dash");
@@ -1374,8 +1374,15 @@ fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
     let (mut a, mut b) = (fake.app(Config::default(), &la), fake.app(Config::default(), &lb));
     la.started(&mut a);
     lb.started(&mut b);
+    // Load PR #1's detail in B so we can assert it gets invalidated when the external round completes.
+    let show_calls = || fake.read("calls").lines().filter(|l| l.starts_with("show ") && l.contains("/pull/1")).count();
+    lb.until(&mut b, "B loaded initial detail", |b| {
+        matches!(b.selected_show(), Some(gh_pr_review_dash::app::ShowState::Loaded(_, _)))
+    });
+    let shows_before = show_calls();
 
-    // Case 1: both dashboards observe the external round running, then A acknowledges its end first.
+    // Case 1: both dashboards observe the external round running. Persist `notified: true` before exposing `.exit`
+    // so B's worker is guaranteed to read `fresh.notified == true` from disk when processing the completion.
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     let pid = child.id();
     let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
@@ -1393,16 +1400,15 @@ fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
     let now_iso =
         String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout).unwrap();
     fake.set("status.json", &fake.read("status-after.json").replace("@NOW@", now_iso.trim()));
+    // Deterministic ordering: another dashboard's `notified: true` is on disk before `.exit` is visible to B.
+    rec.notified = true;
+    store.save(&rec).unwrap();
     let _ = child.kill();
     let _ = child.wait();
     std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
 
-    // Pump A to completion so A writes `notified: true` to `<id>.json` before B processes the exit.
     la.until(&mut a, "A toasted", |a| !a.toasts.is_empty());
-    wait("A wrote notified: true", || store.record(&rec.id).unwrap().notified);
-
-    // Now pump B: B must not be suppressed by A's `notified: true`.
-    lb.until(&mut b, "B toasted too", |b| !b.toasts.is_empty());
+    lb.until(&mut b, "B toasted and refreshed detail", |b| !b.toasts.is_empty() && show_calls() > shows_before);
     assert_eq!(toasts(&b), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
 
     // Case 2: a fast external preview already marked `notified: true` by A before B's sync_folder discovers it.

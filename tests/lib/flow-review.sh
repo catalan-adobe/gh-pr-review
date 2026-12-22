@@ -281,40 +281,53 @@ expect "state: a --no-post run with GH_PR_REVIEW_JOB_ID skips external registrat
 	'[[ $(runs) =~ ^preview-[0-9]{8}T[0-9]{6}$ && ! -e "$stub/home/.local/state/gh-pr-review/jobs" ]] &&
 		grep -qF "Session: $(prdir)/$(runs)" "$stub/out.log"'
 
-# SIGTERM to an external CLI run while pi is running must stop the pi child before releasing locks and record a
-# non-zero stopped outcome (never exit 0).
-setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
-fresh
-mv "$stub/bin/pi" "$stub/bin/pi.real"
-cat >"$stub/bin/pi" <<S
+# SIGTERM and SIGHUP to an external CLI run while pi is running must stop the pi child before releasing locks and
+# record a non-zero stopped outcome (never exit 0), even when ps fails and pi ignores SIGTERM.
+run_signal_case() { # <label> <sig: TERM|HUP> <want-rc> <ignore-term: true|false> <fail-ps: true|false>
+	local label=$1 sig=$2 want_rc=$3 ignore_term=$4 fail_ps=$5 ps_dir=""
+	setup $'**Approach:** Sound' $'**Ready to merge?** Yes\n\n```json findings\n[]\n```'
+	fresh
+	mv "$stub/bin/pi" "$stub/bin/pi.real"
+	cat >"$stub/bin/pi" <<S
 #!/usr/bin/env bash
+$([[ "$ignore_term" == true ]] && echo "trap '' TERM")
 echo "\$\$" >"$stub/term-pi.pid"
-sleep 30
+while :; do sleep 1; done
 S
-chmod +x "$stub/bin/pi"
-(cd "$stub/work" && HOME="$stub/home" PATH="$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
-	exec "$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --fresh -y --no-post >"$stub/out.log" 2>&1) &
-term_cli=$!
-for _ in $(seq 1 100); do
-	[[ -s "$stub/term-pi.pid" ]] && break
-	sleep 0.1
-done
-term_pi=$(cat "$stub/term-pi.pid" 2>/dev/null || true)
-kill -TERM "$term_cli" 2>/dev/null || true
-wait "$term_cli" && rc=0 || rc=$?
-mv "$stub/bin/pi.real" "$stub/bin/pi"
-rm -f "$stub/term-pi.pid"
-term_job=""
-for term_job in "$stub/home/.local/state/gh-pr-review/jobs"/*.json; do
-	[[ -f "$term_job" ]] || term_job=""
-	break
-done
-term_id=$(basename "${term_job%.json}")
-expect "signal: SIGTERM stops the active pi child before unlocking and records stopped (exit 143, not 0)" \
-	'[[ $rc == 143 && -n "$term_pi" ]] && ! kill -0 "$term_pi" 2>/dev/null &&
-		[[ ! -e "$(prdir)/lock" && -n "$term_job" ]] &&
-		[[ "$(cat "$stub/home/.local/state/gh-pr-review/jobs/$term_id.exit" 2>/dev/null)" == 143 ]] &&
-		jq -e ".stop_requested == true" "$term_job" >/dev/null'
+	chmod +x "$stub/bin/pi"
+	if [[ "$fail_ps" == true ]]; then
+		ps_dir=$(mktemp -d)
+		printf '#!/usr/bin/env bash\nexit 1\n' >"$ps_dir/ps"
+		chmod +x "$ps_dir/ps"
+	fi
+	(cd "$stub/work" && HOME="$stub/home" PATH="${ps_dir:+$ps_dir:}$stub/bin:$PATH" GH_PR_REVIEW_USER='' \
+		exec "$ext_bash" "$root/gh-pr-review" https://github.com/o/r/pull/1 --fresh -y --no-post >"$stub/out.log" 2>&1) &
+	term_cli=$!
+	for _ in $(seq 1 100); do
+		[[ -s "$stub/term-pi.pid" ]] && break
+		sleep 0.1
+	done
+	term_pi=$(cat "$stub/term-pi.pid" 2>/dev/null || true)
+	kill "-$sig" "$term_cli" 2>/dev/null || true
+	wait "$term_cli" && rc=0 || rc=$?
+	mv "$stub/bin/pi.real" "$stub/bin/pi"
+	rm -f "$stub/term-pi.pid"
+	[[ -z "$ps_dir" ]] || rm -rf "$ps_dir"
+	term_job=""
+	for term_job in "$stub/home/.local/state/gh-pr-review/jobs"/*.json; do
+		[[ -f "$term_job" ]] || term_job=""
+		break
+	done
+	term_id=$(basename "${term_job%.json}")
+	expect "$label" \
+		'[[ $rc == "$want_rc" && -n "$term_pi" ]] && ! kill -0 "$term_pi" 2>/dev/null &&
+			[[ ! -e "$(prdir)/lock" && -n "$term_job" ]] &&
+			[[ "$(cat "$stub/home/.local/state/gh-pr-review/jobs/$term_id.exit" 2>/dev/null)" == "$want_rc" ]] &&
+			jq -e ".stop_requested == true" "$term_job" >/dev/null'
+}
+run_signal_case "signal: SIGTERM stops the active pi child before unlocking and records stopped (exit 143)" TERM 143 false false
+run_signal_case "signal: SIGHUP stops the active pi child before unlocking and records stopped (exit 129)" HUP 129 false false
+run_signal_case "signal: SIGTERM with failing ps and TERM-ignoring pi still kills pi directly (exit 143)" TERM 143 true true
 
 saved_later=$'### Issues\n#### 🚨 Critical (Must Fix Before Merge)\n*(none found)*\n\n'
 saved_later+=$'<details><summary>Later (1)</summary>\n\n- **`z.js:3`** — cache key ignores the tenant (reachable).\n\n</details>\n\n'

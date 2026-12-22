@@ -95,15 +95,16 @@ eq "job_start: redacts --instructions=value form" \
 job_finish 0 "$pr_dir/preview-job-$rid2" false false
 
 # ── warns on stderr when final metadata or exit-file writes fail, without changing exit status ──
+# Block temp-file paths with directories (EISDIR) so the test works deterministically even when run as root.
 job_start preview "github.com/o/r#46" "https://github.com/o/r/pull/46" "me" "$pr_dir" gh pr-review 46 --no-post
 wid=$EXTERNAL_JOB_ID
-chmod 500 "$tmp/state/jobs"
+mkdir "$tmp/state/jobs/.$wid.json.$$.tmp" "$tmp/state/jobs/$wid.exit.tmp"
 warn_out=$(
 	job_mark_preview 2>&1
 	job_finish 0 "$pr_dir/preview-job-$wid" false false 2>&1
 ) && wrc=0 || wrc=$?
-chmod 700 "$tmp/state/jobs"
-eq "job_mark_preview/job_finish unwritable: keeps exit 0 and warns with id and paths" \
+rmdir "$tmp/state/jobs/.$wid.json.$$.tmp" "$tmp/state/jobs/$wid.exit.tmp"
+eq "job_mark_preview/job_finish write failure: keeps exit 0 and warns with id and paths" \
 	"$([[ $wrc == 0 && "$warn_out" == *"$wid"* && "$warn_out" == *"$wid.json"* && "$warn_out" == *"$wid.exit"* ]] && echo yes || echo no)" \
 	yes
 
