@@ -92,10 +92,14 @@ impl Fake {
 
     /// A dashboard on the fake, started, with jobs on: its workers answer on `l`.
     fn app(&self, config: Config, l: &Loop) -> App {
+        self.app_in_jobs_dir(config, l, self.jobs_dir())
+    }
+
+    fn app_in_jobs_dir(&self, config: Config, l: &Loop, jobs_dir: PathBuf) -> App {
         let mut app = App::new(config, Theme::new(Mode::Dark, "cyan", true, false), Keymap::default());
         app.now = unix_now();
         app.start();
-        app.enable_jobs(self.jobs_dir(), self.argv(), l.tx.clone());
+        app.enable_jobs(jobs_dir, self.argv(), l.tx.clone());
         app
     }
 
@@ -269,6 +273,8 @@ fn record(id: &str, pr: u32, kind: JobKind, pid: u32) -> JobRecord {
         proc_start: None,
         stop_requested: false,
         notified: false,
+        external: false,
+        has_preview: false,
     }
 }
 
@@ -998,13 +1004,14 @@ fn two_dashboards_share_the_limit_and_the_pr_rule() {
     lb.until(&mut b, "admitted", |b| !message(b).starts_with("Starting"));
     assert_eq!(job_state(&b, "github.com/o/r#2"), Some(JobState::Queued));
     assert_eq!(message(&b), "The preview of #2 is queued: 1 jobs run (dash.max_jobs)");
-    // B on #1: refused, A runs one.
+    // B on #1: refused, either immediately once live discovery sees A's job or at admission under the lock.
     press(&mut b, "kr");
-    lb.until(&mut b, "checked", launch_dialog);
-    press(&mut b, "\n");
-    lb.until(&mut b, "refused", |b| message(b).contains("already has a round running"));
-    assert_eq!(message(&b), "Did not start the round of #1: r#1 already has a round running (another dashboard)");
-    assert_eq!(job_state(&b, "github.com/o/r#1"), None);
+    lb.until(&mut b, "checked or refused", |b| launch_dialog(b) || message(b).contains("already has a round running"));
+    if launch_dialog(&b) {
+        press(&mut b, "\n");
+        lb.until(&mut b, "refused", |b| message(b).contains("already has a round running"));
+    }
+    assert!(message(&b).contains("r#1 already has a round running"), "{}", message(&b));
     // A's ends: B's starts, after it.
     lb.until(&mut b, "started", |b| job_state(b, "github.com/o/r#2") != Some(JobState::Queued));
     la.until(&mut a, "A's ended", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Done));
@@ -1167,4 +1174,292 @@ fn a_poll_that_says_changed_reads_the_status_again() {
     assert_eq!(fake.read("polls").lines().nth(1), Some(r#"poll --since {"github.com me":"\"e0\""}"#));
     assert_eq!(app.poll.etags["github.com me"], "\"e1\"");
     assert!(app.poll.follow_up.is_some(), "and one more a minute later");
+}
+
+/// An external CLI run written to `<state>/jobs/` while the dashboard is open is discovered live, matches PRs
+/// case-insensitively, counts toward `dash.max_jobs` and one-job-per-PR, refuses `K` without suggesting a group kill,
+/// does not block quitting on its own, and triggers a refresh and toast when it ends.
+#[test]
+fn external_cli_run_is_discovered_live_counted_and_refreshes_on_end() {
+    let fake = Fake::new("ext-live");
+    fake.set("job.sleep", "1");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config { max_jobs: 1, ..Config::default() }, &l);
+    l.started(&mut app);
+
+    // Spawn a real non-setsid child process (`pgid != pid`) simulating an external CLI run.
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let store = fake.store();
+    let mut rec = record("1764140000-42-1", 1, JobKind::Round, pid);
+    rec.pr = "github.com/O/R#1".into(); // mixed case to verify case-insensitive matching
+    rec.started_at = unix_now();
+    rec.pgid = proc_id.pgid;
+    rec.proc_start = Some(proc_id.start);
+    rec.external = true;
+    std::fs::write(store.file(&rec.id, "log"), "Running code review...\n").unwrap();
+    store.save(&rec).unwrap();
+
+    // Discovered live while open.
+    l.until(&mut app, "external job discovered", |a| a.jobs.active_for("github.com/o/r#1").is_some());
+    assert_eq!(app.jobs.running(), 1);
+    assert_eq!(app.jobs.active_for("github.com/o/r#1").unwrap().last_line.as_deref(), Some("Running code review..."));
+
+    // One-job-per-PR refuses starting a round on #1.
+    press(&mut app, "r");
+    assert!(app.dialog.is_none());
+    assert_eq!(message(&app), "r#1 already has a round running");
+
+    // Counts toward `max_jobs`: starting a preview on #2 queues instead of launching.
+    press(&mut app, "jp");
+    l.until(&mut app, "checked #2", launch_dialog);
+    press(&mut app, "\n");
+    l.until(&mut app, "queued #2", |a| message(a).contains("queued"));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Queued));
+
+    // `K` on the external job refuses and tells the user to stop it from its terminal (never suggesting a `kill`).
+    press(&mut app, "JK\n");
+    l.until(&mut app, "stop refused", |a| message(a).contains("outside the dashboard"));
+    assert_eq!(
+        message(&app),
+        format!("This job was started outside the dashboard (PID {pid}); stop it from the terminal that started it")
+    );
+
+    // Finish the external run (simulating its posted round landing on GitHub) and write `.exit`:
+    // refreshes status, toasts with the new round numbers, and starts queued #2.
+    let now_iso =
+        String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout).unwrap();
+    fake.set("status.json", &fake.read("status-after.json").replace("@NOW@", now_iso.trim()));
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
+    l.until(&mut app, "external round toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app)[0], "Round 3 posted · #1 · blocking 2 (was 4) · converging");
+    l.until(&mut app, "queued #2 finished", |a| job_state(a, "github.com/o/r#2") == Some(JobState::Done));
+    assert!(app.shutdown_jobs());
+}
+
+/// External CLI runs that finished while the dashboard was closed appear quietly in Jobs without startup toasts, and
+/// a running external job alone does not block `q`.
+#[test]
+fn external_finished_runs_list_quietly_on_startup_and_external_only_does_not_block_quit() {
+    let fake = Fake::new("ext-quiet");
+    let store = fake.store();
+    let mut done = record("1764140000-10-1", 1, JobKind::Round, dead_pid());
+    done.external = true;
+    store.save(&done).unwrap();
+    std::fs::write(store.file(&done.id, "exit"), "0\n").unwrap();
+
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let mut live = record("1764140000-10-2", 2, JobKind::Preview, pid);
+    live.external = true;
+    live.pgid = proc_id.pgid;
+    live.proc_start = Some(proc_id.start);
+    store.save(&live).unwrap();
+
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+    l.until(&mut app, "both external jobs listed", |a| a.jobs.jobs.len() == 2);
+    l.idle(&mut app, Duration::from_millis(400));
+    assert!(app.toasts.is_empty(), "finished external job should not toast on startup: {:?}", toasts(&app));
+    assert_eq!(job_state(&app, "github.com/o/r#1"), Some(JobState::Done));
+    assert_eq!(job_state(&app, "github.com/o/r#2"), Some(JobState::Running));
+    wait("marked notified quietly", || store.record(&done.id).unwrap().notified);
+
+    // Only an external job is running: `q` quits immediately without the Quit dialog.
+    press(&mut app, "q");
+    assert!(app.dialog.is_none());
+    assert!(app.should_quit);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(app.shutdown_jobs());
+}
+
+/// An external `--no-post` run updates its record with `has_preview: true` before writing `.exit`; the dashboard picks
+/// up `has_preview` on exit and lets the user read and post the saved review with `P`.
+#[test]
+fn external_preview_can_be_read_and_posted_from_jobs() {
+    let fake = Fake::new("ext-preview");
+    let revision = "a".repeat(64);
+    fake.set(
+        "saved-preview.json",
+        &serde_json::json!({
+            "account": "me", "decision": "comment", "head": "1".repeat(40), "revision": revision,
+            "body": "### External preview\nLooks good.",
+        })
+        .to_string(),
+    );
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let store = fake.store();
+    let mut rec = record("1764140000-55-1", 1, JobKind::Preview, pid);
+    rec.started_at = unix_now();
+    rec.pgid = proc_id.pgid;
+    rec.proc_start = Some(proc_id.start);
+    rec.external = true;
+    rec.argv = vec!["gh".into(), "pr-review".into(), URL1.into(), "--no-post".into()];
+    store.save(&rec).unwrap();
+
+    l.until(&mut app, "external preview running", running("github.com/o/r#1"));
+
+    // CLI saves preview.json, sets has_preview: true, then writes `.exit`.
+    rec.has_preview = true;
+    store.save(&rec).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
+
+    l.until(&mut app, "external preview done with saved preview", |a| {
+        a.jobs.get(&rec.id).is_some_and(gh_pr_review_dash::jobs::Job::has_saved_preview)
+    });
+    press(&mut app, "JP");
+    l.until(&mut app, "preview dialog open", |a| matches!(a.dialog, Some(Dialog::PostPreview { .. })));
+    assert!(l.screen().contains("External preview"));
+    // Scroll/draw so seen_all is true, then confirm Post review.
+    l.draw(&mut app);
+    press(&mut app, "\t\n");
+    l.until(&mut app, "published", |a| {
+        a.jobs.jobs.iter().any(|j| j.record.kind == JobKind::Publish && j.state == JobState::Done)
+    });
+    assert_eq!(fake.job_calls(), [format!("preview {URL1} {} --post --revision {revision} -u me -y", rec.id)]);
+    assert!(app.shutdown_jobs());
+}
+
+/// An external run aborted at the interactive post prompt sets `stop_requested: true` before writing exit 130; the
+/// dashboard reads it as `Stopped`, not `Done` / `"Round posted"`.
+#[test]
+fn external_aborted_run_reads_as_stopped() {
+    let fake = Fake::new("ext-abort");
+    let l = Loop::new(&fake);
+    let mut app = fake.app(Config::default(), &l);
+    l.started(&mut app);
+
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let store = fake.store();
+    let mut rec = record("1764140000-77-1", 1, JobKind::Round, pid);
+    rec.started_at = unix_now();
+    rec.pgid = proc_id.pgid;
+    rec.proc_start = Some(proc_id.start);
+    rec.external = true;
+    store.save(&rec).unwrap();
+
+    l.until(&mut app, "external round running", running("github.com/o/r#1"));
+
+    rec.stop_requested = true;
+    store.save(&rec).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::write(store.file(&rec.id, "exit"), "130\n").unwrap();
+
+    l.until(&mut app, "stopped", |a| job_state(a, "github.com/o/r#1") == Some(JobState::Stopped));
+    l.until(&mut app, "toasted", |a| !a.toasts.is_empty());
+    assert_eq!(toasts(&app), ["Stopped the round of #1"]);
+    assert!(app.shutdown_jobs());
+}
+
+/// Two open dashboards observing the same external job: even when `notified: true` is already persisted on disk by
+/// another dashboard before this dashboard's worker sees `.exit` (both for a job observed running and for a fast job
+/// discovered already finished), this dashboard still refreshes status, invalidates PR detail, and toasts.
+#[test]
+fn two_dashboards_both_refresh_and_toast_when_external_job_finishes() {
+    use gh_pr_review_dash::app::{Freshness, ShowState};
+
+    let fake_a = Fake::new("ext-two-dash-a");
+    let fake_b = Fake::new("ext-two-dash-b");
+    let jobs_dir = fake_a.jobs_dir();
+    let (la, lb) = (Loop::new(&fake_a), Loop::new(&fake_b));
+    let mut a = fake_a.app_in_jobs_dir(Config::default(), &la, jobs_dir.clone());
+    let mut b = fake_b.app_in_jobs_dir(Config::default(), &lb, jobs_dir);
+    la.started(&mut a);
+    lb.started(&mut b);
+    // Load PR #1's detail in B; fake_b has its own CLI call log, isolated from dashboard A.
+    let b_show_calls =
+        || fake_b.read("calls").lines().filter(|l| l.starts_with("show ") && l.contains("/pull/1")).count();
+    lb.until(&mut b, "B loaded initial detail", |b| {
+        matches!(b.selected_show(), Some(ShowState::Loaded(_, Freshness::Fresh)))
+    });
+    let b_shows_before = b_show_calls();
+
+    // Case 1: both dashboards observe the external round running. Persist `notified: true` before exposing `.exit`
+    // so B's worker is guaranteed to read `fresh.notified == true` from disk when processing the completion.
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let proc_id = gh_pr_review_dash::launcher::identify(pid).unwrap().expect("running child");
+    let store = fake_a.store();
+    let mut rec = record("1764140000-88-1", 1, JobKind::Round, pid);
+    rec.started_at = unix_now();
+    rec.pgid = proc_id.pgid;
+    rec.proc_start = Some(proc_id.start);
+    rec.external = true;
+    store.save(&rec).unwrap();
+
+    la.until(&mut a, "A sees external job", running("github.com/o/r#1"));
+    lb.until(&mut b, "B sees external job", running("github.com/o/r#1"));
+
+    let now_iso =
+        String::from_utf8(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout).unwrap();
+    let after = fake_a.read("status-after.json").replace("@NOW@", now_iso.trim());
+    fake_a.set("status.json", &after);
+    fake_b.set("status.json", &after);
+    // Deterministic ordering: another dashboard's `notified: true` is on disk before `.exit` is visible to B.
+    rec.notified = true;
+    store.save(&rec).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::write(store.file(&rec.id, "exit"), "0\n").unwrap();
+
+    la.until(&mut a, "A toasted", |a| !a.toasts.is_empty());
+
+    // Deliver B's completion event without running its new effects yet: verify B invalidates its cached detail
+    // directly from `job_ended`, before any status refresh answers.
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut saw_ended = false;
+    while !saw_ended {
+        assert!(Instant::now() < until, "B did not receive JobsMsg::Ended in 15 s");
+        if let Ok(Event::Worker(msg)) = lb.rx.recv_timeout(Duration::from_millis(20)) {
+            if matches!(
+                msg,
+                gh_pr_review_dash::app::WorkerMsg::Jobs(gh_pr_review_dash::jobs_worker::JobsMsg::Ended(ref ids))
+                    if ids.iter().any(|id| id == &rec.id)
+            ) {
+                saw_ended = true;
+            }
+            b.on_worker(msg);
+        }
+    }
+    assert!(
+        matches!(b.selected_show(), Some(ShowState::Loaded(_, Freshness::Updating))),
+        "expected B to invalidate its detail immediately on completion, got {:?}",
+        b.selected_show()
+    );
+
+    lb.until(&mut b, "B toasted and refreshed its own detail", |b| {
+        !b.toasts.is_empty() && b_show_calls() > b_shows_before
+    });
+    assert_eq!(toasts(&b), ["Round 3 posted · #1 · blocking 2 (was 4) · converging"]);
+
+    // Case 2: a fast external preview already marked `notified: true` by A before B's sync_folder discovers it.
+    let mut fast = record("1764140000-88-2", 2, JobKind::Preview, dead_pid());
+    fast.started_at = unix_now();
+    fast.external = true;
+    fast.has_preview = true;
+    fast.notified = true; // as if A already acknowledged it before B's 1s scan ran
+    store.save(&fast).unwrap();
+    std::fs::write(store.file(&fast.id, "exit"), "0\n").unwrap();
+
+    lb.until(&mut b, "B discovers fast external job and toasts", |b| b.toasts.len() >= 2);
+    assert_eq!(toasts(&b)[1], "Preview of #2 done · open Jobs to read or post");
+    assert!(a.shutdown_jobs());
+    assert!(b.shutdown_jobs());
 }

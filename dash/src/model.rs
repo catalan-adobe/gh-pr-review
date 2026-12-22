@@ -126,6 +126,10 @@ impl Status {
         self.prs.iter().find(|p| p.key == key)
     }
 
+    pub fn find_icase(&self, key: &str) -> Option<&Pr> {
+        self.find(key).or_else(|| self.prs.iter().find(|p| p.key.eq_ignore_ascii_case(key)))
+    }
+
     /// Whether the CLI reads the config's holds: it prints `lanes` (empty without any) and each PR's `hold`. An older
     /// one does not: a hold put there would neither show nor be undone here.
     pub fn holds_supported(&self) -> bool {

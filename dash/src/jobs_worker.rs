@@ -19,7 +19,7 @@ use crate::jobs::{Job, JobList, JobRecord, JobState};
 use crate::launcher::{self, Identity, Owned, Store};
 use crate::model::PrRef;
 use crate::sys::{SIGKILL, SIGTERM};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -158,6 +158,7 @@ struct Worker {
     /// The log open in the app, and its size when last sent.
     log: Option<(String, Option<u64>)>,
     last_admit: Option<Instant>,
+    last_sync: Option<Instant>,
     changed: bool,
 }
 
@@ -175,6 +176,7 @@ impl Worker {
             verified: HashMap::new(),
             log: None,
             last_admit: None,
+            last_sync: None,
             changed: false,
         }
     }
@@ -238,15 +240,33 @@ impl Worker {
 
     // ── start ───────────────────────────────────────────────────────────────
 
-    /// Reads the records in the folder: the jobs started before (by another dashboard session). Each one's state comes
-    /// from its files and its process; none gets a signal from here, not even one whose record asks for a stop.
+    /// Reads the records in the folder: the jobs started before (by another dashboard session or outside the
+    /// dashboard). Each one's state comes from its files and its process; none gets a signal from here, not even one
+    /// whose record asks for a stop. External runs that finished before startup are listed quietly without toasts.
     fn restore(&mut self) {
         for record in self.store().records() {
             self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
         }
+        self.last_sync = Some(Instant::now());
         self.changed = true;
-        self.poll();
+        self.poll_states(true);
         self.publish();
+    }
+
+    /// Picks up records added to the jobs folder since the last scan (external CLI runs or another dashboard).
+    /// Any job discovered while this dashboard is running starts unnotified locally so another dashboard
+    /// acknowledging it first cannot suppress this dashboard's refresh, detail invalidation, or toast.
+    fn sync_folder(&mut self) {
+        if self.last_sync.is_some_and(|t| t.elapsed() < SLOW_POLL) {
+            return;
+        }
+        self.last_sync = Some(Instant::now());
+        let known: HashSet<String> = self.jobs.jobs.iter().map(|j| j.id().to_string()).collect();
+        for mut record in self.store().new_records(&known) {
+            record.notified = false;
+            self.jobs.jobs.push(Job { record, state: JobState::Running, ended_at: None, last_line: None });
+            self.changed = true;
+        }
     }
 
     // ── the poll ────────────────────────────────────────────────────────────
@@ -278,9 +298,15 @@ impl Worker {
         alive
     }
 
-    /// Reads the running jobs' files: ends, last log lines; moves the stops on; starts queued jobs; reads the open log
-    /// again when it grew.
+    /// Picks up newly added jobs and polls all running jobs' files.
     fn poll(&mut self) {
+        self.sync_folder();
+        self.poll_states(false);
+    }
+
+    /// Reads the running jobs' files: ends, last log lines; moves the stops on; starts queued jobs; reads the open log
+    /// again when it grew. During `restoring`, already-finished external runs are marked quiet instead of toasted.
+    fn poll_states(&mut self, restoring: bool) {
         let running: Vec<(String, JobRecord)> = self
             .jobs
             .jobs
@@ -288,14 +314,33 @@ impl Worker {
             .filter(|j| j.state == JobState::Running)
             .map(|j| (j.id().to_string(), j.record.clone()))
             .collect();
+        let store = self.store().clone();
         let mut ended = Vec::new();
-        for (id, record) in running {
+        for (id, mut record) in running {
             let alive = self.alive(&id, &record);
-            // The exit file is read after the liveness check: the wrapper writes it just before it exits.
-            let exit = self.store().exit(&id);
+            // The exit file is read after the liveness check: the wrapper or CLI writes it just before it exits.
+            let exit = store.exit(&id);
+            // Re-read the record once a non-owned job writes its exit file so metadata updated just before `.exit`
+            // (such as `has_preview` or interactive abort `stop_requested`) is seen with the end.
+            let mut refreshed_record = None;
+            if exit.is_some()
+                && !self.children.contains_key(&id)
+                && let Some(mut fresh) = store.record(&id)
+            {
+                // Keep this dashboard's own notification state on live completions so another dashboard
+                // acknowledging the job first cannot suppress this dashboard's refresh, detail invalidation, or toast.
+                // Startup (`restoring`) still honors the on-disk flag for already-shown dashboard jobs.
+                fresh.notified = if restoring { fresh.notified || record.notified } else { record.notified };
+                record = fresh.clone();
+                refreshed_record = Some(fresh);
+            }
             let state = JobState::from_files(exit.as_ref().map(|(t, _)| t.as_str()), alive, record.stop_requested);
-            let last_line = if state == JobState::Running { self.store().last_line(&id) } else { None };
+            let last_line = if state == JobState::Running { store.last_line(&id) } else { None };
             let Some(job) = self.jobs.get_mut(&id) else { continue };
+            if let Some(fresh) = refreshed_record {
+                job.record = fresh;
+                self.changed = true;
+            }
             if state == JobState::Running {
                 if job.last_line != last_line {
                     job.last_line = last_line;
@@ -306,7 +351,14 @@ impl Worker {
                 job.ended_at = Some(exit.map_or_else(unix_now, |(_, at)| at));
                 job.last_line = None;
                 self.changed = true;
-                ended.push(id);
+                if restoring && job.record.external {
+                    if !job.record.notified {
+                        job.record.notified = true;
+                        let _ = store.save(&job.record);
+                    }
+                } else {
+                    ended.push(id);
+                }
             }
         }
         self.advance_stops(false);
@@ -449,10 +501,11 @@ impl Worker {
             .iter()
             .filter(|j| j.state == JobState::Queued)
             .filter_map(|j| {
-                let other = live.iter().find(|r| r.pr == j.record.pr)?;
+                let other = live.iter().find(|r| r.pr.eq_ignore_ascii_case(&j.record.pr))?;
                 let short = PrRef::parse(&j.record.pr).short();
+                let where_from = if other.external { "outside the dashboard" } else { "another dashboard" };
                 let why = format!(
-                    "Did not start {}: {short} already has a {} running (another dashboard)",
+                    "Did not start {}: {short} already has a {} running ({where_from})",
                     what(&j.record),
                     other.kind.name()
                 );
@@ -504,10 +557,17 @@ impl Worker {
         }
         if !self.children.contains_key(&id) {
             let (pid, pgid) = (job.record.pid, job.record.pgid);
-            let why = format!(
-                "This job was started by another dashboard session (PID {pid}, process group {pgid}); \
-                 stop it with `kill -TERM -{pgid}` if it's still yours"
-            );
+            let why = if job.record.external {
+                format!(
+                    "This job was started outside the dashboard (PID {pid}); \
+                     stop it from the terminal that started it"
+                )
+            } else {
+                format!(
+                    "This job was started by another dashboard session (PID {pid}, process group {pgid}); \
+                     stop it with `kill -TERM -{pgid}` if it's still yours"
+                )
+            };
             self.send(JobsMsg::StopRefused { id, why });
             return;
         }

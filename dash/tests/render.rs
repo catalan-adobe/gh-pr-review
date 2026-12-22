@@ -1165,6 +1165,8 @@ mod jobs {
                 proc_start: None,
                 stop_requested: false,
                 notified: true,
+                external: false,
+                has_preview: false,
             },
             state,
             ended_at: took.map(|t| started_at + t),

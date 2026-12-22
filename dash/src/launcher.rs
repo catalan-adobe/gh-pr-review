@@ -31,6 +31,7 @@
 //! folder: one at a time reads the records, counts the running jobs and starts one.
 
 use crate::jobs::JobRecord;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -41,9 +42,13 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The wrapper: `$1` is the exit file (`<id>.exit`, next to `<id>.json` and `<id>.log`), the rest the command.
+/// When stopped (`SIGTERM`), if an intermediary such as `gh` exits early while the CLI is still cleaning up its
+/// reviewer in this process group, wait up to 4 s (under `jobs_worker::GRACE` of 5 s, above the CLI's 3 s child
+/// grace) for lingering group members to exit before publishing `.exit` and triggering `SIGKILL`.
 const WRAPPER: &str = r#"exit_file=$1
 shift
-trap : TERM
+stopped=0
+trap 'stopped=1' TERM
 gate=
 IFS= read -r gate
 if [ "$gate" != go ]; then
@@ -54,6 +59,29 @@ fi
 exec </dev/null
 "$@"
 code=$?
+if [ "$stopped" = 1 ]; then
+	ticks=40
+	while [ "$ticks" -gt 0 ]; do
+		ps_out=$(ps -A -o pid= -o ppid= -o pgid= 2>/dev/null)
+		if [ $? -eq 0 ] && [ -n "$ps_out" ]; then
+			scan=$(printf '%s\n' "$ps_out" | awk -v w="$$" '
+				{ up[$1] = $2; pg[$1] = $3 }
+				END {
+					if (!(w in pg)) exit 1
+					own[w] = 1; more = 1
+					while (more) {
+						more = 0
+						for (p in up) if (!(p in own) && (up[p] in own)) { own[p] = 1; more = 1 }
+					}
+					for (p in pg) if (pg[p] == w && !(p in own)) { print "busy"; exit 0 }
+					print "empty"
+				}')
+			[ $? -eq 0 ] && [ "$scan" = empty ] && break
+		fi
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+fi
 (umask 077 && echo "$code" >"$exit_file.tmp") && mv -f "$exit_file.tmp" "$exit_file"
 "#;
 
@@ -145,16 +173,33 @@ impl Store {
         })
     }
 
+    /// One job record by ID, when its `.json` file exists and reads as that job.
+    pub fn record(&self, id: &str) -> Option<JobRecord> {
+        if !valid_id(id) {
+            return None;
+        }
+        let r: JobRecord = serde_json::from_slice(&fs::read(self.file(id, "json")).ok()?).ok()?;
+        (r.id == id).then_some(r)
+    }
+
     /// Every job record in the folder, oldest first. A file that does not read as one is skipped.
     pub fn records(&self) -> Vec<JobRecord> {
+        self.new_records(&HashSet::new())
+    }
+
+    /// Every job record in the folder whose ID is not in `known`, oldest first. Already-known files are not read.
+    pub fn new_records(&self, known: &HashSet<String>) -> Vec<JobRecord> {
         let Ok(entries) = fs::read_dir(&self.dir) else { return Vec::new() };
         let mut out: Vec<JobRecord> = entries
             .filter_map(Result::ok)
             .filter_map(|e| {
                 let name = e.file_name().into_string().ok()?;
                 let id = name.strip_suffix(".json")?;
+                if !valid_id(id) || known.contains(id) {
+                    return None;
+                }
                 let r: JobRecord = serde_json::from_slice(&fs::read(e.path()).ok()?).ok()?;
-                (r.id == id && valid_id(id)).then_some(r)
+                (r.id == id).then_some(r)
             })
             .collect();
         out.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
@@ -297,6 +342,7 @@ pub fn spawn_gated(store: &Store, record: &JobRecord) -> io::Result<Gated> {
         .arg("gh-pr-review-job")
         .arg(store.file(&record.id, "exit"))
         .args(&record.argv)
+        .env("GH_PR_REVIEW_JOB_ID", &record.id)
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -422,9 +468,9 @@ pub enum Identity {
     Unknown,
 }
 
-/// Whether the process the record names is still its job's wrapper.
+/// Whether the process the record names is still its job's wrapper (or, for an external CLI run, that CLI process).
 pub fn identity(record: &JobRecord) -> Identity {
-    if record.pid <= 1 || record.pgid != record.pid {
+    if record.pid <= 1 || (!record.external && record.pgid != record.pid) {
         return Identity::Unknown;
     }
     match (identify(record.pid), &record.proc_start) {
@@ -474,6 +520,8 @@ mod tests {
             login: None,
             stop_requested: false,
             notified: false,
+            external: false,
+            has_preview: false,
         }
     }
 
@@ -593,6 +641,87 @@ mod tests {
         assert_eq!(store.exit("j-3").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
         r.stop_requested = true;
         assert_eq!(state(&store, &r), JobState::Stopped);
+    }
+
+    /// When an intermediary (such as `gh`) exits immediately on SIGTERM while the CLI it spawned is still cleaning up
+    /// a separate-group child inside the wrapper's process group, the wrapper waits for that cleanup before writing
+    /// `.exit` (so `jobs_worker` does not send SIGKILL early).
+    #[test]
+    fn stop_waits_for_intermediary_child_cleanup_before_exit() {
+        let tmp = TempDir::new("stop-intermediary");
+        let store = Store::open(tmp.0.clone()).unwrap();
+        let ready = tmp.0.join("ready");
+        let cleaned = tmp.0.join("cleaned");
+        let cli = format!(
+            "trap 'sleep 0.5; echo done >\"{}\"; exit 143' TERM; echo ok >\"{}\"; sleep 30 & wait",
+            cleaned.display(),
+            ready.display()
+        );
+        let intermediary = format!("trap 'exit 143' TERM; /bin/sh -c '{}' & wait", cli.replace('\'', "'\\''"));
+        let mut r = record("j-inter", &["/bin/sh", "-c", &intermediary]);
+        let child = launch(&store, &mut r, 0).unwrap();
+        wait_for("cli ready", || fs::read_to_string(&ready).is_ok_and(|s| s.ends_with('\n')));
+        assert!(child.signal(SIGTERM));
+        wait_for("the exit file", || store.exit("j-inter").is_some());
+        assert!(cleaned.exists(), "wrapper wrote .exit before the intermediary's child finished cleanup");
+        let _ = child.signal(SIGKILL);
+        child.wait().unwrap();
+        assert_eq!(store.exit("j-inter").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
+    }
+
+    /// When `ps` fails during the wrapper's post-SIGTERM scan, the wrapper must not mistake the failed scan for an
+    /// empty group: it conservatively waits its bounded grace so an intermediary's CLI child can still finish
+    /// escalating to SIGKILL against a separately grouped, TERM-ignoring reviewer before `.exit` is published.
+    #[test]
+    fn stop_waits_for_intermediary_cleanup_when_ps_fails() {
+        let tmp = TempDir::new("stop-intermediary-nops");
+        let bin = tmp.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake_ps = bin.join("ps");
+        fs::write(&fake_ps, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&fake_ps, fs::Permissions::from_mode(0o755)).unwrap();
+        let exit_file = tmp.0.join("j.exit");
+        let rev_pid_file = tmp.0.join("rev.pid");
+        // CLI child puts a TERM-ignoring reviewer in its own process group (`set -m`), then on SIGTERM waits 1 s
+        // before SIGKILLing that reviewer's group and exiting (simulating `gh-pr-review`'s escalation).
+        let cli = format!(
+            "bash -c 'set -m; bash -c \"trap \\\"\\\" TERM; sleep 15\" & r=$!; set +m; echo $r >\"{}\"; \
+             trap \"sleep 1; kill -KILL -- -$r 2>/dev/null || true; wait $r 2>/dev/null || true; exit 143\" TERM; wait $r'",
+            rev_pid_file.display()
+        );
+        let intermediary = format!("trap 'exit 143' TERM; {cli} & wait");
+        let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(WRAPPER)
+            .arg("gh-pr-review-job")
+            .arg(&exit_file)
+            .args(["/bin/sh", "-c", &intermediary])
+            .env("PATH", path_env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        unsafe {
+            cmd.pre_exec(crate::sys::new_session);
+        }
+        let mut child = cmd.spawn().unwrap();
+        let mut gate = child.stdin.take().unwrap();
+        gate.write_all(b"go\n").unwrap();
+        drop(gate);
+        wait_for("reviewer pid", || fs::read_to_string(&rev_pid_file).is_ok_and(|s| s.ends_with('\n')));
+        let rev_pid: u32 = fs::read_to_string(&rev_pid_file).unwrap().trim().parse().unwrap();
+        let pgid = child.id();
+        assert!(crate::sys::signal_group(pgid, SIGTERM));
+        wait_for("the exit file", || exit_file.exists());
+        // Simulate jobs_worker sending SIGKILL as soon as `.exit` appears.
+        let _ = crate::sys::signal_group(pgid, SIGKILL);
+        let _ = child.wait();
+        let alive = crate::sys::process_exists(rev_pid);
+        if alive {
+            let _ = crate::sys::signal_group(rev_pid, SIGKILL);
+        }
+        assert!(!alive, "wrapper wrote .exit before CLI finished killing separately grouped reviewer {rev_pid}");
+        assert_eq!(fs::read_to_string(&exit_file).unwrap().trim(), "143");
     }
 
     /// A record whose PID another process has now (a process-group leader, as a wrapper is) is not its job's: its
@@ -732,5 +861,27 @@ mod tests {
         child.wait().unwrap();
         assert!(store.exit("j-4").is_none());
         assert_eq!(state(&store, &r), JobState::Lost);
+    }
+
+    /// An external CLI run is not usually its own process group leader (`pgid != pid`), and `identity` still verifies
+    /// it by `(pid, pgid, proc_start)` while it lives and reports `Gone` once it exits.
+    #[test]
+    fn external_process_identity_verifies_without_setsid() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let proc_id = identify(pid).unwrap().expect("running child");
+        let mut r = record("ext-1", &["gh", "pr-review"]);
+        r.external = true;
+        r.pid = pid;
+        r.pgid = proc_id.pgid;
+        r.proc_start = Some(proc_id.start);
+        assert_eq!(identity(&r), Identity::Same);
+        // Same PID/PGID with a different start time reads as PID reuse.
+        let mut reused = r.clone();
+        reused.proc_start = Some("Mon Jan 1 00:00:00 2000".into());
+        assert_eq!(identity(&reused), Identity::Reused);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(identity(&r), Identity::Gone);
     }
 }

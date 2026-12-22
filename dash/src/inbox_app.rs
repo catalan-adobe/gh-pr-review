@@ -936,6 +936,8 @@ mod tests {
                 proc_start: None,
                 stop_requested: false,
                 notified: false,
+                external: false,
+                has_preview: false,
             },
             state: JobState::Done,
             ended_at: Some(ended),

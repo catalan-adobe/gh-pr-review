@@ -104,6 +104,8 @@ done
 git_env_clear
 # A relative state folder is the launch folder's, for the whole run.
 state_root_pin
+# Original CLI arguments, recorded in external job records (`lib/jobs.sh`) before arg parsing shifts `$@`.
+ORIG_ARGS=("$@")
 
 # --default-model goes alone (it is answered below): with anything else, among the CLI's own arguments, it is refused
 # first, before --help, a subcommand or an option that takes a value can read it. Not after `--`: from there the
@@ -371,7 +373,21 @@ run_pi() { # <prompt-file> <output-file>
 	snap="${SESSION_DIR}/tripwire/$(basename "$2" .md)"
 	pi_bin "${SESSION_DIR}/bin"
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/before" "$PR_REFS" || unreadable_checkout "$snap/before" $?
-	pi_env "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" || code=$?
+	local restore_monitor=false
+	RUN_CHILD_PGID=""
+	# Start `pi` in its own process group so a group SIGTERM (including from the dashboard launcher) hits
+	# `gh-pr-review` first instead of terminating `pi` before `run_stop_child` can snapshot detached tools,
+	# and so `run_stop_child` can signal the reviewer and its tools directly even when `ps` fails.
+	if [[ $- != *m* ]] && set -m 2>/dev/null; then
+		restore_monitor=true
+	fi
+	pi_env --exec "${SESSION_DIR}/bin" pi ${PI_ARGS[@]+"${PI_ARGS[@]}"} "$(cat "$1")" >"$2" </dev/null &
+	RUN_CHILD_PID=$!
+	[[ $- != *m* ]] || RUN_CHILD_PGID=$RUN_CHILD_PID
+	[[ "$restore_monitor" == false ]] || set +m
+	wait "$RUN_CHILD_PID" || code=$?
+	RUN_CHILD_PID=""
+	RUN_CHILD_PGID=""
 	tripwire_snapshot "$CLONE_DIR" "$REVIEW_DIR" "$snap/after" "$PR_REFS" || unreadable_checkout "$snap/after" $?
 	tripwire_check "$snap/before" "$snap/after" "${SESSION_DIR}/warnings.txt" || changed=$?
 	if [[ $changed -ne 0 ]]; then
@@ -783,29 +799,118 @@ echo ""
 # ── review checkout ──────────────────────────────────────────────────────────
 # One run per PR at a time on this machine; its run folder is renamed when it ends.
 pr_lock || exit 1
-if [[ -n "$PREVIEW_ID" ]]; then
-	SESSION_DIR=$(preview_run_dir_new "$PREVIEW_ID") || exit 1
-else
-	SESSION_DIR=$(run_dir_new) || exit 1
-fi
+SESSION_DIR=""
+POSTED=false
 # The clone's lock for the PR, once taken (clone_lock): runs with other state folders use the same clone.
 CLONE_LOCK=""
 # The folder of the file git's credential helper reads the run's token from, once made (GIT_AUTH), removed at the end.
 TOKEN_DIR=""
-# From here on, every exit names the run folder, by its final name once it has one (on stderr after a failure), and
-# releases the locks. The exit status stays.
+EXTERNAL_JOB_ID=""
+# Read and set by lib/jobs.sh.
+# shellcheck disable=SC2034
+EXTERNAL_JOB_DIR=""
+EXTERNAL_JOB_ABORTED=false
+EXTERNAL_JOB_TERMINATED=false
+RUN_CHILD_PID=""
+RUN_CHILD_PGID=""
+run_child_alive() { # <root> <pgid> <tree>
+	local root=$1 pgid=$2 tree=$3 p
+	if { [[ -n "$pgid" ]] && kill -0 -- -"$pgid" 2>/dev/null; } || kill -0 "$root" 2>/dev/null; then
+		return 0
+	fi
+	# shellcheck disable=SC2086 # PIDs, one per word
+	for p in $tree; do
+		if kill -0 "$p" 2>/dev/null; then
+			return 0
+		fi
+	done
+	return 1
+}
+# Stops an active review child (`run_pi`), its process group, and any enumerated descendants (SIGTERM, up to 3 s —
+# shorter than the dashboard's 5 s SIGKILL grace — then SIGKILL) and waits for them to exit so no reviewer or tool
+# subprocess keeps touching the worktree after locks are released.
+run_stop_child() { # <pid> [pgid]
+	local root=$1 pgid=${2:-} kids="" tree="" ticks=30
+	[[ -n "$root" ]] || return 0
+	if kids=$(job_descendants "$root"); then
+		tree=$(tr '\n' ' ' <<<"$kids")
+	else
+		echo "Warning: could not list descendant processes of reviewer (pid $root); detached subprocesses may remain." >&2
+	fi
+	[[ -z "$pgid" ]] || kill -TERM -- -"$pgid" 2>/dev/null || true
+	kill -TERM "$root" 2>/dev/null || true
+	# shellcheck disable=SC2086 # PIDs, one per word
+	[[ -z "$tree" ]] || kill -TERM $tree 2>/dev/null || true
+	while [[ "$ticks" -gt 0 ]] && run_child_alive "$root" "$pgid" "$tree"; do
+		sleep 0.1
+		ticks=$((ticks - 1))
+	done
+	if run_child_alive "$root" "$pgid" "$tree"; then
+		[[ -z "$pgid" ]] || kill -KILL -- -"$pgid" 2>/dev/null || true
+		kill -KILL "$root" 2>/dev/null || true
+		# shellcheck disable=SC2086
+		[[ -z "$tree" ]] || kill -KILL $tree 2>/dev/null || true
+		ticks=10
+		while [[ "$ticks" -gt 0 ]] && run_child_alive "$root" "$pgid" "$tree"; do
+			sleep 0.1
+			ticks=$((ticks - 1))
+		done
+	fi
+	wait "$root" 2>/dev/null || true
+}
+run_signal() { # <sig> <exit-code>
+	trap '' INT TERM HUP
+	EXTERNAL_JOB_TERMINATED=true
+	if [[ -n "$RUN_CHILD_PID" ]]; then
+		run_stop_child "$RUN_CHILD_PID" "$RUN_CHILD_PGID"
+		RUN_CHILD_PID=""
+		RUN_CHILD_PGID=""
+	fi
+	exit "$2"
+}
+# From here on, every exit stops any active child, names the run folder, releases the locks, and records the external
+# job's exit file once locks are free. The exit status stays.
 run_exit() {
 	local rc=$?
-	if [[ $rc == 0 ]]; then
-		echo "    Session: ${SESSION_DIR}" || true
-	else
-		echo "    Session: ${SESSION_DIR}" >&2 || true
+	trap '' INT TERM HUP
+	if [[ -n "$RUN_CHILD_PID" ]]; then
+		run_stop_child "$RUN_CHILD_PID" "$RUN_CHILD_PGID"
+		RUN_CHILD_PID=""
+		RUN_CHILD_PGID=""
+	fi
+	if [[ -n "$SESSION_DIR" ]]; then
+		if [[ $rc == 0 ]]; then
+			echo "    Session: ${SESSION_DIR}" || true
+		else
+			echo "    Session: ${SESSION_DIR}" >&2 || true
+		fi
 	fi
 	[[ -z "$CLONE_LOCK" ]] || lock_release "$CLONE_LOCK" || true
 	[[ -z "$TOKEN_DIR" ]] || rm -rf "$TOKEN_DIR" || true
 	pr_unlock || true
+	local empty_unposted=false
+	if [[ "$POST_TO_PR" == true && "$POSTED" == false && "$EXTERNAL_JOB_ABORTED" == false && "$EXTERNAL_JOB_TERMINATED" == false ]]; then
+		empty_unposted=true
+	fi
+	job_finish "$rc" "$SESSION_DIR" "$EXTERNAL_JOB_ABORTED" "$empty_unposted" "$EXTERNAL_JOB_TERMINATED"
 }
 trap run_exit EXIT
+trap 'run_signal INT 130' INT
+trap 'run_signal TERM 143' TERM
+trap 'run_signal HUP 129' HUP
+JOB_KIND=round
+[[ "$POST_TO_PR" == true ]] || JOB_KIND=preview
+job_start "$JOB_KIND" "${PR_HOST}/${OWNER}/${REPO}#${PR_NUM}" \
+	"https://${GH_HOST_NAME}/${OWNER}/${REPO}/pull/${PR_NUM}" "$ME" "$PR_STATE_DIR" \
+	"gh" "pr-review" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+job_log "PR #${PR_NUM} — ${OWNER}/${REPO} (model: ${MODEL}, round ${ROUND})"
+if [[ -n "$PREVIEW_ID" ]]; then
+	SESSION_DIR=$(preview_run_dir_new "$PREVIEW_ID") || exit 1
+elif [[ "$POST_TO_PR" == false && -n "$EXTERNAL_JOB_ID" ]]; then
+	SESSION_DIR=$(preview_run_dir_new "$EXTERNAL_JOB_ID") || exit 1
+else
+	SESSION_DIR=$(run_dir_new) || exit 1
+fi
 PROMPT_FILE="${SESSION_DIR}/prompt.md"
 OWNER_PROMPT_FILE="${SESSION_DIR}/owner-prompt.md"
 APPROACH_FILE="${SESSION_DIR}/approach.md"
@@ -853,6 +958,7 @@ DELTA_REMOTE="$CLONE_URL"
 # changes: its branches, remote-tracking refs, HEAD, index, stash, config and working tree stay as they are.
 if [[ "$FRESH" == "true" ]]; then
 	echo "⏳  Cloning ${OWNER}/${REPO}..."
+	job_log "Cloning ${OWNER}/${REPO}..."
 	CLONE_DIR="${SESSION_DIR}/repo"
 	fresh_checkout "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
 	REVIEW_DIR="$CLONE_DIR"
@@ -863,6 +969,7 @@ else
 	# Held until the run ends: from the fetch to the pins (mark_round), the PR's refs and worktree are this run's.
 	clone_lock "$CLONE_DIR" "$PR_KEY" || exit 1
 	echo "⏳  Fetching PR #${PR_NUM} and ${BASE_BRANCH}..."
+	job_log "Fetching PR #${PR_NUM} and ${BASE_BRANCH}..."
 	fetch_pr "$CLONE_DIR" "$CLONE_URL" "$PR_KEY" "$BASE_BRANCH" || exit 1
 	HEAD_SHA=$(rgit -C "$CLONE_DIR" rev-parse --verify --quiet "${PR_REFS}/head^{commit}") || exit 1
 	review_worktree "$CLONE_DIR" "$PR_KEY" "$HEAD_BRANCH" "$HEAD_SHA" "${SESSION_DIR}/warnings.txt" || exit 1
@@ -1612,22 +1719,26 @@ APPROACH_VERDICT=""
 if [[ "$SKIP_APPROACH" == "false" ]]; then
 	build_owner_prompt
 	echo "⏳  Owner pass: judging the approach (this may take a few minutes)..."
+	job_log "Owner pass: judging the approach..."
 	run_pi "$OWNER_PROMPT_FILE" "$APPROACH_FILE"
 	APPROACH=$(cat "$APPROACH_FILE")
 	# The first word decides ("rethink — because …" is a rethink); anything else is treated as no verdict.
 	APPROACH_VERDICT=$(last_verdict 'approach' "$APPROACH")
 	APPROACH_VERDICT=${APPROACH_VERDICT%%[^a-z]*}
 	echo "    Approach: ${APPROACH_VERDICT:-not found}"
+	job_log "Approach: ${APPROACH_VERDICT:-not found}"
 	echo ""
 fi
 
 CODE_REVIEW=""
 if [[ "$APPROACH_VERDICT" == rethink ]]; then
 	echo "    Rethink: skipping the code review."
+	job_log "Rethink: skipping the code review."
 	echo ""
 else
 	build_prompt
 	echo "⏳  Running code review (this may take a few minutes)..."
+	job_log "Running code review..."
 	echo ""
 	run_pi "$PROMPT_FILE" "$REVIEW_FILE"
 	# The findings block is for the record only: the posted review is the reply without it.
@@ -1834,6 +1945,7 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		[Rr]*) DECISION=request-changes AUTO_DECISION=false ;;
 		*)
 			echo "Aborted — review not posted."
+			EXTERNAL_JOB_ABORTED=true
 			exit 0
 			;;
 		esac
@@ -1939,13 +2051,14 @@ if [[ "$POST_TO_PR" == "true" ]] && [[ -n "$REVIEW" ]]; then
 		fi
 	fi
 
+	job_log "Posting review (${DECISION})..."
 	submit_review || exit 1
 	POSTED=true
 fi
 
 # ── run folder ───────────────────────────────────────────────────────────────
-# Its final name: round-<K> after a post, K the posted record's round; preview-<time> for --no-post. Any other run
-# keeps run-<time>. run_exit prints the path it ends with.
+# Its final name: round-<K> after a post, K the posted record's round; preview-job-<id> (or preview-<time> when
+# untracked) for --no-post. Any other run keeps run-<time>. run_exit prints the path it ends with.
 cd "$PR_STATE_DIR"
 if [[ "$POSTED" == true ]]; then
 	K=$(jq -er '.round | numbers' "${RECORD_FILE:-}" 2>/dev/null) || K=$ROUND
@@ -1954,16 +2067,32 @@ if [[ "$POSTED" == true ]]; then
 		echo "Warning: could not set ${PR_REFS}/round-${K} in ${CLONE_DIR}" >&2
 	fi
 	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" "$K")
+	job_log "Posted round ${K} (${DECISION})"
 elif [[ "$POST_TO_PR" == false ]]; then
 	if [[ -n "$PREVIEW_ID" ]]; then
 		save_review_preview || {
 			echo "Error: could not save a publishable preview; nothing was posted." >&2
 			exit 1
 		}
-	fi
-	SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
-	if [[ -n "$PREVIEW_ID" && "$SESSION_DIR" != "$PR_STATE_DIR/preview-job-$PREVIEW_ID" ]]; then
-		echo "Error: could not archive the saved preview; nothing was posted." >&2
-		exit 1
+		SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
+		if [[ "$SESSION_DIR" != "$PR_STATE_DIR/preview-job-$PREVIEW_ID" ]]; then
+			echo "Error: could not archive the saved preview; nothing was posted." >&2
+			exit 1
+		fi
+	elif [[ -n "$EXTERNAL_JOB_ID" ]]; then
+		if save_review_preview; then
+			SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
+			if [[ "$SESSION_DIR" == "$PR_STATE_DIR/preview-job-$EXTERNAL_JOB_ID" ]]; then
+				job_mark_preview
+				job_log "Saved review preview (${DECISION})"
+			else
+				echo "Warning: could not archive the publishable preview at $PR_STATE_DIR/preview-job-$EXTERNAL_JOB_ID." >&2
+			fi
+		else
+			echo "Warning: could not save a publishable preview; the review is still in the session folder." >&2
+			SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
+		fi
+	else
+		SESSION_DIR=$(run_dir_finish "$SESSION_DIR" preview)
 	fi
 fi

@@ -296,11 +296,14 @@ asks `gh auth git-credential` for the host as the URL spells it, and gh has no l
 `ghe.local`'s for `GHE.local`), and the links the run prints keep the URL as given. The PR's folder and its run
 folders are readable by you only (`0700`), whatever the umask. It holds:
 
-- `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: a `--no-post` run; `run-<time>/`: a
-  run that is still working, or that ended without posting (an error, exit 6). The run prints its folder.
-- `preview-job-<id>/`: a dashboard preview (`--no-post --preview-id <id>`), held in `run-job-<id>/` until generation
-  finishes. Its `preview.json` freezes the body, review type, account, reviewed commits and previous round IDs. A
-  successful post archives it as `round-<K>/`; a preview with a recorded posting attempt cannot be submitted again.
+- `round-<K>/`: the files of the run that posted round K; `preview-<time>/`: an untracked `--no-post` run (when
+  external job registration is skipped or unavailable); `run-<time>/`: a run that is still working, or that ended
+  without posting (an error, exit 6). The run prints its folder.
+- `preview-job-<id>/`: a publishable preview, created both by dashboard previews (`--no-post --preview-id <id>`) and by
+  external CLI `--no-post` runs (which register a job in `<state>/jobs/` automatically), held in `run-job-<id>/` until
+  generation finishes. Its `preview.json` freezes the body, review type, account, reviewed commits and previous round
+  IDs so it can be read and posted with `P` from the dashboard's Jobs view. A successful post archives it as
+  `round-<K>/`; a preview with a recorded posting attempt cannot be submitted again.
 - `loop-check.md`: the last loop diagnosis that stopped a run (or `--check`)
 - `shepherd/`: the shepherd's proposals and its runs (see [Shepherd](#shepherd))
 - `lock/`: held while a review of the PR runs (see [Locks](#locks))

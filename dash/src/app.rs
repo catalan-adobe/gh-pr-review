@@ -625,12 +625,14 @@ impl App {
     /// A round just posted: read this PR again when shown, without waiting for the list refresh. Keep the last good
     /// detail on screen, and keep the single `show` slot occupied until any read already using it has answered.
     pub(crate) fn invalidate_show(&mut self, key: &str) {
-        if let Some(entry) = self.shows.get_mut(key) {
-            entry.answered = None;
-            entry.error = None;
+        for (k, entry) in &mut self.shows {
+            if k.eq_ignore_ascii_case(key) {
+                entry.answered = None;
+                entry.error = None;
+            }
         }
         for pending in [self.in_flight.as_mut(), self.background.as_mut()].into_iter().flatten() {
-            if pending.key == key {
+            if pending.key.eq_ignore_ascii_case(key) {
                 pending.invalidated = true;
             }
         }
