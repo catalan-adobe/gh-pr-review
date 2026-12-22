@@ -61,17 +61,23 @@ exec </dev/null
 code=$?
 if [ "$stopped" = 1 ]; then
 	ticks=40
-	while [ "$ticks" -gt 0 ] && ps -A -o pid= -o ppid= -o pgid= 2>/dev/null | awk -v w="$$" '
-		{ up[$1] = $2; pg[$1] = $3 }
-		END {
-			own[w] = 1; more = 1
-			while (more) {
-				more = 0
-				for (p in up) if (!(p in own) && (up[p] in own)) { own[p] = 1; more = 1 }
-			}
-			for (p in pg) if (pg[p] == w && !(p in own)) exit 0
-			exit 1
-		}'; do
+	while [ "$ticks" -gt 0 ]; do
+		ps_out=$(ps -A -o pid= -o ppid= -o pgid= 2>/dev/null)
+		if [ $? -eq 0 ] && [ -n "$ps_out" ]; then
+			scan=$(printf '%s\n' "$ps_out" | awk -v w="$$" '
+				{ up[$1] = $2; pg[$1] = $3 }
+				END {
+					if (!(w in pg)) exit 1
+					own[w] = 1; more = 1
+					while (more) {
+						more = 0
+						for (p in up) if (!(p in own) && (up[p] in own)) { own[p] = 1; more = 1 }
+					}
+					for (p in pg) if (pg[p] == w && !(p in own)) { print "busy"; exit 0 }
+					print "empty"
+				}')
+			[ $? -eq 0 ] && [ "$scan" = empty ] && break
+		fi
 		sleep 0.1
 		ticks=$((ticks - 1))
 	done
@@ -661,6 +667,61 @@ mod tests {
         let _ = child.signal(SIGKILL);
         child.wait().unwrap();
         assert_eq!(store.exit("j-inter").map(|(t, _)| t.trim().to_string()).as_deref(), Some("143"));
+    }
+
+    /// When `ps` fails during the wrapper's post-SIGTERM scan, the wrapper must not mistake the failed scan for an
+    /// empty group: it conservatively waits its bounded grace so an intermediary's CLI child can still finish
+    /// escalating to SIGKILL against a separately grouped, TERM-ignoring reviewer before `.exit` is published.
+    #[test]
+    fn stop_waits_for_intermediary_cleanup_when_ps_fails() {
+        let tmp = TempDir::new("stop-intermediary-nops");
+        let bin = tmp.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let fake_ps = bin.join("ps");
+        fs::write(&fake_ps, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&fake_ps, fs::Permissions::from_mode(0o755)).unwrap();
+        let exit_file = tmp.0.join("j.exit");
+        let rev_pid_file = tmp.0.join("rev.pid");
+        // CLI child puts a TERM-ignoring reviewer in its own process group (`set -m`), then on SIGTERM waits 1 s
+        // before SIGKILLing that reviewer's group and exiting (simulating `gh-pr-review`'s escalation).
+        let cli = format!(
+            "bash -c 'set -m; bash -c \"trap \\\"\\\" TERM; sleep 15\" & r=$!; set +m; echo $r >\"{}\"; \
+             trap \"sleep 1; kill -KILL -- -$r 2>/dev/null || true; wait $r 2>/dev/null || true; exit 143\" TERM; wait $r'",
+            rev_pid_file.display()
+        );
+        let intermediary = format!("trap 'exit 143' TERM; {cli} & wait");
+        let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(WRAPPER)
+            .arg("gh-pr-review-job")
+            .arg(&exit_file)
+            .args(["/bin/sh", "-c", &intermediary])
+            .env("PATH", path_env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        unsafe {
+            cmd.pre_exec(crate::sys::new_session);
+        }
+        let mut child = cmd.spawn().unwrap();
+        let mut gate = child.stdin.take().unwrap();
+        gate.write_all(b"go\n").unwrap();
+        drop(gate);
+        wait_for("reviewer pid", || fs::read_to_string(&rev_pid_file).is_ok_and(|s| s.ends_with('\n')));
+        let rev_pid: u32 = fs::read_to_string(&rev_pid_file).unwrap().trim().parse().unwrap();
+        let pgid = child.id();
+        assert!(crate::sys::signal_group(pgid, SIGTERM));
+        wait_for("the exit file", || exit_file.exists());
+        // Simulate jobs_worker sending SIGKILL as soon as `.exit` appears.
+        let _ = crate::sys::signal_group(pgid, SIGKILL);
+        let _ = child.wait();
+        let alive = crate::sys::process_exists(rev_pid);
+        if alive {
+            let _ = crate::sys::signal_group(rev_pid, SIGKILL);
+        }
+        assert!(!alive, "wrapper wrote .exit before CLI finished killing separately grouped reviewer {rev_pid}");
+        assert_eq!(fs::read_to_string(&exit_file).unwrap().trim(), "143");
     }
 
     /// A record whose PID another process has now (a process-group leader, as a wrapper is) is not its job's: its
